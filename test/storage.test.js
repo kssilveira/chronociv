@@ -39,8 +39,9 @@ test('saveState writes under chronociv:state and loadSavedState round-trips exac
   const state = {
     version: 1,
     tick: 420,
-    resources: { food: 18.44 },
-    buildings: { gardenPlot: 2 },
+    resources: { food: 18.44, wood: 3 },
+    buildings: { gardenPlot: 2, hut: 1 },
+    jobs: { woodcutter: 1 },
   };
 
   assert.equal(saveState(state, storage), true);
@@ -79,8 +80,9 @@ test('sanitizeState clamps out-of-range resources and resets invalid counts and 
     {
       version: 1,
       tick: 0,
-      resources: { food: 1000 },
-      buildings: { gardenPlot: 0 },
+      resources: { food: 1000, wood: 0 },
+      buildings: { gardenPlot: 0, hut: 0 },
+      jobs: { woodcutter: 0 },
     },
   );
 
@@ -94,8 +96,9 @@ test('sanitizeState clamps out-of-range resources and resets invalid counts and 
     {
       version: 1,
       tick: 0,
-      resources: { food: 0 },
-      buildings: { gardenPlot: 0 },
+      resources: { food: 0, wood: 0 },
+      buildings: { gardenPlot: 0, hut: 0 },
+      jobs: { woodcutter: 0 },
     },
   );
 
@@ -110,8 +113,9 @@ test('sanitizeState clamps out-of-range resources and resets invalid counts and 
     {
       version: 1,
       tick: 10,
-      resources: { food: 12 },
-      buildings: { gardenPlot: 3 },
+      resources: { food: 12, wood: 0 },
+      buildings: { gardenPlot: 3, hut: 0 },
+      jobs: { woodcutter: 0 },
     },
   );
 
@@ -125,8 +129,27 @@ test('sanitizeState clamps out-of-range resources and resets invalid counts and 
     {
       version: 1,
       tick: 10,
-      resources: { food: 12 },
-      buildings: { gardenPlot: 3 },
+      resources: { food: 12, wood: 0 },
+      buildings: { gardenPlot: 3, hut: 0 },
+      jobs: { woodcutter: 0 },
+    },
+  );
+
+  // Assigned jobs are clamped to available housing population (1 hut = 2 settlers)
+  assert.deepEqual(
+    sanitizeState({
+      version: 1,
+      tick: 50,
+      resources: { food: 20, wood: 10 },
+      buildings: { gardenPlot: 2, hut: 1 },
+      jobs: { woodcutter: 99 },
+    }),
+    {
+      version: 1,
+      tick: 50,
+      resources: { food: 20, wood: 10 },
+      buildings: { gardenPlot: 2, hut: 1 },
+      jobs: { woodcutter: 2 },
     },
   );
 });
@@ -155,7 +178,11 @@ test('storage helpers fail safely without throwing when underlying storage throw
 
 test('saveAutoplayConfig writes under chronociv:autoplay and round-trips safely', () => {
   const storage = createMemoryStorage();
-  const config = { buildings: { gardenPlot: true } };
+  const config = {
+    buildings: { gardenPlot: true, hut: false },
+    recipes: { refineFood: true },
+    jobs: { woodcutter: false },
+  };
 
   assert.equal(AUTOPLAY_STORAGE_KEY, 'chronociv:autoplay');
   assert.equal(saveAutoplayConfig(config, storage), true);
@@ -177,11 +204,19 @@ test('sanitizeAutoplayConfig and loadAutoplayConfig handle corrupt, empty, and n
   assert.equal(sanitizeAutoplayConfig([true]), null);
   assert.deepEqual(
     sanitizeAutoplayConfig({ buildings: { gardenPlot: 'yes', extra: true } }),
-    { buildings: { gardenPlot: true } },
+    {
+      buildings: { gardenPlot: true, hut: false },
+      recipes: { refineFood: false },
+      jobs: { woodcutter: false },
+    },
   );
   assert.deepEqual(
     sanitizeAutoplayConfig({ buildings: { gardenPlot: 0 } }),
-    { buildings: { gardenPlot: false } },
+    {
+      buildings: { gardenPlot: false, hut: false },
+      recipes: { refineFood: false },
+      jobs: { woodcutter: false },
+    },
   );
 
   const brokenStorage = {
@@ -213,10 +248,15 @@ test('saveTimelinesWorkspace, loadTimelinesWorkspace, and clearTimelinesWorkspac
         state: {
           version: 1,
           tick: 200,
-          resources: { food: 42.5 },
-          buildings: { gardenPlot: 2 },
+          resources: { food: 42.5, wood: 7 },
+          buildings: { gardenPlot: 2, hut: 1 },
+          jobs: { woodcutter: 2 },
         },
-        autoplay: { buildings: { gardenPlot: true } },
+        autoplay: {
+          buildings: { gardenPlot: true, hut: true },
+          recipes: { refineFood: true },
+          jobs: { woodcutter: true },
+        },
         speed: 10,
       },
       {
@@ -225,10 +265,15 @@ test('saveTimelinesWorkspace, loadTimelinesWorkspace, and clearTimelinesWorkspac
         state: {
           version: 1,
           tick: 15,
-          resources: { food: 12 },
-          buildings: { gardenPlot: 0 },
+          resources: { food: 12, wood: 0 },
+          buildings: { gardenPlot: 0, hut: 0 },
+          jobs: { woodcutter: 0 },
         },
-        autoplay: { buildings: { gardenPlot: false } },
+        autoplay: {
+          buildings: { gardenPlot: false, hut: false },
+          recipes: { refineFood: false },
+          jobs: { woodcutter: false },
+        },
         speed: 100,
       },
     ],
@@ -267,10 +312,15 @@ test('loadTimelinesWorkspace migrates legacy chronociv:state and chronociv:autop
         state: {
           version: 1,
           tick: 120,
-          resources: { food: 55.2 },
-          buildings: { gardenPlot: 3 },
+          resources: { food: 55.2, wood: 0 },
+          buildings: { gardenPlot: 3, hut: 0 },
+          jobs: { woodcutter: 0 },
         },
-        autoplay: { buildings: { gardenPlot: true } },
+        autoplay: {
+          buildings: { gardenPlot: true, hut: false },
+          recipes: { refineFood: false },
+          jobs: { woodcutter: false },
+        },
         speed: 1,
       },
     ],
@@ -340,10 +390,15 @@ test('sanitizeTimelinesWorkspace rejects corrupt payloads, deduplicates IDs, and
         state: {
           version: 1,
           tick: 10,
-          resources: { food: 25 },
-          buildings: { gardenPlot: 1 },
+          resources: { food: 25, wood: 0 },
+          buildings: { gardenPlot: 1, hut: 0 },
+          jobs: { woodcutter: 0 },
         },
-        autoplay: { buildings: { gardenPlot: true } },
+        autoplay: {
+          buildings: { gardenPlot: true, hut: false },
+          recipes: { refineFood: false },
+          jobs: { woodcutter: false },
+        },
         speed: 1,
       },
       {
@@ -352,10 +407,15 @@ test('sanitizeTimelinesWorkspace rejects corrupt payloads, deduplicates IDs, and
         state: {
           version: 1,
           tick: 0,
-          resources: { food: 12 },
-          buildings: { gardenPlot: 0 },
+          resources: { food: 12, wood: 0 },
+          buildings: { gardenPlot: 0, hut: 0 },
+          jobs: { woodcutter: 0 },
         },
-        autoplay: { buildings: { gardenPlot: false } },
+        autoplay: {
+          buildings: { gardenPlot: false, hut: false },
+          recipes: { refineFood: false },
+          jobs: { woodcutter: false },
+        },
         speed: 1,
       },
     ],

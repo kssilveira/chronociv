@@ -1,7 +1,8 @@
-import { BUILDINGS, RESOURCES } from '../engine/definitions.js';
+import { BUILDINGS, JOBS, RECIPES, RESOURCES } from '../engine/definitions.js';
 import {
   createDefaultAutoplay,
   createInitialState,
+  getPopulation,
   getResourceCaps,
 } from '../engine/simulation.js';
 import { DEFAULT_TIMELINE_SPEED, sanitizeTimelineSpeed } from './manager.js';
@@ -92,11 +93,22 @@ export function sanitizeState(raw) {
     }
   }
 
+  let remainingPopulation = getPopulation({ ...base, buildings });
+  const jobs = {};
+  for (const id of Object.keys(JOBS)) {
+    const count = raw.jobs?.[id];
+    const valid = Number.isInteger(count) && count >= 0 ? count : 0;
+    const clamped = Math.min(valid, remainingPopulation);
+    jobs[id] = clamped;
+    remainingPopulation -= clamped;
+  }
+
   return {
     version: base.version,
     tick,
     resources,
     buildings,
+    jobs,
   };
 }
 
@@ -114,7 +126,17 @@ export function sanitizeAutoplayConfig(raw) {
     buildings[id] = Boolean(raw.buildings?.[id] ?? base.buildings[id]);
   }
 
-  return { buildings };
+  const recipes = {};
+  for (const id of Object.keys(RECIPES)) {
+    recipes[id] = Boolean(raw.recipes?.[id] ?? base.recipes[id]);
+  }
+
+  const jobs = {};
+  for (const id of Object.keys(JOBS)) {
+    jobs[id] = Boolean(raw.jobs?.[id] ?? base.jobs[id]);
+  }
+
+  return { buildings, recipes, jobs };
 }
 
 /**

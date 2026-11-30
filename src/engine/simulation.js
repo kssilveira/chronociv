@@ -1,4 +1,11 @@
-import { BUILDINGS, RESOURCES, TICKS_PER_SECOND } from './definitions.js';
+import {
+  BUILDINGS,
+  JOBS,
+  RECIPES,
+  RESOURCES,
+  SETTLER_FOOD_UPKEEP_PER_SECOND,
+  TICKS_PER_SECOND,
+} from './definitions.js';
 
 const RESOURCE_PRECISION = 1e6;
 const EPSILON = 1e-9;
@@ -25,12 +32,50 @@ export function createInitialState() {
     buildings[id] = 0;
   }
 
+  const jobs = {};
+  for (const id of Object.keys(JOBS)) {
+    jobs[id] = 0;
+  }
+
   return {
     version: 1,
     tick: 0,
     resources,
     buildings,
+    jobs,
   };
+}
+
+/**
+ * Compute total settlement population granted by housing buildings.
+ */
+export function getPopulation(state) {
+  let total = 0;
+  for (const [buildingId, def] of Object.entries(BUILDINGS)) {
+    const housing = def.housing ?? 0;
+    if (housing > 0) {
+      total += (state.buildings?.[buildingId] ?? 0) * housing;
+    }
+  }
+  return total;
+}
+
+/**
+ * Compute total number of settlers currently assigned to jobs.
+ */
+export function getAssignedWorkers(state) {
+  let assigned = 0;
+  for (const jobId of Object.keys(JOBS)) {
+    assigned += state.jobs?.[jobId] ?? 0;
+  }
+  return assigned;
+}
+
+/**
+ * Compute number of unassigned settlers available for job assignment.
+ */
+export function getIdleSettlers(state) {
+  return Math.max(0, getPopulation(state) - getAssignedWorkers(state));
 }
 
 /**
@@ -77,9 +122,23 @@ export function getResourceRates(state) {
     const count = state.buildings?.[buildingId] ?? 0;
     if (count <= 0) continue;
 
-    for (const [resourceId, perSecond] of Object.entries(def.productionPerSecond)) {
+    for (const [resourceId, perSecond] of Object.entries(def.productionPerSecond ?? {})) {
       rates[resourceId] = roundResource((rates[resourceId] ?? 0) + count * perSecond);
     }
+  }
+
+  for (const [jobId, def] of Object.entries(JOBS)) {
+    const count = state.jobs?.[jobId] ?? 0;
+    if (count <= 0) continue;
+
+    for (const [resourceId, perSecond] of Object.entries(def.productionPerSecond ?? {})) {
+      rates[resourceId] = roundResource((rates[resourceId] ?? 0) + count * perSecond);
+    }
+  }
+
+  const population = getPopulation(state);
+  if (population > 0) {
+    rates.food = roundResource((rates.food ?? 0) - population * SETTLER_FOOD_UPKEEP_PER_SECOND);
   }
 
   return rates;
@@ -107,6 +166,24 @@ export function getTimeToCapSeconds(state, resourceId) {
   }
 
   return remaining / rate;
+}
+
+/**
+ * Compute seconds remaining until a resource is depleted under a negative rate,
+ * returning 0 if already empty or null if the rate is non-negative.
+ */
+export function getTimeToEmptySeconds(state, resourceId) {
+  const amount = state.resources?.[resourceId] ?? 0;
+  const rate = getResourceRates(state)[resourceId] ?? 0;
+
+  if (rate >= 0) {
+    return null;
+  }
+  if (amount <= 1e-6) {
+    return 0;
+  }
+
+  return amount / -rate;
 }
 
 /**
@@ -205,6 +282,7 @@ export function getTimeToMaxBuilding(state, buildingId) {
     tick: state.tick,
     resources: { ...state.resources },
     buildings: { ...state.buildings },
+    jobs: { ...state.jobs },
   };
   let totalSeconds = 0;
 
@@ -294,6 +372,34 @@ export function canAfford(state, cost) {
 }
 
 /**
+ * Check whether `recipeId` has room under resource caps for at least one output.
+ */
+export function hasRecipeOutputRoom(state, recipeId) {
+  const recipe = RECIPES[recipeId];
+  if (!recipe) return false;
+
+  const caps = getResourceCaps(state);
+  for (const [resourceId, gain] of Object.entries(recipe.outputs)) {
+    if (gain <= 0) continue;
+    const current = state.resources?.[resourceId] ?? 0;
+    const cap = caps[resourceId] ?? Infinity;
+    if (current < cap - EPSILON) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Check whether `recipeId` can be crafted with current resources and storage room.
+ */
+export function canCraftRecipe(state, recipeId) {
+  const recipe = RECIPES[recipeId];
+  if (!recipe) return false;
+  return canAfford(state, recipe.inputs) && hasRecipeOutputRoom(state, recipeId);
+}
+
+/**
  * Create a default, JSON-serializable AutoplayConfig.
  */
 export function createDefaultAutoplay() {
@@ -301,7 +407,15 @@ export function createDefaultAutoplay() {
   for (const id of Object.keys(BUILDINGS)) {
     buildings[id] = false;
   }
-  return { buildings };
+  const recipes = {};
+  for (const id of Object.keys(RECIPES)) {
+    recipes[id] = false;
+  }
+  const jobs = {};
+  for (const id of Object.keys(JOBS)) {
+    jobs[id] = false;
+  }
+  return { buildings, recipes, jobs };
 }
 
 function tryBuyBuilding(next, buildingId, source, events) {
@@ -329,6 +443,52 @@ function tryBuyBuilding(next, buildingId, source, events) {
   return true;
 }
 
+function tryCraftRecipe(next, recipeId, source, events) {
+  const recipe = RECIPES[recipeId];
+  if (!recipe || !canCraftRecipe(next, recipe.id)) return false;
+
+  const caps = getResourceCaps(next);
+  for (const [resourceId, amount] of Object.entries(recipe.inputs)) {
+    const currentAmount = next.resources[resourceId] ?? 0;
+    next.resources[resourceId] = roundResource(Math.max(0, currentAmount - amount));
+  }
+  for (const [resourceId, gain] of Object.entries(recipe.outputs)) {
+    const currentAmount = next.resources[resourceId] ?? 0;
+    const cap = caps[resourceId] ?? Infinity;
+    next.resources[resourceId] = roundResource(clamp(currentAmount + gain, 0, cap));
+  }
+
+  events.push({
+    type: 'RECIPE_CRAFTED',
+    recipeId: recipe.id,
+    inputs: recipe.inputs,
+    outputs: recipe.outputs,
+    source,
+  });
+  return true;
+}
+
+function tryAssignJob(next, jobId, delta, source, events) {
+  const job = JOBS[jobId];
+  if (!job || !Number.isInteger(delta) || delta === 0) return false;
+
+  const currentAssigned = next.jobs[job.id] ?? 0;
+  const actual =
+    delta > 0 ? Math.min(delta, getIdleSettlers(next)) : -Math.min(-delta, currentAssigned);
+  if (actual === 0) return false;
+
+  const updatedAssigned = currentAssigned + actual;
+  next.jobs[job.id] = updatedAssigned;
+  events.push({
+    type: 'JOB_ASSIGNED',
+    jobId: job.id,
+    delta: actual,
+    assigned: updatedAssigned,
+    source,
+  });
+  return true;
+}
+
 /**
  * Advance the simulation by one fixed tick, applying queued player actions
  * followed by enabled autoplay rules.
@@ -339,6 +499,7 @@ export function tick(state, actions = [], autoplay = null) {
     tick: state.tick,
     resources: { ...state.resources },
     buildings: { ...state.buildings },
+    jobs: { ...state.jobs },
   };
   const events = [];
   const caps = getResourceCaps(next);
@@ -348,6 +509,10 @@ export function tick(state, actions = [], autoplay = null) {
 
     if (action.type === 'BUY_BUILDING') {
       tryBuyBuilding(next, action.buildingId, 'player', events);
+    } else if (action.type === 'CRAFT_RECIPE') {
+      tryCraftRecipe(next, action.recipeId, 'player', events);
+    } else if (action.type === 'ASSIGN_JOB') {
+      tryAssignJob(next, action.jobId, action.delta, 'player', events);
     }
   }
 
@@ -355,6 +520,25 @@ export function tick(state, actions = [], autoplay = null) {
     for (const buildingId of Object.keys(BUILDINGS)) {
       if (autoplay.buildings[buildingId] === true) {
         tryBuyBuilding(next, buildingId, 'autoplay', events);
+      }
+    }
+  }
+
+  if (autoplay?.jobs && typeof autoplay.jobs === 'object') {
+    for (const jobId of Object.keys(JOBS)) {
+      if (autoplay.jobs[jobId] === true) {
+        const idle = getIdleSettlers(next);
+        if (idle > 0) {
+          tryAssignJob(next, jobId, idle, 'autoplay', events);
+        }
+      }
+    }
+  }
+
+  if (autoplay?.recipes && typeof autoplay.recipes === 'object') {
+    for (const recipeId of Object.keys(RECIPES)) {
+      if (autoplay.recipes[recipeId] === true) {
+        tryCraftRecipe(next, recipeId, 'autoplay', events);
       }
     }
   }

@@ -1,19 +1,32 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { BUILDINGS, RESOURCES, TICKS_PER_SECOND } from '../src/engine/definitions.js';
+import {
+  BUILDINGS,
+  JOBS,
+  RECIPES,
+  RESOURCES,
+  SETTLER_FOOD_UPKEEP_PER_SECOND,
+  TICKS_PER_SECOND,
+} from '../src/engine/definitions.js';
 import {
   canAfford,
+  canCraftRecipe,
   createDefaultAutoplay,
   createInitialState,
+  getAssignedWorkers,
   getBuildingCost,
   getBuildingMaxCount,
   getBuildingMaxProgress,
   getCostProgress,
+  getIdleSettlers,
+  getPopulation,
   getResourceCaps,
   getResourceRates,
   getTimeToAfford,
   getTimeToCapSeconds,
+  getTimeToEmptySeconds,
   getTimeToMaxBuilding,
+  hasRecipeOutputRoom,
   tick,
 } from '../src/engine/simulation.js';
 
@@ -22,8 +35,9 @@ test('createInitialState starts with enough food to buy the first Garden Plot an
   assert.deepEqual(state, {
     version: 1,
     tick: 0,
-    resources: { food: 12 },
-    buildings: { gardenPlot: 0 },
+    resources: { food: 12, wood: 0 },
+    buildings: { gardenPlot: 0, hut: 0 },
+    jobs: { woodcutter: 0 },
   });
 
   assert.equal(RESOURCES.food.initialAmount, 12);
@@ -73,14 +87,15 @@ test('BUY_BUILDING succeeds from initial state and is rejected when unaffordable
 test('gardenPlot generates 0.04 food/tick (0.8/sec over 20 ticks) and clamps at cap', () => {
   let state = {
     ...createInitialState(),
-    resources: { food: 0 },
-    buildings: { gardenPlot: 1 },
+    resources: { food: 0, wood: 0 },
+    buildings: { gardenPlot: 1, hut: 0 },
   };
 
   assert.deepEqual(getResourceRates(state), {
     food: BUILDINGS.gardenPlot.productionPerSecond.food,
+    wood: 0,
   });
-  assert.deepEqual(getResourceCaps(state), { food: 1000 });
+  assert.deepEqual(getResourceCaps(state), { food: 1000, wood: 200 });
 
   state = tick(state).state;
   assert.equal(state.resources.food, 0.04);
@@ -132,11 +147,15 @@ test('tick is deterministic and does not mutate input state', () => {
   const input = {
     version: 1,
     tick: 5,
-    resources: { food: 15 },
-    buildings: { gardenPlot: 1 },
+    resources: { food: 15, wood: 10 },
+    buildings: { gardenPlot: 1, hut: 1 },
+    jobs: { woodcutter: 1 },
   };
   const snapshot = structuredClone(input);
-  const actions = [{ type: 'BUY_BUILDING', buildingId: 'gardenPlot' }];
+  const actions = [
+    { type: 'BUY_BUILDING', buildingId: 'gardenPlot' },
+    { type: 'ASSIGN_JOB', jobId: 'woodcutter', delta: 1 },
+  ];
 
   const runA = tick(input, actions);
   const runB = tick(input, actions);
@@ -145,9 +164,11 @@ test('tick is deterministic and does not mutate input state', () => {
   assert.deepEqual(runA, runB);
 });
 
-test('createDefaultAutoplay defaults gardenPlot auto-buy to false', () => {
+test('createDefaultAutoplay defaults all buildings, recipes, and jobs to false', () => {
   assert.deepEqual(createDefaultAutoplay(), {
-    buildings: { gardenPlot: false },
+    buildings: { gardenPlot: false, hut: false },
+    recipes: { refineFood: false },
+    jobs: { woodcutter: false },
   });
 });
 
@@ -410,4 +431,176 @@ test('getBuildingMaxProgress computes continuous count-based progress toward max
   assert.equal(getBuildingMaxProgress(maxedState, 'gardenPlot'), 1);
 
   assert.throws(() => getBuildingMaxProgress(initial, 'unknownBuilding'), /Unknown building/);
+});
+
+test('CRAFT_RECIPE refineFood converts 100 food to 1 wood and refuses when unaffordable or wood is full', () => {
+  const initial = createInitialState();
+  assert.equal(hasRecipeOutputRoom(initial, 'refineFood'), true);
+  assert.equal(canCraftRecipe(initial, 'refineFood'), false);
+
+  const rejectedPoor = tick(initial, [{ type: 'CRAFT_RECIPE', recipeId: 'refineFood' }]);
+  assert.equal(rejectedPoor.state.resources.food, 12);
+  assert.equal(rejectedPoor.state.resources.wood, 0);
+  assert.deepEqual(rejectedPoor.events, []);
+
+  const readyState = {
+    ...initial,
+    resources: { food: 105, wood: 0 },
+  };
+  assert.equal(canCraftRecipe(readyState, 'refineFood'), true);
+  const crafted = tick(readyState, [{ type: 'CRAFT_RECIPE', recipeId: 'refineFood' }]);
+  assert.equal(crafted.state.resources.food, 5);
+  assert.equal(crafted.state.resources.wood, 1);
+  assert.deepEqual(crafted.events, [
+    {
+      type: 'RECIPE_CRAFTED',
+      recipeId: 'refineFood',
+      inputs: RECIPES.refineFood.inputs,
+      outputs: RECIPES.refineFood.outputs,
+      source: 'player',
+    },
+  ]);
+
+  const fullWoodState = {
+    ...initial,
+    resources: { food: 250, wood: RESOURCES.wood.baseCap },
+  };
+  assert.equal(hasRecipeOutputRoom(fullWoodState, 'refineFood'), false);
+  assert.equal(canCraftRecipe(fullWoodState, 'refineFood'), false);
+  const rejectedFull = tick(fullWoodState, [{ type: 'CRAFT_RECIPE', recipeId: 'refineFood' }]);
+  assert.equal(rejectedFull.state.resources.food, 250);
+  assert.equal(rejectedFull.state.resources.wood, RESOURCES.wood.baseCap);
+  assert.deepEqual(rejectedFull.events, []);
+});
+
+test('Hut scales 5 * 2^n up to max 6, adds 2 immediate settlers, and applies food upkeep', () => {
+  assert.deepEqual(
+    [0, 1, 2, 3, 4, 5, 6].map((n) => getBuildingCost('hut', n).wood),
+    [5, 10, 20, 40, 80, 160, 320],
+  );
+  assert.equal(getBuildingMaxCount(createInitialState(), 'hut'), 6);
+
+  const beforeHut = {
+    ...createInitialState(),
+    resources: { food: 1.2, wood: 5 },
+  };
+  const boughtHut = tick(beforeHut, [{ type: 'BUY_BUILDING', buildingId: 'hut' }]);
+  assert.equal(boughtHut.state.buildings.hut, 1);
+  assert.equal(boughtHut.state.resources.wood, 0);
+  assert.equal(getPopulation(boughtHut.state), 2);
+  assert.equal(getAssignedWorkers(boughtHut.state), 0);
+  assert.equal(getIdleSettlers(boughtHut.state), 2);
+
+  // 2 settlers consume 2 * 0.6 = 1.2 food/s (0.06/tick)
+  const rates = getResourceRates(boughtHut.state);
+  assert.equal(rates.food, -(2 * SETTLER_FOOD_UPKEEP_PER_SECOND));
+  assert.equal(boughtHut.state.resources.food, 1.14);
+  assert.equal(getTimeToEmptySeconds(boughtHut.state, 'food'), 1.14 / 1.2);
+
+  // Depletes cleanly to 0 without going negative
+  let starving = boughtHut.state;
+  for (let i = 0; i < 25; i += 1) {
+    starving = tick(starving).state;
+  }
+  assert.equal(starving.resources.food, 0);
+  assert.equal(getTimeToEmptySeconds(starving, 'food'), 0);
+  assert.equal(getTimeToEmptySeconds(createInitialState(), 'food'), null);
+});
+
+test('ASSIGN_JOB assigns and unassigns Woodcutters within bounds and produces wood/s', () => {
+  const camp = {
+    ...createInitialState(),
+    resources: { food: 50, wood: 0 },
+    buildings: { gardenPlot: 2, hut: 1 },
+  };
+
+  // Assign 1 woodcutter (clamped to idle settlers = 2 even if delta=5)
+  const step1 = tick(camp, [{ type: 'ASSIGN_JOB', jobId: 'woodcutter', delta: 5 }]);
+  assert.equal(step1.state.jobs.woodcutter, 2);
+  assert.equal(getIdleSettlers(step1.state), 0);
+  assert.deepEqual(step1.events, [
+    {
+      type: 'JOB_ASSIGNED',
+      jobId: 'woodcutter',
+      delta: 2,
+      assigned: 2,
+      source: 'player',
+    },
+  ]);
+
+  // 2 woodcutters * 0.2/s = 0.4 wood/s (0.02/tick); 2 gardenPlots (1.6) - 2 settlers (1.2) = +0.4 food/s
+  const rates = getResourceRates(step1.state);
+  assert.equal(rates.wood, 2 * JOBS.woodcutter.productionPerSecond.wood);
+  assert.equal(rates.food, 0.4);
+  assert.equal(step1.state.resources.wood, 0.02);
+
+  // Unassign 1 woodcutter
+  const step2 = tick(step1.state, [{ type: 'ASSIGN_JOB', jobId: 'woodcutter', delta: -1 }]);
+  assert.equal(step2.state.jobs.woodcutter, 1);
+  assert.equal(getIdleSettlers(step2.state), 1);
+  assert.equal(step2.events[0].delta, -1);
+
+  // Rejects unassigning below 0
+  const zeroWorkers = tick(camp, [{ type: 'ASSIGN_JOB', jobId: 'woodcutter', delta: -1 }]);
+  assert.equal(zeroWorkers.state.jobs.woodcutter, 0);
+  assert.deepEqual(zeroWorkers.events, []);
+});
+
+test('getTimeToMaxBuilding estimates Hut max time accurately with Woodcutter production', () => {
+  const stalled = createInitialState();
+  assert.deepEqual(getTimeToMaxBuilding(stalled, 'hut'), {
+    status: 'stalled',
+    seconds: null,
+    maxCount: 6,
+  });
+
+  const activeCamp = {
+    ...createInitialState(),
+    resources: { food: 100, wood: 0 },
+    buildings: { gardenPlot: 2, hut: 1 },
+    jobs: { woodcutter: 2 },
+  };
+  // Remaining huts cost 10 + 20 + 40 + 80 + 160 = 310 wood at 0.4 wood/s -> 775s
+  const estimate = getTimeToMaxBuilding(activeCamp, 'hut');
+  assert.equal(estimate.status, 'waiting');
+  assert.equal(estimate.maxCount, 6);
+  assert.equal(estimate.seconds, 775);
+});
+
+test('autoplay handles hut purchase, immediate woodcutter assignment, and food refining', () => {
+  const state = {
+    ...createInitialState(),
+    resources: { food: 100, wood: 5 },
+    buildings: { gardenPlot: 2, hut: 0 },
+  };
+  const autoplay = {
+    buildings: { gardenPlot: false, hut: true },
+    recipes: { refineFood: true },
+    jobs: { woodcutter: true },
+  };
+
+  const res = tick(state, [], autoplay);
+  // Hut bought (5 wood), 2 settlers arrive & immediately assigned to woodcutter, 100 food refined to 1 wood
+  assert.equal(res.state.buildings.hut, 1);
+  assert.equal(res.state.jobs.woodcutter, 2);
+  assert.equal(getIdleSettlers(res.state), 0);
+  // 1 wood from refineFood + 0.02 wood from 2 woodcutters on the same tick
+  assert.equal(res.state.resources.wood, 1.02);
+  assert.deepEqual(
+    res.events.map((e) => e.type),
+    ['BUILDING_PURCHASED', 'JOB_ASSIGNED', 'RECIPE_CRAFTED'],
+  );
+
+  // When wood is full, autoplay refineFood does not burn food
+  const fullWood = {
+    ...res.state,
+    resources: { food: 200, wood: RESOURCES.wood.baseCap },
+  };
+  const afterFull = tick(fullWood, [], {
+    buildings: { gardenPlot: false, hut: false },
+    recipes: { refineFood: true },
+    jobs: { woodcutter: false },
+  });
+  assert.equal(afterFull.events.some((e) => e.type === 'RECIPE_CRAFTED'), false);
+  assert.ok(afterFull.state.resources.food >= 200);
 });

@@ -74,7 +74,7 @@ test('stepTick advances all parallel timelines simultaneously and isolates actio
   assert.equal(t1.state.buildings.gardenPlot, 2);
   assert.equal(t2.state.buildings.gardenPlot, 0);
   assert.equal(t2.state.resources.food, 12);
-  assert.deepEqual(t2.autoplay, { buildings: { gardenPlot: false } });
+  assert.deepEqual(t2.autoplay, createDefaultAutoplay());
 
   const t1AutoEvents = allEvents.filter((e) => e.timelineId === 'timeline-1');
   const t2Events = allEvents.filter((e) => e.timelineId === 'timeline-2');

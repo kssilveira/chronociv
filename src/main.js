@@ -19,22 +19,38 @@ function persistWorkspace(snapshot = loop.getSnapshot()) {
   ticksSinceLastSave = 0;
 }
 
+function updateAutoplayFlag(section, key, enabled) {
+  const active = loop.getActiveTimeline();
+  const current = active.autoplay;
+  const nextAutoplay = {
+    ...current,
+    [section]: {
+      ...current?.[section],
+      [key]: Boolean(enabled),
+    },
+  };
+  loop.setAutoplay(nextAutoplay, active.id);
+  persistWorkspace();
+}
+
 const ui = mountUI(root, {
   onBuyBuilding(buildingId) {
     loop.dispatch({ type: 'BUY_BUILDING', buildingId });
   },
   onToggleAutoBuy(buildingId, enabled) {
-    const active = loop.getActiveTimeline();
-    const current = active.autoplay;
-    const nextAutoplay = {
-      ...current,
-      buildings: {
-        ...current.buildings,
-        [buildingId]: Boolean(enabled),
-      },
-    };
-    loop.setAutoplay(nextAutoplay, active.id);
-    persistWorkspace();
+    updateAutoplayFlag('buildings', buildingId, enabled);
+  },
+  onCraftRecipe(recipeId) {
+    loop.dispatch({ type: 'CRAFT_RECIPE', recipeId });
+  },
+  onToggleAutoRecipe(recipeId, enabled) {
+    updateAutoplayFlag('recipes', recipeId, enabled);
+  },
+  onAssignJob(jobId, delta) {
+    loop.dispatch({ type: 'ASSIGN_JOB', jobId, delta });
+  },
+  onToggleAutoJob(jobId, enabled) {
+    updateAutoplayFlag('jobs', jobId, enabled);
   },
   onNewTimeline() {
     loop.createTimeline();

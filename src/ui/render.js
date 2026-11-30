@@ -1,14 +1,25 @@
-import { BUILDINGS, RESOURCES } from '../engine/definitions.js';
+import {
+  BUILDINGS,
+  JOBS,
+  RECIPES,
+  RESOURCES,
+  SETTLER_FOOD_UPKEEP_PER_SECOND,
+} from '../engine/definitions.js';
 import {
   canAfford,
+  canCraftRecipe,
   getBuildingCost,
   getBuildingMaxProgress,
   getCostProgress,
+  getIdleSettlers,
+  getPopulation,
   getResourceCaps,
   getResourceRates,
   getTimeToAfford,
   getTimeToCapSeconds,
+  getTimeToEmptySeconds,
   getTimeToMaxBuilding,
+  hasRecipeOutputRoom,
 } from '../engine/simulation.js';
 import { DEFAULT_TIMELINE_SPEED, TIMELINE_SPEED_OPTIONS } from '../runtime/manager.js';
 import { formatDuration } from './format.js';
@@ -35,8 +46,8 @@ function formatRate(rate) {
   return `${sign}${decimalFormatter.format(rate)}/s`;
 }
 
-function formatCost(cost) {
-  return Object.entries(cost)
+function formatResourceList(amounts) {
+  return Object.entries(amounts)
     .map(([resourceId, amount]) => {
       const name = RESOURCES[resourceId]?.name ?? resourceId;
       return `${integerFormatter.format(amount)} ${name}`;
@@ -44,11 +55,55 @@ function formatCost(cost) {
     .join(', ');
 }
 
+function formatRateMap(rates) {
+  return Object.entries(rates)
+    .map(([resourceId, perSecond]) => {
+      const name = RESOURCES[resourceId]?.name ?? resourceId;
+      const sign = perSecond >= 0 ? '+' : '';
+      return `${sign}${decimalFormatter.format(perSecond)} ${name}/s`;
+    })
+    .join(', ');
+}
+
+function formatBuildingEffect(def) {
+  const parts = [];
+  if (def.productionPerSecond) {
+    const prod = formatRateMap(def.productionPerSecond);
+    if (prod) parts.push(prod);
+  }
+  if (def.housing) {
+    const label = def.housing === 1 ? 'Settler' : 'Settlers';
+    const upkeep = def.housing * SETTLER_FOOD_UPKEEP_PER_SECOND;
+    const foodName = RESOURCES.food?.name ?? 'Food';
+    parts.push(`+${integerFormatter.format(def.housing)} ${label} (-${decimalFormatter.format(upkeep)} ${foodName}/s)`);
+  }
+  return parts.join(' · ');
+}
+
 function el(tag, className, text) {
   const node = document.createElement(tag);
   if (className) node.className = className;
   if (text !== undefined) node.textContent = text;
   return node;
+}
+
+function createAutoToggle(labelText, ariaLabel, onChange) {
+  const label = el('label', 'auto-buy-toggle');
+  const checkbox = document.createElement('input');
+  checkbox.type = 'checkbox';
+  checkbox.className = 'auto-buy-checkbox';
+  checkbox.setAttribute('aria-label', ariaLabel);
+
+  const toggleSwitch = el('span', 'toggle-switch');
+  toggleSwitch.setAttribute('aria-hidden', 'true');
+  const toggleText = el('span', 'toggle-text', labelText);
+
+  checkbox.addEventListener('change', () => {
+    onChange?.(checkbox.checked);
+  });
+
+  label.append(checkbox, toggleSwitch, toggleText);
+  return { label, checkbox };
 }
 
 /**
@@ -60,15 +115,16 @@ export function mountUI(
   {
     onBuyBuilding,
     onToggleAutoBuy,
+    onCraftRecipe,
+    onToggleAutoRecipe,
+    onAssignJob,
+    onToggleAutoJob,
     onNewTimeline,
     onSelectTimeline,
     onDeleteTimeline,
     onSetTimelineSpeed,
   },
 ) {
-  const foodDef = RESOURCES.food;
-  const gardenDef = BUILDINGS.gardenPlot;
-
   const shell = el('div', 'app-shell');
 
   // Header
@@ -203,125 +259,284 @@ export function mountUI(
   // Main two-column grid
   const main = el('main', 'workspace');
 
-  // Resources panel
+  // Resources panel (resources + refining recipes)
   const resourcesPanel = el('section', 'panel resources-panel');
   resourcesPanel.setAttribute('aria-labelledby', 'resources-heading');
   const resourcesHeading = el('h2', 'panel-title', 'Resources');
   resourcesHeading.id = 'resources-heading';
 
-  const resourceCard = el('div', 'resource-card');
-  const resourceRow = el('div', 'resource-header');
-  const resourceNameGroup = el('div', 'resource-name-group');
-  const resourceName = el('span', 'resource-name', foodDef.name);
-  const fullBadge = el('span', 'status-pill status-full', 'Full');
-  fullBadge.hidden = true;
-  resourceNameGroup.append(resourceName, fullBadge);
+  const resourceList = el('div', 'resource-list');
+  const resourceCards = new Map();
 
-  const resourceStats = el('div', 'resource-stats');
-  const resourceAmount = el('span', 'resource-amount', '0 / 1,000');
-  const resourceRate = el('span', 'resource-rate', '+0.0/s');
-  resourceStats.append(resourceAmount, resourceRate);
+  for (const def of Object.values(RESOURCES)) {
+    const card = el('div', 'resource-card');
+    const row = el('div', 'resource-header');
+    const nameGroup = el('div', 'resource-name-group');
+    const nameEl = el('span', 'resource-name', def.name);
+    const fullBadge = el('span', 'status-pill status-full', 'Full');
+    fullBadge.hidden = true;
+    const deficitBadge = el('span', 'status-pill status-deficit', 'Deficit');
+    deficitBadge.hidden = true;
+    nameGroup.append(nameEl, fullBadge, deficitBadge);
 
-  resourceRow.append(resourceNameGroup, resourceStats);
+    const statsEl = el('div', 'resource-stats');
+    const amountEl = el('span', 'resource-amount', `0 / ${integerFormatter.format(def.baseCap)}`);
+    const rateEl = el('span', 'resource-rate', '+0.0/s');
+    statsEl.append(amountEl, rateEl);
 
-  const progressTrack = el('div', 'progress-track');
-  progressTrack.setAttribute('role', 'progressbar');
-  progressTrack.setAttribute('aria-label', `${foodDef.name} storage`);
-  progressTrack.setAttribute('aria-valuemin', '0');
-  progressTrack.setAttribute('aria-valuemax', String(foodDef.baseCap));
-  progressTrack.setAttribute('aria-valuenow', '0');
+    row.append(nameGroup, statsEl);
 
-  const progressFill = el('div', 'progress-fill');
-  progressTrack.append(progressFill);
+    const progressTrack = el('div', 'progress-track');
+    progressTrack.setAttribute('role', 'progressbar');
+    progressTrack.setAttribute('aria-label', `${def.name} storage`);
+    progressTrack.setAttribute('aria-valuemin', '0');
+    progressTrack.setAttribute('aria-valuemax', String(def.baseCap));
+    progressTrack.setAttribute('aria-valuenow', '0');
 
-  const resourceMeta = el('div', 'resource-meta');
-  const resourceEta = el('span', 'resource-eta', 'Full in —');
-  resourceMeta.append(resourceEta);
+    const progressFill = el('div', 'progress-fill');
+    progressTrack.append(progressFill);
 
-  const resourceDesc = el('p', 'resource-description', foodDef.description);
+    const metaEl = el('div', 'resource-meta');
+    const etaEl = el('span', 'resource-eta', 'Full in —');
+    metaEl.append(etaEl);
 
-  resourceCard.append(resourceRow, progressTrack, resourceMeta, resourceDesc);
-  resourcesPanel.append(resourcesHeading, resourceCard);
+    const descEl = el('p', 'resource-description', def.description);
 
-  // Settlement panel
+    card.append(row, progressTrack, metaEl, descEl);
+    resourceList.append(card);
+
+    resourceCards.set(def.id, {
+      def,
+      card,
+      fullBadge,
+      deficitBadge,
+      amountEl,
+      rateEl,
+      progressTrack,
+      progressFill,
+      etaEl,
+    });
+  }
+
+  // Refining subsection
+  const refiningGroup = el('div', 'control-group');
+  const refiningLabel = el('h3', 'section-subtitle', 'Refining');
+  const recipeList = el('div', 'recipe-list');
+  const recipeCards = new Map();
+
+  for (const def of Object.values(RECIPES)) {
+    const card = el('div', 'recipe-card');
+    const button = el('button', 'action-btn building-btn');
+    button.type = 'button';
+
+    const cardHeader = el('div', 'building-header');
+    const cardTitle = el('span', 'btn-title', def.name);
+    const outputBadge = el('span', 'recipe-output-badge', `+${formatResourceList(def.outputs)}`);
+    cardHeader.append(cardTitle, outputBadge);
+
+    const descEl = el('p', 'building-desc', def.description);
+
+    const footerEl = el('div', 'building-footer');
+    const outputEl = el('span', 'building-output', `Yields ${formatResourceList(def.outputs)}`);
+    const costEl = el('span', 'building-cost', `Cost: ${formatResourceList(def.inputs)}`);
+    footerEl.append(outputEl, costEl);
+
+    button.append(cardHeader, descEl, footerEl);
+    button.addEventListener('click', () => {
+      onCraftRecipe?.(def.id);
+    });
+
+    const progressTrack = el('div', 'building-progress-track');
+    progressTrack.setAttribute('aria-hidden', 'true');
+    const progressFill = el('div', 'building-progress-fill');
+    progressTrack.append(progressFill);
+
+    const controlsEl = el('div', 'building-controls');
+    const etaEl = el('span', 'building-eta', 'Ready in —');
+    const { label: autoToggle, checkbox: autoCheckbox } = createAutoToggle(
+      'Auto-refine',
+      `Auto-refine ${def.name}`,
+      (checked) => onToggleAutoRecipe?.(def.id, checked),
+    );
+    controlsEl.append(etaEl, autoToggle);
+
+    card.append(button, progressTrack, controlsEl);
+    recipeList.append(card);
+
+    recipeCards.set(def.id, {
+      def,
+      card,
+      button,
+      progressFill,
+      etaEl,
+      autoToggle,
+      autoCheckbox,
+    });
+  }
+
+  refiningGroup.append(refiningLabel, recipeList);
+  resourcesPanel.append(resourcesHeading, resourceList, refiningGroup);
+
+  // Settlement panel (structures + workforce)
   const settlementPanel = el('section', 'panel settlement-panel');
   settlementPanel.setAttribute('aria-labelledby', 'settlement-heading');
   const settlementHeading = el('h2', 'panel-title', 'Settlement');
   settlementHeading.id = 'settlement-heading';
 
-  // Buildings section
+  // Structures section
   const buildingGroup = el('div', 'control-group');
   const buildingLabel = el('h3', 'section-subtitle', 'Structures');
-  const buildingCard = el('div', 'building-card');
+  const buildingList = el('div', 'building-list');
+  const buildingCards = new Map();
 
-  const gardenButton = el('button', 'action-btn building-btn');
-  gardenButton.type = 'button';
+  for (const def of Object.values(BUILDINGS)) {
+    const card = el('div', 'building-card');
 
-  const gardenHeader = el('div', 'building-header');
-  const gardenTitle = el('span', 'btn-title', gardenDef.name);
-  const gardenCount = el('span', 'building-count', '0');
-  gardenHeader.append(gardenTitle, gardenCount);
+    const button = el('button', 'action-btn building-btn');
+    button.type = 'button';
 
-  const gardenDesc = el('p', 'building-desc', gardenDef.description);
+    const cardHeader = el('div', 'building-header');
+    const cardTitle = el('span', 'btn-title', def.name);
+    const countEl = el('span', 'building-count', '0');
+    cardHeader.append(cardTitle, countEl);
 
-  const gardenFooter = el('div', 'building-footer');
-  const gardenOutput = el(
-    'span',
-    'building-output',
-    `+${decimalFormatter.format(gardenDef.productionPerSecond.food)} ${foodDef.name}/s`,
-  );
-  const gardenCost = el('span', 'building-cost', `Cost: ${formatCost(gardenDef.baseCost)}`);
-  gardenFooter.append(gardenOutput, gardenCost);
+    const descEl = el('p', 'building-desc', def.description);
 
-  gardenButton.append(gardenHeader, gardenDesc, gardenFooter);
-  gardenButton.addEventListener('click', () => {
-    onBuyBuilding?.(gardenDef.id);
-  });
+    const footerEl = el('div', 'building-footer');
+    const outputEl = el('span', 'building-output', formatBuildingEffect(def));
+    const costEl = el('span', 'building-cost', `Cost: ${formatResourceList(def.baseCost)}`);
+    footerEl.append(outputEl, costEl);
 
-  const buildingControls = el('div', 'building-controls');
-  const buildingEtas = el('div', 'building-etas');
-  const buildingEta = el('span', 'building-eta', 'Ready');
-  const buildingMaxEta = el('span', 'building-max-eta', 'Max in —');
-  buildingEtas.append(buildingEta, buildingMaxEta);
-  const autoBuyToggle = el('label', 'auto-buy-toggle');
-  const autoBuyCheckbox = document.createElement('input');
-  autoBuyCheckbox.type = 'checkbox';
-  autoBuyCheckbox.className = 'auto-buy-checkbox';
-  autoBuyCheckbox.setAttribute('aria-label', `Auto-buy ${gardenDef.name}`);
+    button.append(cardHeader, descEl, footerEl);
+    button.addEventListener('click', () => {
+      onBuyBuilding?.(def.id);
+    });
 
-  const toggleSwitch = el('span', 'toggle-switch');
-  toggleSwitch.setAttribute('aria-hidden', 'true');
-  const toggleText = el('span', 'toggle-text', 'Auto-buy');
+    const controlsEl = el('div', 'building-controls');
+    const etasEl = el('div', 'building-etas');
+    const etaEl = el('span', 'building-eta', 'Ready');
+    const maxEtaEl = el('span', 'building-max-eta', 'Max in —');
+    etasEl.append(etaEl, maxEtaEl);
 
-  autoBuyCheckbox.addEventListener('change', () => {
-    onToggleAutoBuy?.(gardenDef.id, autoBuyCheckbox.checked);
-  });
+    const { label: autoToggle, checkbox: autoCheckbox } = createAutoToggle(
+      'Auto-buy',
+      `Auto-buy ${def.name}`,
+      (checked) => onToggleAutoBuy?.(def.id, checked),
+    );
+    controlsEl.append(etasEl, autoToggle);
 
-  autoBuyToggle.append(autoBuyCheckbox, toggleSwitch, toggleText);
-  buildingControls.append(buildingEtas, autoBuyToggle);
+    const progressTrack = el('div', 'building-progress-track');
+    progressTrack.setAttribute('aria-hidden', 'true');
+    const progressFill = el('div', 'building-progress-fill');
+    progressTrack.append(progressFill);
 
-  const buildingProgressTrack = el('div', 'building-progress-track');
-  buildingProgressTrack.setAttribute('aria-hidden', 'true');
-  const buildingProgressFill = el('div', 'building-progress-fill');
-  buildingProgressTrack.append(buildingProgressFill);
+    const maxProgressTrack = el('div', 'building-max-progress-track');
+    maxProgressTrack.setAttribute('role', 'progressbar');
+    maxProgressTrack.setAttribute('aria-label', `${def.name} max count progress`);
+    maxProgressTrack.setAttribute('aria-valuemin', '0');
+    maxProgressTrack.setAttribute('aria-valuemax', '0');
+    maxProgressTrack.setAttribute('aria-valuenow', '0');
+    const maxProgressFill = el('div', 'building-max-progress-fill');
+    maxProgressTrack.append(maxProgressFill);
 
-  const buildingMaxProgressTrack = el('div', 'building-max-progress-track');
-  buildingMaxProgressTrack.setAttribute('role', 'progressbar');
-  buildingMaxProgressTrack.setAttribute('aria-label', `${gardenDef.name} max count progress`);
-  buildingMaxProgressTrack.setAttribute('aria-valuemin', '0');
-  buildingMaxProgressTrack.setAttribute('aria-valuemax', '0');
-  buildingMaxProgressTrack.setAttribute('aria-valuenow', '0');
-  const buildingMaxProgressFill = el('div', 'building-max-progress-fill');
-  buildingMaxProgressTrack.append(buildingMaxProgressFill);
+    card.append(button, progressTrack, controlsEl, maxProgressTrack);
+    buildingList.append(card);
 
-  buildingCard.append(
-    gardenButton,
-    buildingProgressTrack,
-    buildingControls,
-    buildingMaxProgressTrack,
-  );
-  buildingGroup.append(buildingLabel, buildingCard);
-  settlementPanel.append(settlementHeading, buildingGroup);
+    buildingCards.set(def.id, {
+      def,
+      card,
+      button,
+      countEl,
+      costEl,
+      progressFill,
+      etaEl,
+      maxEtaEl,
+      maxProgressTrack,
+      maxProgressFill,
+      autoToggle,
+      autoCheckbox,
+    });
+  }
+
+  buildingGroup.append(buildingLabel, buildingList);
+
+  // Workforce section
+  const workforceGroup = el('div', 'control-group');
+  const workforceLabel = el('h3', 'section-subtitle', 'Workforce');
+
+  const workforceSummary = el('div', 'workforce-summary');
+  const popStatEl = el('span', 'workforce-stat', 'Settlers: 0');
+  const idleStatEl = el('span', 'workforce-stat', 'Idle: 0');
+  const upkeepStatEl = el('span', 'workforce-upkeep', 'Upkeep: 0.0 Food/s');
+  workforceSummary.append(popStatEl, idleStatEl, upkeepStatEl);
+
+  const jobList = el('div', 'job-list');
+  const jobCards = new Map();
+
+  for (const def of Object.values(JOBS)) {
+    const card = el('div', 'job-card');
+    const mainEl = el('div', 'job-main');
+
+    const jobHeader = el('div', 'job-header');
+    const jobTitleGroup = el('div', 'job-title-group');
+    const jobTitle = el('span', 'btn-title', def.name);
+    const jobCount = el('span', 'building-count', '0');
+    jobTitleGroup.append(jobTitle, jobCount);
+
+    const stepper = el('div', 'job-stepper');
+    const minusBtn = el('button', 'job-step-btn', '−');
+    minusBtn.type = 'button';
+    minusBtn.setAttribute('aria-label', `Remove ${def.name}`);
+    minusBtn.addEventListener('click', () => {
+      onAssignJob?.(def.id, -1);
+    });
+
+    const plusBtn = el('button', 'job-step-btn', '+');
+    plusBtn.type = 'button';
+    plusBtn.setAttribute('aria-label', `Assign ${def.name}`);
+    plusBtn.addEventListener('click', () => {
+      onAssignJob?.(def.id, 1);
+    });
+
+    stepper.append(minusBtn, plusBtn);
+    jobHeader.append(jobTitleGroup, stepper);
+
+    const descEl = el('p', 'building-desc', def.description);
+
+    const footerEl = el('div', 'building-footer');
+    const perWorkerEl = el('span', 'job-per-worker', `${formatRateMap(def.productionPerSecond)} each`);
+    const totalOutputEl = el('span', 'building-output', '+0.0 Wood/s');
+    footerEl.append(perWorkerEl, totalOutputEl);
+
+    mainEl.append(jobHeader, descEl, footerEl);
+
+    const controlsEl = el('div', 'building-controls');
+    const statusEl = el('span', 'building-eta', 'Build a Hut for settlers');
+    const { label: autoToggle, checkbox: autoCheckbox } = createAutoToggle(
+      'Auto-assign',
+      `Auto-assign ${def.name}`,
+      (checked) => onToggleAutoJob?.(def.id, checked),
+    );
+    controlsEl.append(statusEl, autoToggle);
+
+    card.append(mainEl, controlsEl);
+    jobList.append(card);
+
+    jobCards.set(def.id, {
+      def,
+      card,
+      countEl: jobCount,
+      minusBtn,
+      plusBtn,
+      totalOutputEl,
+      statusEl,
+      autoToggle,
+      autoCheckbox,
+    });
+  }
+
+  workforceGroup.append(workforceLabel, workforceSummary, jobList);
+  settlementPanel.append(settlementHeading, buildingGroup, workforceGroup);
 
   main.append(resourcesPanel, settlementPanel);
   shell.append(header, timelineBar, timelineControls, main);
@@ -368,15 +583,27 @@ export function mountUI(
       tab.speedBadge.hidden = speed <= 1;
       tab.speedBadge.textContent = `${speed}×`;
 
-      const hasAuto = Object.values(timeline.autoplay?.buildings ?? {}).some(Boolean);
+      const hasAuto = [
+        ...Object.values(timeline.autoplay?.buildings ?? {}),
+        ...Object.values(timeline.autoplay?.recipes ?? {}),
+        ...Object.values(timeline.autoplay?.jobs ?? {}),
+      ].some(Boolean);
       tab.autoBadge.hidden = !hasAuto;
 
-      const timelineFood = timeline.state.resources[foodDef.id] ?? 0;
+      const timelineFood = timeline.state.resources?.food ?? 0;
+      const timelineWood = timeline.state.resources?.wood ?? 0;
       const timelineRates = getResourceRates(timeline.state);
-      const timelineFoodRate = timelineRates[foodDef.id] ?? 0;
-      const plots = timeline.state.buildings[gardenDef.id] ?? 0;
-      const plotLabel = plots === 1 ? 'Plot' : 'Plots';
-      tab.metaEl.textContent = `${formatAmount(timelineFood, timelineFoodRate)} ${foodDef.name} · ${formatRate(timelineFoodRate)} · ${integerFormatter.format(plots)} ${plotLabel}`;
+      const timelineFoodRate = timelineRates.food ?? 0;
+      const timelineWoodRate = timelineRates.wood ?? 0;
+      const population = getPopulation(timeline.state);
+
+      if (timelineWood > 0 || timelineWoodRate > 0 || population > 0) {
+        tab.metaEl.textContent = `${formatAmount(timelineFood, timelineFoodRate)} Food (${formatRate(timelineFoodRate)}) · ${formatAmount(timelineWood, timelineWoodRate)} Wood · ${integerFormatter.format(population)} Pop`;
+      } else {
+        const plots = timeline.state.buildings?.gardenPlot ?? 0;
+        const plotLabel = plots === 1 ? 'Plot' : 'Plots';
+        tab.metaEl.textContent = `${formatAmount(timelineFood, timelineFoodRate)} Food · ${formatRate(timelineFoodRate)} · ${integerFormatter.format(plots)} ${plotLabel}`;
+      }
     }
 
     for (const [id, tab] of timelineTabs.entries()) {
@@ -409,92 +636,194 @@ export function mountUI(
     const caps = getResourceCaps(state);
     const rates = getResourceRates(state);
 
-    const foodAmount = state.resources[foodDef.id] ?? 0;
-    const foodCap = caps[foodDef.id] ?? foodDef.baseCap;
-    const foodRate = rates[foodDef.id] ?? 0;
-    const isFull = foodAmount >= foodCap - 1e-6;
-    const fillPct = foodCap > 0 ? Math.min(100, Math.max(0, (foodAmount / foodCap) * 100)) : 0;
+    for (const [resourceId, card] of resourceCards.entries()) {
+      const amount = state.resources?.[resourceId] ?? 0;
+      const cap = caps[resourceId] ?? card.def.baseCap;
+      const rate = rates[resourceId] ?? 0;
+      const isFull = amount >= cap - 1e-6;
+      const isDeficit = rate < 0;
+      const fillPct = cap > 0 ? Math.min(100, Math.max(0, (amount / cap) * 100)) : 0;
 
-    resourceAmount.textContent = `${formatAmount(foodAmount, foodRate)} / ${integerFormatter.format(foodCap)}`;
-    resourceRate.textContent = formatRate(foodRate);
-    resourceRate.classList.toggle('is-positive', foodRate > 0);
-    fullBadge.hidden = !isFull;
-    resourceCard.classList.toggle('is-full', isFull);
+      card.amountEl.textContent = `${formatAmount(amount, rate)} / ${integerFormatter.format(cap)}`;
+      card.rateEl.textContent = formatRate(rate);
+      card.rateEl.classList.toggle('is-positive', rate > 0);
+      card.rateEl.classList.toggle('is-negative', isDeficit);
+      card.fullBadge.hidden = !isFull || isDeficit;
+      card.deficitBadge.hidden = !isDeficit;
+      card.card.classList.toggle('is-full', isFull && !isDeficit);
+      card.card.classList.toggle('is-deficit', isDeficit);
 
-    progressFill.style.width = `${fillPct.toFixed(2)}%`;
-    progressTrack.setAttribute('aria-valuemax', String(foodCap));
-    progressTrack.setAttribute('aria-valuenow', String(Math.round(foodAmount * 10) / 10));
+      card.progressFill.style.width = `${fillPct.toFixed(2)}%`;
+      card.progressTrack.setAttribute('aria-valuemax', String(cap));
+      card.progressTrack.setAttribute('aria-valuenow', String(Math.round(amount * 10) / 10));
 
-    const timeToCap = getTimeToCapSeconds(state, foodDef.id);
-    if (timeToCap === 0) {
-      resourceEta.textContent = 'Full';
-    } else if (timeToCap === null) {
-      resourceEta.textContent = 'Full in —';
-    } else {
-      resourceEta.textContent = `Full in ${formatDuration(timeToCap / speed)}`;
-    }
-    resourceEta.classList.toggle('is-full', timeToCap === 0);
-    resourceEta.classList.toggle('is-active', timeToCap !== null && timeToCap > 0);
-
-    const ownedGardenPlots = state.buildings[gardenDef.id] ?? 0;
-    const nextCost = getBuildingCost(gardenDef.id, ownedGardenPlots);
-    const affordable = canAfford(state, nextCost);
-    const afford = getTimeToAfford(state, nextCost);
-    const progress = getCostProgress(state, nextCost);
-    const autoEnabled = Boolean(autoplay?.buildings?.[gardenDef.id]);
-    const maxTime = getTimeToMaxBuilding(state, gardenDef.id);
-    const maxProgress = getBuildingMaxProgress(state, gardenDef.id);
-
-    gardenCount.textContent =
-      maxTime.maxCount !== null
-        ? `${integerFormatter.format(ownedGardenPlots)} / ${integerFormatter.format(maxTime.maxCount)}`
-        : integerFormatter.format(ownedGardenPlots);
-    gardenCost.textContent = `Cost: ${formatCost(nextCost)}`;
-    gardenButton.disabled = !affordable;
-    gardenButton.classList.toggle('is-affordable', affordable);
-
-    buildingProgressFill.style.width = `${(progress * 100).toFixed(2)}%`;
-    buildingProgressFill.classList.toggle('is-ready', afford.status === 'ready');
-    buildingProgressFill.classList.toggle('is-waiting', afford.status === 'waiting');
-    buildingProgressFill.classList.toggle('is-capped', afford.status === 'capped');
-
-    if (afford.status === 'ready') {
-      buildingEta.textContent = 'Ready';
-    } else if (afford.status === 'waiting') {
-      buildingEta.textContent = `Ready in ${formatDuration(afford.seconds / speed)}`;
-    } else if (afford.status === 'capped') {
-      buildingEta.textContent = 'Exceeds cap';
-    } else {
-      buildingEta.textContent = 'Ready in —';
-    }
-    buildingEta.classList.toggle('is-ready', afford.status === 'ready');
-    buildingEta.classList.toggle('is-waiting', afford.status === 'waiting');
-    buildingEta.classList.toggle('is-capped', afford.status === 'capped');
-
-    if (maxTime.status === 'maxed') {
-      buildingMaxEta.textContent = 'Max';
-    } else if (maxTime.status === 'waiting') {
-      buildingMaxEta.textContent = `Max in ${formatDuration(maxTime.seconds / speed)}`;
-    } else {
-      buildingMaxEta.textContent = 'Max in —';
-    }
-    buildingMaxEta.classList.toggle('is-maxed', maxTime.status === 'maxed');
-    buildingMaxEta.classList.toggle('is-waiting', maxTime.status === 'waiting');
-
-    if (maxProgress === null || maxTime.maxCount === null) {
-      buildingMaxProgressTrack.hidden = true;
-    } else {
-      buildingMaxProgressTrack.hidden = false;
-      buildingMaxProgressFill.style.width = `${(maxProgress * 100).toFixed(2)}%`;
-      buildingMaxProgressFill.classList.toggle('is-maxed', maxTime.status === 'maxed');
-      buildingMaxProgressFill.classList.toggle('is-waiting', maxTime.status === 'waiting');
-      buildingMaxProgressTrack.setAttribute('aria-valuemax', String(maxTime.maxCount));
-      buildingMaxProgressTrack.setAttribute('aria-valuenow', String(ownedGardenPlots));
+      if (isDeficit) {
+        const timeToEmpty = getTimeToEmptySeconds(state, resourceId);
+        if (timeToEmpty === 0) {
+          card.etaEl.textContent = 'Depleted';
+        } else {
+          card.etaEl.textContent = `Empty in ${formatDuration(timeToEmpty / speed)}`;
+        }
+        card.etaEl.classList.remove('is-full', 'is-active');
+        card.etaEl.classList.add('is-deficit');
+      } else {
+        const timeToCap = getTimeToCapSeconds(state, resourceId);
+        if (timeToCap === 0) {
+          card.etaEl.textContent = 'Full';
+        } else if (timeToCap === null) {
+          card.etaEl.textContent = 'Full in —';
+        } else {
+          card.etaEl.textContent = `Full in ${formatDuration(timeToCap / speed)}`;
+        }
+        card.etaEl.classList.toggle('is-full', timeToCap === 0);
+        card.etaEl.classList.toggle('is-active', timeToCap !== null && timeToCap > 0);
+        card.etaEl.classList.remove('is-deficit');
+      }
     }
 
-    autoBuyCheckbox.checked = autoEnabled;
-    autoBuyToggle.classList.toggle('is-auto', autoEnabled);
-    buildingCard.classList.toggle('is-auto', autoEnabled);
+    for (const [recipeId, card] of recipeCards.entries()) {
+      const hasRoom = hasRecipeOutputRoom(state, recipeId);
+      const craftable = canCraftRecipe(state, recipeId);
+      const afford = getTimeToAfford(state, card.def.inputs);
+      const progress = getCostProgress(state, card.def.inputs);
+      const autoEnabled = Boolean(autoplay?.recipes?.[recipeId]);
+
+      card.button.disabled = !craftable;
+      card.button.classList.toggle('is-affordable', craftable);
+
+      card.progressFill.style.width = `${(progress * 100).toFixed(2)}%`;
+      card.progressFill.classList.toggle('is-ready', craftable);
+      card.progressFill.classList.toggle('is-waiting', !craftable && afford.status === 'waiting');
+      card.progressFill.classList.toggle('is-capped', !hasRoom || afford.status === 'capped');
+
+      if (!hasRoom) {
+        const outputNames = Object.keys(card.def.outputs)
+          .map((resId) => RESOURCES[resId]?.name ?? resId)
+          .join(', ');
+        card.etaEl.textContent = `${outputNames} full`;
+      } else if (afford.status === 'ready') {
+        card.etaEl.textContent = 'Ready';
+      } else if (afford.status === 'waiting') {
+        card.etaEl.textContent = `Ready in ${formatDuration(afford.seconds / speed)}`;
+      } else if (afford.status === 'capped') {
+        card.etaEl.textContent = 'Exceeds cap';
+      } else {
+        card.etaEl.textContent = 'Ready in —';
+      }
+
+      card.etaEl.classList.toggle('is-ready', hasRoom && afford.status === 'ready');
+      card.etaEl.classList.toggle('is-waiting', hasRoom && afford.status === 'waiting');
+      card.etaEl.classList.toggle('is-capped', !hasRoom || afford.status === 'capped');
+
+      card.autoCheckbox.checked = autoEnabled;
+      card.autoToggle.classList.toggle('is-auto', autoEnabled);
+      card.card.classList.toggle('is-auto', autoEnabled);
+    }
+
+    for (const [buildingId, card] of buildingCards.entries()) {
+      const owned = state.buildings?.[buildingId] ?? 0;
+      const nextCost = getBuildingCost(buildingId, owned);
+      const affordable = canAfford(state, nextCost);
+      const afford = getTimeToAfford(state, nextCost);
+      const progress = getCostProgress(state, nextCost);
+      const autoEnabled = Boolean(autoplay?.buildings?.[buildingId]);
+      const maxTime = getTimeToMaxBuilding(state, buildingId);
+      const maxProgress = getBuildingMaxProgress(state, buildingId);
+
+      card.countEl.textContent =
+        maxTime.maxCount !== null
+          ? `${integerFormatter.format(owned)} / ${integerFormatter.format(maxTime.maxCount)}`
+          : integerFormatter.format(owned);
+      card.costEl.textContent = `Cost: ${formatResourceList(nextCost)}`;
+      card.button.disabled = !affordable;
+      card.button.classList.toggle('is-affordable', affordable);
+
+      card.progressFill.style.width = `${(progress * 100).toFixed(2)}%`;
+      card.progressFill.classList.toggle('is-ready', afford.status === 'ready');
+      card.progressFill.classList.toggle('is-waiting', afford.status === 'waiting');
+      card.progressFill.classList.toggle('is-capped', afford.status === 'capped');
+
+      if (afford.status === 'ready') {
+        card.etaEl.textContent = 'Ready';
+      } else if (afford.status === 'waiting') {
+        card.etaEl.textContent = `Ready in ${formatDuration(afford.seconds / speed)}`;
+      } else if (afford.status === 'capped') {
+        card.etaEl.textContent = 'Exceeds cap';
+      } else {
+        card.etaEl.textContent = 'Ready in —';
+      }
+      card.etaEl.classList.toggle('is-ready', afford.status === 'ready');
+      card.etaEl.classList.toggle('is-waiting', afford.status === 'waiting');
+      card.etaEl.classList.toggle('is-capped', afford.status === 'capped');
+
+      if (maxTime.status === 'maxed') {
+        card.maxEtaEl.textContent = 'Max';
+      } else if (maxTime.status === 'waiting') {
+        card.maxEtaEl.textContent = `Max in ${formatDuration(maxTime.seconds / speed)}`;
+      } else {
+        card.maxEtaEl.textContent = 'Max in —';
+      }
+      card.maxEtaEl.classList.toggle('is-maxed', maxTime.status === 'maxed');
+      card.maxEtaEl.classList.toggle('is-waiting', maxTime.status === 'waiting');
+
+      if (maxProgress === null || maxTime.maxCount === null) {
+        card.maxProgressTrack.hidden = true;
+      } else {
+        card.maxProgressTrack.hidden = false;
+        card.maxProgressFill.style.width = `${(maxProgress * 100).toFixed(2)}%`;
+        card.maxProgressFill.classList.toggle('is-maxed', maxTime.status === 'maxed');
+        card.maxProgressFill.classList.toggle('is-waiting', maxTime.status === 'waiting');
+        card.maxProgressTrack.setAttribute('aria-valuemax', String(maxTime.maxCount));
+        card.maxProgressTrack.setAttribute('aria-valuenow', String(owned));
+      }
+
+      card.autoCheckbox.checked = autoEnabled;
+      card.autoToggle.classList.toggle('is-auto', autoEnabled);
+      card.card.classList.toggle('is-auto', autoEnabled);
+    }
+
+    const population = getPopulation(state);
+    const idleSettlers = getIdleSettlers(state);
+    const totalUpkeep = population * SETTLER_FOOD_UPKEEP_PER_SECOND;
+    const foodName = RESOURCES.food?.name ?? 'Food';
+
+    popStatEl.textContent = `Settlers: ${integerFormatter.format(population)}`;
+    idleStatEl.textContent = `Idle: ${integerFormatter.format(idleSettlers)}`;
+    idleStatEl.classList.toggle('has-idle', idleSettlers > 0);
+    upkeepStatEl.textContent =
+      totalUpkeep > 0
+        ? `Upkeep: -${decimalFormatter.format(totalUpkeep)} ${foodName}/s`
+        : `Upkeep: 0.0 ${foodName}/s`;
+    upkeepStatEl.classList.toggle('is-active', totalUpkeep > 0);
+
+    for (const [jobId, card] of jobCards.entries()) {
+      const assigned = state.jobs?.[jobId] ?? 0;
+      const autoEnabled = Boolean(autoplay?.jobs?.[jobId]);
+
+      card.countEl.textContent = integerFormatter.format(assigned);
+      card.minusBtn.disabled = assigned <= 0;
+      card.plusBtn.disabled = idleSettlers <= 0;
+
+      const totalRates = {};
+      for (const [resourceId, perSecond] of Object.entries(card.def.productionPerSecond)) {
+        totalRates[resourceId] = assigned * perSecond;
+      }
+      card.totalOutputEl.textContent = formatRateMap(totalRates);
+
+      if (population === 0) {
+        card.statusEl.textContent = 'Build a Hut for settlers';
+      } else if (idleSettlers > 0) {
+        card.statusEl.textContent = `${integerFormatter.format(idleSettlers)} idle available`;
+      } else {
+        card.statusEl.textContent = 'All settlers assigned';
+      }
+      card.statusEl.classList.toggle('is-ready', idleSettlers > 0);
+      card.statusEl.classList.toggle('is-waiting', population > 0 && idleSettlers === 0);
+
+      card.autoCheckbox.checked = autoEnabled;
+      card.autoToggle.classList.toggle('is-auto', autoEnabled);
+      card.card.classList.toggle('is-auto', autoEnabled);
+    }
   }
 
   return { update };
