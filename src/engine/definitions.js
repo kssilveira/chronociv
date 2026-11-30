@@ -78,6 +78,22 @@ export const BUILDINGS = deepFreeze({
       science: 0.1,
     },
   },
+  barn: {
+    id: 'barn',
+    name: 'Barn',
+    description: 'A timber storehouse that expands settlement storage for food and wood.',
+    baseCost: {
+      wood: 50,
+    },
+    costRatio: 1.75,
+    storageBonus: {
+      food: 2500,
+      wood: 200,
+    },
+    requires: {
+      technologies: ['agriculture'],
+    },
+  },
 });
 
 export const RECIPES = deepFreeze({
@@ -133,8 +149,8 @@ export const TECHNOLOGIES = deepFreeze({
   agriculture: {
     id: 'agriculture',
     name: 'Agriculture',
-    description: 'Systematic planting and irrigation techniques that unlock the Farmer job.',
-    effectLabel: 'Unlocks Farmer',
+    description: 'Systematic planting, irrigation, and bulk storage techniques that unlock the Farmer job and Barn.',
+    effectLabel: 'Unlocks Farmer, Barn',
     cost: {
       science: 100,
     },

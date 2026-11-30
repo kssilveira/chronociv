@@ -30,6 +30,7 @@ import {
   getTimeToEmptySeconds,
   getTimeToMaxBuilding,
   hasRecipeOutputRoom,
+  isBuildingUnlocked,
   isJobUnlocked,
   isTechResearched,
   isTechUnlocked,
@@ -43,7 +44,7 @@ test('createInitialState starts with enough food to buy the first Garden Plot an
     version: 1,
     tick: 0,
     resources: { food: 12, wood: 0, science: 0 },
-    buildings: { gardenPlot: 0, hut: 0, library: 0 },
+    buildings: { gardenPlot: 0, hut: 0, library: 0, barn: 0 },
     jobs: { woodcutter: 0, scholar: 0, farmer: 0 },
     technologies: { agriculture: false },
   });
@@ -175,7 +176,7 @@ test('tick is deterministic and does not mutate input state', () => {
 
 test('createDefaultAutoplay defaults all buildings, recipes, jobs, and technologies to false', () => {
   assert.deepEqual(createDefaultAutoplay(), {
-    buildings: { gardenPlot: false, hut: false, library: false },
+    buildings: { gardenPlot: false, hut: false, library: false, barn: false },
     recipes: { refineFood: false },
     jobs: { woodcutter: false, scholar: false, farmer: false },
     technologies: { agriculture: false },
@@ -888,4 +889,130 @@ test('job autoplay assigns Farmers first to cover food deficit, round-robins rem
   assert.equal(expanded.state.jobs.woodcutter, 1);
   // 1 farmer (+1.5) - 2 settlers (1.2) = +0.3 food/s
   assert.equal(getResourceRates(expanded.state).food, 0.3);
+});
+
+test('Barn requires Agriculture, blocks manual and autoplay purchase while locked, and unlocks on same tick as Agriculture research', () => {
+  const lockedState = {
+    ...createInitialState(),
+    resources: { food: 50, wood: 100, science: 100 },
+    buildings: { gardenPlot: 2, hut: 1, library: 1, barn: 0 },
+    technologies: { agriculture: false },
+  };
+
+  assert.equal(isBuildingUnlocked(lockedState, 'barn'), false);
+  assert.equal(isBuildingUnlocked(lockedState, 'hut'), true);
+  assert.equal(isBuildingUnlocked(lockedState, 'unknown'), false);
+
+  const manualRejected = tick(lockedState, [{ type: 'BUY_BUILDING', buildingId: 'barn' }]);
+  assert.equal(manualRejected.state.buildings.barn, 0);
+  assert.equal(manualRejected.state.resources.wood, 100);
+  assert.deepEqual(manualRejected.events, []);
+
+  const autoRejected = tick(lockedState, [], { buildings: { barn: true } });
+  assert.equal(autoRejected.state.buildings.barn, 0);
+  assert.equal(autoRejected.state.resources.wood, 100);
+  assert.deepEqual(autoRejected.events, []);
+
+  const unlockedSameTick = tick(lockedState, [], {
+    technologies: { agriculture: true },
+    buildings: { barn: true },
+  });
+  assert.equal(unlockedSameTick.state.technologies.agriculture, true);
+  assert.equal(unlockedSameTick.state.buildings.barn, 1);
+  assert.equal(unlockedSameTick.state.resources.science, 0);
+  assert.equal(unlockedSameTick.state.resources.wood, 50);
+  assert.deepEqual(
+    unlockedSameTick.events.map((e) => e.type),
+    ['TECH_RESEARCHED', 'BUILDING_PURCHASED'],
+  );
+});
+
+test('Barn scales 50 * 1.75^n, expands Food (+2500) and Wood (+200) caps, and lifts other building max counts', () => {
+  assert.deepEqual(
+    [0, 1, 2, 3, 4, 5, 6].map((n) => getBuildingCost('barn', n).wood),
+    [50, 88, 154, 268, 469, 821, 1437],
+  );
+
+  const baseState = {
+    ...createInitialState(),
+    technologies: { agriculture: true },
+  };
+  assert.equal(getBuildingMaxCount(baseState, 'hut'), 6);
+
+  const oneBarn = {
+    ...baseState,
+    buildings: { ...baseState.buildings, barn: 1 },
+  };
+  assert.deepEqual(getResourceCaps(oneBarn), {
+    food: 3500,
+    wood: 400,
+    science: 0,
+  });
+  // Hut costs at n=6,7: 320, 640 -> wood cap 400 allows 7 huts
+  assert.equal(getBuildingMaxCount(oneBarn, 'hut'), 7);
+  // Garden Plot cost at n=40: ceil(12 * 1.15^40) = 3215 <= 3500, n=41: 3697 > 3500
+  assert.equal(getBuildingMaxCount(oneBarn, 'gardenPlot'), 41);
+  // Library cost at n=19: ceil(25 * 1.15^19) = 356 <= 400, n=20: 410 > 400
+  assert.equal(getBuildingMaxCount(oneBarn, 'library'), 20);
+
+  const sixBarns = {
+    ...baseState,
+    buildings: { ...baseState.buildings, barn: 6 },
+  };
+  assert.deepEqual(getResourceCaps(sixBarns), {
+    food: 16000,
+    wood: 1400,
+    science: 0,
+  });
+  // Hut costs at n=8,9: 1280, 2560 -> wood cap 1400 allows 9 huts
+  assert.equal(getBuildingMaxCount(sixBarns, 'hut'), 9);
+});
+
+test('Barn uses true self-expanding max count, continuous progress, and accurate max ETA', () => {
+  const zeroBarns = {
+    ...createInitialState(),
+    resources: { food: 100, wood: 0, science: 0 },
+    buildings: { gardenPlot: 2, hut: 1, library: 0, barn: 0 },
+    jobs: { woodcutter: 2, scholar: 0, farmer: 0 },
+    technologies: { agriculture: true },
+  };
+  const threeBarns = {
+    ...zeroBarns,
+    buildings: { ...zeroBarns.buildings, barn: 3 },
+  };
+  const sixBarns = {
+    ...zeroBarns,
+    buildings: { ...zeroBarns.buildings, barn: 6 },
+  };
+
+  assert.equal(getBuildingMaxCount(zeroBarns, 'barn'), 6);
+  assert.equal(getBuildingMaxCount(threeBarns, 'barn'), 6);
+  assert.equal(getBuildingMaxCount(sixBarns, 'barn'), 6);
+
+  const beforeFirstBuy = {
+    ...zeroBarns,
+    resources: { food: 100, wood: 50, science: 0 },
+  };
+  const afterFirstBuy = {
+    ...zeroBarns,
+    resources: { food: 100, wood: 0, science: 0 },
+    buildings: { ...zeroBarns.buildings, barn: 1 },
+  };
+  assert.equal(getBuildingMaxProgress(beforeFirstBuy, 'barn'), 1 / 6);
+  assert.equal(getBuildingMaxProgress(afterFirstBuy, 'barn'), 1 / 6);
+  assert.equal(getBuildingMaxProgress(sixBarns, 'barn'), 1);
+
+  // Total wood for 6 Barns: 50 + 88 + 154 + 268 + 469 + 821 = 1850 wood at 0.4 wood/s = 4625s
+  const estimate = getTimeToMaxBuilding(zeroBarns, 'barn');
+  assert.equal(estimate.status, 'waiting');
+  assert.equal(estimate.maxCount, 6);
+  assert.equal(estimate.seconds, 4625);
+
+  let sim = zeroBarns;
+  const autoplay = { buildings: { barn: true } };
+  while (sim.buildings.barn < 6) {
+    sim = tick(sim, [], autoplay).state;
+  }
+  const simulatedSeconds = sim.tick / TICKS_PER_SECOND;
+  assert.ok(Math.abs(estimate.seconds - simulatedSeconds) < 1);
 });

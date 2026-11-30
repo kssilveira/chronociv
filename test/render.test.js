@@ -269,4 +269,88 @@ test('switching tabs redraws and hides Science resource card when new timeline h
 test('main.css explicitly hides .resource-card[hidden] with display: none', async () => {
   const css = await readFile(new URL('../src/styles/main.css', import.meta.url), 'utf8');
   assert.match(css, /\.resource-card\[hidden\]\s*\{[^}]*display:\s*none\s*;/);
+  assert.match(css, /\.building-max-progress-track\[hidden\]\s*\{[^}]*display:\s*none\s*;/);
+});
+
+test('Barn card renders locked until Agriculture is researched, unlocks with max count 6, and restores locked state on tab switch', (t) => {
+  const prevDocument = globalThis.document;
+  const prevWindow = globalThis.window;
+  const { root, documentStub, windowStub } = createDomStub();
+
+  globalThis.document = documentStub;
+  globalThis.window = windowStub;
+  t.after(() => {
+    globalThis.document = prevDocument;
+    globalThis.window = prevWindow;
+  });
+
+  const ui = mountUI(root, {});
+
+  const lockedState = createInitialState();
+  lockedState.resources.wood = 50;
+
+  const unlockedState = createInitialState();
+  unlockedState.technologies.agriculture = true;
+  unlockedState.resources.wood = 50;
+
+  const timelines = [
+    {
+      id: 'timeline-1',
+      name: 'Timeline 1',
+      state: lockedState,
+      autoplay: createDefaultAutoplay(),
+      speed: 1,
+    },
+    {
+      id: 'timeline-2',
+      name: 'Timeline 2',
+      state: unlockedState,
+      autoplay: createDefaultAutoplay(),
+      speed: 1,
+    },
+  ];
+
+  ui.update({ version: 1, activeTimelineId: 'timeline-1', nextNumber: 3, timelines });
+
+  const buildingCards = findAll(root, (el) => el.classList?.contains('building-card'));
+  const barnCard = buildingCards.find((card) =>
+    findOne(card, (el) => el.classList?.contains('btn-title') && el.textContent === 'Barn'),
+  );
+  assert.ok(barnCard, 'Barn building card should be mounted');
+
+  const button = findOne(barnCard, (el) => el.classList?.contains('building-btn'));
+  const countEl = findOne(barnCard, (el) => el.classList?.contains('building-count'));
+  const maxTrack = findOne(barnCard, (el) => el.classList?.contains('building-max-progress-track'));
+
+  // Locked state
+  assert.equal(barnCard.classList.contains('is-locked'), true);
+  assert.equal(button.disabled, true);
+  assert.equal(button.classList.contains('is-affordable'), false);
+  assert.equal(countEl.textContent, '0');
+  assert.equal(maxTrack.hidden, true);
+  assert.equal(barnCard.dataset.tooltipStatus, 'Requires Agriculture');
+  assert.equal(barnCard.dataset.tooltipMax, '');
+  assert.equal(barnCard.dataset.tooltipEffect, '+2,500 Max Food · +200 Max Wood');
+
+  // Switch to unlocked timeline
+  ui.update({ version: 1, activeTimelineId: 'timeline-2', nextNumber: 3, timelines });
+
+  assert.equal(barnCard.classList.contains('is-locked'), false);
+  assert.equal(button.disabled, false);
+  assert.equal(button.classList.contains('is-affordable'), true);
+  assert.equal(countEl.textContent, '0 / 6');
+  assert.equal(maxTrack.hidden, false);
+  assert.equal(barnCard.dataset.tooltipStatus, 'Ready');
+  assert.ok(barnCard.dataset.tooltipMax.length > 0);
+
+  // Switch back to locked timeline
+  ui.update({ version: 1, activeTimelineId: 'timeline-1', nextNumber: 3, timelines });
+
+  assert.equal(barnCard.classList.contains('is-locked'), true);
+  assert.equal(button.disabled, true);
+  assert.equal(button.classList.contains('is-affordable'), false);
+  assert.equal(countEl.textContent, '0');
+  assert.equal(maxTrack.hidden, true);
+  assert.equal(barnCard.dataset.tooltipStatus, 'Requires Agriculture');
+  assert.equal(barnCard.dataset.tooltipMax, '');
 });

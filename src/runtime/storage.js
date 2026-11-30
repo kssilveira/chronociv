@@ -4,6 +4,7 @@ import {
   createInitialState,
   getPopulation,
   getResourceCaps,
+  isBuildingUnlocked,
   isJobUnlocked,
 } from '../engine/simulation.js';
 import { DEFAULT_TIMELINE_SPEED, sanitizeTimelineSpeed } from './manager.js';
@@ -76,18 +77,29 @@ export function sanitizeState(raw) {
 
   const tick = Number.isInteger(raw.tick) && raw.tick >= 0 ? raw.tick : 0;
 
+  const technologies = {};
+  for (const id of Object.keys(TECHNOLOGIES)) {
+    technologies[id] = raw.technologies?.[id] === true;
+  }
+
   const buildings = {};
   for (const id of Object.keys(BUILDINGS)) {
     const count = raw.buildings?.[id];
     buildings[id] = Number.isInteger(count) && count >= 0 ? count : 0;
   }
 
-  const technologies = {};
-  for (const id of Object.keys(TECHNOLOGIES)) {
-    technologies[id] = raw.technologies?.[id] === true;
+  const unlockedContext = { ...base, buildings, technologies };
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const id of Object.keys(BUILDINGS)) {
+      if (buildings[id] > 0 && !isBuildingUnlocked(unlockedContext, id)) {
+        buildings[id] = 0;
+        changed = true;
+      }
+    }
   }
 
-  const unlockedContext = { ...base, buildings, technologies };
   const caps = getResourceCaps(unlockedContext);
   const resources = {};
   for (const id of Object.keys(RESOURCES)) {

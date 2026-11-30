@@ -679,6 +679,7 @@ body {
   border-color: rgba(111, 185, 143, 0.45);
 }
 
+.building-card.is-locked,
 .tech-card.is-locked,
 .job-card.is-locked {
   opacity: 0.78;
@@ -845,6 +846,10 @@ body {
   background: #14171c;
   border-top: 1px solid var(--border-subtle);
   overflow: hidden;
+}
+
+.building-max-progress-track[hidden] {
+  display: none;
 }
 
 .building-max-progress-fill {

@@ -23,6 +23,7 @@ import {
   getTimeToEmptySeconds,
   getTimeToMaxBuilding,
   hasRecipeOutputRoom,
+  isBuildingUnlocked,
   isJobUnlocked,
   isTechResearched,
   isTechUnlocked,
@@ -908,57 +909,72 @@ export function mountUI(
 
     for (const [buildingId, card] of buildingCards.entries()) {
       const owned = state.buildings?.[buildingId] ?? 0;
+      const unlocked = isBuildingUnlocked(state, buildingId);
       const nextCost = getBuildingCost(buildingId, owned);
-      const affordable = canAfford(state, nextCost);
-      const afford = getTimeToAfford(state, nextCost);
-      const progress = getCostProgress(state, nextCost);
       const autoEnabled = Boolean(autoplay?.buildings?.[buildingId]);
-      const maxTime = getTimeToMaxBuilding(state, buildingId);
-      const maxProgress = getBuildingMaxProgress(state, buildingId);
 
-      card.countEl.textContent =
-        maxTime.maxCount !== null
-          ? `${integerFormatter.format(owned)} / ${integerFormatter.format(maxTime.maxCount)}`
-          : integerFormatter.format(owned);
+      card.card.classList.toggle('is-locked', !unlocked);
       const costText = `Cost: ${formatResourceList(nextCost)}`;
       if (card.card.dataset.tooltipCost !== costText) {
         card.card.dataset.tooltipCost = costText;
       }
-      card.button.disabled = !affordable;
-      card.button.classList.toggle('is-affordable', affordable);
 
-      card.progressFill.style.width = `${(progress * 100).toFixed(2)}%`;
-      card.progressFill.classList.toggle('is-ready', afford.status === 'ready');
-      card.progressFill.classList.toggle('is-waiting', afford.status === 'waiting');
-      card.progressFill.classList.toggle('is-capped', afford.status === 'capped');
-
-      if (afford.status === 'ready') {
-        setTooltipStatus(card.card, 'Ready', 'ready');
-      } else if (afford.status === 'waiting') {
-        setTooltipStatus(card.card, `Ready in ${formatDuration(afford.seconds / speed)}`, 'waiting');
-      } else if (afford.status === 'capped') {
-        setTooltipStatus(card.card, 'Exceeds cap', 'capped');
-      } else {
-        setTooltipStatus(card.card, 'Ready in —', 'muted');
-      }
-
-      if (maxTime.status === 'maxed') {
-        setTooltipMaxStatus(card.card, 'Max', 'full');
-      } else if (maxTime.status === 'waiting') {
-        setTooltipMaxStatus(card.card, `Max in ${formatDuration(maxTime.seconds / speed)}`, 'waiting');
-      } else {
-        setTooltipMaxStatus(card.card, 'Max in —', 'muted');
-      }
-
-      if (maxProgress === null || maxTime.maxCount === null) {
+      if (!unlocked) {
+        card.countEl.textContent = integerFormatter.format(owned);
+        card.button.disabled = true;
+        card.button.classList.remove('is-affordable');
+        card.progressFill.style.width = '0%';
+        card.progressFill.classList.remove('is-ready', 'is-waiting', 'is-capped');
+        setTooltipStatus(card.card, formatRequirementText(card.def.requires), 'muted');
+        setTooltipMaxStatus(card.card, '', '');
         card.maxProgressTrack.hidden = true;
       } else {
-        card.maxProgressTrack.hidden = false;
-        card.maxProgressFill.style.width = `${(maxProgress * 100).toFixed(2)}%`;
-        card.maxProgressFill.classList.toggle('is-maxed', maxTime.status === 'maxed');
-        card.maxProgressFill.classList.toggle('is-waiting', maxTime.status === 'waiting');
-        card.maxProgressTrack.setAttribute('aria-valuemax', String(maxTime.maxCount));
-        card.maxProgressTrack.setAttribute('aria-valuenow', String(owned));
+        const affordable = canAfford(state, nextCost);
+        const afford = getTimeToAfford(state, nextCost);
+        const progress = getCostProgress(state, nextCost);
+        const maxTime = getTimeToMaxBuilding(state, buildingId);
+        const maxProgress = getBuildingMaxProgress(state, buildingId);
+
+        card.countEl.textContent =
+          maxTime.maxCount !== null
+            ? `${integerFormatter.format(owned)} / ${integerFormatter.format(maxTime.maxCount)}`
+            : integerFormatter.format(owned);
+        card.button.disabled = !affordable;
+        card.button.classList.toggle('is-affordable', affordable);
+
+        card.progressFill.style.width = `${(progress * 100).toFixed(2)}%`;
+        card.progressFill.classList.toggle('is-ready', afford.status === 'ready');
+        card.progressFill.classList.toggle('is-waiting', afford.status === 'waiting');
+        card.progressFill.classList.toggle('is-capped', afford.status === 'capped');
+
+        if (afford.status === 'ready') {
+          setTooltipStatus(card.card, 'Ready', 'ready');
+        } else if (afford.status === 'waiting') {
+          setTooltipStatus(card.card, `Ready in ${formatDuration(afford.seconds / speed)}`, 'waiting');
+        } else if (afford.status === 'capped') {
+          setTooltipStatus(card.card, 'Exceeds cap', 'capped');
+        } else {
+          setTooltipStatus(card.card, 'Ready in —', 'muted');
+        }
+
+        if (maxTime.status === 'maxed') {
+          setTooltipMaxStatus(card.card, 'Max', 'full');
+        } else if (maxTime.status === 'waiting') {
+          setTooltipMaxStatus(card.card, `Max in ${formatDuration(maxTime.seconds / speed)}`, 'waiting');
+        } else {
+          setTooltipMaxStatus(card.card, 'Max in —', 'muted');
+        }
+
+        if (maxProgress === null || maxTime.maxCount === null) {
+          card.maxProgressTrack.hidden = true;
+        } else {
+          card.maxProgressTrack.hidden = false;
+          card.maxProgressFill.style.width = `${(maxProgress * 100).toFixed(2)}%`;
+          card.maxProgressFill.classList.toggle('is-maxed', maxTime.status === 'maxed');
+          card.maxProgressFill.classList.toggle('is-waiting', maxTime.status === 'waiting');
+          card.maxProgressTrack.setAttribute('aria-valuemax', String(maxTime.maxCount));
+          card.maxProgressTrack.setAttribute('aria-valuenow', String(owned));
+        }
       }
 
       card.autoCheckbox.checked = autoEnabled;

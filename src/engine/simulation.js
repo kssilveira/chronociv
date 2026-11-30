@@ -77,6 +77,15 @@ export function isRequirementMet(state, requires) {
 }
 
 /**
+ * Check whether `buildingId` is unlocked in the given state.
+ */
+export function isBuildingUnlocked(state, buildingId) {
+  const building = BUILDINGS[buildingId];
+  if (!building) return false;
+  return isRequirementMet(state, building.requires);
+}
+
+/**
  * Check whether `jobId` is unlocked in the given state.
  */
 export function isJobUnlocked(state, jobId) {
@@ -343,20 +352,36 @@ export function getBuildingMaxCount(state, buildingId) {
     throw new Error(`Unknown building: ${buildingId}`);
   }
 
-  const caps = getResourceCaps(state);
+  const currentCaps = getResourceCaps(state);
   const hasBoundedCost = Object.entries(building.baseCost).some(
-    ([resourceId, baseAmount]) => baseAmount > 0 && Number.isFinite(caps[resourceId]),
+    ([resourceId, baseAmount]) => baseAmount > 0 && Number.isFinite(currentCaps[resourceId]),
   );
   if (!hasBoundedCost) {
     return null;
   }
 
+  const owned = state.buildings?.[buildingId] ?? 0;
+  const baseCapsWithoutSelf = {};
+  for (const resourceId of Object.keys(building.baseCost)) {
+    const currentCap = currentCaps[resourceId];
+    if (!Number.isFinite(currentCap)) {
+      baseCapsWithoutSelf[resourceId] = Infinity;
+    } else {
+      const selfBonus = building.storageBonus?.[resourceId] ?? 0;
+      baseCapsWithoutSelf[resourceId] = Math.max(0, roundResource(currentCap - owned * selfBonus));
+    }
+  }
+
   for (let count = 0; ; count += 1) {
     const cost = getBuildingCost(buildingId, count);
     for (const [resourceId, required] of Object.entries(cost)) {
-      const cap = caps[resourceId];
-      if (Number.isFinite(cap) && required > cap + EPSILON) {
-        return count;
+      const baseCap = baseCapsWithoutSelf[resourceId];
+      if (Number.isFinite(baseCap)) {
+        const selfBonus = building.storageBonus?.[resourceId] ?? 0;
+        const capAtCount = Math.max(0, roundResource(baseCap + count * selfBonus));
+        if (required > capAtCount + EPSILON) {
+          return count;
+        }
       }
     }
     if (building.costRatio <= 1) {
@@ -566,7 +591,7 @@ export function wouldBuildingMakeRateNegative(state, buildingId, autoplay = null
 
 function tryBuyBuilding(next, buildingId, source, events) {
   const building = BUILDINGS[buildingId];
-  if (!building) return false;
+  if (!building || !isBuildingUnlocked(next, building.id)) return false;
 
   const currentCount = next.buildings[building.id] ?? 0;
   const cost = getBuildingCost(building.id, currentCount);
