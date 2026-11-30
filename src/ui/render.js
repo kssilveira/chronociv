@@ -4,6 +4,7 @@ import {
   getBuildingCost,
   getResourceCaps,
   getResourceRates,
+  getTimeToAfford,
   getTimeToCapSeconds,
 } from '../engine/simulation.js';
 import { formatDuration } from './format.js';
@@ -143,6 +144,7 @@ export function mountUI(root, { onBuyBuilding, onToggleAutoBuy }) {
   });
 
   const buildingControls = el('div', 'building-controls');
+  const buildingEta = el('span', 'building-eta', 'Ready');
   const autoBuyToggle = el('label', 'auto-buy-toggle');
   const autoBuyCheckbox = document.createElement('input');
   autoBuyCheckbox.type = 'checkbox';
@@ -158,7 +160,7 @@ export function mountUI(root, { onBuyBuilding, onToggleAutoBuy }) {
   });
 
   autoBuyToggle.append(autoBuyCheckbox, toggleSwitch, toggleText);
-  buildingControls.append(autoBuyToggle);
+  buildingControls.append(buildingEta, autoBuyToggle);
 
   buildingCard.append(gardenButton, buildingControls);
   buildingGroup.append(buildingLabel, buildingCard);
@@ -202,12 +204,27 @@ export function mountUI(root, { onBuyBuilding, onToggleAutoBuy }) {
     const ownedGardenPlots = state.buildings[gardenDef.id] ?? 0;
     const nextCost = getBuildingCost(gardenDef.id, ownedGardenPlots);
     const affordable = canAfford(state, nextCost);
+    const afford = getTimeToAfford(state, nextCost);
     const autoEnabled = Boolean(autoplay?.buildings?.[gardenDef.id]);
 
     gardenCount.textContent = integerFormatter.format(ownedGardenPlots);
     gardenCost.textContent = `Cost: ${formatCost(nextCost)}`;
     gardenButton.disabled = !affordable;
     gardenButton.classList.toggle('is-affordable', affordable);
+
+    if (afford.status === 'ready') {
+      buildingEta.textContent = 'Ready';
+    } else if (afford.status === 'waiting') {
+      buildingEta.textContent = `Ready in ${formatDuration(afford.seconds)}`;
+    } else if (afford.status === 'capped') {
+      buildingEta.textContent = 'Exceeds cap';
+    } else {
+      buildingEta.textContent = 'Ready in —';
+    }
+    buildingEta.classList.toggle('is-ready', afford.status === 'ready');
+    buildingEta.classList.toggle('is-waiting', afford.status === 'waiting');
+    buildingEta.classList.toggle('is-capped', afford.status === 'capped');
+
     autoBuyCheckbox.checked = autoEnabled;
     autoBuyToggle.classList.toggle('is-auto', autoEnabled);
     buildingCard.classList.toggle('is-auto', autoEnabled);

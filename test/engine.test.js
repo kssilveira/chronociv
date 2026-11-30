@@ -8,6 +8,7 @@ import {
   getBuildingCost,
   getResourceCaps,
   getResourceRates,
+  getTimeToAfford,
   getTimeToCapSeconds,
   tick,
 } from '../src/engine/simulation.js';
@@ -209,4 +210,46 @@ test('getTimeToCapSeconds computes remaining fill duration, 0 when full, and nul
   };
   // (1000 - 200) / 0.8 = 1000 seconds
   assert.equal(getTimeToCapSeconds(fillingState, 'food'), 1000);
+});
+
+test('getTimeToAfford reports ready, waiting, stalled, and capped states accurately', () => {
+  const initial = createInitialState();
+  assert.deepEqual(getTimeToAfford(initial, getBuildingCost('gardenPlot', 0)), {
+    status: 'ready',
+    seconds: 0,
+  });
+
+  const waitingState = {
+    ...initial,
+    resources: { food: 2 },
+    buildings: { gardenPlot: 1 },
+  };
+  // cost = 14, deficit = 12, rate = 0.8/s -> 15s
+  assert.deepEqual(getTimeToAfford(waitingState, getBuildingCost('gardenPlot', 1)), {
+    status: 'waiting',
+    seconds: 15,
+  });
+
+  const stalledState = {
+    ...initial,
+    resources: { food: 5 },
+    buildings: { gardenPlot: 0 },
+  };
+  assert.deepEqual(getTimeToAfford(stalledState, getBuildingCost('gardenPlot', 0)), {
+    status: 'stalled',
+    seconds: null,
+  });
+
+  const cappedState = {
+    ...initial,
+    resources: { food: 1000 },
+    buildings: { gardenPlot: 32 },
+  };
+  // 32 owned -> cost ceil(12 * 1.15^32) = 1052 > 1000 cap
+  const highCost = getBuildingCost('gardenPlot', 32);
+  assert.ok(highCost.food > 1000);
+  assert.deepEqual(getTimeToAfford(cappedState, highCost), {
+    status: 'capped',
+    seconds: null,
+  });
 });

@@ -361,10 +361,31 @@ body {
 .building-controls {
   display: flex;
   align-items: center;
-  justify-content: flex-end;
+  justify-content: space-between;
+  gap: 0.75rem;
   padding: 0.5rem 0.9rem;
   border-top: 1px solid var(--border-subtle);
   background: rgba(20, 22, 25, 0.45);
+}
+
+.building-eta {
+  font-size: 0.78rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+}
+
+.building-eta.is-waiting {
+  color: var(--text-secondary);
+}
+
+.building-eta.is-ready {
+  color: var(--accent-sage);
+  font-weight: 600;
+}
+
+.building-eta.is-capped {
+  color: var(--accent-amber);
+  font-weight: 600;
 }
 
 .auto-buy-toggle {

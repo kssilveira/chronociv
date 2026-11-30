@@ -110,6 +110,50 @@ export function getTimeToCapSeconds(state, resourceId) {
 }
 
 /**
+ * Compute time remaining until `cost` is affordable given current caps and rates.
+ * Returns { status: 'ready' | 'waiting' | 'stalled' | 'capped', seconds: number | null }.
+ */
+export function getTimeToAfford(state, cost) {
+  const caps = getResourceCaps(state);
+  const rates = getResourceRates(state);
+
+  let maxSeconds = 0;
+  let capped = false;
+  let stalled = false;
+
+  for (const [resourceId, required] of Object.entries(cost)) {
+    const available = state.resources?.[resourceId] ?? 0;
+    const deficit = required - available;
+    if (deficit <= EPSILON) continue;
+
+    const cap = caps[resourceId];
+    if (Number.isFinite(cap) && required > cap + EPSILON) {
+      capped = true;
+      continue;
+    }
+
+    const rate = rates[resourceId] ?? 0;
+    if (rate <= 0) {
+      stalled = true;
+      continue;
+    }
+
+    maxSeconds = Math.max(maxSeconds, deficit / rate);
+  }
+
+  if (capped) {
+    return { status: 'capped', seconds: null };
+  }
+  if (stalled) {
+    return { status: 'stalled', seconds: null };
+  }
+  if (maxSeconds === 0) {
+    return { status: 'ready', seconds: 0 };
+  }
+  return { status: 'waiting', seconds: maxSeconds };
+}
+
+/**
  * Check whether the current state has enough resources to pay `cost`.
  */
 export function canAfford(state, cost) {
