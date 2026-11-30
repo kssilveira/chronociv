@@ -11,8 +11,6 @@ import {
 } from '../engine/definitions.js';
 import {
   canAfford,
-  canCraftRecipe,
-  canLaunchExpedition,
   canResearchTech,
   getActiveLuxuries,
   getAutoplaySummary,
@@ -1558,6 +1556,7 @@ export function mountUI(
     const activeId = snapshot.activeTimelineId;
     const canDelete = timelines.length > 1;
     const activeIds = new Set();
+    const derivedByTimelineId = new Map();
 
     if (
       pendingDeleteId !== null &&
@@ -1598,10 +1597,23 @@ export function mountUI(
       tab.autoBadge.hidden = !hasAuto;
 
       const timelineCaps = getResourceCaps(timeline.state);
-      const timelineRates = getResourceRates(timeline.state);
       const timelineMorale = getMorale(timeline.state);
+      const timelineMultipliers = getResourceMultipliers(timeline.state);
       const population = getPopulation(timeline.state);
       const idleSettlers = getIdleSettlers(timeline.state);
+      const timelineRates = getResourceRates(timeline.state, {
+        morale: timelineMorale,
+        multipliers: timelineMultipliers,
+        population,
+      });
+      derivedByTimelineId.set(timeline.id, {
+        caps: timelineCaps,
+        rates: timelineRates,
+        multipliers: timelineMultipliers,
+        morale: timelineMorale,
+        population,
+        idleSettlers,
+      });
       const techIds = Object.keys(TECHNOLOGIES);
       const totalTechs = techIds.length;
       const researchedTechCount = techIds.filter((techId) =>
@@ -1712,13 +1724,15 @@ export function mountUI(
         activityLogVersionByTimeline.delete(id);
       }
     }
+
+    return derivedByTimelineId;
   }
 
   function update(snapshot, events = []) {
     if (Array.isArray(events) && events.length > 0) {
       recordEvents(events, snapshot);
     }
-    updateTimelineTabs(snapshot);
+    const derivedByTimelineId = updateTimelineTabs(snapshot);
 
     const timelines = snapshot.timelines ?? [];
     const activeTimeline =
@@ -1792,10 +1806,15 @@ export function mountUI(
       );
     }
 
-    const caps = getResourceCaps(state);
-    const rates = getResourceRates(state);
-    const multipliers = getResourceMultipliers(state);
-    const morale = getMorale(state);
+    const activeDerived = derivedByTimelineId.get(activeTimeline.id);
+    const caps = activeDerived?.caps ?? getResourceCaps(state);
+    const multipliers = activeDerived?.multipliers ?? getResourceMultipliers(state);
+    const morale = activeDerived?.morale ?? getMorale(state);
+    const population = activeDerived?.population ?? getPopulation(state);
+    const idleSettlers = activeDerived?.idleSettlers ?? getIdleSettlers(state);
+    const rates =
+      activeDerived?.rates ?? getResourceRates(state, { morale, multipliers, population });
+    const frameDerived = { caps, rates };
     const activeLuxuries = getActiveLuxuries(state);
 
     for (const [resourceId, card] of resourceCards.entries()) {
@@ -1842,7 +1861,7 @@ export function mountUI(
 
       if (isUncapped) {
         if (isDeficit) {
-          const timeToEmpty = getTimeToEmptySeconds(state, resourceId);
+          const timeToEmpty = getTimeToEmptySeconds(state, resourceId, frameDerived);
           const tone = isLuxury && isLuxuryActive ? 'waiting' : 'deficit';
           if (timeToEmpty === 0) {
             setTooltipStatus(card.card, 'Depleted', 'deficit');
@@ -1853,14 +1872,14 @@ export function mountUI(
           setTooltipStatus(card.card, 'Uncapped', 'muted');
         }
       } else if (isDeficit) {
-        const timeToEmpty = getTimeToEmptySeconds(state, resourceId);
+        const timeToEmpty = getTimeToEmptySeconds(state, resourceId, frameDerived);
         if (timeToEmpty === 0) {
           setTooltipStatus(card.card, 'Depleted', 'deficit');
         } else {
           setTooltipStatus(card.card, `Empty in ${formatDuration(timeToEmpty / speed)}`, 'deficit');
         }
       } else {
-        const timeToCap = getTimeToCapSeconds(state, resourceId);
+        const timeToCap = getTimeToCapSeconds(state, resourceId, frameDerived);
         if (timeToCap === 0) {
           setTooltipStatus(card.card, 'Full', 'full');
         } else if (timeToCap === null) {
@@ -1885,9 +1904,9 @@ export function mountUI(
         card.progressFill.classList.remove('is-ready', 'is-waiting', 'is-capped');
         setTooltipStatus(card.card, formatRequirementText(card.def.requires), 'muted');
       } else {
-        const hasRoom = hasRecipeOutputRoom(state, recipeId);
-        const craftable = canCraftRecipe(state, recipeId);
-        const afford = getTimeToAfford(state, card.def.inputs);
+        const hasRoom = hasRecipeOutputRoom(state, recipeId, frameDerived);
+        const craftable = hasRoom && canAfford(state, card.def.inputs);
+        const afford = getTimeToAfford(state, card.def.inputs, frameDerived);
         const progress = getCostProgress(state, card.def.inputs);
 
         card.hideWhenFiltered = !hasRoom;
@@ -1944,7 +1963,7 @@ export function mountUI(
         card.progressFill.classList.remove('is-ready', 'is-waiting', 'is-capped');
         setTooltipStatus(card.card, formatRequirementText(card.def.requires), 'muted');
       } else {
-        const afford = getTimeToAfford(state, card.def.cost);
+        const afford = getTimeToAfford(state, card.def.cost, frameDerived);
         const progress = getCostProgress(state, card.def.cost);
 
         card.button.disabled = !researchable;
@@ -1994,10 +2013,14 @@ export function mountUI(
         card.maxProgressTrack.hidden = true;
       } else {
         const affordable = canAfford(state, nextCost);
-        const afford = getTimeToAfford(state, nextCost);
+        const afford = getTimeToAfford(state, nextCost, frameDerived);
         const progress = getCostProgress(state, nextCost);
-        const maxTime = getTimeToMaxBuilding(state, buildingId);
-        const maxProgress = getBuildingMaxProgress(state, buildingId);
+        const maxTime = getTimeToMaxBuilding(state, buildingId, frameDerived);
+        const maxProgress = getBuildingMaxProgress(state, buildingId, {
+          caps,
+          maxCount: maxTime.maxCount,
+          nextProgress: progress,
+        });
 
         card.hideWhenFiltered = maxTime.status === 'maxed';
 
@@ -2048,8 +2071,6 @@ export function mountUI(
       card.card.classList.toggle('is-auto', autoEnabled);
     }
 
-    const population = getPopulation(state);
-    const idleSettlers = getIdleSettlers(state);
     const totalUpkeep = population * SETTLER_FOOD_UPKEEP_PER_SECOND;
     const foodName = RESOURCES.food?.name ?? 'Food';
 
@@ -2131,9 +2152,9 @@ export function mountUI(
         card.progressFill.classList.remove('is-ready', 'is-waiting', 'is-capped');
         setTooltipStatus(card.card, formatRequirementText(card.def.requires), 'muted');
       } else {
-        const hasRoom = hasExpeditionOutputRoom(state, expeditionId);
-        const launchable = canLaunchExpedition(state, expeditionId);
-        const afford = getTimeToAfford(state, card.def.cost);
+        const hasRoom = hasExpeditionOutputRoom(state, expeditionId, frameDerived);
+        const launchable = hasRoom && canAfford(state, card.def.cost);
+        const afford = getTimeToAfford(state, card.def.cost, frameDerived);
         const progress = getCostProgress(state, card.def.cost);
 
         card.hideWhenFiltered = !hasRoom;

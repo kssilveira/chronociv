@@ -312,7 +312,7 @@ export function getResourceMultipliers(state) {
 /**
  * Compute net per-second production rates for all defined resources.
  */
-export function getResourceRates(state) {
+export function getResourceRates(state, derived = null) {
   const buildingProd = {};
   const jobProd = {};
   for (const id of Object.keys(RESOURCES)) {
@@ -338,15 +338,15 @@ export function getResourceRates(state) {
     }
   }
 
-  const morale = getMorale(state);
-  const multipliers = getResourceMultipliers(state);
+  const morale = derived?.morale ?? getMorale(state);
+  const multipliers = derived?.multipliers ?? getResourceMultipliers(state);
   const rates = {};
   for (const id of Object.keys(RESOURCES)) {
     const combined = (buildingProd[id] ?? 0) + (jobProd[id] ?? 0) * morale;
     rates[id] = roundResource(combined * (multipliers[id] ?? 1));
   }
 
-  const population = getPopulation(state);
+  const population = derived?.population ?? getPopulation(state);
   if (population > 0) {
     rates.food = roundResource((rates.food ?? 0) - population * SETTLER_FOOD_UPKEEP_PER_SECOND);
 
@@ -368,10 +368,10 @@ export function getResourceRates(state) {
  * Compute seconds remaining until a resource reaches its storage cap,
  * returning 0 if full or null if the resource has no finite positive cap or positive rate.
  */
-export function getTimeToCapSeconds(state, resourceId) {
+export function getTimeToCapSeconds(state, resourceId, derived = null) {
   const amount = state.resources?.[resourceId] ?? 0;
-  const cap = getResourceCaps(state)[resourceId];
-  const rate = getResourceRates(state)[resourceId] ?? 0;
+  const cap = (derived?.caps ?? getResourceCaps(state))[resourceId];
+  const rate = (derived?.rates ?? getResourceRates(state))[resourceId] ?? 0;
 
   if (!Number.isFinite(cap) || cap <= 0) {
     return null;
@@ -392,9 +392,9 @@ export function getTimeToCapSeconds(state, resourceId) {
  * Compute seconds remaining until a resource is depleted under a negative rate,
  * returning 0 if already empty or null if the rate is non-negative.
  */
-export function getTimeToEmptySeconds(state, resourceId) {
+export function getTimeToEmptySeconds(state, resourceId, derived = null) {
   const amount = state.resources?.[resourceId] ?? 0;
-  const rate = getResourceRates(state)[resourceId] ?? 0;
+  const rate = (derived?.rates ?? getResourceRates(state))[resourceId] ?? 0;
 
   if (rate >= 0) {
     return null;
@@ -410,9 +410,9 @@ export function getTimeToEmptySeconds(state, resourceId) {
  * Compute time remaining until `cost` is affordable given current caps and rates.
  * Returns { status: 'ready' | 'waiting' | 'stalled' | 'capped', seconds: number | null }.
  */
-export function getTimeToAfford(state, cost) {
-  const caps = getResourceCaps(state);
-  const rates = getResourceRates(state);
+export function getTimeToAfford(state, cost, derived = null) {
+  const caps = derived?.caps ?? getResourceCaps(state);
+  const rates = derived?.rates ?? getResourceRates(state);
 
   let maxSeconds = 0;
   let capped = false;
@@ -454,13 +454,13 @@ export function getTimeToAfford(state, cost) {
  * Compute the maximum number of units of `buildingId` purchasable under current resource caps,
  * or null if the building cost is not bounded by any finite resource cap.
  */
-export function getBuildingMaxCount(state, buildingId) {
+export function getBuildingMaxCount(state, buildingId, derived = null) {
   const building = BUILDINGS[buildingId];
   if (!building) {
     throw new Error(`Unknown building: ${buildingId}`);
   }
 
-  const currentCaps = getResourceCaps(state);
+  const currentCaps = derived?.caps ?? getResourceCaps(state);
   const hasBoundedCost = Object.entries(building.baseCost).some(
     ([resourceId, baseAmount]) => baseAmount > 0 && Number.isFinite(currentCaps[resourceId]),
   );
@@ -502,17 +502,21 @@ export function getBuildingMaxCount(state, buildingId) {
  * Compute total time remaining to reach the cap-limited maximum count of `buildingId`.
  * Returns { status: 'waiting' | 'maxed' | 'stalled' | 'unbounded', seconds: number | null, maxCount: number | null }.
  */
-export function getTimeToMaxBuilding(state, buildingId) {
+export function getTimeToMaxBuilding(state, buildingId, derived = null) {
   const building = BUILDINGS[buildingId];
   if (!building) {
     throw new Error(`Unknown building: ${buildingId}`);
   }
 
-  const maxCount = getBuildingMaxCount(state, buildingId);
+  const maxCount =
+    derived?.maxCount !== undefined
+      ? derived.maxCount
+      : getBuildingMaxCount(state, buildingId, derived);
   if (maxCount === null) {
     return { status: 'unbounded', seconds: null, maxCount: null };
   }
 
+  const initialOwned = state.buildings?.[buildingId] ?? 0;
   const simState = {
     version: state.version,
     tick: state.tick,
@@ -526,7 +530,10 @@ export function getTimeToMaxBuilding(state, buildingId) {
   while ((simState.buildings[buildingId] ?? 0) < maxCount) {
     const owned = simState.buildings[buildingId] ?? 0;
     const cost = getBuildingCost(buildingId, owned);
-    const afford = getTimeToAfford(simState, cost);
+    const isInitial = totalSeconds === 0 && owned === initialOwned;
+    const simCaps = isInitial && derived?.caps ? derived.caps : getResourceCaps(simState);
+    const simRates = isInitial && derived?.rates ? derived.rates : getResourceRates(simState);
+    const afford = getTimeToAfford(simState, cost, { caps: simCaps, rates: simRates });
 
     if (afford.status === 'capped') {
       break;
@@ -535,11 +542,9 @@ export function getTimeToMaxBuilding(state, buildingId) {
       return { status: 'stalled', seconds: null, maxCount };
     }
     if (afford.status === 'waiting' && afford.seconds > 0) {
-      const caps = getResourceCaps(simState);
-      const rates = getResourceRates(simState);
-      for (const [resourceId, rate] of Object.entries(rates)) {
+      for (const [resourceId, rate] of Object.entries(simRates)) {
         const before = simState.resources[resourceId] ?? 0;
-        const cap = caps[resourceId] ?? Infinity;
+        const cap = simCaps[resourceId] ?? Infinity;
         simState.resources[resourceId] = clamp(before + rate * afford.seconds, 0, cap);
       }
       totalSeconds += afford.seconds;
@@ -575,13 +580,16 @@ export function getCostProgress(state, cost) {
  * Compute count-based progress in [0, 1] toward the cap-limited maximum of `buildingId`,
  * incorporating fractional affordability progress toward the next unit, or null if unbounded.
  */
-export function getBuildingMaxProgress(state, buildingId) {
+export function getBuildingMaxProgress(state, buildingId, derived = null) {
   const building = BUILDINGS[buildingId];
   if (!building) {
     throw new Error(`Unknown building: ${buildingId}`);
   }
 
-  const maxCount = getBuildingMaxCount(state, buildingId);
+  const maxCount =
+    derived?.maxCount !== undefined
+      ? derived.maxCount
+      : getBuildingMaxCount(state, buildingId, derived);
   if (maxCount === null) {
     return null;
   }
@@ -591,7 +599,10 @@ export function getBuildingMaxProgress(state, buildingId) {
     return 1;
   }
 
-  const nextProgress = getCostProgress(state, getBuildingCost(buildingId, owned));
+  const nextProgress =
+    derived?.nextProgress !== undefined
+      ? derived.nextProgress
+      : getCostProgress(state, getBuildingCost(buildingId, owned));
   return clamp((owned + nextProgress) / maxCount, 0, 1);
 }
 
@@ -611,11 +622,11 @@ export function canAfford(state, cost) {
 /**
  * Check whether `recipeId` has room under resource caps for at least one output.
  */
-export function hasRecipeOutputRoom(state, recipeId) {
+export function hasRecipeOutputRoom(state, recipeId, derived = null) {
   const recipe = RECIPES[recipeId];
   if (!recipe) return false;
 
-  const caps = getResourceCaps(state);
+  const caps = derived?.caps ?? getResourceCaps(state);
   for (const [resourceId, gain] of Object.entries(recipe.outputs)) {
     if (gain <= 0) continue;
     const current = state.resources?.[resourceId] ?? 0;
@@ -661,11 +672,11 @@ export function isExpeditionUnlocked(state, expeditionId) {
 /**
  * Check whether `expeditionId` has room under resource caps for at least one yield.
  */
-export function hasExpeditionOutputRoom(state, expeditionId) {
+export function hasExpeditionOutputRoom(state, expeditionId, derived = null) {
   const expedition = EXPEDITIONS[expeditionId];
   if (!expedition) return false;
 
-  const caps = getResourceCaps(state);
+  const caps = derived?.caps ?? getResourceCaps(state);
   for (const [resourceId, gain] of Object.entries(expedition.yields)) {
     if (gain <= 0) continue;
     const cap = caps[resourceId] ?? Infinity;

@@ -9,6 +9,7 @@ import {
   saveUiPreferences,
 } from './runtime/storage.js';
 import { createWorkerGameLoop } from './runtime/worker-client.js';
+import { createRenderScheduler } from './ui/frame-scheduler.js';
 import { mountUI } from './ui/render.js';
 
 const OFFLINE_SUMMARY_MIN_MS = 5_000;
@@ -26,7 +27,6 @@ const initialOfflineMs =
     : 0;
 let uiPreferences = loadUiPreferences() ?? createDefaultUiPreferences();
 let ticksSinceLastSave = 0;
-let uiDirty = false;
 let pendingOfflineReport = null;
 let loop;
 
@@ -150,6 +150,12 @@ const ui = mountUI(root, {
   },
 });
 
+const renderScheduler = createRenderScheduler({
+  onRender(snapshot) {
+    ui.update(snapshot);
+  },
+});
+
 loop = createWorkerGameLoop({
   initialWorkspace,
   initialOfflineMs,
@@ -164,12 +170,9 @@ loop = createWorkerGameLoop({
     if (events.length > 0) {
       ui.recordEvents(events, snapshot);
     }
-    if (document.visibilityState === 'hidden') {
-      uiDirty = true;
-    } else {
-      ui.update(snapshot);
-      uiDirty = false;
-    }
+    renderScheduler.schedule(snapshot, {
+      immediate: Boolean(immediate || offlineReport || events.length > 0),
+    });
     ticksSinceLastSave += ticksRun;
     if (immediate || offlineReport || events.length > 0 || ticksSinceLastSave >= TICKS_PER_SECOND) {
       persistWorkspace(snapshot);
@@ -183,14 +186,11 @@ function flushSave() {
 
 function handleVisibilityChange() {
   const hidden = document.visibilityState === 'hidden';
+  renderScheduler.setHidden(hidden);
   loop.setBackground(hidden);
   if (hidden) {
     flushSave();
   } else {
-    if (uiDirty) {
-      ui.update(loop.getSnapshot());
-      uiDirty = false;
-    }
     if (pendingOfflineReport) {
       ui.showOfflineSummary(pendingOfflineReport);
       pendingOfflineReport = null;
@@ -202,5 +202,7 @@ function handleVisibilityChange() {
 window.addEventListener('pagehide', flushSave);
 document.addEventListener('visibilitychange', handleVisibilityChange);
 
-loop.setBackground(document.visibilityState === 'hidden');
+const initiallyHidden = document.visibilityState === 'hidden';
+renderScheduler.setHidden(initiallyHidden);
+loop.setBackground(initiallyHidden);
 loop.start();

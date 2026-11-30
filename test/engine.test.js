@@ -1863,3 +1863,97 @@ test('getGameClock derives deterministic calendar dates, season rollovers, and e
     assert.equal(getGameClock(badState).dayOfSeason, 1);
   }
 });
+
+test('simulation read helpers match bit-for-bit with and without precomputed derived values', () => {
+  const state = {
+    version: 1,
+    tick: 4200,
+    resources: {
+      food: 450,
+      wood: 120,
+      science: 150,
+      stamina: 80,
+      furs: 15,
+      ivory: 0,
+      whiteStags: 0.25,
+    },
+    buildings: {
+      gardenPlot: 8,
+      hut: 2,
+      library: 2,
+      barn: 1,
+    },
+    jobs: {
+      woodcutter: 1,
+      scholar: 1,
+      farmer: 1,
+      hunter: 1,
+    },
+    technologies: {
+      agriculture: true,
+      archery: true,
+    },
+  };
+
+  const caps = getResourceCaps(state);
+  const morale = getMorale(state);
+  const multipliers = getResourceMultipliers(state);
+  const population = getPopulation(state);
+  const rates = getResourceRates(state, { morale, multipliers, population });
+  const derived = { caps, rates, morale, multipliers, population };
+
+  assert.deepEqual(rates, getResourceRates(state));
+
+  for (const resourceId of Object.keys(RESOURCES)) {
+    assert.equal(
+      getTimeToCapSeconds(state, resourceId, derived),
+      getTimeToCapSeconds(state, resourceId),
+    );
+    assert.equal(
+      getTimeToEmptySeconds(state, resourceId, derived),
+      getTimeToEmptySeconds(state, resourceId),
+    );
+  }
+
+  for (const recipeId of Object.keys(RECIPES)) {
+    assert.equal(hasRecipeOutputRoom(state, recipeId, derived), hasRecipeOutputRoom(state, recipeId));
+    assert.deepEqual(
+      getTimeToAfford(state, RECIPES[recipeId].inputs, derived),
+      getTimeToAfford(state, RECIPES[recipeId].inputs),
+    );
+  }
+
+  for (const expeditionId of Object.keys(EXPEDITIONS)) {
+    assert.equal(
+      hasExpeditionOutputRoom(state, expeditionId, derived),
+      hasExpeditionOutputRoom(state, expeditionId),
+    );
+    assert.deepEqual(
+      getTimeToAfford(state, EXPEDITIONS[expeditionId].cost, derived),
+      getTimeToAfford(state, EXPEDITIONS[expeditionId].cost),
+    );
+  }
+
+  for (const buildingId of Object.keys(BUILDINGS)) {
+    const owned = state.buildings[buildingId];
+    const nextCost = getBuildingCost(buildingId, owned);
+    const maxCount = getBuildingMaxCount(state, buildingId, derived);
+    assert.equal(maxCount, getBuildingMaxCount(state, buildingId));
+    assert.deepEqual(
+      getTimeToAfford(state, nextCost, derived),
+      getTimeToAfford(state, nextCost),
+    );
+    assert.deepEqual(
+      getTimeToMaxBuilding(state, buildingId, derived),
+      getTimeToMaxBuilding(state, buildingId),
+    );
+    assert.equal(
+      getBuildingMaxProgress(state, buildingId, {
+        caps,
+        maxCount,
+        nextProgress: getCostProgress(state, nextCost),
+      }),
+      getBuildingMaxProgress(state, buildingId),
+    );
+  }
+});
