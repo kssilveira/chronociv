@@ -2,6 +2,7 @@ import { BUILDINGS, RESOURCES } from '../engine/definitions.js';
 import {
   canAfford,
   getBuildingCost,
+  getCostProgress,
   getResourceCaps,
   getResourceRates,
   getTimeToAfford,
@@ -162,7 +163,12 @@ export function mountUI(root, { onBuyBuilding, onToggleAutoBuy }) {
   autoBuyToggle.append(autoBuyCheckbox, toggleSwitch, toggleText);
   buildingControls.append(buildingEta, autoBuyToggle);
 
-  buildingCard.append(gardenButton, buildingControls);
+  const buildingProgressTrack = el('div', 'building-progress-track');
+  buildingProgressTrack.setAttribute('aria-hidden', 'true');
+  const buildingProgressFill = el('div', 'building-progress-fill');
+  buildingProgressTrack.append(buildingProgressFill);
+
+  buildingCard.append(gardenButton, buildingProgressTrack, buildingControls);
   buildingGroup.append(buildingLabel, buildingCard);
   settlementPanel.append(settlementHeading, buildingGroup);
 
@@ -205,12 +211,18 @@ export function mountUI(root, { onBuyBuilding, onToggleAutoBuy }) {
     const nextCost = getBuildingCost(gardenDef.id, ownedGardenPlots);
     const affordable = canAfford(state, nextCost);
     const afford = getTimeToAfford(state, nextCost);
+    const progress = getCostProgress(state, nextCost);
     const autoEnabled = Boolean(autoplay?.buildings?.[gardenDef.id]);
 
     gardenCount.textContent = integerFormatter.format(ownedGardenPlots);
     gardenCost.textContent = `Cost: ${formatCost(nextCost)}`;
     gardenButton.disabled = !affordable;
     gardenButton.classList.toggle('is-affordable', affordable);
+
+    buildingProgressFill.style.width = `${(progress * 100).toFixed(2)}%`;
+    buildingProgressFill.classList.toggle('is-ready', afford.status === 'ready');
+    buildingProgressFill.classList.toggle('is-waiting', afford.status === 'waiting');
+    buildingProgressFill.classList.toggle('is-capped', afford.status === 'capped');
 
     if (afford.status === 'ready') {
       buildingEta.textContent = 'Ready';

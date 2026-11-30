@@ -6,6 +6,7 @@ import {
   createDefaultAutoplay,
   createInitialState,
   getBuildingCost,
+  getCostProgress,
   getResourceCaps,
   getResourceRates,
   getTimeToAfford,
@@ -252,4 +253,37 @@ test('getTimeToAfford reports ready, waiting, stalled, and capped states accurat
     status: 'capped',
     seconds: null,
   });
+});
+
+test('getCostProgress computes normalized bottleneck progress across resources', () => {
+  const emptyState = {
+    ...createInitialState(),
+    resources: { food: 0 },
+  };
+  assert.equal(getCostProgress(emptyState, { food: 12 }), 0);
+
+  const halfState = {
+    ...emptyState,
+    resources: { food: 7 },
+  };
+  assert.equal(getCostProgress(halfState, { food: 14 }), 0.5);
+
+  const readyState = {
+    ...emptyState,
+    resources: { food: 25 },
+  };
+  assert.equal(getCostProgress(readyState, { food: 12 }), 1);
+
+  const bottleneckState = {
+    ...emptyState,
+    resources: { food: 10 },
+  };
+  assert.equal(getCostProgress(bottleneckState, { food: 10, timber: 10 }), 0);
+
+  const cappedState = {
+    ...emptyState,
+    resources: { food: 1000 },
+  };
+  const highCost = getBuildingCost('gardenPlot', 32);
+  assert.equal(getCostProgress(cappedState, highCost), 1000 / highCost.food);
 });

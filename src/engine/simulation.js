@@ -154,6 +154,19 @@ export function getTimeToAfford(state, cost) {
 }
 
 /**
+ * Compute normalized bottleneck affordability progress in [0, 1] for `cost`.
+ */
+export function getCostProgress(state, cost) {
+  let minRatio = 1;
+  for (const [resourceId, required] of Object.entries(cost)) {
+    if (required <= 0) continue;
+    const available = state.resources?.[resourceId] ?? 0;
+    minRatio = Math.min(minRatio, clamp(available / required, 0, 1));
+  }
+  return minRatio;
+}
+
+/**
  * Check whether the current state has enough resources to pay `cost`.
  */
 export function canAfford(state, cost) {
