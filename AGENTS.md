@@ -25,8 +25,17 @@
 
 ## 3. Clean-Room & IP Guardrails
 - `nuclear-unicorn/kittensgame` is source-available without an OSI open-source license and has paid mobile apps.
-- **Strict clean-room rule:** Do **not** copy, port, or adapt source code, flavor text, localization strings/`i18n` files, art/CSS themes, exact lore/terminology, or 1-for-1 balance tables from *Kittens Game*.
-- All engine code, UI, writing, naming, progression trees, milestones, and balance numbers must be original to `chronociv`.
+- **Strict clean-room rule (code, writing, art, balance):** Do **not** copy, port, or adapt source code, flavor text, descriptions, localization strings/`i18n` files, art/CSS themes, or 1-for-1 balance tables from *Kittens Game*. All engine code, UI, descriptions, milestones, and balance numbers must be original to `chronociv`.
+- **Naming Policy — Reusing *Kittens Game* Names Where Legally Safe** *(practical engineering guardrail, not formal legal advice)*:
+  - **Allowed (and preferred for player familiarity):** Reuse the same names as *Kittens Game* for common English, historical, scientific, and standard civilization-genre terms. Individual short words and generic terms are not copyrightable and carry no trademark risk when used for their ordinary meaning:
+    - *Resources & crafted goods:* `Wood`, `Minerals`, `Coal`, `Iron`, `Titanium`, `Gold`, `Oil`, `Uranium`, `Science`, `Culture`, `Faith`, `Beam`, `Slab`, `Plate`, `Steel`, `Concrete`, `Gear`, `Alloy`, `Scaffold`, `Manuscript`, `Compendium`, `Blueprint`.
+    - *Buildings:* `Hut`, `Log House`, `Mansion`, `Barn`, `Warehouse`, `Harbor`, `Library`, `Academy`, `Observatory`, `Mine`, `Quarry`, `Smelter`, `Workshop`, `Lumber Mill`, `Aqueduct`, `Pasture`, `Temple`, `Chapel`, `Amphitheatre`, `Mint`, `Factory`, `Reactor`, `Magneto`, `Steamworks`.
+    - *Jobs:* `Woodcutter`, `Farmer`, `Scholar`, `Hunter`, `Miner`, `Priest`, `Geologist`, `Engineer`.
+    - *Technologies & calendar:* `Agriculture`, `Calendar`, `Mining`, `Archery`, `Animal Husbandry`, `Metal Working`, `Civil Service`, `Mathematics`, `Construction`, `Engineering`, `Currency`, `Writing`, `Philosophy`, `Machinery`, `Theology`, `Astronomy`, `Navigation`, `Physics`, `Chemistry`, `Electricity`, `Industrialization`, `Rocketry`; `Spring`, `Summer`, `Autumn`, `Winter`.
+  - **Not allowed (carries copyright, trademark, or unfair-competition/passing-off risk):** Do **not** reuse *Kittens Game*'s brand identifiers, cat-themed terminology, coined/fictional lore terms, or distinctive setting cast — use original `chronociv` names instead:
+    - *Brand & cat-themed terms:* `Kittens Game`, `Bloodrizer`, `Kittens` (use `Settlers`), `Catnip` / `Catnip Field` (use `Food` / `Garden Plot`), `Catpower` (use e.g. `Labor` / `Stamina`), `Kitten Scientists`.
+    - *Distinctive fictional lore & trade-race cast:* `Unicorns`, `Alicorns`, `Necrocorns`, `Tears`, `Blackcoin`, `Sorrow`, `Elders` / `Leviathans`, the distinctive trade-race lineup (`Zebras`, `Griffins`, `Lizards`, `Sharks`, `Nagas`, `Spiders`, `Dragons`), and *Kittens Game*'s signature late-game metaphysics/prestige lore suite (`Paragon`, `Burned Paragon`, `Karma`, `Time Crystals`, `Relics`, `Blazars`, `Chronosphere`/`Void` lore).
+  - **Avoid wholesale compilation copying:** Even when using generic names, design `chronociv`'s progression tree, unlock graph, recipes, and descriptions independently rather than mirroring *Kittens Game*'s full taxonomy and ordering 1-for-1 (to avoid selection-and-arrangement copyright or trade-dress/passing-off issues).
 
 ---
 
