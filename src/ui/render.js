@@ -368,6 +368,7 @@ export function mountUI(
     const card = el('div', 'recipe-card');
     card.dataset.tooltip = def.description;
     card.dataset.tooltipEffect = `Yields ${formatResourceList(def.outputs)}`;
+    card.dataset.tooltipCost = `Cost: ${formatResourceList(def.inputs)}`;
     const button = el('button', 'action-btn building-btn');
     button.type = 'button';
 
@@ -375,11 +376,7 @@ export function mountUI(
     const cardTitle = el('span', 'btn-title', def.name);
     cardHeader.append(cardTitle);
 
-    const footerEl = el('div', 'building-footer');
-    const costEl = el('span', 'building-cost', `Cost: ${formatResourceList(def.inputs)}`);
-    footerEl.append(costEl);
-
-    button.append(cardHeader, footerEl);
+    button.append(cardHeader);
     button.addEventListener('click', () => {
       onCraftRecipe?.(def.id);
     });
@@ -424,6 +421,7 @@ export function mountUI(
     const card = el('div', 'tech-card');
     card.dataset.tooltip = def.description;
     card.dataset.tooltipEffect = def.effectLabel;
+    card.dataset.tooltipCost = `Cost: ${formatResourceList(def.cost)}`;
     const button = el('button', 'action-btn building-btn');
     button.type = 'button';
 
@@ -433,11 +431,7 @@ export function mountUI(
     statusBadge.hidden = true;
     cardHeader.append(cardTitle, statusBadge);
 
-    const footerEl = el('div', 'building-footer');
-    const costEl = el('span', 'building-cost', `Cost: ${formatResourceList(def.cost)}`);
-    footerEl.append(costEl);
-
-    button.append(cardHeader, footerEl);
+    button.append(cardHeader);
     button.addEventListener('click', () => {
       onResearchTech?.(def.id);
     });
@@ -490,6 +484,7 @@ export function mountUI(
     const card = el('div', 'building-card');
     card.dataset.tooltip = def.description;
     card.dataset.tooltipEffect = formatBuildingEffect(def);
+    card.dataset.tooltipCost = `Cost: ${formatResourceList(def.baseCost)}`;
 
     const button = el('button', 'action-btn building-btn');
     button.type = 'button';
@@ -499,11 +494,7 @@ export function mountUI(
     const countEl = el('span', 'building-count', '0');
     cardHeader.append(cardTitle, countEl);
 
-    const footerEl = el('div', 'building-footer');
-    const costEl = el('span', 'building-cost', `Cost: ${formatResourceList(def.baseCost)}`);
-    footerEl.append(costEl);
-
-    button.append(cardHeader, footerEl);
+    button.append(cardHeader);
     button.addEventListener('click', () => {
       onBuyBuilding?.(def.id);
     });
@@ -543,7 +534,6 @@ export function mountUI(
       card,
       button,
       countEl,
-      costEl,
       progressFill,
       etaEl,
       maxEtaEl,
@@ -896,7 +886,10 @@ export function mountUI(
         maxTime.maxCount !== null
           ? `${integerFormatter.format(owned)} / ${integerFormatter.format(maxTime.maxCount)}`
           : integerFormatter.format(owned);
-      card.costEl.textContent = `Cost: ${formatResourceList(nextCost)}`;
+      const costText = `Cost: ${formatResourceList(nextCost)}`;
+      if (card.card.dataset.tooltipCost !== costText) {
+        card.card.dataset.tooltipCost = costText;
+      }
       card.button.disabled = !affordable;
       card.button.classList.toggle('is-affordable', affordable);
 

@@ -73,17 +73,19 @@ test('computeTooltipPosition clamps vertically when viewport is short', () => {
   });
 });
 
-test('getTooltipContent returns trimmed description and effect or null when empty', () => {
+test('getTooltipContent returns trimmed description, effect, and cost or null when empty', () => {
   assert.deepEqual(
     getTooltipContent({
       dataset: {
         tooltip: '  Tended soil beds.  ',
         tooltipEffect: ' +0.8 Food/s ',
+        tooltipCost: ' Cost: 12 Food ',
       },
     }),
     {
       description: 'Tended soil beds.',
       effect: '+0.8 Food/s',
+      cost: 'Cost: 12 Food',
     },
   );
 
@@ -96,6 +98,7 @@ test('getTooltipContent returns trimmed description and effect or null when empt
     {
       description: 'Staple provisions.',
       effect: '',
+      cost: '',
     },
   );
 
@@ -108,9 +111,26 @@ test('getTooltipContent returns trimmed description and effect or null when empt
     {
       description: '',
       effect: 'Unlocks Farmer',
+      cost: '',
     },
   );
 
-  assert.equal(getTooltipContent({ dataset: { tooltip: '   ', tooltipEffect: '' } }), null);
+  assert.deepEqual(
+    getTooltipContent({
+      dataset: {
+        tooltipCost: 'Cost: 100 Science',
+      },
+    }),
+    {
+      description: '',
+      effect: '',
+      cost: 'Cost: 100 Science',
+    },
+  );
+
+  assert.equal(
+    getTooltipContent({ dataset: { tooltip: '   ', tooltipEffect: '', tooltipCost: '  ' } }),
+    null,
+  );
   assert.equal(getTooltipContent(null), null);
 });

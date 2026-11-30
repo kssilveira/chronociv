@@ -616,22 +616,6 @@ body {
   border-radius: 999px;
 }
 
-.building-footer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-  margin-top: 0.15rem;
-  font-size: 0.82rem;
-  font-variant-numeric: tabular-nums;
-}
-
-.building-cost {
-  color: var(--accent-amber);
-  font-weight: 600;
-}
-
 .building-card,
 .recipe-card,
 .tech-card,
@@ -985,8 +969,21 @@ body {
 }
 
 .ui-tooltip-desc[hidden],
-.ui-tooltip-effect[hidden] {
+.ui-tooltip-meta[hidden],
+.ui-tooltip-effect[hidden],
+.ui-tooltip-cost[hidden] {
   display: none;
+}
+
+.ui-tooltip-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.ui-tooltip-desc:not([hidden]) + .ui-tooltip-meta {
+  padding-top: 0.3rem;
+  border-top: 1px solid var(--border-subtle);
 }
 
 .ui-tooltip-effect {
@@ -995,9 +992,10 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
-.ui-tooltip-desc:not([hidden]) + .ui-tooltip-effect {
-  padding-top: 0.3rem;
-  border-top: 1px solid var(--border-subtle);
+.ui-tooltip-cost {
+  color: var(--accent-amber);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
 
 .ui-tooltip.is-below {
