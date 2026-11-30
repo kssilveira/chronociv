@@ -40,8 +40,11 @@ import {
 } from '../engine/simulation.js';
 import { DEFAULT_TIMELINE_SPEED, TIMELINE_SPEED_OPTIONS } from '../runtime/manager.js';
 import {
+  COLLAPSIBLE_SECTION_IDS,
   DEFAULT_JOB_QUANTITY,
   JOB_QUANTITY_OPTIONS,
+  sanitizeCollapsedSections,
+  sanitizeCollapsedSectionsByTimeline,
   sanitizeHideLockedOrMaxByTimeline,
   sanitizeJobQuantity,
 } from '../runtime/storage.js';
@@ -225,6 +228,7 @@ export function mountUI(
   root,
   {
     initialHideLockedOrMaxByTimeline = {},
+    initialCollapsedSectionsByTimeline = {},
     initialJobQuantity = DEFAULT_JOB_QUANTITY,
     onBuyBuilding,
     onToggleAutoBuy,
@@ -239,6 +243,7 @@ export function mountUI(
     onToggleAutoExpedition,
     onToggleAllAuto,
     onToggleHideLockedOrMax,
+    onSetCollapsedSections,
     onNewTimeline,
     onSelectTimeline,
     onDeleteTimeline,
@@ -248,6 +253,10 @@ export function mountUI(
   const hideLockedOrMaxByTimeline = sanitizeHideLockedOrMaxByTimeline(
     initialHideLockedOrMaxByTimeline,
   );
+  const collapsedSectionsByTimeline = sanitizeCollapsedSectionsByTimeline(
+    initialCollapsedSectionsByTimeline,
+  );
+  const collapsibleSections = new Map();
   let activeTimelineId = null;
   let jobQuantity = sanitizeJobQuantity(initialJobQuantity);
 
@@ -255,6 +264,106 @@ export function mountUI(
     if (!timelineId) return true;
     return hideLockedOrMaxByTimeline[timelineId] !== false;
   }
+
+  function isSectionCollapsed(sectionId, timelineId = activeTimelineId) {
+    return Boolean(timelineId && collapsedSectionsByTimeline[timelineId]?.[sectionId]);
+  }
+
+  function areAllVisibleSectionsCollapsed() {
+    const visible = [];
+    for (const section of collapsibleSections.values()) {
+      if (!section.root.hidden && (!section.parentId || !isSectionCollapsed(section.parentId))) {
+        visible.push(section);
+      }
+    }
+    return visible.length > 0 && visible.every((section) => isSectionCollapsed(section.id));
+  }
+
+  function syncCollapseUI() {
+    for (const section of collapsibleSections.values()) {
+      const collapsed = isSectionCollapsed(section.id);
+      section.root.classList.toggle('is-collapsed', collapsed);
+      section.body.hidden = collapsed;
+      section.button.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+    }
+
+    const allCollapsed = areAllVisibleSectionsCollapsed();
+    collapseAllBtn.textContent = allCollapsed ? 'Expand all' : 'Collapse all';
+    collapseAllBtn.setAttribute('aria-pressed', allCollapsed ? 'true' : 'false');
+    collapseAllBtn.setAttribute(
+      'aria-label',
+      allCollapsed ? 'Expand all sections' : 'Collapse all sections',
+    );
+    collapseAllBtn.classList.toggle('is-collapsed', allCollapsed);
+    collapseAllBtn.dataset.tooltip = allCollapsed
+      ? 'Expand all sections in this timeline'
+      : 'Collapse all sections in this timeline';
+  }
+
+  function setTimelineCollapsedSections(nextCollapsed, timelineId = activeTimelineId) {
+    if (!timelineId) return;
+    const sanitized = sanitizeCollapsedSections(nextCollapsed);
+    if (Object.keys(sanitized).length > 0) {
+      collapsedSectionsByTimeline[timelineId] = sanitized;
+    } else {
+      delete collapsedSectionsByTimeline[timelineId];
+    }
+    syncCollapseUI();
+    tooltip.sync();
+    onSetCollapsedSections?.(timelineId, { ...sanitized });
+  }
+
+  function toggleSectionCollapse(sectionId) {
+    if (!activeTimelineId) return;
+    const next = { ...(collapsedSectionsByTimeline[activeTimelineId] ?? {}) };
+    if (next[sectionId]) {
+      delete next[sectionId];
+    } else {
+      next[sectionId] = true;
+    }
+    setTimelineCollapsedSections(next);
+  }
+
+  function createCollapsibleHeader({
+    id,
+    headingTag,
+    headingClass,
+    headingId,
+    titleClass,
+    titleText,
+    toggleClass = '',
+  }) {
+    const heading = el(headingTag, headingClass);
+    if (headingId) {
+      heading.id = headingId;
+    }
+
+    const buttonClass = toggleClass ? `collapse-toggle ${toggleClass}` : 'collapse-toggle';
+    const button = el('button', buttonClass);
+    button.type = 'button';
+    button.setAttribute('aria-expanded', 'true');
+    button.setAttribute('aria-controls', `section-body-${id}`);
+
+    const chevron = el('span', 'collapse-chevron', '▾');
+    chevron.setAttribute('aria-hidden', 'true');
+    const titleEl = el('span', titleClass, titleText);
+
+    button.append(chevron, titleEl);
+    button.addEventListener('click', () => {
+      toggleSectionCollapse(id);
+    });
+
+    heading.append(button);
+    return { heading, button, titleEl };
+  }
+
+  function registerCollapsibleSection({ id, root: sectionRoot, button, body, parentId = null }) {
+    sectionRoot.dataset.sectionId = id;
+    body.id = `section-body-${id}`;
+    body.classList.add('collapsible-body');
+    collapsibleSections.set(id, { id, root: sectionRoot, button, body, parentId });
+  }
+
   const shell = el('div', 'app-shell');
 
   // Header
@@ -264,13 +373,33 @@ export function mountUI(
   const eraBadge = el('span', 'era-badge', 'Era I · Dawn Camp');
   titleGroup.append(title, eraBadge);
 
+  const topBarActions = el('div', 'top-bar-actions');
+  const collapseAllBtn = el('button', 'collapse-all-btn', 'Collapse all');
+  collapseAllBtn.type = 'button';
+  collapseAllBtn.setAttribute('aria-pressed', 'false');
+  collapseAllBtn.setAttribute('aria-label', 'Collapse all sections');
+  collapseAllBtn.dataset.tooltip = 'Collapse all sections in this timeline';
+  collapseAllBtn.addEventListener('click', () => {
+    if (!activeTimelineId) return;
+    if (areAllVisibleSectionsCollapsed()) {
+      setTimelineCollapsedSections({});
+    } else {
+      const allCollapsedMap = {};
+      for (const id of COLLAPSIBLE_SECTION_IDS) {
+        allCollapsedMap[id] = true;
+      }
+      setTimelineCollapsedSections(allCollapsedMap);
+    }
+  });
+
   const newTimelineBtn = el('button', 'new-timeline-btn', '+ New Parallel Game');
   newTimelineBtn.type = 'button';
   newTimelineBtn.addEventListener('click', () => {
     onNewTimeline?.();
   });
 
-  header.append(titleGroup, newTimelineBtn);
+  topBarActions.append(collapseAllBtn, newTimelineBtn);
+  header.append(titleGroup, topBarActions);
 
   // Offline progress summary banner
   const offlineBanner = el('section', 'offline-banner');
@@ -301,8 +430,28 @@ export function mountUI(
   offlineDismissBtn.addEventListener('click', hideOfflineSummary);
 
   // Parallel timelines switcher bar
+  const timelineSection = el('section', 'timeline-section');
+  timelineSection.setAttribute('aria-labelledby', 'timelines-heading');
+  const { heading: timelinesHeading, button: timelinesCollapseBtn } = createCollapsibleHeader({
+    id: 'timelines',
+    headingTag: 'h2',
+    headingClass: 'bar-heading',
+    headingId: 'timelines-heading',
+    titleClass: 'panel-title',
+    titleText: 'Timelines',
+    toggleClass: 'bar-collapse-toggle',
+  });
+  const timelineBody = el('div', 'timeline-section-body');
   const timelineBar = el('nav', 'timeline-bar');
   timelineBar.setAttribute('aria-label', 'Parallel timelines');
+  timelineBody.append(timelineBar);
+  timelineSection.append(timelinesHeading, timelineBody);
+  registerCollapsibleSection({
+    id: 'timelines',
+    root: timelineSection,
+    button: timelinesCollapseBtn,
+    body: timelineBody,
+  });
   const timelineTabs = new Map();
   let pendingDeleteId = null;
 
@@ -399,8 +548,24 @@ export function mountUI(
   // Per-timeline speed and bulk autoplay controls bar
   const timelineControls = el('section', 'timeline-controls');
   timelineControls.setAttribute('aria-label', 'Timeline controls');
+  const timelineControlsToggle = el('button', 'collapse-toggle timeline-controls-toggle');
+  timelineControlsToggle.type = 'button';
+  timelineControlsToggle.setAttribute('aria-expanded', 'true');
+  timelineControlsToggle.setAttribute('aria-controls', 'section-body-timelineControls');
+  const timelineControlsChevron = el('span', 'collapse-chevron', '▾');
+  timelineControlsChevron.setAttribute('aria-hidden', 'true');
   const activeTimelineLabel = el('span', 'timeline-controls-name', 'Timeline 1');
+  timelineControlsToggle.append(timelineControlsChevron, activeTimelineLabel);
+  timelineControlsToggle.addEventListener('click', () => {
+    toggleSectionCollapse('timelineControls');
+  });
   const timelineControlsActions = el('div', 'timeline-controls-actions');
+  registerCollapsibleSection({
+    id: 'timelineControls',
+    root: timelineControls,
+    button: timelineControlsToggle,
+    body: timelineControlsActions,
+  });
 
   const allAutoToggle = el('label', 'section-toggle global-auto-toggle');
   allAutoToggle.dataset.tooltip = 'Enable or disable all automation for this timeline';
@@ -483,17 +648,42 @@ export function mountUI(
   }
   speedControl.append(speedLabel, speedButtonsGroup);
   timelineControlsActions.append(allAutoToggle, hideLockedOrMaxToggle, speedControl);
-  timelineControls.append(activeTimelineLabel, timelineControlsActions);
+  timelineControls.append(timelineControlsToggle, timelineControlsActions);
 
   // Main two-column grid
   const main = el('main', 'workspace');
 
-  // Resources panel (resources + refining recipes)
+  // Resources panel (stockpile + refining + research)
   const resourcesPanel = el('section', 'panel resources-panel');
   resourcesPanel.setAttribute('aria-labelledby', 'resources-heading');
-  const resourcesHeading = el('h2', 'panel-title', 'Resources');
-  resourcesHeading.id = 'resources-heading';
+  const { heading: resourcesHeading, button: resourcesPanelCollapseBtn } = createCollapsibleHeader({
+    id: 'resourcesPanel',
+    headingTag: 'h2',
+    headingClass: 'panel-heading',
+    headingId: 'resources-heading',
+    titleClass: 'panel-title',
+    titleText: 'Resources',
+    toggleClass: 'panel-collapse-toggle',
+  });
+  const resourcesPanelBody = el('div', 'panel-body');
+  registerCollapsibleSection({
+    id: 'resourcesPanel',
+    root: resourcesPanel,
+    button: resourcesPanelCollapseBtn,
+    body: resourcesPanelBody,
+  });
 
+  // Stockpile subsection
+  const resourcesGroup = el('div', 'control-group');
+  const { heading: resourcesSubHeading, button: resourcesCollapseBtn } = createCollapsibleHeader({
+    id: 'resources',
+    headingTag: 'h3',
+    headingClass: 'section-heading',
+    titleClass: 'section-subtitle',
+    titleText: 'Stockpile',
+    toggleClass: 'section-collapse-toggle',
+  });
+  const resourcesBody = el('div', 'section-body');
   const resourceList = el('div', 'resource-list');
   const resourceCards = new Map();
 
@@ -550,9 +740,27 @@ export function mountUI(
     });
   }
 
+  resourcesBody.append(resourceList);
+  resourcesGroup.append(resourcesSubHeading, resourcesBody);
+  registerCollapsibleSection({
+    id: 'resources',
+    root: resourcesGroup,
+    button: resourcesCollapseBtn,
+    body: resourcesBody,
+    parentId: 'resourcesPanel',
+  });
+
   // Refining subsection
   const refiningGroup = el('div', 'control-group');
-  const refiningLabel = el('h3', 'section-subtitle', 'Refining');
+  const { heading: refiningHeading, button: refiningCollapseBtn } = createCollapsibleHeader({
+    id: 'refining',
+    headingTag: 'h3',
+    headingClass: 'section-heading',
+    titleClass: 'section-subtitle',
+    titleText: 'Refining',
+    toggleClass: 'section-collapse-toggle',
+  });
+  const refiningBody = el('div', 'section-body');
   const recipeList = el('div', 'recipe-list');
   const recipeCards = new Map();
 
@@ -600,11 +808,27 @@ export function mountUI(
     });
   }
 
-  refiningGroup.append(refiningLabel, recipeList);
+  refiningBody.append(recipeList);
+  refiningGroup.append(refiningHeading, refiningBody);
+  registerCollapsibleSection({
+    id: 'refining',
+    root: refiningGroup,
+    button: refiningCollapseBtn,
+    body: refiningBody,
+    parentId: 'resourcesPanel',
+  });
 
   // Research subsection
   const researchGroup = el('div', 'control-group');
-  const researchLabel = el('h3', 'section-subtitle', 'Research');
+  const { heading: researchHeading, button: researchCollapseBtn } = createCollapsibleHeader({
+    id: 'research',
+    headingTag: 'h3',
+    headingClass: 'section-heading',
+    titleClass: 'section-subtitle',
+    titleText: 'Research',
+    toggleClass: 'section-collapse-toggle',
+  });
+  const researchBody = el('div', 'section-body');
 
   const techList = el('div', 'tech-list');
   const techCards = new Map();
@@ -653,18 +877,51 @@ export function mountUI(
     });
   }
 
-  researchGroup.append(researchLabel, techList);
-  resourcesPanel.append(resourcesHeading, resourceList, refiningGroup, researchGroup);
+  researchBody.append(techList);
+  researchGroup.append(researchHeading, researchBody);
+  registerCollapsibleSection({
+    id: 'research',
+    root: researchGroup,
+    button: researchCollapseBtn,
+    body: researchBody,
+    parentId: 'resourcesPanel',
+  });
 
-  // Settlement panel (structures + workforce)
+  resourcesPanelBody.append(resourcesGroup, refiningGroup, researchGroup);
+  resourcesPanel.append(resourcesHeading, resourcesPanelBody);
+
+  // Settlement panel (structures + workforce + expeditions)
   const settlementPanel = el('section', 'panel settlement-panel');
   settlementPanel.setAttribute('aria-labelledby', 'settlement-heading');
-  const settlementHeading = el('h2', 'panel-title', 'Settlement');
-  settlementHeading.id = 'settlement-heading';
+  const { heading: settlementHeading, button: settlementPanelCollapseBtn } =
+    createCollapsibleHeader({
+      id: 'settlementPanel',
+      headingTag: 'h2',
+      headingClass: 'panel-heading',
+      headingId: 'settlement-heading',
+      titleClass: 'panel-title',
+      titleText: 'Settlement',
+      toggleClass: 'panel-collapse-toggle',
+    });
+  const settlementPanelBody = el('div', 'panel-body');
+  registerCollapsibleSection({
+    id: 'settlementPanel',
+    root: settlementPanel,
+    button: settlementPanelCollapseBtn,
+    body: settlementPanelBody,
+  });
 
   // Structures section
   const buildingGroup = el('div', 'control-group');
-  const buildingLabel = el('h3', 'section-subtitle', 'Structures');
+  const { heading: buildingHeading, button: buildingCollapseBtn } = createCollapsibleHeader({
+    id: 'structures',
+    headingTag: 'h3',
+    headingClass: 'section-heading',
+    titleClass: 'section-subtitle',
+    titleText: 'Structures',
+    toggleClass: 'section-collapse-toggle',
+  });
+  const buildingBody = el('div', 'section-body');
   const buildingList = el('div', 'building-list');
   const buildingCards = new Map();
 
@@ -728,11 +985,27 @@ export function mountUI(
     });
   }
 
-  buildingGroup.append(buildingLabel, buildingList);
+  buildingBody.append(buildingList);
+  buildingGroup.append(buildingHeading, buildingBody);
+  registerCollapsibleSection({
+    id: 'structures',
+    root: buildingGroup,
+    button: buildingCollapseBtn,
+    body: buildingBody,
+    parentId: 'settlementPanel',
+  });
 
   // Workforce section
   const workforceGroup = el('div', 'control-group');
-  const workforceLabel = el('h3', 'section-subtitle', 'Workforce');
+  const { heading: workforceHeading, button: workforceCollapseBtn } = createCollapsibleHeader({
+    id: 'workforce',
+    headingTag: 'h3',
+    headingClass: 'section-heading',
+    titleClass: 'section-subtitle',
+    titleText: 'Workforce',
+    toggleClass: 'section-collapse-toggle',
+  });
+  const workforceBody = el('div', 'section-body');
 
   const workforceSummary = el('div', 'workforce-summary');
   const workforceStats = el('div', 'workforce-stats');
@@ -868,11 +1141,27 @@ export function mountUI(
 
   syncJobQuantityUI();
 
-  workforceGroup.append(workforceLabel, workforceSummary, jobList);
+  workforceBody.append(workforceSummary, jobList);
+  workforceGroup.append(workforceHeading, workforceBody);
+  registerCollapsibleSection({
+    id: 'workforce',
+    root: workforceGroup,
+    button: workforceCollapseBtn,
+    body: workforceBody,
+    parentId: 'settlementPanel',
+  });
 
   // Expeditions section
   const expeditionGroup = el('div', 'control-group');
-  const expeditionLabel = el('h3', 'section-subtitle', 'Expeditions');
+  const { heading: expeditionHeading, button: expeditionCollapseBtn } = createCollapsibleHeader({
+    id: 'expeditions',
+    headingTag: 'h3',
+    headingClass: 'section-heading',
+    titleClass: 'section-subtitle',
+    titleText: 'Expeditions',
+    toggleClass: 'section-collapse-toggle',
+  });
+  const expeditionBody = el('div', 'section-body');
   const expeditionList = el('div', 'expedition-list');
   const expeditionCards = new Map();
 
@@ -921,13 +1210,24 @@ export function mountUI(
     });
   }
 
-  expeditionGroup.append(expeditionLabel, expeditionList);
-  settlementPanel.append(settlementHeading, buildingGroup, workforceGroup, expeditionGroup);
+  expeditionBody.append(expeditionList);
+  expeditionGroup.append(expeditionHeading, expeditionBody);
+  registerCollapsibleSection({
+    id: 'expeditions',
+    root: expeditionGroup,
+    button: expeditionCollapseBtn,
+    body: expeditionBody,
+    parentId: 'settlementPanel',
+  });
+
+  settlementPanelBody.append(buildingGroup, workforceGroup, expeditionGroup);
+  settlementPanel.append(settlementHeading, settlementPanelBody);
 
   main.append(resourcesPanel, settlementPanel);
-  shell.append(header, offlineBanner, timelineBar, timelineControls, main);
+  shell.append(header, offlineBanner, timelineSection, timelineControls, main);
   const tooltip = createTooltipController(shell);
   root.replaceChildren(shell);
+  syncCollapseUI();
 
   function syncCardGroupVisibility(groupEl, cardsMap, filterEnabled) {
     let visibleCount = 0;
@@ -950,7 +1250,9 @@ export function mountUI(
         visibleCount += 1;
       }
     }
-    resourceList.hidden = filterEnabled && visibleCount === 0;
+    const isEmptyFiltered = filterEnabled && visibleCount === 0;
+    resourceList.hidden = isEmptyFiltered;
+    resourcesGroup.hidden = isEmptyFiltered;
   }
 
   function syncVisibility() {
@@ -961,6 +1263,7 @@ export function mountUI(
     syncCardGroupVisibility(buildingGroup, buildingCards, filterEnabled);
     syncCardGroupVisibility(workforceGroup, jobCards, filterEnabled);
     syncCardGroupVisibility(expeditionGroup, expeditionCards, filterEnabled);
+    syncCollapseUI();
     tooltip.sync();
   }
 
@@ -1112,6 +1415,7 @@ export function mountUI(
         tab.root.remove();
         timelineTabs.delete(id);
         delete hideLockedOrMaxByTimeline[id];
+        delete collapsedSectionsByTimeline[id];
       }
     }
   }

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   AUTOPLAY_STORAGE_KEY,
+  COLLAPSIBLE_SECTION_IDS,
   DEFAULT_JOB_QUANTITY,
   JOB_QUANTITY_OPTIONS,
   STORAGE_KEY,
@@ -17,6 +18,8 @@ import {
   loadTimelinesWorkspace,
   loadUiPreferences,
   sanitizeAutoplayConfig,
+  sanitizeCollapsedSections,
+  sanitizeCollapsedSectionsByTimeline,
   sanitizeHideLockedOrMaxByTimeline,
   sanitizeJobQuantity,
   sanitizeState,
@@ -614,14 +617,34 @@ test('saveUiPreferences writes under chronociv:ui and round-trips safely', () =>
   assert.equal(UI_PREFS_STORAGE_KEY, 'chronociv:ui');
   assert.equal(DEFAULT_JOB_QUANTITY, 1);
   assert.deepEqual(JOB_QUANTITY_OPTIONS, [1, 5, 'all']);
+  assert.deepEqual(COLLAPSIBLE_SECTION_IDS, [
+    'timelines',
+    'timelineControls',
+    'resourcesPanel',
+    'resources',
+    'refining',
+    'research',
+    'settlementPanel',
+    'structures',
+    'workforce',
+    'expeditions',
+  ]);
   assert.deepEqual(createDefaultUiPreferences(), {
     hideLockedOrMaxByTimeline: {},
+    collapsedSectionsByTimeline: {},
     jobQuantity: 1,
   });
 
   assert.equal(
     saveUiPreferences(
-      { hideLockedOrMaxByTimeline: { 'timeline-1': false, 'timeline-2': true }, jobQuantity: 5 },
+      {
+        hideLockedOrMaxByTimeline: { 'timeline-1': false, 'timeline-2': true },
+        collapsedSectionsByTimeline: {
+          'timeline-1': { resources: true, research: true },
+          'timeline-2': { timelines: true },
+        },
+        jobQuantity: 5,
+      },
       storage,
     ),
     true,
@@ -629,6 +652,10 @@ test('saveUiPreferences writes under chronociv:ui and round-trips safely', () =>
   assert.ok(storage.raw.has(UI_PREFS_STORAGE_KEY));
   assert.deepEqual(loadUiPreferences(storage), {
     hideLockedOrMaxByTimeline: { 'timeline-1': false, 'timeline-2': true },
+    collapsedSectionsByTimeline: {
+      'timeline-1': { resources: true, research: true },
+      'timeline-2': { timelines: true },
+    },
     jobQuantity: 5,
   });
 
@@ -638,6 +665,7 @@ test('saveUiPreferences writes under chronociv:ui and round-trips safely', () =>
   );
   assert.deepEqual(loadUiPreferences(storage), {
     hideLockedOrMaxByTimeline: {},
+    collapsedSectionsByTimeline: {},
     jobQuantity: 'all',
   });
 
@@ -647,6 +675,7 @@ test('saveUiPreferences writes under chronociv:ui and round-trips safely', () =>
   );
   assert.deepEqual(loadUiPreferences(storage), {
     hideLockedOrMaxByTimeline: {},
+    collapsedSectionsByTimeline: {},
     jobQuantity: 1,
   });
 
@@ -685,41 +714,78 @@ test('sanitizeUiPreferences and loadUiPreferences normalize invalid inputs and f
     { 'timeline-1': true, 'timeline-2': false, 'timeline-7': true },
   );
 
+  assert.deepEqual(sanitizeCollapsedSections(null), {});
+  assert.deepEqual(sanitizeCollapsedSections(['resources']), {});
+  assert.deepEqual(
+    sanitizeCollapsedSections({
+      resources: true,
+      refining: false,
+      research: 'true',
+      structures: 1,
+      unknownSection: true,
+      expeditions: true,
+    }),
+    { resources: true, expeditions: true },
+  );
+
+  assert.deepEqual(sanitizeCollapsedSectionsByTimeline(null), {});
+  assert.deepEqual(sanitizeCollapsedSectionsByTimeline(['timeline-1']), {});
+  assert.deepEqual(
+    sanitizeCollapsedSectionsByTimeline({
+      '': { resources: true },
+      '   ': { resources: true },
+      'timeline-1': { resources: false, unknown: true },
+      'timeline-2': 'invalid',
+      'timeline-3': { timelines: true, workforce: true, bogus: true, research: false },
+    }),
+    { 'timeline-3': { timelines: true, workforce: true } },
+  );
+
   assert.equal(sanitizeUiPreferences(null), null);
   assert.equal(sanitizeUiPreferences([]), null);
   assert.deepEqual(sanitizeUiPreferences({}), {
     hideLockedOrMaxByTimeline: {},
+    collapsedSectionsByTimeline: {},
     jobQuantity: 1,
   });
   assert.deepEqual(
     sanitizeUiPreferences({
       hideResearched: true,
       hideLockedOrMaxByTimeline: { 'timeline-1': 'true', 'timeline-2': false, 'timeline-3': 1 },
+      collapsedSectionsByTimeline: {
+        'timeline-1': { resources: false, unknown: true },
+        'timeline-2': { settlementPanel: true, bogus: true },
+      },
       jobQuantity: 99,
     }),
     {
       hideLockedOrMaxByTimeline: { 'timeline-2': false },
+      collapsedSectionsByTimeline: { 'timeline-2': { settlementPanel: true } },
       jobQuantity: 1,
     },
   );
   assert.deepEqual(
     sanitizeUiPreferences({
       hideLockedOrMaxByTimeline: ['timeline-1'],
+      collapsedSectionsByTimeline: ['timeline-1'],
       jobQuantity: 'all',
     }),
     {
       hideLockedOrMaxByTimeline: {},
+      collapsedSectionsByTimeline: {},
       jobQuantity: 'all',
     },
   );
   assert.deepEqual(
     sanitizeUiPreferences({
       hideLockedOrMaxByTimeline: { 'timeline-1': true, 'timeline-2': false, '': true },
+      collapsedSectionsByTimeline: { 'timeline-1': { timelines: true } },
       jobQuantity: 5,
       extra: 'ignored',
     }),
     {
       hideLockedOrMaxByTimeline: { 'timeline-1': true, 'timeline-2': false },
+      collapsedSectionsByTimeline: { 'timeline-1': { timelines: true } },
       jobQuantity: 5,
     },
   );
@@ -727,6 +793,7 @@ test('sanitizeUiPreferences and loadUiPreferences normalize invalid inputs and f
     sanitizeUiPreferences({ hideLockedOrMaxByTimeline: { 'timeline-2': false } }),
     {
       hideLockedOrMaxByTimeline: { 'timeline-2': false },
+      collapsedSectionsByTimeline: {},
       jobQuantity: 1,
     },
   );

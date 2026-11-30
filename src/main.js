@@ -4,6 +4,7 @@ import {
   createDefaultUiPreferences,
   loadTimelinesWorkspace,
   loadUiPreferences,
+  sanitizeCollapsedSections,
   saveTimelinesWorkspace,
   saveUiPreferences,
 } from './runtime/storage.js';
@@ -40,6 +41,7 @@ function updateAutoplayFlag(section, key, enabled) {
 
 const ui = mountUI(root, {
   initialHideLockedOrMaxByTimeline: uiPreferences.hideLockedOrMaxByTimeline,
+  initialCollapsedSectionsByTimeline: uiPreferences.collapsedSectionsByTimeline,
   initialJobQuantity: uiPreferences.jobQuantity,
   onBuyBuilding(buildingId) {
     loop.dispatch({ type: 'BUY_BUILDING', buildingId });
@@ -98,6 +100,21 @@ const ui = mountUI(root, {
     };
     saveUiPreferences(uiPreferences);
   },
+  onSetCollapsedSections(timelineId, collapsedSections) {
+    if (!timelineId) return;
+    const sanitized = sanitizeCollapsedSections(collapsedSections);
+    const nextMap = { ...uiPreferences.collapsedSectionsByTimeline };
+    if (Object.keys(sanitized).length > 0) {
+      nextMap[timelineId] = sanitized;
+    } else {
+      delete nextMap[timelineId];
+    }
+    uiPreferences = {
+      ...uiPreferences,
+      collapsedSectionsByTimeline: nextMap,
+    };
+    saveUiPreferences(uiPreferences);
+  },
   onNewTimeline() {
     loop.createTimeline();
   },
@@ -107,14 +124,22 @@ const ui = mountUI(root, {
   onDeleteTimeline(timelineId) {
     const canDelete = (loop.getSnapshot().timelines?.length ?? 0) > 1;
     loop.deleteTimeline(timelineId);
-    if (canDelete && uiPreferences.hideLockedOrMaxByTimeline?.[timelineId] !== undefined) {
-      const nextMap = { ...uiPreferences.hideLockedOrMaxByTimeline };
-      delete nextMap[timelineId];
-      uiPreferences = {
-        ...uiPreferences,
-        hideLockedOrMaxByTimeline: nextMap,
-      };
-      saveUiPreferences(uiPreferences);
+    if (canDelete) {
+      const hasHideOverride = uiPreferences.hideLockedOrMaxByTimeline?.[timelineId] !== undefined;
+      const hasCollapseOverride =
+        uiPreferences.collapsedSectionsByTimeline?.[timelineId] !== undefined;
+      if (hasHideOverride || hasCollapseOverride) {
+        const nextHideMap = { ...uiPreferences.hideLockedOrMaxByTimeline };
+        const nextCollapseMap = { ...uiPreferences.collapsedSectionsByTimeline };
+        delete nextHideMap[timelineId];
+        delete nextCollapseMap[timelineId];
+        uiPreferences = {
+          ...uiPreferences,
+          hideLockedOrMaxByTimeline: nextHideMap,
+          collapsedSectionsByTimeline: nextCollapseMap,
+        };
+        saveUiPreferences(uiPreferences);
+      }
     }
   },
   onSetTimelineSpeed(speed, timelineId) {

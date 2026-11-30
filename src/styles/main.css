@@ -62,6 +62,56 @@ body {
   border-bottom: 1px solid var(--border-subtle);
 }
 
+.top-bar-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.55rem;
+}
+
+.collapse-all-btn {
+  font: inherit;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  padding: 0.45rem 0.75rem;
+  cursor: pointer;
+  transition:
+    color 120ms ease,
+    background-color 120ms ease,
+    border-color 120ms ease,
+    transform 60ms ease;
+}
+
+.collapse-all-btn:hover {
+  color: var(--text-primary);
+  background: var(--bg-elevated);
+  border-color: var(--border-strong);
+}
+
+.collapse-all-btn:active {
+  transform: translateY(1px);
+}
+
+.collapse-all-btn:focus-visible {
+  outline: 2px solid var(--accent-amber);
+  outline-offset: 2px;
+}
+
+.collapse-all-btn.is-collapsed {
+  color: var(--accent-amber);
+  background: var(--accent-amber-dim);
+  border-color: rgba(212, 162, 89, 0.45);
+}
+
+.collapse-all-btn.is-collapsed:hover {
+  background: rgba(212, 162, 89, 0.24);
+  border-color: var(--accent-amber);
+}
+
 .new-timeline-btn {
   font: inherit;
   font-size: 0.84rem;
@@ -246,6 +296,20 @@ body {
   margin: 0;
   font-size: 0.78rem;
   color: var(--text-muted);
+}
+
+.timeline-section {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 0.75rem 1rem;
+}
+
+.timeline-section.is-collapsed {
+  gap: 0;
 }
 
 .timeline-bar {
@@ -460,6 +524,14 @@ body {
   gap: 0.75rem 1.1rem;
 }
 
+.timeline-controls-actions[hidden] {
+  display: none;
+}
+
+.timeline-controls.is-collapsed {
+  gap: 0;
+}
+
 .global-auto-toggle.is-partial {
   color: var(--accent-amber);
 }
@@ -576,6 +648,84 @@ body {
   gap: 1.1rem;
 }
 
+.panel.is-collapsed {
+  gap: 0;
+}
+
+.panel-body {
+  display: flex;
+  flex-direction: column;
+  gap: 1.1rem;
+}
+
+.bar-heading,
+.panel-heading,
+.section-heading {
+  margin: 0;
+}
+
+.control-group:not(.is-collapsed) > .section-heading {
+  margin-bottom: 0.55rem;
+}
+
+.collapse-toggle {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.15rem 0.25rem;
+  margin: -0.15rem -0.25rem;
+  font: inherit;
+  text-align: left;
+  color: inherit;
+  background: transparent;
+  border: none;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition:
+    color 120ms ease,
+    background-color 120ms ease;
+}
+
+.collapse-toggle:hover {
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.collapse-toggle:focus-visible {
+  outline: 2px solid var(--accent-amber);
+  outline-offset: 2px;
+}
+
+.timeline-controls-toggle {
+  width: auto;
+  margin: 0;
+  padding: 0.2rem 0.4rem;
+}
+
+.collapse-chevron {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 0.9rem;
+  flex-shrink: 0;
+  font-size: 0.75rem;
+  line-height: 1;
+  color: var(--text-muted);
+  transition: transform 140ms ease, color 120ms ease;
+}
+
+.collapse-toggle:hover .collapse-chevron {
+  color: var(--text-primary);
+}
+
+.collapse-toggle[aria-expanded='false'] .collapse-chevron {
+  transform: rotate(-90deg);
+}
+
+.collapsible-body[hidden] {
+  display: none;
+}
+
 .panel-title {
   margin: 0;
   font-size: 0.85rem;
@@ -586,7 +736,7 @@ body {
 }
 
 .section-subtitle {
-  margin: 0 0 0.55rem;
+  margin: 0;
   font-size: 0.8rem;
   font-weight: 600;
   color: var(--text-muted);
@@ -1265,6 +1415,15 @@ body {
 @media (max-width: 720px) {
   .app-shell {
     padding: 1rem 0.9rem 2rem;
+  }
+
+  .top-bar-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+
+  .timeline-section {
+    padding: 0.65rem 0.85rem;
   }
 
   .timeline-tab {

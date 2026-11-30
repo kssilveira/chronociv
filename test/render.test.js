@@ -1541,3 +1541,168 @@ test('Hide locked/max collapses empty resource-list when all revealed resources 
   assert.equal(foodCard.hidden, true);
   assert.equal(resourceList.hidden, true);
 });
+
+test('all 10 sections collapse per timeline, support Expand/Collapse all, and stay independent of Hide locked/max', async (t) => {
+  const prevDocument = globalThis.document;
+  const prevWindow = globalThis.window;
+  const { root, documentStub, windowStub } = createDomStub();
+
+  globalThis.document = documentStub;
+  globalThis.window = windowStub;
+  t.after(() => {
+    globalThis.document = prevDocument;
+    globalThis.window = prevWindow;
+  });
+
+  const collapseCalls = [];
+  const ui = mountUI(root, {
+    initialHideLockedOrMaxByTimeline: { t1: false, t2: true },
+    initialCollapsedSectionsByTimeline: {
+      t2: { timelines: true, research: true },
+    },
+    onSetCollapsedSections(timelineId, collapsedSections) {
+      collapseCalls.push({ timelineId, collapsedSections });
+    },
+  });
+
+  const state1 = createInitialState();
+  const state2 = createInitialState();
+  state2.buildings.gardenPlot = 1;
+  state2.buildings.hut = 1;
+  state2.buildings.library = 1;
+
+  const timelines = [
+    { id: 't1', name: 'T1', state: state1, autoplay: createDefaultAutoplay(), speed: 1 },
+    { id: 't2', name: 'T2', state: state2, autoplay: createDefaultAutoplay(), speed: 1 },
+  ];
+
+  const expectedSectionIds = [
+    'timelines',
+    'timelineControls',
+    'resourcesPanel',
+    'resources',
+    'refining',
+    'research',
+    'settlementPanel',
+    'structures',
+    'workforce',
+    'expeditions',
+  ];
+
+  const getSection = (id) => {
+    const sectionRoot = findOne(root, (el) => el.dataset?.sectionId === id);
+    assert.ok(sectionRoot, `Expected section root for "${id}"`);
+    const body = findOne(sectionRoot, (el) => el.id === `section-body-${id}`);
+    assert.ok(body, `Expected collapsible body for "${id}"`);
+    const button = findOne(
+      sectionRoot,
+      (el) => el.classList?.contains('collapse-toggle') && el.getAttribute?.('aria-controls') === `section-body-${id}`,
+    );
+    assert.ok(button, `Expected collapse toggle button for "${id}"`);
+    return { root: sectionRoot, body, button };
+  };
+
+  const collapseAllBtn = findOne(root, (el) => el.classList?.contains('collapse-all-btn'));
+  assert.ok(collapseAllBtn, 'Collapse all button should mount in top bar');
+
+  const hideCheckbox = findOne(root, (el) =>
+    el.getAttribute?.('aria-label') === 'Hide locked/max',
+  );
+  assert.ok(hideCheckbox);
+
+  // 1. Mounts all 10 sections expanded on t1
+  ui.update({ version: 1, activeTimelineId: 't1', nextNumber: 3, timelines });
+  assert.equal(collapseAllBtn.textContent, 'Collapse all');
+  assert.equal(collapseAllBtn.getAttribute('aria-pressed'), 'false');
+
+  for (const id of expectedSectionIds) {
+    const sec = getSection(id);
+    assert.equal(sec.button.getAttribute('aria-expanded'), 'true', `${id} should start expanded`);
+    assert.equal(sec.body.hidden, false, `${id} body should start visible`);
+    assert.equal(sec.root.classList.contains('is-collapsed'), false);
+  }
+
+  // 2. Clicking a section toggle collapses only that section and emits onSetCollapsedSections
+  const refiningSec = getSection('refining');
+  refiningSec.button.click();
+  assert.equal(refiningSec.button.getAttribute('aria-expanded'), 'false');
+  assert.equal(refiningSec.body.hidden, true);
+  assert.equal(refiningSec.root.classList.contains('is-collapsed'), true);
+  assert.equal(getSection('resources').body.hidden, false);
+  assert.deepEqual(collapseCalls.at(-1), {
+    timelineId: 't1',
+    collapsedSections: { refining: true },
+  });
+  assert.equal(collapseAllBtn.textContent, 'Collapse all');
+
+  // 3. Switching to t2 hydrates initialCollapsedSectionsByTimeline independently
+  ui.update({ version: 1, activeTimelineId: 't2', nextNumber: 3, timelines });
+  assert.equal(getSection('refining').body.hidden, false);
+  assert.equal(getSection('timelines').body.hidden, true);
+  assert.equal(getSection('timelines').button.getAttribute('aria-expanded'), 'false');
+  assert.equal(getSection('research').body.hidden, true);
+  assert.equal(getSection('research').root.classList.contains('is-collapsed'), true);
+
+  // 4. Toggling Hide locked/max preserves user collapse state and keeps empty-group hiding independent
+  assert.equal(hideCheckbox.checked, true);
+  assert.equal(getSection('expeditions').root.hidden, true); // empty-hidden on t2
+  assert.equal(getSection('expeditions').body.hidden, false); // not user-collapsed
+  hideCheckbox.checked = false;
+  for (const fn of hideCheckbox.listeners.get('change') ?? []) {
+    fn({ target: hideCheckbox });
+  }
+  assert.equal(getSection('expeditions').root.hidden, false);
+  assert.equal(getSection('research').body.hidden, true); // still user-collapsed
+
+  // Turn Hide locked/max back ON for t2 and collapse remaining visible top-level sections manually
+  hideCheckbox.checked = true;
+  for (const fn of hideCheckbox.listeners.get('change') ?? []) {
+    fn({ target: hideCheckbox });
+  }
+  // Currently visible uncollapsed top-level sections on t2: timelineControls, resourcesPanel, settlementPanel
+  // Plus visible uncollapsed subsections under resourcesPanel: resources, refining (research already collapsed)
+  // Plus visible uncollapsed subsections under settlementPanel: structures, workforce (expeditions is root.hidden)
+  for (const id of ['resources', 'refining', 'structures', 'workforce', 'timelineControls']) {
+    getSection(id).button.click();
+  }
+  // Collapsing parent panels hides remaining visible top-level sections while expeditions is hidden by filter
+  getSection('resourcesPanel').button.click();
+  getSection('settlementPanel').button.click();
+  assert.equal(collapseAllBtn.textContent, 'Expand all');
+  assert.equal(collapseAllBtn.getAttribute('aria-pressed'), 'true');
+  assert.equal(collapseAllBtn.classList.contains('is-collapsed'), true);
+
+  // Clicking Expand all expands all sections for t2 and resets button to Collapse all
+  collapseAllBtn.click();
+  assert.equal(collapseAllBtn.textContent, 'Collapse all');
+  assert.equal(collapseAllBtn.getAttribute('aria-pressed'), 'false');
+  assert.deepEqual(collapseCalls.at(-1), { timelineId: 't2', collapsedSections: {} });
+  for (const id of expectedSectionIds) {
+    assert.equal(getSection(id).body.hidden, false);
+    assert.equal(getSection(id).button.getAttribute('aria-expanded'), 'true');
+  }
+
+  // 5. Switch back to t1: t1 still has only refining collapsed, then Collapse all collapses all 10 on t1
+  ui.update({ version: 1, activeTimelineId: 't1', nextNumber: 3, timelines });
+  assert.equal(getSection('refining').body.hidden, true);
+  assert.equal(getSection('timelines').body.hidden, false);
+
+  collapseAllBtn.click();
+  assert.equal(collapseAllBtn.textContent, 'Expand all');
+  assert.equal(collapseAllBtn.getAttribute('aria-pressed'), 'true');
+  const allCollapsedExpected = Object.fromEntries(expectedSectionIds.map((id) => [id, true]));
+  assert.deepEqual(collapseCalls.at(-1), {
+    timelineId: 't1',
+    collapsedSections: allCollapsedExpected,
+  });
+  for (const id of expectedSectionIds) {
+    assert.equal(getSection(id).body.hidden, true);
+    assert.equal(getSection(id).button.getAttribute('aria-expanded'), 'false');
+    assert.equal(getSection(id).root.classList.contains('is-collapsed'), true);
+  }
+
+  // Verify CSS hides .collapsible-body[hidden] and .timeline-controls-actions[hidden]
+  const css = await readFile(new URL('../src/styles/main.css', import.meta.url), 'utf8');
+  assert.match(css, /\.collapsible-body\[hidden\]\s*\{[^}]*display:\s*none\s*;/);
+  assert.match(css, /\.timeline-controls-actions\[hidden\]\s*\{[^}]*display:\s*none\s*;/);
+});

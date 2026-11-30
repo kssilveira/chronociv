@@ -22,6 +22,18 @@ export const TIMELINES_STORAGE_KEY = 'chronociv:timelines';
 export const UI_PREFS_STORAGE_KEY = 'chronociv:ui';
 export const DEFAULT_JOB_QUANTITY = 1;
 export const JOB_QUANTITY_OPTIONS = Object.freeze([1, 5, 'all']);
+export const COLLAPSIBLE_SECTION_IDS = Object.freeze([
+  'timelines',
+  'timelineControls',
+  'resourcesPanel',
+  'resources',
+  'refining',
+  'research',
+  'settlementPanel',
+  'structures',
+  'workforce',
+  'expeditions',
+]);
 
 /**
  * Return `value` if it is a supported job assignment quantity, otherwise `DEFAULT_JOB_QUANTITY`.
@@ -382,10 +394,50 @@ export function sanitizeHideLockedOrMaxByTimeline(raw) {
 }
 
 /**
+ * Normalize a collapsed-sections map, keeping only supported section IDs set to `true`.
+ */
+export function sanitizeCollapsedSections(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return {};
+  }
+  const result = {};
+  for (const id of COLLAPSIBLE_SECTION_IDS) {
+    if (raw[id] === true) {
+      result[id] = true;
+    }
+  }
+  return result;
+}
+
+/**
+ * Normalize a per-timeline collapsed-sections map, dropping empty timelines and invalid entries.
+ */
+export function sanitizeCollapsedSectionsByTimeline(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return {};
+  }
+  const result = {};
+  for (const [timelineId, sections] of Object.entries(raw)) {
+    if (typeof timelineId !== 'string' || timelineId.trim() === '') {
+      continue;
+    }
+    const sanitized = sanitizeCollapsedSections(sections);
+    if (Object.keys(sanitized).length > 0) {
+      result[timelineId] = sanitized;
+    }
+  }
+  return result;
+}
+
+/**
  * Create the default persisted UI preferences.
  */
 export function createDefaultUiPreferences() {
-  return { hideLockedOrMaxByTimeline: {}, jobQuantity: DEFAULT_JOB_QUANTITY };
+  return {
+    hideLockedOrMaxByTimeline: {},
+    collapsedSectionsByTimeline: {},
+    jobQuantity: DEFAULT_JOB_QUANTITY,
+  };
 }
 
 /**
@@ -397,6 +449,9 @@ export function sanitizeUiPreferences(raw) {
   }
   return {
     hideLockedOrMaxByTimeline: sanitizeHideLockedOrMaxByTimeline(raw.hideLockedOrMaxByTimeline),
+    collapsedSectionsByTimeline: sanitizeCollapsedSectionsByTimeline(
+      raw.collapsedSectionsByTimeline,
+    ),
     jobQuantity: sanitizeJobQuantity(raw.jobQuantity),
   };
 }
