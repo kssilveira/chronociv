@@ -1016,3 +1016,39 @@ test('Barn uses true self-expanding max count, continuous progress, and accurate
   const simulatedSeconds = sim.tick / TICKS_PER_SECOND;
   assert.ok(Math.abs(estimate.seconds - simulatedSeconds) < 1);
 });
+
+test('ASSIGN_JOB supports MAX_SAFE_INTEGER deltas for assign-all and remove-all without auto-refill when disabled', () => {
+  const state = {
+    ...createInitialState(),
+    resources: { food: 100, wood: 0, science: 0 },
+    buildings: { gardenPlot: 2, hut: 3, library: 0, barn: 0 }, // 6 settlers
+    jobs: { woodcutter: 2, scholar: 0, farmer: 0 },
+  };
+
+  // Assign all remaining idle settlers (4) using +Number.MAX_SAFE_INTEGER
+  const assignAll = tick(state, [
+    { type: 'ASSIGN_JOB', jobId: 'woodcutter', delta: Number.MAX_SAFE_INTEGER },
+  ]);
+  assert.equal(assignAll.state.jobs.woodcutter, 6);
+  assert.equal(getIdleSettlers(assignAll.state), 0);
+  assert.deepEqual(assignAll.events, [
+    { type: 'JOB_ASSIGNED', jobId: 'woodcutter', delta: 4, assigned: 6, source: 'player' },
+  ]);
+
+  // Remove all settlers from woodcutter using -Number.MAX_SAFE_INTEGER with woodcutter autoplay disabled
+  const removeAll = tick(
+    assignAll.state,
+    [{ type: 'ASSIGN_JOB', jobId: 'woodcutter', delta: -Number.MAX_SAFE_INTEGER }],
+    { jobs: { woodcutter: false } },
+  );
+  assert.equal(removeAll.state.jobs.woodcutter, 0);
+  assert.equal(getIdleSettlers(removeAll.state), 6);
+  assert.deepEqual(removeAll.events, [
+    { type: 'JOB_ASSIGNED', jobId: 'woodcutter', delta: -6, assigned: 0, source: 'player' },
+  ]);
+
+  // Subsequent ticks keep workers idle while autoplay for that job remains false
+  const nextTick = tick(removeAll.state, [], { jobs: { woodcutter: false } });
+  assert.equal(nextTick.state.jobs.woodcutter, 0);
+  assert.equal(getIdleSettlers(nextTick.state), 6);
+});

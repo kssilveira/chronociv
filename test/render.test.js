@@ -63,6 +63,7 @@ function createDomStub() {
       this.disabled = false;
       this.checked = false;
       this.textContent = '';
+      this.listeners = new Map();
     }
 
     get className() {
@@ -126,7 +127,27 @@ function createDomStub() {
       this.attributes.delete(name);
     }
 
-    addEventListener() {}
+    addEventListener(type, fn) {
+      let handlers = this.listeners.get(type);
+      if (!handlers) {
+        handlers = [];
+        this.listeners.set(type, handlers);
+      }
+      handlers.push(fn);
+    }
+
+    click() {
+      if (this.disabled) return;
+      const event = {
+        target: this,
+        currentTarget: this,
+        stopPropagation() {},
+        preventDefault() {},
+      };
+      for (const fn of this.listeners.get('click') ?? []) {
+        fn(event);
+      }
+    }
 
     contains(other) {
       let node = other;
@@ -353,4 +374,144 @@ test('Barn card renders locked until Agriculture is researched, unlocks with max
   assert.equal(maxTrack.hidden, true);
   assert.equal(barnCard.dataset.tooltipStatus, 'Requires Agriculture');
   assert.equal(barnCard.dataset.tooltipMax, '');
+});
+
+test('workforce moves upkeep to tooltip, toggles 1/5/All quantity, and disables auto on minus click', (t) => {
+  const prevDocument = globalThis.document;
+  const prevWindow = globalThis.window;
+  const { root, documentStub, windowStub } = createDomStub();
+
+  globalThis.document = documentStub;
+  globalThis.window = windowStub;
+  t.after(() => {
+    globalThis.document = prevDocument;
+    globalThis.window = prevWindow;
+  });
+
+  const callOrder = [];
+  const quantityChanges = [];
+
+  const ui = mountUI(root, {
+    initialJobQuantity: 5,
+    onAssignJob(jobId, delta) {
+      callOrder.push({ kind: 'assign', jobId, delta });
+    },
+    onToggleAutoJob(jobId, enabled) {
+      callOrder.push({ kind: 'auto', jobId, enabled });
+    },
+    onChangeJobQuantity(quantity) {
+      quantityChanges.push(quantity);
+    },
+  });
+
+  const summary = findOne(root, (el) => el.classList?.contains('workforce-summary'));
+  assert.ok(summary, 'Workforce summary should be mounted');
+  assert.equal(
+    findOne(summary, (el) => el.classList?.contains('workforce-upkeep')),
+    null,
+    'Visible .workforce-upkeep element should be removed',
+  );
+
+  const statsEl = findOne(summary, (el) => el.classList?.contains('workforce-stats'));
+  assert.ok(statsEl, 'Workforce stats wrapper should be mounted');
+  assert.equal(statsEl.dataset.tooltip, 'Each settler consumes 0.6 Food/s.');
+  assert.equal(statsEl.dataset.tooltipStatus, 'Upkeep: 0.0 Food/s');
+  assert.equal(statsEl.dataset.tooltipStatusTone, 'muted');
+
+  const qtyButtons = findAll(summary, (el) => el.classList?.contains('qty-btn'));
+  assert.deepEqual(
+    qtyButtons.map((btn) => btn.textContent),
+    ['1', '5', 'All'],
+  );
+  const [btn1, btn5, btnAll] = qtyButtons;
+
+  // Initial quantity from initialJobQuantity: 5
+  assert.equal(btn1.classList.contains('is-active'), false);
+  assert.equal(btn1.getAttribute('aria-pressed'), 'false');
+  assert.equal(btn5.classList.contains('is-active'), true);
+  assert.equal(btn5.getAttribute('aria-pressed'), 'true');
+  assert.equal(btnAll.classList.contains('is-active'), false);
+
+  const jobCards = findAll(root, (el) => el.classList?.contains('job-card'));
+  const woodcutterCard = jobCards.find((card) =>
+    findOne(card, (el) => el.classList?.contains('btn-title') && el.textContent === 'Woodcutter'),
+  );
+  assert.ok(woodcutterCard);
+  const minusBtn = findOne(woodcutterCard, (el) => el.textContent === '−');
+  const plusBtn = findOne(woodcutterCard, (el) => el.textContent === '+');
+
+  assert.equal(minusBtn.getAttribute('aria-label'), 'Remove 5 Woodcutter');
+  assert.equal(plusBtn.getAttribute('aria-label'), 'Assign 5 Woodcutter');
+
+  // Update with 1 Hut (2 settlers, 1 woodcutter, 1 idle) and auto ON for woodcutter
+  const state = createInitialState();
+  state.buildings.hut = 1;
+  state.jobs.woodcutter = 1;
+  const autoplay = createDefaultAutoplay();
+  autoplay.jobs.woodcutter = true;
+
+  ui.update({
+    version: 1,
+    activeTimelineId: 'timeline-1',
+    nextNumber: 2,
+    timelines: [{ id: 'timeline-1', name: 'Timeline 1', state, autoplay, speed: 1 }],
+  });
+
+  assert.equal(statsEl.dataset.tooltipStatus, 'Upkeep: -1.2 Food/s');
+  assert.equal(statsEl.dataset.tooltipStatusTone, 'deficit');
+
+  // Clicking + with quantity=5 and auto=ON does NOT disable auto
+  plusBtn.click();
+  assert.deepEqual(callOrder, [{ kind: 'assign', jobId: 'woodcutter', delta: 5 }]);
+
+  // Clicking - with quantity=5 and auto=ON disables auto BEFORE dispatching negative delta
+  callOrder.length = 0;
+  minusBtn.click();
+  assert.deepEqual(callOrder, [
+    { kind: 'auto', jobId: 'woodcutter', enabled: false },
+    { kind: 'assign', jobId: 'woodcutter', delta: -5 },
+  ]);
+
+  // Simulate auto turned OFF in snapshot; clicking - again does NOT re-emit onToggleAutoJob
+  autoplay.jobs.woodcutter = false;
+  ui.update({
+    version: 1,
+    activeTimelineId: 'timeline-1',
+    nextNumber: 2,
+    timelines: [{ id: 'timeline-1', name: 'Timeline 1', state, autoplay, speed: 1 }],
+  });
+  callOrder.length = 0;
+  minusBtn.click();
+  assert.deepEqual(callOrder, [{ kind: 'assign', jobId: 'woodcutter', delta: -5 }]);
+
+  // Switch quantity to All
+  btnAll.click();
+  assert.equal(btn5.classList.contains('is-active'), false);
+  assert.equal(btnAll.classList.contains('is-active'), true);
+  assert.equal(btnAll.getAttribute('aria-pressed'), 'true');
+  assert.equal(minusBtn.getAttribute('aria-label'), 'Remove all Woodcutter');
+  assert.equal(plusBtn.getAttribute('aria-label'), 'Assign all Woodcutter');
+
+  callOrder.length = 0;
+  plusBtn.click();
+  minusBtn.click();
+  assert.deepEqual(callOrder, [
+    { kind: 'assign', jobId: 'woodcutter', delta: Number.MAX_SAFE_INTEGER },
+    { kind: 'assign', jobId: 'woodcutter', delta: -Number.MAX_SAFE_INTEGER },
+  ]);
+
+  // Switch quantity to 1
+  btn1.click();
+  assert.equal(btn1.classList.contains('is-active'), true);
+  assert.equal(minusBtn.getAttribute('aria-label'), 'Remove Woodcutter');
+  assert.equal(plusBtn.getAttribute('aria-label'), 'Assign Woodcutter');
+
+  callOrder.length = 0;
+  plusBtn.click();
+  minusBtn.click();
+  assert.deepEqual(callOrder, [
+    { kind: 'assign', jobId: 'woodcutter', delta: 1 },
+    { kind: 'assign', jobId: 'woodcutter', delta: -1 },
+  ]);
+  assert.deepEqual(quantityChanges, ['all', 1]);
 });

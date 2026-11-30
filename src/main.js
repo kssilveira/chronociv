@@ -42,6 +42,7 @@ function updateAutoplayFlag(section, key, enabled) {
 
 const ui = mountUI(root, {
   initialHideResearched: uiPreferences.hideResearched,
+  initialJobQuantity: uiPreferences.jobQuantity,
   onBuyBuilding(buildingId) {
     loop.dispatch({ type: 'BUY_BUILDING', buildingId });
   },
@@ -55,10 +56,20 @@ const ui = mountUI(root, {
     updateAutoplayFlag('recipes', recipeId, enabled);
   },
   onAssignJob(jobId, delta) {
+    if (delta < 0 && loop.getActiveTimeline().autoplay?.jobs?.[jobId] === true) {
+      updateAutoplayFlag('jobs', jobId, false);
+    }
     loop.dispatch({ type: 'ASSIGN_JOB', jobId, delta });
   },
   onToggleAutoJob(jobId, enabled) {
     updateAutoplayFlag('jobs', jobId, enabled);
+  },
+  onChangeJobQuantity(quantity) {
+    uiPreferences = {
+      ...uiPreferences,
+      jobQuantity: quantity,
+    };
+    saveUiPreferences(uiPreferences);
   },
   onResearchTech(techId) {
     loop.dispatch({ type: 'RESEARCH_TECH', techId });

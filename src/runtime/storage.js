@@ -13,6 +13,15 @@ export const STORAGE_KEY = 'chronociv:state';
 export const AUTOPLAY_STORAGE_KEY = 'chronociv:autoplay';
 export const TIMELINES_STORAGE_KEY = 'chronociv:timelines';
 export const UI_PREFS_STORAGE_KEY = 'chronociv:ui';
+export const DEFAULT_JOB_QUANTITY = 1;
+export const JOB_QUANTITY_OPTIONS = Object.freeze([1, 5, 'all']);
+
+/**
+ * Return `value` if it is a supported job assignment quantity, otherwise `DEFAULT_JOB_QUANTITY`.
+ */
+export function sanitizeJobQuantity(value) {
+  return JOB_QUANTITY_OPTIONS.includes(value) ? value : DEFAULT_JOB_QUANTITY;
+}
 
 const RESOURCE_PRECISION = 1e6;
 
@@ -338,7 +347,7 @@ export function clearTimelinesWorkspace(storage = getDefaultStorage()) {
  * Create the default persisted UI preferences.
  */
 export function createDefaultUiPreferences() {
-  return { hideResearched: false };
+  return { hideResearched: false, jobQuantity: DEFAULT_JOB_QUANTITY };
 }
 
 /**
@@ -350,6 +359,7 @@ export function sanitizeUiPreferences(raw) {
   }
   return {
     hideResearched: raw.hideResearched === true,
+    jobQuantity: sanitizeJobQuantity(raw.jobQuantity),
   };
 }
 

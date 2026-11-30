@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   AUTOPLAY_STORAGE_KEY,
+  DEFAULT_JOB_QUANTITY,
+  JOB_QUANTITY_OPTIONS,
   STORAGE_KEY,
   TIMELINES_STORAGE_KEY,
   UI_PREFS_STORAGE_KEY,
@@ -15,6 +17,7 @@ import {
   loadTimelinesWorkspace,
   loadUiPreferences,
   sanitizeAutoplayConfig,
+  sanitizeJobQuantity,
   sanitizeState,
   sanitizeTimelinesWorkspace,
   sanitizeUiPreferences,
@@ -529,14 +532,19 @@ test('sanitizeTimelinesWorkspace rejects corrupt payloads, deduplicates IDs, and
 test('saveUiPreferences writes under chronociv:ui and round-trips safely', () => {
   const storage = createMemoryStorage();
   assert.equal(UI_PREFS_STORAGE_KEY, 'chronociv:ui');
-  assert.deepEqual(createDefaultUiPreferences(), { hideResearched: false });
+  assert.equal(DEFAULT_JOB_QUANTITY, 1);
+  assert.deepEqual(JOB_QUANTITY_OPTIONS, [1, 5, 'all']);
+  assert.deepEqual(createDefaultUiPreferences(), { hideResearched: false, jobQuantity: 1 });
 
-  assert.equal(saveUiPreferences({ hideResearched: true }, storage), true);
+  assert.equal(saveUiPreferences({ hideResearched: true, jobQuantity: 5 }, storage), true);
   assert.ok(storage.raw.has(UI_PREFS_STORAGE_KEY));
-  assert.deepEqual(loadUiPreferences(storage), { hideResearched: true });
+  assert.deepEqual(loadUiPreferences(storage), { hideResearched: true, jobQuantity: 5 });
 
-  assert.equal(saveUiPreferences({ hideResearched: false }, storage), true);
-  assert.deepEqual(loadUiPreferences(storage), { hideResearched: false });
+  assert.equal(saveUiPreferences({ hideResearched: false, jobQuantity: 'all' }, storage), true);
+  assert.deepEqual(loadUiPreferences(storage), { hideResearched: false, jobQuantity: 'all' });
+
+  assert.equal(saveUiPreferences({ hideResearched: false, jobQuantity: 1 }, storage), true);
+  assert.deepEqual(loadUiPreferences(storage), { hideResearched: false, jobQuantity: 1 });
 
   assert.equal(clearUiPreferences(storage), true);
   assert.equal(loadUiPreferences(storage), null);
@@ -549,13 +557,31 @@ test('sanitizeUiPreferences and loadUiPreferences normalize invalid inputs and f
   storage.setItem(UI_PREFS_STORAGE_KEY, '{corrupt');
   assert.equal(loadUiPreferences(storage), null);
 
+  assert.equal(sanitizeJobQuantity(1), 1);
+  assert.equal(sanitizeJobQuantity(5), 5);
+  assert.equal(sanitizeJobQuantity('all'), 'all');
+  assert.equal(sanitizeJobQuantity(10), 1);
+  assert.equal(sanitizeJobQuantity('5'), 1);
+  assert.equal(sanitizeJobQuantity(null), 1);
+
   assert.equal(sanitizeUiPreferences(null), null);
   assert.equal(sanitizeUiPreferences([]), null);
-  assert.deepEqual(sanitizeUiPreferences({}), { hideResearched: false });
-  assert.deepEqual(sanitizeUiPreferences({ hideResearched: 'true' }), { hideResearched: false });
-  assert.deepEqual(sanitizeUiPreferences({ hideResearched: 1 }), { hideResearched: false });
-  assert.deepEqual(sanitizeUiPreferences({ hideResearched: true, extra: 'ignored' }), {
+  assert.deepEqual(sanitizeUiPreferences({}), { hideResearched: false, jobQuantity: 1 });
+  assert.deepEqual(sanitizeUiPreferences({ hideResearched: 'true', jobQuantity: 99 }), {
+    hideResearched: false,
+    jobQuantity: 1,
+  });
+  assert.deepEqual(sanitizeUiPreferences({ hideResearched: 1, jobQuantity: 'all' }), {
+    hideResearched: false,
+    jobQuantity: 'all',
+  });
+  assert.deepEqual(sanitizeUiPreferences({ hideResearched: true, jobQuantity: 5, extra: 'ignored' }), {
     hideResearched: true,
+    jobQuantity: 5,
+  });
+  assert.deepEqual(sanitizeUiPreferences({ hideResearched: true }), {
+    hideResearched: true,
+    jobQuantity: 1,
   });
 
   const brokenStorage = {

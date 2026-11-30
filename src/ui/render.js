@@ -29,8 +29,15 @@ import {
   isTechUnlocked,
 } from '../engine/simulation.js';
 import { DEFAULT_TIMELINE_SPEED, TIMELINE_SPEED_OPTIONS } from '../runtime/manager.js';
+import {
+  DEFAULT_JOB_QUANTITY,
+  JOB_QUANTITY_OPTIONS,
+  sanitizeJobQuantity,
+} from '../runtime/storage.js';
 import { formatDuration } from './format.js';
 import { createTooltipController } from './tooltip.js';
+
+const JOB_QUANTITY_ALL_DELTA = Number.MAX_SAFE_INTEGER;
 
 const integerFormatter = new Intl.NumberFormat('en-US', {
   maximumFractionDigits: 0,
@@ -173,12 +180,14 @@ export function mountUI(
   root,
   {
     initialHideResearched = false,
+    initialJobQuantity = DEFAULT_JOB_QUANTITY,
     onBuyBuilding,
     onToggleAutoBuy,
     onCraftRecipe,
     onToggleAutoRecipe,
     onAssignJob,
     onToggleAutoJob,
+    onChangeJobQuantity,
     onResearchTech,
     onToggleAutoTech,
     onToggleHideResearched,
@@ -189,6 +198,7 @@ export function mountUI(
   },
 ) {
   let hideResearched = Boolean(initialHideResearched);
+  let jobQuantity = sanitizeJobQuantity(initialJobQuantity);
   const shell = el('div', 'app-shell');
 
   // Header
@@ -587,13 +597,73 @@ export function mountUI(
   const workforceLabel = el('h3', 'section-subtitle', 'Workforce');
 
   const workforceSummary = el('div', 'workforce-summary');
+  const workforceStats = el('div', 'workforce-stats');
+  workforceStats.tabIndex = 0;
+  const initialFoodName = RESOURCES.food?.name ?? 'Food';
+  workforceStats.dataset.tooltip = `Each settler consumes ${decimalFormatter.format(SETTLER_FOOD_UPKEEP_PER_SECOND)} ${initialFoodName}/s.`;
+  setTooltipStatus(workforceStats, `Upkeep: 0.0 ${initialFoodName}/s`, 'muted');
+
   const popStatEl = el('span', 'workforce-stat', 'Settlers: 0');
   const idleStatEl = el('span', 'workforce-stat', 'Idle: 0');
-  const upkeepStatEl = el('span', 'workforce-upkeep', 'Upkeep: 0.0 Food/s');
-  workforceSummary.append(popStatEl, idleStatEl, upkeepStatEl);
+  workforceStats.append(popStatEl, idleStatEl);
+
+  const workforceQtyGroup = el('div', 'workforce-qty');
+  workforceQtyGroup.setAttribute('role', 'group');
+  workforceQtyGroup.setAttribute('aria-label', 'Job assignment quantity');
+
+  const qtyButtons = new Map();
+  for (const option of JOB_QUANTITY_OPTIONS) {
+    const label = option === 'all' ? 'All' : String(option);
+    const btn = el('button', 'qty-btn', label);
+    btn.type = 'button';
+    btn.setAttribute(
+      'aria-label',
+      option === 'all'
+        ? 'Assign or remove all settlers'
+        : `Assign or remove ${option} ${option === 1 ? 'settler' : 'settlers'}`,
+    );
+    btn.setAttribute('aria-pressed', 'false');
+    btn.addEventListener('click', () => {
+      jobQuantity = option;
+      syncJobQuantityUI();
+      onChangeJobQuantity?.(option);
+    });
+    qtyButtons.set(option, btn);
+    workforceQtyGroup.append(btn);
+  }
+
+  workforceSummary.append(workforceStats, workforceQtyGroup);
 
   const jobList = el('div', 'job-list');
   const jobCards = new Map();
+
+  function getJobStepDelta() {
+    return jobQuantity === 'all' ? JOB_QUANTITY_ALL_DELTA : jobQuantity;
+  }
+
+  function syncJobQuantityUI() {
+    for (const [option, btn] of qtyButtons.entries()) {
+      const isSelected = option === jobQuantity;
+      btn.classList.toggle('is-active', isSelected);
+      btn.setAttribute('aria-pressed', isSelected ? 'true' : 'false');
+    }
+    for (const card of jobCards.values()) {
+      const removeLabel =
+        jobQuantity === 'all'
+          ? `Remove all ${card.def.name}`
+          : jobQuantity === 1
+            ? `Remove ${card.def.name}`
+            : `Remove ${jobQuantity} ${card.def.name}`;
+      const assignLabel =
+        jobQuantity === 'all'
+          ? `Assign all ${card.def.name}`
+          : jobQuantity === 1
+            ? `Assign ${card.def.name}`
+            : `Assign ${jobQuantity} ${card.def.name}`;
+      card.minusBtn.setAttribute('aria-label', removeLabel);
+      card.plusBtn.setAttribute('aria-label', assignLabel);
+    }
+  }
 
   for (const def of Object.values(JOBS)) {
     const card = el('div', 'job-card');
@@ -612,22 +682,27 @@ export function mountUI(
     const minusBtn = el('button', 'job-step-btn', '−');
     minusBtn.type = 'button';
     minusBtn.setAttribute('aria-label', `Remove ${def.name}`);
-    minusBtn.addEventListener('click', () => {
-      onAssignJob?.(def.id, -1);
-    });
 
     const plusBtn = el('button', 'job-step-btn', '+');
     plusBtn.type = 'button';
     plusBtn.setAttribute('aria-label', `Assign ${def.name}`);
-    plusBtn.addEventListener('click', () => {
-      onAssignJob?.(def.id, 1);
-    });
 
     const jobActions = el('div', 'job-actions');
     const { label: autoToggle, checkbox: autoCheckbox } = createAutoToggle(
       `Auto-assign ${def.name}`,
       (checked) => onToggleAutoJob?.(def.id, checked),
     );
+
+    minusBtn.addEventListener('click', () => {
+      if (autoCheckbox.checked) {
+        onToggleAutoJob?.(def.id, false);
+      }
+      onAssignJob?.(def.id, -getJobStepDelta());
+    });
+
+    plusBtn.addEventListener('click', () => {
+      onAssignJob?.(def.id, getJobStepDelta());
+    });
 
     stepper.append(minusBtn, plusBtn);
     jobActions.append(stepper, autoToggle);
@@ -648,6 +723,8 @@ export function mountUI(
       autoCheckbox,
     });
   }
+
+  syncJobQuantityUI();
 
   workforceGroup.append(workforceLabel, workforceSummary, jobList);
   settlementPanel.append(settlementHeading, buildingGroup, workforceGroup);
@@ -990,11 +1067,11 @@ export function mountUI(
     popStatEl.textContent = `Settlers: ${integerFormatter.format(population)}`;
     idleStatEl.textContent = `Idle: ${integerFormatter.format(idleSettlers)}`;
     idleStatEl.classList.toggle('has-idle', idleSettlers > 0);
-    upkeepStatEl.textContent =
+    const upkeepText =
       totalUpkeep > 0
         ? `Upkeep: -${decimalFormatter.format(totalUpkeep)} ${foodName}/s`
         : `Upkeep: 0.0 ${foodName}/s`;
-    upkeepStatEl.classList.toggle('is-active', totalUpkeep > 0);
+    setTooltipStatus(workforceStats, upkeepText, totalUpkeep > 0 ? 'deficit' : 'muted');
 
     for (const [jobId, card] of jobCards.entries()) {
       const assigned = state.jobs?.[jobId] ?? 0;
