@@ -418,12 +418,9 @@ export function mountUI(
     const nameEl = el('span', 'resource-name', def.name);
     const fullBadge = el('span', 'status-pill status-full', 'Full');
     fullBadge.hidden = true;
-    const luxuryBonusPct = Math.round((def.moraleBonus ?? 0) * 100);
-    const luxuryBadge = el('span', 'status-pill status-luxury', `+${luxuryBonusPct}% Morale`);
-    luxuryBadge.hidden = true;
     const deficitBadge = el('span', 'status-pill status-deficit', 'Deficit');
     deficitBadge.hidden = true;
-    nameGroup.append(nameEl, fullBadge, luxuryBadge, deficitBadge);
+    nameGroup.append(nameEl, fullBadge, deficitBadge);
 
     const statsEl = el('div', 'resource-stats');
     const initialCapLabel = isUncappedDef ? '0' : `0 / ${integerFormatter.format(def.baseCap)}`;
@@ -445,6 +442,10 @@ export function mountUI(
     progressTrack.append(progressFill);
 
     card.dataset.tooltip = def.description;
+    if (def.luxury === true) {
+      const luxuryBonusPct = Math.round((def.moraleBonus ?? 0) * 100);
+      card.dataset.tooltipEffect = `+${integerFormatter.format(luxuryBonusPct)}% Morale while in stock`;
+    }
     setTooltipStatus(card, isUncappedDef ? 'Uncapped' : 'Full in —', 'muted');
     card.tabIndex = 0;
 
@@ -455,7 +456,6 @@ export function mountUI(
       def,
       card,
       fullBadge,
-      luxuryBadge,
       deficitBadge,
       amountEl,
       rateEl,
@@ -675,18 +675,15 @@ export function mountUI(
   const workforceStats = el('div', 'workforce-stats');
   workforceStats.tabIndex = 0;
   const initialFoodName = RESOURCES.food?.name ?? 'Food';
-  workforceStats.dataset.tooltip = `Each settler consumes ${decimalFormatter.format(SETTLER_FOOD_UPKEEP_PER_SECOND)} ${initialFoodName}/s.`;
+  const baseMoralePct = Math.round(BASE_MORALE * 100);
+  workforceStats.dataset.tooltip = `Each settler consumes ${decimalFormatter.format(SETTLER_FOOD_UPKEEP_PER_SECOND)} ${initialFoodName}/s.\nBase ${integerFormatter.format(baseMoralePct)}% morale. Stocked luxuries raise worker output.`;
+  workforceStats.dataset.tooltipEffect = `Morale: ${integerFormatter.format(baseMoralePct)}% · Job output ×${twoDecimalFormatter.format(BASE_MORALE)}`;
   setTooltipStatus(workforceStats, `Upkeep: 0.0 ${initialFoodName}/s`, 'muted');
+  setTooltipMaxStatus(workforceStats, 'No active luxuries', 'muted');
 
   const popStatEl = el('span', 'workforce-stat', 'Settlers: 0');
   const idleStatEl = el('span', 'workforce-stat', 'Idle: 0');
   workforceStats.append(popStatEl, idleStatEl);
-
-  const moraleStatEl = el('span', 'workforce-stat morale-stat', 'Morale: 100%');
-  moraleStatEl.tabIndex = 0;
-  moraleStatEl.dataset.tooltip = 'Base 100% morale. Stocked luxuries raise worker output.';
-  moraleStatEl.dataset.tooltipEffect = 'Job output ×1.00';
-  setTooltipStatus(moraleStatEl, 'No active luxuries', 'muted');
 
   const workforceQtyGroup = el('div', 'workforce-qty');
   workforceQtyGroup.setAttribute('role', 'group');
@@ -713,7 +710,7 @@ export function mountUI(
     workforceQtyGroup.append(btn);
   }
 
-  workforceSummary.append(workforceStats, moraleStatEl, workforceQtyGroup);
+  workforceSummary.append(workforceStats, workforceQtyGroup);
 
   const jobList = el('div', 'job-list');
   const jobCards = new Map();
@@ -1088,10 +1085,19 @@ export function mountUI(
       card.rateEl.classList.toggle('is-positive', rate > 0);
       card.rateEl.classList.toggle('is-negative', isDeficit);
       card.fullBadge.hidden = !isFull || isDeficit;
-      card.luxuryBadge.hidden = !isLuxuryActive;
       card.deficitBadge.hidden = isLuxury || !isDeficit;
       card.card.classList.toggle('is-full', isFull && !isDeficit);
       card.card.classList.toggle('is-deficit', !isLuxury && isDeficit);
+
+      if (isLuxury) {
+        const bonusPct = Math.round((card.def.moraleBonus ?? 0) * 100);
+        const luxuryEffectText = isLuxuryActive
+          ? `Active · +${integerFormatter.format(bonusPct)}% Morale`
+          : `+${integerFormatter.format(bonusPct)}% Morale while in stock`;
+        if (card.card.dataset.tooltipEffect !== luxuryEffectText) {
+          card.card.dataset.tooltipEffect = luxuryEffectText;
+        }
+      }
 
       card.progressTrack.hidden = isUncapped;
       card.progressFill.style.width = `${fillPct.toFixed(2)}%`;
@@ -1099,27 +1105,13 @@ export function mountUI(
       card.progressTrack.setAttribute('aria-valuenow', String(Math.round(amount * 100) / 100));
 
       if (isUncapped) {
-        if (isLuxury) {
-          if (isDeficit) {
-            const timeToEmpty = getTimeToEmptySeconds(state, resourceId);
-            const tone = isLuxuryActive ? 'waiting' : 'deficit';
-            if (timeToEmpty === 0) {
-              setTooltipStatus(card.card, 'Depleted', 'deficit');
-            } else {
-              setTooltipStatus(card.card, `Empty in ${formatDuration(timeToEmpty / speed)}`, tone);
-            }
-          } else if (isLuxuryActive) {
-            const bonusPct = Math.round((card.def.moraleBonus ?? 0) * 100);
-            setTooltipStatus(card.card, `Active · +${bonusPct}% Morale`, 'ready');
-          } else {
-            setTooltipStatus(card.card, 'Uncapped', 'muted');
-          }
-        } else if (isDeficit) {
+        if (isDeficit) {
           const timeToEmpty = getTimeToEmptySeconds(state, resourceId);
+          const tone = isLuxury && isLuxuryActive ? 'waiting' : 'deficit';
           if (timeToEmpty === 0) {
             setTooltipStatus(card.card, 'Depleted', 'deficit');
           } else {
-            setTooltipStatus(card.card, `Empty in ${formatDuration(timeToEmpty / speed)}`, 'deficit');
+            setTooltipStatus(card.card, `Empty in ${formatDuration(timeToEmpty / speed)}`, tone);
           }
         } else {
           setTooltipStatus(card.card, 'Uncapped', 'muted');
@@ -1321,16 +1313,17 @@ export function mountUI(
     setTooltipStatus(workforceStats, upkeepText, totalUpkeep > 0 ? 'deficit' : 'muted');
 
     const moralePct = Math.round(morale * 100);
-    moraleStatEl.textContent = `Morale: ${integerFormatter.format(moralePct)}%`;
-    moraleStatEl.classList.toggle('is-boosted', morale > BASE_MORALE);
-    moraleStatEl.dataset.tooltipEffect = `Job output ×${twoDecimalFormatter.format(morale)}`;
+    const moraleEffectText = `Morale: ${integerFormatter.format(moralePct)}% · Job output ×${twoDecimalFormatter.format(morale)}`;
+    if (workforceStats.dataset.tooltipEffect !== moraleEffectText) {
+      workforceStats.dataset.tooltipEffect = moraleEffectText;
+    }
     if (activeLuxuries.length > 0) {
       const luxuryBreakdown = activeLuxuries
         .map((def) => `${def.name} +${integerFormatter.format(Math.round((def.moraleBonus ?? 0) * 100))}%`)
         .join(' · ');
-      setTooltipStatus(moraleStatEl, luxuryBreakdown, 'ready');
+      setTooltipMaxStatus(workforceStats, `Luxuries: ${luxuryBreakdown}`, 'ready');
     } else {
-      setTooltipStatus(moraleStatEl, 'No active luxuries', 'muted');
+      setTooltipMaxStatus(workforceStats, 'No active luxuries', 'muted');
     }
 
     for (const [jobId, card] of jobCards.entries()) {

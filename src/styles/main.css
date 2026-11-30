@@ -683,12 +683,6 @@ body {
   border: 1px solid rgba(217, 107, 107, 0.42);
 }
 
-.status-luxury {
-  color: var(--accent-sage);
-  background: var(--accent-sage-dim);
-  border: 1px solid rgba(111, 185, 143, 0.38);
-}
-
 .status-pill[hidden] {
   display: none;
 }
@@ -946,19 +940,6 @@ body {
 }
 
 .workforce-stat.has-idle {
-  color: var(--accent-sage);
-}
-
-.morale-stat {
-  border-radius: 4px;
-}
-
-.morale-stat:focus-visible {
-  outline: 2px solid var(--accent-amber);
-  outline-offset: 2px;
-}
-
-.morale-stat.is-boosted {
   color: var(--accent-sage);
 }
 

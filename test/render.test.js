@@ -412,12 +412,23 @@ test('workforce moves upkeep to tooltip, toggles 1/5/All quantity, and disables 
     null,
     'Visible .workforce-upkeep element should be removed',
   );
+  assert.equal(
+    findOne(summary, (el) => el.classList?.contains('morale-stat')),
+    null,
+    'Visible .morale-stat element should be removed',
+  );
 
   const statsEl = findOne(summary, (el) => el.classList?.contains('workforce-stats'));
   assert.ok(statsEl, 'Workforce stats wrapper should be mounted');
-  assert.equal(statsEl.dataset.tooltip, 'Each settler consumes 0.6 Food/s.');
+  assert.equal(
+    statsEl.dataset.tooltip,
+    'Each settler consumes 0.6 Food/s.\nBase 100% morale. Stocked luxuries raise worker output.',
+  );
+  assert.equal(statsEl.dataset.tooltipEffect, 'Morale: 100% · Job output ×1.00');
   assert.equal(statsEl.dataset.tooltipStatus, 'Upkeep: 0.0 Food/s');
   assert.equal(statsEl.dataset.tooltipStatusTone, 'muted');
+  assert.equal(statsEl.dataset.tooltipMax, 'No active luxuries');
+  assert.equal(statsEl.dataset.tooltipMaxTone, 'muted');
 
   const qtyButtons = findAll(summary, (el) => el.classList?.contains('qty-btn'));
   assert.deepEqual(
@@ -601,33 +612,53 @@ test('Stamina, Furs, Ivory, White Stags, Send Hunters, and Morale render, update
   assert.equal(sendHuntersCard.dataset.tooltipEffect, 'Yields 30 Furs, 10 Ivory, 0.05 White Stags');
   assert.equal(sendHuntersCard.dataset.tooltipCost, 'Cost: 100 Stamina');
 
-  const moraleStat = findOne(root, (el) => el.classList?.contains('morale-stat'));
-  assert.ok(moraleStat, 'Morale stat should be mounted');
+  assert.equal(
+    findOne(root, (el) => el.classList?.contains('morale-stat')),
+    null,
+    'Visible .morale-stat element should be removed',
+  );
+  assert.equal(
+    findOne(fursCard, (el) => el.classList?.contains('status-luxury')),
+    null,
+    'Visible .status-luxury pill should be removed from Furs',
+  );
+  assert.equal(
+    findOne(ivoryCard, (el) => el.classList?.contains('status-luxury')),
+    null,
+    'Visible .status-luxury pill should be removed from Ivory',
+  );
+
+  const statsEl = findOne(root, (el) => el.classList?.contains('workforce-stats'));
+  assert.ok(statsEl, 'Workforce stats wrapper should be mounted');
 
   const woodcutterCard = findAll(root, (el) => el.classList?.contains('job-card')).find((card) =>
     findOne(card, (el) => el.classList?.contains('btn-title') && el.textContent === 'Woodcutter'),
   );
   assert.ok(woodcutterCard);
 
-  // Timeline 1: Archery locked, no hunting resources, 100% morale
+  // Timeline 1: Archery locked, no hunting resources, 100% morale in tooltip
   ui.update({ version: 1, activeTimelineId: 'timeline-1', nextNumber: 4, timelines });
 
   assert.equal(staminaCard.hidden, true);
   assert.equal(fursCard.hidden, true);
   assert.equal(ivoryCard.hidden, true);
   assert.equal(stagsCard.hidden, true);
+  assert.equal(fursCard.dataset.tooltipEffect, '+10% Morale while in stock');
+  assert.equal(ivoryCard.dataset.tooltipEffect, '+10% Morale while in stock');
   assert.equal(sendHuntersCard.classList.contains('is-locked'), true);
   assert.equal(sendHuntersBtn.disabled, true);
   assert.equal(sendHuntersCard.dataset.tooltipStatus, 'Requires Archery');
-  assert.equal(moraleStat.textContent, 'Morale: 100%');
-  assert.equal(moraleStat.classList.contains('is-boosted'), false);
-  assert.equal(moraleStat.dataset.tooltipStatus, 'No active luxuries');
+  assert.equal(statsEl.dataset.tooltipEffect, 'Morale: 100% · Job output ×1.00');
+  assert.equal(statsEl.dataset.tooltipMax, 'No active luxuries');
+  assert.equal(statsEl.dataset.tooltipMaxTone, 'muted');
 
-  // Timeline 3: 1 luxury active -> 110% morale
+  // Timeline 3: 1 luxury active -> 110% morale in tooltip
   ui.update({ version: 1, activeTimelineId: 'timeline-3', nextNumber: 4, timelines });
-  assert.equal(moraleStat.textContent, 'Morale: 110%');
-  assert.equal(moraleStat.classList.contains('is-boosted'), true);
-  assert.equal(moraleStat.dataset.tooltipStatus, 'Furs +10%');
+  assert.equal(statsEl.dataset.tooltipEffect, 'Morale: 110% · Job output ×1.10');
+  assert.equal(statsEl.dataset.tooltipMax, 'Luxuries: Furs +10%');
+  assert.equal(statsEl.dataset.tooltipMaxTone, 'ready');
+  assert.equal(fursCard.dataset.tooltipEffect, 'Active · +10% Morale');
+  assert.equal(ivoryCard.dataset.tooltipEffect, '+10% Morale while in stock');
 
   // Timeline 2: Archery unlocked, 100/150 Stamina, both luxuries stocked, 0.05 White Stags
   ui.update({ version: 1, activeTimelineId: 'timeline-2', nextNumber: 4, timelines });
@@ -651,10 +682,9 @@ test('Stamina, Furs, Ivory, White Stags, Send Hunters, and Morale render, update
     findOne(fursCard, (el) => el.classList?.contains('progress-track')).hidden,
     true,
   );
-  assert.equal(
-    findOne(fursCard, (el) => el.classList?.contains('status-luxury')).hidden,
-    false,
-  );
+  assert.equal(fursCard.dataset.tooltipEffect, 'Active · +10% Morale');
+  assert.match(fursCard.dataset.tooltipStatus, /^Empty in /);
+  assert.equal(fursCard.dataset.tooltipStatusTone, 'waiting');
   assert.equal(
     findOne(fursCard, (el) => el.classList?.contains('status-deficit')).hidden,
     true,
@@ -666,10 +696,9 @@ test('Stamina, Furs, Ivory, White Stags, Send Hunters, and Morale render, update
     findOne(ivoryCard, (el) => el.classList?.contains('resource-amount')).textContent,
     '10.0',
   );
-  assert.equal(
-    findOne(ivoryCard, (el) => el.classList?.contains('status-luxury')).hidden,
-    false,
-  );
+  assert.equal(ivoryCard.dataset.tooltipEffect, 'Active · +10% Morale');
+  assert.match(ivoryCard.dataset.tooltipStatus, /^Empty in /);
+  assert.equal(ivoryCard.dataset.tooltipStatusTone, 'waiting');
 
   assert.equal(stagsCard.hidden, false);
   assert.equal(
@@ -681,9 +710,9 @@ test('Stamina, Furs, Ivory, White Stags, Send Hunters, and Morale render, update
     true,
   );
 
-  assert.equal(moraleStat.textContent, 'Morale: 120%');
-  assert.equal(moraleStat.dataset.tooltipEffect, 'Job output ×1.20');
-  assert.equal(moraleStat.dataset.tooltipStatus, 'Furs +10% · Ivory +10%');
+  assert.equal(statsEl.dataset.tooltipEffect, 'Morale: 120% · Job output ×1.20');
+  assert.equal(statsEl.dataset.tooltipMax, 'Luxuries: Furs +10% · Ivory +10%');
+  assert.equal(statsEl.dataset.tooltipMaxTone, 'ready');
   assert.equal(
     woodcutterCard.dataset.tooltipEffect,
     '+0.24 Wood/s each · Total: +0.24 Wood/s',
@@ -703,16 +732,20 @@ test('Stamina, Furs, Ivory, White Stags, Send Hunters, and Morale render, update
   }
   assert.deepEqual(autoExpeditions, [{ expeditionId: 'sendHunters', enabled: true }]);
 
-  // Switch back to fresh Timeline 1: hunting resources hide and Send Hunters relocks
+  // Switch back to fresh Timeline 1: hunting resources hide, Send Hunters relocks, morale resets in tooltip
   ui.update({ version: 1, activeTimelineId: 'timeline-1', nextNumber: 4, timelines });
 
   assert.equal(staminaCard.hidden, true);
   assert.equal(fursCard.hidden, true);
   assert.equal(ivoryCard.hidden, true);
   assert.equal(stagsCard.hidden, true);
+  assert.equal(fursCard.dataset.tooltipEffect, '+10% Morale while in stock');
+  assert.equal(ivoryCard.dataset.tooltipEffect, '+10% Morale while in stock');
   assert.equal(sendHuntersCard.classList.contains('is-locked'), true);
   assert.equal(sendHuntersBtn.disabled, true);
-  assert.equal(moraleStat.textContent, 'Morale: 100%');
+  assert.equal(statsEl.dataset.tooltipEffect, 'Morale: 100% · Job output ×1.00');
+  assert.equal(statsEl.dataset.tooltipMax, 'No active luxuries');
+  assert.equal(statsEl.dataset.tooltipMaxTone, 'muted');
 });
 
 test('offline summary banner renders multi-timeline gains and autoplay actions, dismisses on click, and hides via CSS', async (t) => {
