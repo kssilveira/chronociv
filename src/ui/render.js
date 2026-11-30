@@ -50,10 +50,10 @@ function el(tag, className, text) {
 }
 
 /**
- * Mount the ChronoCiv UI once into `root` and return an `update(state)` handle
+ * Mount the ChronoCiv UI once into `root` and return an `update(snapshot)` handle
  * that mutates existing DOM nodes in place.
  */
-export function mountUI(root, { onBuyBuilding, onToggleAutoBuy }) {
+export function mountUI(root, { onBuyBuilding, onToggleAutoBuy, onNewTimeline, onSelectTimeline }) {
   const foodDef = RESOURCES.food;
   const gardenDef = BUILDINGS.gardenPlot;
 
@@ -65,7 +65,44 @@ export function mountUI(root, { onBuyBuilding, onToggleAutoBuy }) {
   const title = el('h1', 'brand-title', 'ChronoCiv');
   const eraBadge = el('span', 'era-badge', 'Era I · Dawn Camp');
   titleGroup.append(title, eraBadge);
-  header.append(titleGroup);
+
+  const newTimelineBtn = el('button', 'new-timeline-btn', '+ New Parallel Game');
+  newTimelineBtn.type = 'button';
+  newTimelineBtn.addEventListener('click', () => {
+    onNewTimeline?.();
+  });
+
+  header.append(titleGroup, newTimelineBtn);
+
+  // Parallel timelines switcher bar
+  const timelineBar = el('nav', 'timeline-bar');
+  timelineBar.setAttribute('aria-label', 'Parallel timelines');
+  const timelineTabs = new Map();
+
+  function createTimelineTab(timeline) {
+    const button = el('button', 'timeline-tab');
+    button.type = 'button';
+
+    const tabHeader = el('div', 'timeline-tab-header');
+    const nameEl = el('span', 'timeline-tab-name', timeline.name);
+    const autoBadge = el('span', 'timeline-tab-auto', 'Auto');
+    autoBadge.hidden = true;
+    tabHeader.append(nameEl, autoBadge);
+
+    const metaEl = el('div', 'timeline-tab-meta');
+    button.append(tabHeader, metaEl);
+
+    button.addEventListener('click', () => {
+      onSelectTimeline?.(timeline.id);
+    });
+
+    return {
+      button,
+      nameEl,
+      autoBadge,
+      metaEl,
+    };
+  }
 
   // Main two-column grid
   const main = el('main', 'workspace');
@@ -177,10 +214,64 @@ export function mountUI(root, { onBuyBuilding, onToggleAutoBuy }) {
   settlementPanel.append(settlementHeading, buildingGroup);
 
   main.append(resourcesPanel, settlementPanel);
-  shell.append(header, main);
+  shell.append(header, timelineBar, main);
   root.replaceChildren(shell);
 
-  function update(state, autoplay = null) {
+  function updateTimelineTabs(snapshot) {
+    const timelines = snapshot.timelines ?? [];
+    const activeId = snapshot.activeTimelineId;
+    const activeIds = new Set();
+
+    for (const timeline of timelines) {
+      activeIds.add(timeline.id);
+      let tab = timelineTabs.get(timeline.id);
+      if (!tab) {
+        tab = createTimelineTab(timeline);
+        timelineTabs.set(timeline.id, tab);
+        timelineBar.append(tab.button);
+      }
+
+      const isActive = timeline.id === activeId;
+      tab.button.classList.toggle('is-active', isActive);
+      if (isActive) {
+        tab.button.setAttribute('aria-current', 'true');
+      } else {
+        tab.button.removeAttribute('aria-current');
+      }
+
+      if (tab.nameEl.textContent !== timeline.name) {
+        tab.nameEl.textContent = timeline.name;
+      }
+
+      const hasAuto = Object.values(timeline.autoplay?.buildings ?? {}).some(Boolean);
+      tab.autoBadge.hidden = !hasAuto;
+
+      const timelineFood = timeline.state.resources[foodDef.id] ?? 0;
+      const timelineRates = getResourceRates(timeline.state);
+      const timelineFoodRate = timelineRates[foodDef.id] ?? 0;
+      const plots = timeline.state.buildings[gardenDef.id] ?? 0;
+      const plotLabel = plots === 1 ? 'Plot' : 'Plots';
+      tab.metaEl.textContent = `${formatAmount(timelineFood, timelineFoodRate)} ${foodDef.name} · ${formatRate(timelineFoodRate)} · ${integerFormatter.format(plots)} ${plotLabel}`;
+    }
+
+    for (const [id, tab] of timelineTabs.entries()) {
+      if (!activeIds.has(id)) {
+        tab.button.remove();
+        timelineTabs.delete(id);
+      }
+    }
+  }
+
+  function update(snapshot) {
+    updateTimelineTabs(snapshot);
+
+    const timelines = snapshot.timelines ?? [];
+    const activeTimeline =
+      timelines.find((timeline) => timeline.id === snapshot.activeTimelineId) ?? timelines[0];
+    if (!activeTimeline) return;
+
+    const state = activeTimeline.state;
+    const autoplay = activeTimeline.autoplay ?? null;
     const caps = getResourceCaps(state);
     const rates = getResourceRates(state);
 

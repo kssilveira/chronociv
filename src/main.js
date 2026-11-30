@@ -1,12 +1,7 @@
 import { TICKS_PER_SECOND } from './engine/definitions.js';
-import { createDefaultAutoplay, createInitialState } from './engine/simulation.js';
 import { createGameLoop } from './runtime/loop.js';
-import {
-  loadAutoplayConfig,
-  loadSavedState,
-  saveAutoplayConfig,
-  saveState,
-} from './runtime/storage.js';
+import { createInitialWorkspace, createTimelineManager } from './runtime/manager.js';
+import { loadTimelinesWorkspace, saveTimelinesWorkspace } from './runtime/storage.js';
 import { mountUI } from './ui/render.js';
 
 const root = document.getElementById('app');
@@ -14,17 +9,23 @@ if (!root) {
   throw new Error('Missing #app mount container');
 }
 
-const initialState = loadSavedState() ?? createInitialState();
-const initialAutoplay = loadAutoplayConfig() ?? createDefaultAutoplay();
-let lastSavedTick = initialState.tick;
+const initialWorkspace = loadTimelinesWorkspace() ?? createInitialWorkspace();
+const manager = createTimelineManager(initialWorkspace);
+let ticksSinceLastSave = 0;
 let loop;
+
+function persistWorkspace(snapshot = loop.getSnapshot()) {
+  saveTimelinesWorkspace(snapshot);
+  ticksSinceLastSave = 0;
+}
 
 const ui = mountUI(root, {
   onBuyBuilding(buildingId) {
     loop.dispatch({ type: 'BUY_BUILDING', buildingId });
   },
   onToggleAutoBuy(buildingId, enabled) {
-    const current = loop.getAutoplay();
+    const active = loop.getActiveTimeline();
+    const current = active.autoplay;
     const nextAutoplay = {
       ...current,
       buildings: {
@@ -32,28 +33,33 @@ const ui = mountUI(root, {
         [buildingId]: Boolean(enabled),
       },
     };
-    saveAutoplayConfig(nextAutoplay);
-    loop.setAutoplay(nextAutoplay);
+    loop.setAutoplay(nextAutoplay, active.id);
+    persistWorkspace();
+  },
+  onNewTimeline() {
+    loop.createTimeline();
+    persistWorkspace();
+  },
+  onSelectTimeline(timelineId) {
+    if (loop.selectTimeline(timelineId)) {
+      persistWorkspace();
+    }
   },
 });
 
 loop = createGameLoop({
-  initialState,
-  initialAutoplay,
-  onSnapshot(state, events, autoplay) {
-    ui.update(state, autoplay);
-    if (events.length > 0 || state.tick - lastSavedTick >= TICKS_PER_SECOND) {
-      saveState(state);
-      lastSavedTick = state.tick;
+  manager,
+  onSnapshot(snapshot, events, { ticksRun }) {
+    ui.update(snapshot);
+    ticksSinceLastSave += ticksRun;
+    if (events.length > 0 || ticksSinceLastSave >= TICKS_PER_SECOND) {
+      persistWorkspace(snapshot);
     }
   },
 });
 
 function flushSave() {
-  const current = loop.getState();
-  saveState(current);
-  saveAutoplayConfig(loop.getAutoplay());
-  lastSavedTick = current.tick;
+  persistWorkspace();
 }
 
 window.addEventListener('pagehide', flushSave);

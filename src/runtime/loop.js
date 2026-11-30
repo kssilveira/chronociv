@@ -1,23 +1,28 @@
 import { TICK_DURATION_MS } from '../engine/definitions.js';
-import { createDefaultAutoplay, tick } from '../engine/simulation.js';
+import { createInitialWorkspace, createTimelineManager } from './manager.js';
 
 const MAX_FRAME_DELTA_MS = 250;
 
 /**
- * Create a fixed-timestep simulation loop driven by requestAnimationFrame.
+ * Create a fixed-timestep simulation loop driven by requestAnimationFrame
+ * across all active parallel timelines.
  */
 export function createGameLoop({
-  initialState,
-  initialAutoplay = createDefaultAutoplay(),
+  manager: providedManager,
+  initialWorkspace = createInitialWorkspace(),
   onSnapshot,
 }) {
-  let state = initialState;
-  let autoplay = initialAutoplay;
-  let pendingActions = [];
+  const manager = providedManager ?? createTimelineManager(initialWorkspace);
   let accumulatorMs = 0;
   let lastTimestampMs = null;
   let rafId = null;
   let running = false;
+
+  function emitSnapshot(events, ticksRun, immediate) {
+    if (typeof onSnapshot === 'function') {
+      onSnapshot(manager.getSnapshot(), events, { ticksRun, immediate });
+    }
+  }
 
   function frame(timestampMs) {
     if (!running) return;
@@ -31,12 +36,12 @@ export function createGameLoop({
     accumulatorMs += deltaMs;
 
     let ticksRun = 0;
+    let lastSnapshot = null;
     const frameEvents = [];
+
     while (accumulatorMs >= TICK_DURATION_MS) {
-      const actionsForTick = pendingActions;
-      pendingActions = [];
-      const result = tick(state, actionsForTick, autoplay);
-      state = result.state;
+      const result = manager.stepTick();
+      lastSnapshot = result.snapshot;
       if (result.events.length > 0) {
         frameEvents.push(...result.events);
       }
@@ -45,7 +50,7 @@ export function createGameLoop({
     }
 
     if (ticksRun > 0 && typeof onSnapshot === 'function') {
-      onSnapshot(state, frameEvents, autoplay);
+      onSnapshot(lastSnapshot, frameEvents, { ticksRun, immediate: false });
     }
 
     rafId = requestAnimationFrame(frame);
@@ -57,9 +62,7 @@ export function createGameLoop({
     lastTimestampMs = performance.now();
     accumulatorMs = 0;
 
-    if (typeof onSnapshot === 'function') {
-      onSnapshot(state, [], autoplay);
-    }
+    emitSnapshot([], 0, true);
 
     rafId = requestAnimationFrame(frame);
   }
@@ -74,31 +77,50 @@ export function createGameLoop({
     lastTimestampMs = null;
   }
 
-  function dispatch(action) {
-    pendingActions.push(action);
+  function dispatch(action, timelineId) {
+    manager.dispatch(action, timelineId);
   }
 
-  function getState() {
-    return state;
+  function getSnapshot() {
+    return manager.getSnapshot();
   }
 
-  function getAutoplay() {
-    return autoplay;
+  function getActiveTimeline() {
+    return manager.getActiveTimeline();
   }
 
-  function setAutoplay(nextAutoplay) {
-    autoplay = nextAutoplay;
-    if (running && typeof onSnapshot === 'function') {
-      onSnapshot(state, [], autoplay);
+  function setAutoplay(nextAutoplay, timelineId) {
+    const updated = manager.setAutoplay(nextAutoplay, timelineId);
+    if (updated && running) {
+      emitSnapshot([], 0, true);
     }
+    return updated;
+  }
+
+  function createTimeline() {
+    const created = manager.createTimeline();
+    if (running) {
+      emitSnapshot([], 0, true);
+    }
+    return created;
+  }
+
+  function selectTimeline(timelineId) {
+    const selected = manager.selectTimeline(timelineId);
+    if (selected && running) {
+      emitSnapshot([], 0, true);
+    }
+    return selected;
   }
 
   return {
     start,
     stop,
     dispatch,
-    getState,
-    getAutoplay,
+    getSnapshot,
+    getActiveTimeline,
     setAutoplay,
+    createTimeline,
+    selectTimeline,
   };
 }

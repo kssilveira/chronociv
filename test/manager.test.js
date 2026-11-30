@@ -1,0 +1,108 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { TICKS_PER_SECOND } from '../src/engine/definitions.js';
+import { createDefaultAutoplay, createInitialState } from '../src/engine/simulation.js';
+import { createInitialWorkspace, createTimelineManager } from '../src/runtime/manager.js';
+
+test('createInitialWorkspace initializes Timeline 1 at fresh state and default autoplay', () => {
+  const workspace = createInitialWorkspace();
+  assert.deepEqual(workspace, {
+    version: 1,
+    activeTimelineId: 'timeline-1',
+    nextNumber: 2,
+    timelines: [
+      {
+        id: 'timeline-1',
+        name: 'Timeline 1',
+        state: createInitialState(),
+        autoplay: createDefaultAutoplay(),
+      },
+    ],
+  });
+});
+
+test('createTimeline adds Timeline 2 with fresh state, switches activeTimelineId, and increments nextNumber', () => {
+  const manager = createTimelineManager();
+  manager.dispatch({ type: 'BUY_BUILDING', buildingId: 'gardenPlot' });
+  manager.setAutoplay({ buildings: { gardenPlot: true } });
+  manager.stepTick();
+
+  const created = manager.createTimeline();
+  assert.equal(created.id, 'timeline-2');
+  assert.equal(created.name, 'Timeline 2');
+  assert.deepEqual(created.state, createInitialState());
+  assert.deepEqual(created.autoplay, createDefaultAutoplay());
+
+  const snapshot = manager.getSnapshot();
+  assert.equal(snapshot.activeTimelineId, 'timeline-2');
+  assert.equal(snapshot.nextNumber, 3);
+  assert.equal(snapshot.timelines.length, 2);
+  assert.equal(manager.getActiveTimeline().id, 'timeline-2');
+});
+
+test('stepTick advances all parallel timelines simultaneously and isolates actions and autoplay', () => {
+  const manager = createTimelineManager();
+
+  // Timeline 1 buys a Garden Plot and enables autoplay
+  manager.dispatch({ type: 'BUY_BUILDING', buildingId: 'gardenPlot' });
+  manager.setAutoplay({ buildings: { gardenPlot: true } });
+  manager.stepTick();
+
+  // Create and switch to Timeline 2 (active)
+  manager.createTimeline();
+  assert.equal(manager.getActiveTimeline().id, 'timeline-2');
+
+  // Run 360 ticks while Timeline 2 is active:
+  // Timeline 1 should continue producing food and auto-buy its 2nd Garden Plot.
+  // Timeline 2 has no buildings and autoplay disabled, so it stays at 12 food and 0 plots.
+  const allEvents = [];
+  for (let i = 1; i < 360; i += 1) {
+    const res = manager.stepTick();
+    allEvents.push(...res.events);
+  }
+
+  const snapshot = manager.getSnapshot();
+  const [t1, t2] = snapshot.timelines;
+  assert.equal(t1.state.buildings.gardenPlot, 2);
+  assert.equal(t2.state.buildings.gardenPlot, 0);
+  assert.equal(t2.state.resources.food, 12);
+  assert.deepEqual(t2.autoplay, { buildings: { gardenPlot: false } });
+
+  const t1AutoEvents = allEvents.filter((e) => e.timelineId === 'timeline-1');
+  const t2Events = allEvents.filter((e) => e.timelineId === 'timeline-2');
+  assert.equal(t1AutoEvents.length, 1);
+  assert.equal(t1AutoEvents[0].source, 'autoplay');
+  assert.equal(t1AutoEvents[0].count, 2);
+  assert.equal(t2Events.length, 0);
+
+  // Dispatching to active Timeline 2 does not affect Timeline 1
+  manager.dispatch({ type: 'BUY_BUILDING', buildingId: 'gardenPlot' });
+  const afterBuy = manager.stepTick();
+  assert.equal(afterBuy.snapshot.timelines[0].state.buildings.gardenPlot, 2);
+  assert.equal(afterBuy.snapshot.timelines[1].state.buildings.gardenPlot, 1);
+  assert.equal(afterBuy.events.length, 1);
+  assert.equal(afterBuy.events[0].timelineId, 'timeline-2');
+  assert.equal(afterBuy.events[0].source, 'player');
+
+  // Step 1 second to confirm both advance their ticks independently
+  const beforeT1Food = afterBuy.snapshot.timelines[0].state.resources.food;
+  const beforeT2Food = afterBuy.snapshot.timelines[1].state.resources.food;
+  for (let i = 0; i < TICKS_PER_SECOND; i += 1) {
+    manager.stepTick();
+  }
+  const afterSecond = manager.getSnapshot();
+  assert.ok(afterSecond.timelines[0].state.resources.food > beforeT1Food);
+  assert.ok(afterSecond.timelines[1].state.resources.food > beforeT2Food);
+});
+
+test('selectTimeline switches active timeline and rejects unknown IDs', () => {
+  const manager = createTimelineManager();
+  manager.createTimeline();
+  assert.equal(manager.getActiveTimeline().id, 'timeline-2');
+
+  assert.equal(manager.selectTimeline('timeline-1'), true);
+  assert.equal(manager.getActiveTimeline().id, 'timeline-1');
+
+  assert.equal(manager.selectTimeline('missing-timeline'), false);
+  assert.equal(manager.getActiveTimeline().id, 'timeline-1');
+});

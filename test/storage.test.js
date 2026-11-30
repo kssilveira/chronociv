@@ -3,14 +3,19 @@ import assert from 'node:assert/strict';
 import {
   AUTOPLAY_STORAGE_KEY,
   STORAGE_KEY,
+  TIMELINES_STORAGE_KEY,
   clearAutoplayConfig,
   clearSavedState,
+  clearTimelinesWorkspace,
   loadAutoplayConfig,
   loadSavedState,
+  loadTimelinesWorkspace,
   sanitizeAutoplayConfig,
   sanitizeState,
+  sanitizeTimelinesWorkspace,
   saveAutoplayConfig,
   saveState,
+  saveTimelinesWorkspace,
 } from '../src/runtime/storage.js';
 
 function createMemoryStorage() {
@@ -193,4 +198,138 @@ test('sanitizeAutoplayConfig and loadAutoplayConfig handle corrupt, empty, and n
   assert.equal(saveAutoplayConfig({ buildings: { gardenPlot: true } }, brokenStorage), false);
   assert.equal(loadAutoplayConfig(brokenStorage), null);
   assert.equal(clearAutoplayConfig(brokenStorage), false);
+});
+
+test('saveTimelinesWorkspace, loadTimelinesWorkspace, and clearTimelinesWorkspace round-trip under chronociv:timelines', () => {
+  const storage = createMemoryStorage();
+  const workspace = {
+    version: 1,
+    activeTimelineId: 'timeline-2',
+    nextNumber: 3,
+    timelines: [
+      {
+        id: 'timeline-1',
+        name: 'Timeline 1',
+        state: {
+          version: 1,
+          tick: 200,
+          resources: { food: 42.5 },
+          buildings: { gardenPlot: 2 },
+        },
+        autoplay: { buildings: { gardenPlot: true } },
+      },
+      {
+        id: 'timeline-2',
+        name: 'Timeline 2',
+        state: {
+          version: 1,
+          tick: 15,
+          resources: { food: 12 },
+          buildings: { gardenPlot: 0 },
+        },
+        autoplay: { buildings: { gardenPlot: false } },
+      },
+    ],
+  };
+
+  assert.equal(TIMELINES_STORAGE_KEY, 'chronociv:timelines');
+  assert.equal(saveTimelinesWorkspace(workspace, storage), true);
+  assert.ok(storage.raw.has(TIMELINES_STORAGE_KEY));
+  assert.deepEqual(loadTimelinesWorkspace(storage), workspace);
+
+  assert.equal(clearTimelinesWorkspace(storage), true);
+  assert.equal(loadTimelinesWorkspace(storage), null);
+});
+
+test('loadTimelinesWorkspace migrates legacy chronociv:state and chronociv:autoplay when chronociv:timelines is absent', () => {
+  const storage = createMemoryStorage();
+  saveState(
+    {
+      version: 1,
+      tick: 120,
+      resources: { food: 55.2 },
+      buildings: { gardenPlot: 3 },
+    },
+    storage,
+  );
+  saveAutoplayConfig({ buildings: { gardenPlot: true } }, storage);
+
+  assert.deepEqual(loadTimelinesWorkspace(storage), {
+    version: 1,
+    activeTimelineId: 'timeline-1',
+    nextNumber: 2,
+    timelines: [
+      {
+        id: 'timeline-1',
+        name: 'Timeline 1',
+        state: {
+          version: 1,
+          tick: 120,
+          resources: { food: 55.2 },
+          buildings: { gardenPlot: 3 },
+        },
+        autoplay: { buildings: { gardenPlot: true } },
+      },
+    ],
+  });
+});
+
+test('sanitizeTimelinesWorkspace rejects corrupt payloads, deduplicates IDs, and normalizes activeTimelineId and nextNumber', () => {
+  assert.equal(sanitizeTimelinesWorkspace(null), null);
+  assert.equal(sanitizeTimelinesWorkspace([]), null);
+  assert.equal(sanitizeTimelinesWorkspace({ version: 2, timelines: [] }), null);
+  assert.equal(sanitizeTimelinesWorkspace({ version: 1, timelines: [] }), null);
+
+  const sanitized = sanitizeTimelinesWorkspace({
+    version: 1,
+    activeTimelineId: 'nonexistent',
+    nextNumber: 1,
+    timelines: [
+      {
+        id: 'timeline-3',
+        name: '  ',
+        state: {
+          version: 1,
+          tick: 10,
+          resources: { food: 25 },
+          buildings: { gardenPlot: 1 },
+        },
+        autoplay: { buildings: { gardenPlot: 'yes' } },
+      },
+      {
+        id: 'timeline-3',
+        name: 'Duplicate',
+        state: {
+          version: 1,
+          tick: 99,
+          resources: { food: 99 },
+          buildings: { gardenPlot: 5 },
+        },
+      },
+      {
+        id: 'timeline-bad',
+        name: 'Bad State',
+        state: { version: 999 },
+      },
+    ],
+  });
+
+  assert.deepEqual(sanitized, {
+    version: 1,
+    activeTimelineId: 'timeline-3',
+    nextNumber: 4,
+    timelines: [
+      {
+        id: 'timeline-3',
+        name: 'Timeline 1',
+        state: {
+          version: 1,
+          tick: 10,
+          resources: { food: 25 },
+          buildings: { gardenPlot: 1 },
+        },
+        autoplay: { buildings: { gardenPlot: true } },
+      },
+    ],
+  });
 });

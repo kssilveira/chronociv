@@ -7,6 +7,7 @@ import {
 
 export const STORAGE_KEY = 'chronociv:state';
 export const AUTOPLAY_STORAGE_KEY = 'chronociv:autoplay';
+export const TIMELINES_STORAGE_KEY = 'chronociv:timelines';
 
 const RESOURCE_PRECISION = 1e6;
 
@@ -155,4 +156,124 @@ export function saveAutoplayConfig(config, storage = getDefaultStorage()) {
  */
 export function clearAutoplayConfig(storage = getDefaultStorage()) {
   return removeKey(storage, AUTOPLAY_STORAGE_KEY);
+}
+
+/**
+ * Validate and normalize a parsed multi-timeline workspace payload,
+ * or return null if structurally incompatible or empty.
+ */
+export function sanitizeTimelinesWorkspace(raw) {
+  if (
+    !raw ||
+    typeof raw !== 'object' ||
+    Array.isArray(raw) ||
+    raw.version !== 1 ||
+    !Array.isArray(raw.timelines)
+  ) {
+    return null;
+  }
+
+  const seenIds = new Set();
+  const timelines = [];
+  let maxSuffix = 0;
+
+  for (const entry of raw.timelines) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+      continue;
+    }
+    if (typeof entry.id !== 'string' || entry.id.trim() === '' || seenIds.has(entry.id)) {
+      continue;
+    }
+
+    const state = sanitizeState(entry.state);
+    if (!state) {
+      continue;
+    }
+
+    const autoplay = sanitizeAutoplayConfig(entry.autoplay) ?? createDefaultAutoplay();
+    const name = typeof entry.name === 'string' && entry.name.trim() !== ''
+      ? entry.name.trim()
+      : `Timeline ${timelines.length + 1}`;
+
+    seenIds.add(entry.id);
+    timelines.push({
+      id: entry.id,
+      name,
+      state,
+      autoplay,
+    });
+
+    const match = /^timeline-(\d+)$/.exec(entry.id);
+    if (match) {
+      const parsedNum = Number(match[1]);
+      if (Number.isInteger(parsedNum) && parsedNum > maxSuffix) {
+        maxSuffix = parsedNum;
+      }
+    }
+  }
+
+  if (timelines.length === 0) {
+    return null;
+  }
+
+  const activeTimelineId = typeof raw.activeTimelineId === 'string' && seenIds.has(raw.activeTimelineId)
+    ? raw.activeTimelineId
+    : timelines[0].id;
+
+  const minNextNumber = Math.max(timelines.length + 1, maxSuffix + 1);
+  const nextNumber = Number.isInteger(raw.nextNumber) && raw.nextNumber >= minNextNumber
+    ? raw.nextNumber
+    : minNextNumber;
+
+  return {
+    version: 1,
+    activeTimelineId,
+    nextNumber,
+    timelines,
+  };
+}
+
+/**
+ * Load and sanitize the persisted multi-timeline workspace from storage,
+ * migrating legacy single-timeline saves when present, or return null.
+ */
+export function loadTimelinesWorkspace(storage = getDefaultStorage()) {
+  const workspace = sanitizeTimelinesWorkspace(readJson(storage, TIMELINES_STORAGE_KEY));
+  if (workspace) {
+    return workspace;
+  }
+
+  const legacyState = loadSavedState(storage);
+  const legacyAutoplay = loadAutoplayConfig(storage);
+  if (legacyState || legacyAutoplay) {
+    return {
+      version: 1,
+      activeTimelineId: 'timeline-1',
+      nextNumber: 2,
+      timelines: [
+        {
+          id: 'timeline-1',
+          name: 'Timeline 1',
+          state: legacyState ?? createInitialState(),
+          autoplay: legacyAutoplay ?? createDefaultAutoplay(),
+        },
+      ],
+    };
+  }
+
+  return null;
+}
+
+/**
+ * Persist the multi-timeline workspace to storage. Returns true on success.
+ */
+export function saveTimelinesWorkspace(workspace, storage = getDefaultStorage()) {
+  return writeJson(storage, TIMELINES_STORAGE_KEY, workspace);
+}
+
+/**
+ * Remove any persisted multi-timeline workspace from storage.
+ */
+export function clearTimelinesWorkspace(storage = getDefaultStorage()) {
+  return removeKey(storage, TIMELINES_STORAGE_KEY);
 }
