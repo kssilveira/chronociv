@@ -57,6 +57,7 @@ test('generated PNG icons have valid PNG headers and exact expected dimensions',
     ['icons/icon-512.png', 512, 512],
     ['icons/icon-maskable-512.png', 512, 512],
     ['icons/apple-touch-icon.png', 180, 180],
+    ['icons/og-image.png', 1200, 630],
   ];
 
   for (const [relPath, width, height] of expected) {
@@ -111,6 +112,10 @@ test('index.html includes PWA links, theme metadata, Open Graph tags, and relati
   assert.match(html, /<meta\s+property="og:title"/);
   assert.match(html, /<meta\s+property="og:description"/);
   assert.match(html, /<meta\s+property="og:url"\s+content="https:\/\/kssilveira\.github\.io\/chronociv\/"\s*\/?>/);
-  assert.match(html, /<meta\s+property="og:image"\s+content="https:\/\/kssilveira\.github\.io\/chronociv\/icons\/icon-512\.png"\s*\/?>/);
+  assert.match(html, /<meta\s+property="og:image"\s+content="https:\/\/kssilveira\.github\.io\/chronociv\/icons\/og-image\.png"\s*\/?>/);
+  assert.match(html, /<meta\s+property="og:image:width"\s+content="1200"\s*\/?>/);
+  assert.match(html, /<meta\s+property="og:image:height"\s+content="630"\s*\/?>/);
+  assert.match(html, /<meta\s+name="twitter:card"\s+content="summary_large_image"\s*\/?>/);
+  assert.match(html, /<meta\s+name="twitter:image"\s+content="https:\/\/kssilveira\.github\.io\/chronociv\/icons\/og-image\.png"\s*\/?>/);
   assert.equal(await exists('.nojekyll'), true, '.nojekyll should exist for GitHub Pages');
 });

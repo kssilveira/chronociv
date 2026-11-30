@@ -1,0 +1,102 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 630" width="1200" height="630">
+  <rect width="1200" height="630" fill="#141619" />
+
+  <!-- Subtle outer frame -->
+  <rect x="32" y="32" width="1136" height="566" rx="28" fill="#1c2026" stroke="#2f3642" stroke-width="3" />
+
+  <!-- Subtle parallel timeline backdrop curves -->
+  <path
+    d="M420 510 C580 480 680 420 820 420 C960 420 1040 360 1168 330"
+    fill="none"
+    stroke="#2f3642"
+    stroke-width="2"
+    stroke-dasharray="8 10"
+  />
+  <path
+    d="M420 540 C620 520 740 485 900 485 C1020 485 1090 455 1168 440"
+    fill="none"
+    stroke="#6fb98f"
+    stroke-opacity="0.18"
+    stroke-width="2"
+  />
+
+  <!-- Left column: ChronoCiv hourglass/chronometer emblem centered at (250, 315) -->
+  <g transform="translate(250 315) scale(0.86) translate(-256 -256)">
+    <circle cx="256" cy="256" r="184" fill="#141619" stroke="#2f3642" stroke-width="6" />
+    <circle cx="256" cy="256" r="154" fill="none" stroke="#434d5e" stroke-width="2" stroke-dasharray="6 10" />
+
+    <!-- Hourglass sand fills -->
+    <path d="M188 156 H324 L268 242 H244 Z" fill="#d4a259" fill-opacity="0.28" />
+    <path d="M242 272 H270 L324 356 H188 Z" fill="#d4a259" fill-opacity="0.72" />
+
+    <!-- Hourglass frame -->
+    <line x1="168" y1="138" x2="344" y2="138" stroke="#d4a259" stroke-width="14" stroke-linecap="round" />
+    <line x1="168" y1="374" x2="344" y2="374" stroke="#d4a259" stroke-width="14" stroke-linecap="round" />
+    <path
+      d="M184 144 C184 202 240 236 248 256 C240 276 184 310 184 368"
+      fill="none"
+      stroke="#d4a259"
+      stroke-width="12"
+      stroke-linecap="round"
+    />
+    <path
+      d="M328 144 C328 202 272 236 264 256 C272 276 328 310 328 368"
+      fill="none"
+      stroke="#d4a259"
+      stroke-width="12"
+      stroke-linecap="round"
+    />
+    <line x1="256" y1="246" x2="256" y2="296" stroke="#d4a259" stroke-width="5" stroke-linecap="round" />
+
+    <!-- Parallel timeline branch nodes -->
+    <line x1="112" y1="256" x2="152" y2="256" stroke="#6fb98f" stroke-width="5" stroke-linecap="round" />
+    <line x1="360" y1="256" x2="400" y2="256" stroke="#6fb98f" stroke-width="5" stroke-linecap="round" />
+    <circle cx="112" cy="256" r="11" fill="#6fb98f" />
+    <circle cx="400" cy="256" r="11" fill="#6fb98f" />
+    <circle cx="256" cy="96" r="8" fill="#d4a259" />
+    <circle cx="256" cy="416" r="8" fill="#d4a259" />
+  </g>
+
+  <!-- Right column: Title, subtitle, feature pills, URL -->
+  <g font-family="Cantarell, Arial, sans-serif">
+    <!-- Era pill badge -->
+    <rect x="464" y="132" width="236" height="38" rx="19" fill="#d4a259" fill-opacity="0.16" stroke="#d4a259" stroke-opacity="0.45" stroke-width="1.5" />
+    <text x="582" y="157" text-anchor="middle" font-size="16" font-weight="700" fill="#d4a259">
+      ERA I · DAWN CAMP
+    </text>
+
+    <!-- Brand title -->
+    <text x="464" y="256" font-size="84" font-weight="700" fill="#eceef2">
+      ChronoCiv
+    </text>
+
+    <!-- Subtitle -->
+    <text x="464" y="314" font-size="27" font-weight="400" fill="#a2aab8">
+      Guide parallel human civilizations from
+    </text>
+    <text x="464" y="350" font-size="27" font-weight="400" fill="#a2aab8">
+      campfire to spaceflight.
+    </text>
+
+    <!-- Feature chips -->
+    <rect x="464" y="396" width="194" height="42" rx="21" fill="#d4a259" fill-opacity="0.16" stroke="#d4a259" stroke-opacity="0.45" stroke-width="1.5" />
+    <text x="561" y="423" text-anchor="middle" font-size="17" font-weight="700" fill="#d4a259">
+      Parallel Timelines
+    </text>
+
+    <rect x="674" y="396" width="224" height="42" rx="21" fill="#6fb98f" fill-opacity="0.16" stroke="#6fb98f" stroke-opacity="0.45" stroke-width="1.5" />
+    <text x="786" y="423" text-anchor="middle" font-size="17" font-weight="700" fill="#6fb98f">
+      Configurable Autoplay
+    </text>
+
+    <rect x="914" y="396" width="196" height="42" rx="21" fill="#242932" stroke="#434d5e" stroke-width="1.5" />
+    <text x="1012" y="423" text-anchor="middle" font-size="17" font-weight="700" fill="#eceef2">
+      1×–100× Time Scale
+    </text>
+
+    <!-- Footer URL -->
+    <text x="464" y="518" font-size="20" font-weight="600" fill="#768091" letter-spacing="0.4">
+      kssilveira.github.io/chronociv
+    </text>
+  </g>
+</svg>
