@@ -42,9 +42,20 @@ export function createTimelineManager(initialWorkspace = createInitialWorkspace(
     ? source.activeTimelineId
     : timelines[0].id;
 
-  let nextNumber = Number.isInteger(source.nextNumber) && source.nextNumber > timelines.length
+  let maxSuffix = 0;
+  for (const timeline of timelines) {
+    const match = /^timeline-(\d+)$/.exec(timeline.id);
+    if (match) {
+      const parsedNum = Number(match[1]);
+      if (Number.isInteger(parsedNum) && parsedNum > maxSuffix) {
+        maxSuffix = parsedNum;
+      }
+    }
+  }
+  const minNextNumber = Math.max(timelines.length + 1, maxSuffix + 1);
+  let nextNumber = Number.isInteger(source.nextNumber) && source.nextNumber >= minNextNumber
     ? source.nextNumber
-    : timelines.length + 1;
+    : minNextNumber;
 
   const pendingActionsByTimeline = new Map();
 
@@ -90,6 +101,24 @@ export function createTimelineManager(initialWorkspace = createInitialWorkspace(
       return false;
     }
     activeTimelineId = timelineId;
+    return true;
+  }
+
+  function deleteTimeline(timelineId) {
+    if (timelines.length <= 1) {
+      return false;
+    }
+    const index = timelines.findIndex((t) => t.id === timelineId);
+    if (index === -1) {
+      return false;
+    }
+
+    timelines.splice(index, 1);
+    pendingActionsByTimeline.delete(timelineId);
+
+    if (activeTimelineId === timelineId) {
+      activeTimelineId = timelines[Math.min(index, timelines.length - 1)].id;
+    }
     return true;
   }
 
@@ -144,6 +173,7 @@ export function createTimelineManager(initialWorkspace = createInitialWorkspace(
     getActiveTimeline,
     createTimeline,
     selectTimeline,
+    deleteTimeline,
     dispatch,
     setAutoplay,
     stepTick,

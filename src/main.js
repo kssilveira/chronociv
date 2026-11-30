@@ -45,6 +45,11 @@ const ui = mountUI(root, {
       persistWorkspace();
     }
   },
+  onDeleteTimeline(timelineId) {
+    if (loop.deleteTimeline(timelineId)) {
+      persistWorkspace();
+    }
+  },
 });
 
 loop = createGameLoop({

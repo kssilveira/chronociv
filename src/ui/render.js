@@ -54,7 +54,10 @@ function el(tag, className, text) {
  * Mount the ChronoCiv UI once into `root` and return an `update(snapshot)` handle
  * that mutates existing DOM nodes in place.
  */
-export function mountUI(root, { onBuyBuilding, onToggleAutoBuy, onNewTimeline, onSelectTimeline }) {
+export function mountUI(
+  root,
+  { onBuyBuilding, onToggleAutoBuy, onNewTimeline, onSelectTimeline, onDeleteTimeline },
+) {
   const foodDef = RESOURCES.food;
   const gardenDef = BUILDINGS.gardenPlot;
 
@@ -79,10 +82,43 @@ export function mountUI(root, { onBuyBuilding, onToggleAutoBuy, onNewTimeline, o
   const timelineBar = el('nav', 'timeline-bar');
   timelineBar.setAttribute('aria-label', 'Parallel timelines');
   const timelineTabs = new Map();
+  let pendingDeleteId = null;
+
+  function applyDeleteButtonState(tab, timelineId, canDelete) {
+    tab.deleteBtn.hidden = !canDelete;
+    const isConfirming = canDelete && pendingDeleteId === timelineId;
+    tab.deleteBtn.classList.toggle('is-confirming', isConfirming);
+    tab.deleteBtn.textContent = isConfirming ? 'Delete?' : '×';
+    const label = isConfirming ? `Confirm delete ${tab.name}` : `Delete ${tab.name}`;
+    tab.deleteBtn.setAttribute('aria-label', label);
+    tab.deleteBtn.title = label;
+  }
+
+  function setPendingDelete(nextId) {
+    pendingDeleteId = nextId;
+    const canDelete = timelineTabs.size > 1;
+    for (const [id, tab] of timelineTabs.entries()) {
+      applyDeleteButtonState(tab, id, canDelete);
+    }
+  }
+
+  document.addEventListener('click', (event) => {
+    if (pendingDeleteId !== null && !event.target?.closest?.('.timeline-tab-delete')) {
+      setPendingDelete(null);
+    }
+  });
+
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && pendingDeleteId !== null) {
+      setPendingDelete(null);
+    }
+  });
 
   function createTimelineTab(timeline) {
-    const button = el('button', 'timeline-tab');
-    button.type = 'button';
+    const rootEl = el('div', 'timeline-tab');
+
+    const selectBtn = el('button', 'timeline-tab-select');
+    selectBtn.type = 'button';
 
     const tabHeader = el('div', 'timeline-tab-header');
     const nameEl = el('span', 'timeline-tab-name', timeline.name);
@@ -91,17 +127,37 @@ export function mountUI(root, { onBuyBuilding, onToggleAutoBuy, onNewTimeline, o
     tabHeader.append(nameEl, autoBadge);
 
     const metaEl = el('div', 'timeline-tab-meta');
-    button.append(tabHeader, metaEl);
+    selectBtn.append(tabHeader, metaEl);
 
-    button.addEventListener('click', () => {
+    selectBtn.addEventListener('click', () => {
+      if (pendingDeleteId !== null) {
+        setPendingDelete(null);
+      }
       onSelectTimeline?.(timeline.id);
     });
 
+    const deleteBtn = el('button', 'timeline-tab-delete', '×');
+    deleteBtn.type = 'button';
+    deleteBtn.addEventListener('click', (event) => {
+      event.stopPropagation();
+      if (pendingDeleteId === timeline.id) {
+        setPendingDelete(null);
+        onDeleteTimeline?.(timeline.id);
+      } else {
+        setPendingDelete(timeline.id);
+      }
+    });
+
+    rootEl.append(selectBtn, deleteBtn);
+
     return {
-      button,
+      root: rootEl,
+      selectBtn,
+      deleteBtn,
       nameEl,
       autoBadge,
       metaEl,
+      name: timeline.name,
     };
   }
 
@@ -235,7 +291,15 @@ export function mountUI(root, { onBuyBuilding, onToggleAutoBuy, onNewTimeline, o
   function updateTimelineTabs(snapshot) {
     const timelines = snapshot.timelines ?? [];
     const activeId = snapshot.activeTimelineId;
+    const canDelete = timelines.length > 1;
     const activeIds = new Set();
+
+    if (
+      pendingDeleteId !== null &&
+      (!canDelete || !timelines.some((timeline) => timeline.id === pendingDeleteId))
+    ) {
+      pendingDeleteId = null;
+    }
 
     for (const timeline of timelines) {
       activeIds.add(timeline.id);
@@ -243,20 +307,23 @@ export function mountUI(root, { onBuyBuilding, onToggleAutoBuy, onNewTimeline, o
       if (!tab) {
         tab = createTimelineTab(timeline);
         timelineTabs.set(timeline.id, tab);
-        timelineBar.append(tab.button);
+        timelineBar.append(tab.root);
       }
 
       const isActive = timeline.id === activeId;
-      tab.button.classList.toggle('is-active', isActive);
+      tab.root.classList.toggle('is-active', isActive);
       if (isActive) {
-        tab.button.setAttribute('aria-current', 'true');
+        tab.selectBtn.setAttribute('aria-current', 'true');
       } else {
-        tab.button.removeAttribute('aria-current');
+        tab.selectBtn.removeAttribute('aria-current');
       }
 
       if (tab.nameEl.textContent !== timeline.name) {
         tab.nameEl.textContent = timeline.name;
       }
+      tab.name = timeline.name;
+
+      applyDeleteButtonState(tab, timeline.id, canDelete);
 
       const hasAuto = Object.values(timeline.autoplay?.buildings ?? {}).some(Boolean);
       tab.autoBadge.hidden = !hasAuto;
@@ -271,7 +338,7 @@ export function mountUI(root, { onBuyBuilding, onToggleAutoBuy, onNewTimeline, o
 
     for (const [id, tab] of timelineTabs.entries()) {
       if (!activeIds.has(id)) {
-        tab.button.remove();
+        tab.root.remove();
         timelineTabs.delete(id);
       }
     }

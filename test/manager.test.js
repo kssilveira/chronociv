@@ -106,3 +106,91 @@ test('selectTimeline switches active timeline and rejects unknown IDs', () => {
   assert.equal(manager.selectTimeline('missing-timeline'), false);
   assert.equal(manager.getActiveTimeline().id, 'timeline-1');
 });
+
+test('deleteTimeline removes an inactive timeline, keeps activeTimelineId unchanged, and preserves monotonic nextNumber', () => {
+  const manager = createTimelineManager();
+  manager.createTimeline(); // timeline-2 (active)
+  manager.createTimeline(); // timeline-3 (active)
+  manager.selectTimeline('timeline-2');
+
+  assert.equal(manager.deleteTimeline('timeline-1'), true);
+
+  const snapshot = manager.getSnapshot();
+  assert.deepEqual(
+    snapshot.timelines.map((t) => t.id),
+    ['timeline-2', 'timeline-3'],
+  );
+  assert.equal(snapshot.activeTimelineId, 'timeline-2');
+  assert.equal(snapshot.nextNumber, 4);
+
+  const created = manager.createTimeline();
+  assert.equal(created.id, 'timeline-4');
+  assert.equal(created.name, 'Timeline 4');
+});
+
+test('deleteTimeline falls back to adjacent surviving timeline when deleting active first, middle, or last tab', () => {
+  const manager = createTimelineManager();
+  manager.createTimeline(); // timeline-2
+  manager.createTimeline(); // timeline-3
+  manager.createTimeline(); // timeline-4
+
+  // Deleting active first tab selects new first tab (timeline-2)
+  manager.selectTimeline('timeline-1');
+  assert.equal(manager.deleteTimeline('timeline-1'), true);
+  assert.equal(manager.getActiveTimeline().id, 'timeline-2');
+
+  // Deleting active middle tab (timeline-3) selects next tab (timeline-4)
+  manager.selectTimeline('timeline-3');
+  assert.equal(manager.deleteTimeline('timeline-3'), true);
+  assert.equal(manager.getActiveTimeline().id, 'timeline-4');
+
+  // Deleting active last tab (timeline-4) selects previous surviving tab (timeline-2)
+  assert.equal(manager.deleteTimeline('timeline-4'), true);
+  assert.equal(manager.getActiveTimeline().id, 'timeline-2');
+});
+
+test('deleteTimeline refuses to delete the last remaining timeline and rejects unknown IDs', () => {
+  const manager = createTimelineManager();
+  assert.equal(manager.deleteTimeline('timeline-1'), false);
+  assert.equal(manager.getSnapshot().timelines.length, 1);
+
+  manager.createTimeline();
+  assert.equal(manager.deleteTimeline('missing-timeline'), false);
+  assert.equal(manager.getSnapshot().timelines.length, 2);
+});
+
+test('deleteTimeline discards pending queued actions for the deleted timeline', () => {
+  const manager = createTimelineManager();
+  manager.createTimeline(); // timeline-2
+
+  manager.dispatch({ type: 'BUY_BUILDING', buildingId: 'gardenPlot' }, 'timeline-2');
+  assert.equal(manager.deleteTimeline('timeline-2'), true);
+
+  const result = manager.stepTick();
+  assert.equal(result.events.length, 0);
+  assert.deepEqual(
+    result.snapshot.timelines.map((t) => t.id),
+    ['timeline-1'],
+  );
+});
+
+test('createTimelineManager avoids ID collisions when initialized with a post-deletion workspace', () => {
+  const manager = createTimelineManager({
+    version: 1,
+    activeTimelineId: 'timeline-3',
+    nextNumber: 2,
+    timelines: [
+      {
+        id: 'timeline-3',
+        name: 'Timeline 3',
+        state: createInitialState(),
+        autoplay: createDefaultAutoplay(),
+      },
+    ],
+  });
+
+  assert.equal(manager.getSnapshot().nextNumber, 4);
+  const created = manager.createTimeline();
+  assert.equal(created.id, 'timeline-4');
+  assert.equal(created.name, 'Timeline 4');
+});

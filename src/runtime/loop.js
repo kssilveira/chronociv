@@ -113,6 +113,14 @@ export function createGameLoop({
     return selected;
   }
 
+  function deleteTimeline(timelineId) {
+    const deleted = manager.deleteTimeline(timelineId);
+    if (deleted && running) {
+      emitSnapshot([], 0, true);
+    }
+    return deleted;
+  }
+
   return {
     start,
     stop,
@@ -122,5 +130,6 @@ export function createGameLoop({
     setAutoplay,
     createTimeline,
     selectTimeline,
+    deleteTimeline,
   };
 }
