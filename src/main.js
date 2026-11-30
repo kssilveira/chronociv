@@ -121,6 +121,9 @@ const ui = mountUI(root, {
   onSelectTimeline(timelineId) {
     loop.selectTimeline(timelineId);
   },
+  onRenameTimeline(timelineId, name) {
+    loop.renameTimeline(timelineId, name);
+  },
   onDeleteTimeline(timelineId) {
     const canDelete = (loop.getSnapshot().timelines?.length ?? 0) > 1;
     loop.deleteTimeline(timelineId);

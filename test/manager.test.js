@@ -4,9 +4,11 @@ import { TICKS_PER_SECOND } from '../src/engine/definitions.js';
 import { createDefaultAutoplay, createInitialState } from '../src/engine/simulation.js';
 import {
   DEFAULT_TIMELINE_SPEED,
+  MAX_TIMELINE_NAME_LENGTH,
   TIMELINE_SPEED_OPTIONS,
   createInitialWorkspace,
   createTimelineManager,
+  sanitizeTimelineName,
 } from '../src/runtime/manager.js';
 
 test('createInitialWorkspace initializes Timeline 1 at fresh state, default autoplay, and 1x speed', () => {
@@ -388,4 +390,48 @@ test('setAllAutoplay enables or disables all autoplay flags for active or specif
 
   // Reject unknown timeline IDs
   assert.equal(manager.setAllAutoplay(true, 'missing-timeline'), false);
+});
+
+test('sanitizeTimelineName trims, collapses whitespace, clamps length, and rejects invalid inputs', () => {
+  assert.equal(sanitizeTimelineName('  Alpha   Run  '), 'Alpha Run');
+  assert.equal(sanitizeTimelineName('Main\t\nBranch'), 'Main Branch');
+  assert.equal(sanitizeTimelineName('   '), null);
+  assert.equal(sanitizeTimelineName(''), null);
+  assert.equal(sanitizeTimelineName(null), null);
+  assert.equal(sanitizeTimelineName(123), null);
+
+  const longName = 'A'.repeat(MAX_TIMELINE_NAME_LENGTH + 15);
+  assert.equal(sanitizeTimelineName(longName), 'A'.repeat(MAX_TIMELINE_NAME_LENGTH));
+});
+
+test('renameTimeline updates active or inactive timeline names while preserving state and rejecting invalid inputs', () => {
+  const manager = createTimelineManager();
+  manager.dispatch({ type: 'BUY_BUILDING', buildingId: 'gardenPlot' });
+  manager.setTimelineSpeed(10);
+  manager.setAutoplayFlag('buildings', 'gardenPlot', true);
+  manager.stepTick();
+
+  const t2 = manager.createTimeline();
+  assert.equal(manager.getActiveTimeline().id, t2.id);
+
+  // Rename active timeline-2
+  assert.equal(manager.renameTimeline('timeline-2', '  Fast   Auto  '), true);
+  // Rename inactive timeline-1
+  assert.equal(manager.renameTimeline('timeline-1', 'Manual Baseline'), true);
+
+  const snapshot = manager.getSnapshot();
+  assert.equal(snapshot.timelines[0].id, 'timeline-1');
+  assert.equal(snapshot.timelines[0].name, 'Manual Baseline');
+  assert.equal(snapshot.timelines[0].speed, 10);
+  assert.equal(snapshot.timelines[0].state.buildings.gardenPlot, 1);
+  assert.equal(snapshot.timelines[0].autoplay.buildings.gardenPlot, true);
+
+  assert.equal(snapshot.timelines[1].id, 'timeline-2');
+  assert.equal(snapshot.timelines[1].name, 'Fast Auto');
+
+  // Reject unknown IDs and blank/non-string names without changing existing names
+  assert.equal(manager.renameTimeline('missing-timeline', 'Other'), false);
+  assert.equal(manager.renameTimeline('timeline-1', '   '), false);
+  assert.equal(manager.renameTimeline('timeline-1', null), false);
+  assert.equal(manager.getSnapshot().timelines[0].name, 'Manual Baseline');
 });

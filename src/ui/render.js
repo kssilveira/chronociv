@@ -38,7 +38,12 @@ import {
   isTechResearched,
   isTechUnlocked,
 } from '../engine/simulation.js';
-import { DEFAULT_TIMELINE_SPEED, TIMELINE_SPEED_OPTIONS } from '../runtime/manager.js';
+import {
+  DEFAULT_TIMELINE_SPEED,
+  MAX_TIMELINE_NAME_LENGTH,
+  TIMELINE_SPEED_OPTIONS,
+  sanitizeTimelineName,
+} from '../runtime/manager.js';
 import {
   COLLAPSIBLE_SECTION_IDS,
   DEFAULT_JOB_QUANTITY,
@@ -247,6 +252,7 @@ export function mountUI(
     onNewTimeline,
     onSelectTimeline,
     onDeleteTimeline,
+    onRenameTimeline,
     onSetTimelineSpeed,
   },
 ) {
@@ -258,6 +264,10 @@ export function mountUI(
   );
   const collapsibleSections = new Map();
   let activeTimelineId = null;
+  let activeTimelineName = 'Timeline 1';
+  let renamingTimelineId = null;
+  let renamingOriginalName = '';
+  let pendingRenameTimelineId = null;
   let jobQuantity = sanitizeJobQuantity(initialJobQuantity);
 
   function isHideLockedOrMaxEnabled(timelineId = activeTimelineId) {
@@ -515,7 +525,17 @@ export function mountUI(
       if (pendingDeleteId !== null) {
         setPendingDelete(null);
       }
+      pendingRenameTimelineId = null;
       onSelectTimeline?.(timeline.id);
+    });
+
+    selectBtn.addEventListener('dblclick', () => {
+      if (timeline.id === activeTimelineId) {
+        startRename(timeline.id, tab.name);
+      } else {
+        pendingRenameTimelineId = timeline.id;
+        onSelectTimeline?.(timeline.id);
+      }
     });
 
     const deleteBtn = el('button', 'timeline-tab-delete', '×');
@@ -532,7 +552,7 @@ export function mountUI(
 
     rootEl.append(selectBtn, deleteBtn);
 
-    return {
+    const tab = {
       root: rootEl,
       selectBtn,
       deleteBtn,
@@ -543,11 +563,13 @@ export function mountUI(
       metaEl,
       name: timeline.name,
     };
+    return tab;
   }
 
   // Per-timeline speed and bulk autoplay controls bar
   const timelineControls = el('section', 'timeline-controls');
   timelineControls.setAttribute('aria-label', 'Timeline controls');
+  const timelineControlsTitle = el('div', 'timeline-controls-title');
   const timelineControlsToggle = el('button', 'collapse-toggle timeline-controls-toggle');
   timelineControlsToggle.type = 'button';
   timelineControlsToggle.setAttribute('aria-expanded', 'true');
@@ -559,6 +581,90 @@ export function mountUI(
   timelineControlsToggle.addEventListener('click', () => {
     toggleSectionCollapse('timelineControls');
   });
+
+  const timelineRenameBtn = el('button', 'timeline-rename-btn', '✎');
+  timelineRenameBtn.type = 'button';
+  timelineRenameBtn.setAttribute('aria-label', 'Rename Timeline 1');
+  timelineRenameBtn.dataset.tooltip = 'Rename timeline';
+
+  const timelineRenameInput = document.createElement('input');
+  timelineRenameInput.type = 'text';
+  timelineRenameInput.className = 'timeline-rename-input';
+  timelineRenameInput.value = '';
+  timelineRenameInput.maxLength = MAX_TIMELINE_NAME_LENGTH;
+  timelineRenameInput.setAttribute('maxlength', String(MAX_TIMELINE_NAME_LENGTH));
+  timelineRenameInput.setAttribute('aria-label', 'Timeline name');
+  timelineRenameInput.hidden = true;
+
+  function startRename(timelineId, currentName) {
+    if (!timelineId) {
+      return;
+    }
+    pendingRenameTimelineId = null;
+    renamingTimelineId = timelineId;
+    renamingOriginalName = currentName ?? activeTimelineName;
+    timelineRenameInput.value = renamingOriginalName;
+    timelineControlsToggle.hidden = true;
+    timelineRenameBtn.hidden = true;
+    timelineRenameInput.hidden = false;
+    timelineControls.classList.add('is-renaming');
+    tooltip.hide();
+    timelineRenameInput.focus?.();
+    timelineRenameInput.select?.();
+  }
+
+  function stopRename({ commit = false, restoreFocus = false } = {}) {
+    if (renamingTimelineId === null) {
+      return;
+    }
+    const targetId = renamingTimelineId;
+    const originalName = renamingOriginalName;
+    renamingTimelineId = null;
+    renamingOriginalName = '';
+
+    timelineRenameInput.hidden = true;
+    timelineControlsToggle.hidden = false;
+    timelineRenameBtn.hidden = false;
+    timelineControls.classList.remove('is-renaming');
+
+    if (commit) {
+      const sanitized = sanitizeTimelineName(timelineRenameInput.value);
+      if (sanitized && sanitized !== originalName) {
+        if (targetId === activeTimelineId) {
+          activeTimelineName = sanitized;
+          activeTimelineLabel.textContent = sanitized;
+          timelineRenameBtn.setAttribute('aria-label', `Rename ${sanitized}`);
+        }
+        onRenameTimeline?.(targetId, sanitized);
+      }
+    }
+
+    if (restoreFocus) {
+      timelineRenameBtn.focus?.();
+    }
+  }
+
+  timelineRenameBtn.addEventListener('click', () => {
+    startRename(activeTimelineId, activeTimelineName);
+  });
+
+  timelineRenameInput.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      stopRename({ commit: true, restoreFocus: true });
+    } else if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      stopRename({ commit: false, restoreFocus: true });
+    }
+  });
+
+  timelineRenameInput.addEventListener('blur', () => {
+    stopRename({ commit: true, restoreFocus: false });
+  });
+
+  timelineControlsTitle.append(timelineControlsToggle, timelineRenameBtn, timelineRenameInput);
+
   const timelineControlsActions = el('div', 'timeline-controls-actions');
   registerCollapsibleSection({
     id: 'timelineControls',
@@ -648,7 +754,7 @@ export function mountUI(
   }
   speedControl.append(speedLabel, speedButtonsGroup);
   timelineControlsActions.append(allAutoToggle, hideLockedOrMaxToggle, speedControl);
-  timelineControls.append(timelineControlsToggle, timelineControlsActions);
+  timelineControls.append(timelineControlsTitle, timelineControlsActions);
 
   // Main two-column grid
   const main = el('main', 'workspace');
@@ -1429,6 +1535,10 @@ export function mountUI(
     if (!activeTimeline) return;
 
     activeTimelineId = activeTimeline.id;
+    activeTimelineName = activeTimeline.name;
+    if (renamingTimelineId !== null && renamingTimelineId !== activeTimeline.id) {
+      stopRename({ commit: false, restoreFocus: false });
+    }
     syncHideLockedOrMaxToggleUI();
 
     const state = activeTimeline.state;
@@ -1436,6 +1546,10 @@ export function mountUI(
     const speed = activeTimeline.speed ?? DEFAULT_TIMELINE_SPEED;
 
     activeTimelineLabel.textContent = activeTimeline.name;
+    timelineRenameBtn.setAttribute('aria-label', `Rename ${activeTimeline.name}`);
+    if (pendingRenameTimelineId !== null && pendingRenameTimelineId === activeTimeline.id) {
+      startRename(activeTimeline.id, activeTimeline.name);
+    }
     for (const [option, btn] of speedButtons.entries()) {
       const isSelected = option === speed;
       btn.classList.toggle('is-active', isSelected);

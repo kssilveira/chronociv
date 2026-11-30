@@ -240,6 +240,17 @@ export function createWorkerGameLoop({
     return false;
   }
 
+  function renameTimeline(timelineId, name) {
+    if (fallbackLoop) {
+      return fallbackLoop.renameTimeline(timelineId, name);
+    }
+    if (worker) {
+      worker.postMessage({ type: 'RENAME_TIMELINE', timelineId, name });
+      return true;
+    }
+    return false;
+  }
+
   function setBackground(nextBackgrounded) {
     backgrounded = Boolean(nextBackgrounded);
     if (fallbackLoop) {
@@ -276,6 +287,7 @@ export function createWorkerGameLoop({
     createTimeline,
     selectTimeline,
     deleteTimeline,
+    renameTimeline,
     isUsingWorker,
   };
 }

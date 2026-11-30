@@ -1706,3 +1706,184 @@ test('all 10 sections collapse per timeline, support Expand/Collapse all, and st
   assert.match(css, /\.collapsible-body\[hidden\]\s*\{[^}]*display:\s*none\s*;/);
   assert.match(css, /\.timeline-controls-actions\[hidden\]\s*\{[^}]*display:\s*none\s*;/);
 });
+
+test('inline timeline rename supports rename button, tab dblclick, Enter/blur commit, Escape cancel, live ticks, and tab switching', async (t) => {
+  const prevDocument = globalThis.document;
+  const prevWindow = globalThis.window;
+  const { root, documentStub, windowStub } = createDomStub();
+
+  globalThis.document = documentStub;
+  globalThis.window = windowStub;
+  t.after(() => {
+    globalThis.document = prevDocument;
+    globalThis.window = prevWindow;
+  });
+
+  const renameCalls = [];
+  const selectCalls = [];
+
+  const timelines = [
+    {
+      id: 't1',
+      name: 'Timeline 1',
+      state: createInitialState(),
+      autoplay: createDefaultAutoplay(),
+      speed: 1,
+    },
+    {
+      id: 't2',
+      name: 'Timeline 2',
+      state: createInitialState(),
+      autoplay: createDefaultAutoplay(),
+      speed: 1,
+    },
+  ];
+
+  let activeTimelineId = 't1';
+  const ui = mountUI(root, {
+    onSelectTimeline(timelineId) {
+      selectCalls.push(timelineId);
+      activeTimelineId = timelineId;
+    },
+    onRenameTimeline(timelineId, name) {
+      renameCalls.push({ timelineId, name });
+      const target = timelines.find((entry) => entry.id === timelineId);
+      if (target) {
+        target.name = name;
+      }
+    },
+  });
+
+  function render() {
+    ui.update({ version: 1, activeTimelineId, nextNumber: 3, timelines });
+  }
+
+  function emit(node, type, props = {}) {
+    let defaultPrevented = false;
+    let propagationStopped = false;
+    const event = {
+      type,
+      target: node,
+      currentTarget: node,
+      preventDefault() {
+        defaultPrevented = true;
+      },
+      stopPropagation() {
+        propagationStopped = true;
+      },
+      ...props,
+    };
+    for (const fn of node.listeners.get(type) ?? []) {
+      fn(event);
+    }
+    return { defaultPrevented, propagationStopped };
+  }
+
+  render();
+
+  const controls = findOne(root, (el) => el.classList?.contains('timeline-controls'));
+  const controlsToggle = findOne(root, (el) => el.classList?.contains('timeline-controls-toggle'));
+  const controlsLabel = findOne(root, (el) => el.classList?.contains('timeline-controls-name'));
+  const renameBtn = findOne(root, (el) => el.classList?.contains('timeline-rename-btn'));
+  const renameInput = findOne(root, (el) => el.classList?.contains('timeline-rename-input'));
+
+  let focusCalls = 0;
+  let selectTextCalls = 0;
+  renameInput.focus = () => {
+    focusCalls += 1;
+  };
+  renameInput.select = () => {
+    selectTextCalls += 1;
+  };
+  let btnFocusCalls = 0;
+  renameBtn.focus = () => {
+    btnFocusCalls += 1;
+  };
+
+  assert.ok(renameBtn, 'Rename button should mount in timeline controls');
+  assert.ok(renameInput, 'Rename input should mount in timeline controls');
+  assert.equal(renameInput.hidden, true);
+  assert.equal(controlsToggle.hidden, false);
+  assert.equal(renameBtn.hidden, false);
+
+  // 1. Clicking rename button enters edit mode, focuses/selects input, and preserves input across live ticks
+  renameBtn.click();
+  assert.equal(renameInput.hidden, false);
+  assert.equal(controlsToggle.hidden, true);
+  assert.equal(renameBtn.hidden, true);
+  assert.equal(controls.classList.contains('is-renaming'), true);
+  assert.equal(renameInput.value, 'Timeline 1');
+  assert.equal(focusCalls, 1);
+  assert.equal(selectTextCalls, 1);
+
+  renameInput.value = '  Early   Boom  ';
+  timelines[0].state.tick += 1;
+  render();
+  assert.equal(renameInput.value, '  Early   Boom  ');
+
+  // 2. Pressing Enter commits sanitized name, restores focus to rename button, and updates UI
+  const enterEvent = emit(renameInput, 'keydown', { key: 'Enter' });
+  assert.equal(enterEvent.defaultPrevented, true);
+  assert.equal(renameInput.hidden, true);
+  assert.equal(controlsToggle.hidden, false);
+  assert.equal(renameBtn.hidden, false);
+  assert.equal(controls.classList.contains('is-renaming'), false);
+  assert.equal(btnFocusCalls, 1);
+  assert.deepEqual(renameCalls, [{ timelineId: 't1', name: 'Early Boom' }]);
+  assert.equal(controlsLabel.textContent, 'Early Boom');
+
+  // Re-entrant blur after Enter should not emit a second rename
+  emit(renameInput, 'blur');
+  assert.equal(renameCalls.length, 1);
+
+  render();
+  const tabNames = findAll(root, (el) => el.classList?.contains('timeline-tab-name'));
+  assert.equal(tabNames[0].textContent, 'Early Boom');
+
+  // 3. Escape cancels without emitting and stops propagation
+  renameBtn.click();
+  renameInput.value = 'Discarded';
+  const escEvent = emit(renameInput, 'keydown', { key: 'Escape' });
+  assert.equal(escEvent.defaultPrevented, true);
+  assert.equal(escEvent.propagationStopped, true);
+  assert.equal(renameInput.hidden, true);
+  assert.equal(renameCalls.length, 1);
+  assert.equal(controlsLabel.textContent, 'Early Boom');
+
+  // 4. Blank input on blur reverts without emitting
+  renameBtn.click();
+  renameInput.value = '   ';
+  emit(renameInput, 'blur');
+  assert.equal(renameInput.hidden, true);
+  assert.equal(renameCalls.length, 1);
+  assert.equal(controlsLabel.textContent, 'Early Boom');
+
+  // 5. Double-clicking active tab opens rename and blur commits
+  const tabSelectBtns = findAll(root, (el) => el.classList?.contains('timeline-tab-select'));
+  emit(tabSelectBtns[0], 'dblclick');
+  assert.equal(renameInput.hidden, false);
+  assert.equal(renameInput.value, 'Early Boom');
+  renameInput.value = 'Primary Run';
+  emit(renameInput, 'blur');
+  assert.deepEqual(renameCalls.at(-1), { timelineId: 't1', name: 'Primary Run' });
+
+  // 6. Double-clicking inactive tab selects it and opens rename once update runs
+  emit(tabSelectBtns[1], 'dblclick');
+  assert.deepEqual(selectCalls, ['t2']);
+  render();
+  assert.equal(renameInput.hidden, false);
+  assert.equal(renameInput.value, 'Timeline 2');
+
+  // 7. Switching timelines externally while editing cancels edit mode without committing
+  renameInput.value = 'Aborted Switch';
+  activeTimelineId = 't1';
+  render();
+  assert.equal(renameInput.hidden, true);
+  assert.equal(controls.classList.contains('is-renaming'), false);
+  assert.equal(renameCalls.length, 2);
+  assert.equal(timelines[1].name, 'Timeline 2');
+
+  // 8. Verify CSS hides hidden controls cleanly
+  const css = await readFile(new URL('../src/styles/main.css', import.meta.url), 'utf8');
+  assert.match(css, /\.timeline-controls-toggle\[hidden\][\s\S]*\.timeline-rename-input\[hidden\]\s*\{[^}]*display:\s*none\s*;/);
+});

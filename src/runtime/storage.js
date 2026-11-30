@@ -14,7 +14,11 @@ import {
   isBuildingUnlocked,
   isJobUnlocked,
 } from '../engine/simulation.js';
-import { DEFAULT_TIMELINE_SPEED, sanitizeTimelineSpeed } from './manager.js';
+import {
+  DEFAULT_TIMELINE_SPEED,
+  sanitizeTimelineName,
+  sanitizeTimelineSpeed,
+} from './manager.js';
 
 export const STORAGE_KEY = 'chronociv:state';
 export const AUTOPLAY_STORAGE_KEY = 'chronociv:autoplay';
@@ -278,9 +282,7 @@ export function sanitizeTimelinesWorkspace(raw) {
 
     const autoplay = sanitizeAutoplayConfig(entry.autoplay) ?? createDefaultAutoplay();
     const speed = sanitizeTimelineSpeed(entry.speed);
-    const name = typeof entry.name === 'string' && entry.name.trim() !== ''
-      ? entry.name.trim()
-      : `Timeline ${timelines.length + 1}`;
+    const name = sanitizeTimelineName(entry.name) ?? `Timeline ${timelines.length + 1}`;
 
     seenIds.add(entry.id);
     timelines.push({

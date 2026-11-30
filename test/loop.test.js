@@ -774,3 +774,80 @@ test('setAllAutoplay updates loop, worker message handler, worker client, and fa
   assert.deepEqual(client.getSnapshot().timelines[0].autoplay, createDefaultAutoplay(true));
   client.stop();
 });
+
+test('renameTimeline updates loop, worker message handler, worker client, and fallback loop', () => {
+  const scheduler = createFakeScheduler(0);
+  const loopSnapshots = [];
+
+  const loop = createGameLoop({
+    now: scheduler.now,
+    setTimer: scheduler.setTimer,
+    clearTimer: scheduler.clearTimer,
+    onSnapshot(snapshot, events, meta) {
+      loopSnapshots.push({ snapshot, events, meta });
+    },
+  });
+
+  loop.start();
+  assert.equal(loop.renameTimeline('timeline-1', '  Alpha  Run '), true);
+  assert.equal(loopSnapshots.length, 2);
+  assert.equal(loopSnapshots[1].meta.immediate, true);
+  assert.equal(loopSnapshots[1].snapshot.timelines[0].name, 'Alpha Run');
+
+  // Invalid or unknown rename returns false and does not emit an extra snapshot
+  assert.equal(loop.renameTimeline('timeline-1', '   '), false);
+  assert.equal(loop.renameTimeline('missing-timeline', 'Beta'), false);
+  assert.equal(loopSnapshots.length, 2);
+  loop.stop();
+
+  // Worker message handler handles RENAME_TIMELINE
+  const posted = [];
+  const handler = createWorkerMessageHandler({
+    postMessage(msg) {
+      posted.push(msg);
+    },
+    loopOptions: {
+      now: scheduler.now,
+      setTimer: scheduler.setTimer,
+      clearTimer: scheduler.clearTimer,
+    },
+  });
+  handler.handleMessage({
+    type: 'INIT',
+    workspace: createInitialWorkspace(),
+    backgrounded: false,
+  });
+  handler.handleMessage({
+    type: 'RENAME_TIMELINE',
+    timelineId: 'timeline-1',
+    name: 'Worker Timeline',
+  });
+  assert.equal(posted.at(-1).snapshot.timelines[0].name, 'Worker Timeline');
+  handler.handleMessage({ type: 'STOP' });
+
+  // Worker client posts RENAME_TIMELINE in worker mode and delegates in fallback mode
+  const mockWorker = createMockWorker();
+  const client = createWorkerGameLoop({
+    createWorker: () => mockWorker,
+    fallbackLoopFactory: (opts) =>
+      createGameLoop({
+        ...opts,
+        now: scheduler.now,
+        setTimer: scheduler.setTimer,
+        clearTimer: scheduler.clearTimer,
+      }),
+  });
+  client.start();
+  assert.equal(client.renameTimeline('timeline-1', 'Branched'), true);
+  assert.deepEqual(mockWorker.getPostedMessages().at(-1), {
+    type: 'RENAME_TIMELINE',
+    timelineId: 'timeline-1',
+    name: 'Branched',
+  });
+
+  mockWorker.emitError({ preventDefault() {} });
+  assert.equal(client.isUsingWorker(), false);
+  assert.equal(client.renameTimeline('timeline-1', 'Fallback Name'), true);
+  assert.equal(client.getSnapshot().timelines[0].name, 'Fallback Name');
+  client.stop();
+});

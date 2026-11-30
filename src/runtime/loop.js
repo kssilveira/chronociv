@@ -283,6 +283,14 @@ export function createGameLoop({
     return deleted;
   }
 
+  function renameTimeline(timelineId, name) {
+    const renamed = manager.renameTimeline(timelineId, name);
+    if (renamed && running) {
+      flushSnapshot(manager.getSnapshot(), [], 0, true);
+    }
+    return renamed;
+  }
+
   return {
     start,
     stop,
@@ -298,5 +306,6 @@ export function createGameLoop({
     createTimeline,
     selectTimeline,
     deleteTimeline,
+    renameTimeline,
   };
 }

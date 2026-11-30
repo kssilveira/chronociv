@@ -3,6 +3,23 @@ import { createDefaultAutoplay, createInitialState, fastForward as fastForwardSt
 
 export const DEFAULT_TIMELINE_SPEED = 1;
 export const TIMELINE_SPEED_OPTIONS = Object.freeze([1, 2, 5, 10, 100]);
+export const MAX_TIMELINE_NAME_LENGTH = 40;
+
+/**
+ * Normalize a candidate timeline name by collapsing whitespace, trimming,
+ * and clamping to MAX_TIMELINE_NAME_LENGTH, or return null if empty/invalid.
+ */
+export function sanitizeTimelineName(name) {
+  if (typeof name !== 'string') {
+    return null;
+  }
+  const normalized = name.replace(/\s+/g, ' ').trim();
+  if (normalized === '') {
+    return null;
+  }
+  const clamped = normalized.slice(0, MAX_TIMELINE_NAME_LENGTH).trim();
+  return clamped === '' ? null : clamped;
+}
 
 /**
  * Return true if `speed` is a supported timeline speed multiplier.
@@ -41,7 +58,7 @@ export function createInitialWorkspace() {
 function cloneTimeline(timeline) {
   return {
     id: timeline.id,
-    name: timeline.name,
+    name: sanitizeTimelineName(timeline.name) ?? timeline.name,
     state: structuredClone(timeline.state),
     autoplay: structuredClone(timeline.autoplay),
     speed: sanitizeTimelineSpeed(timeline.speed),
@@ -141,6 +158,19 @@ export function createTimelineManager(initialWorkspace = createInitialWorkspace(
     if (activeTimelineId === timelineId) {
       activeTimelineId = timelines[Math.min(index, timelines.length - 1)].id;
     }
+    return true;
+  }
+
+  function renameTimeline(timelineId, name) {
+    const timeline = findTimeline(timelineId);
+    if (!timeline) {
+      return false;
+    }
+    const sanitized = sanitizeTimelineName(name);
+    if (!sanitized) {
+      return false;
+    }
+    timeline.name = sanitized;
     return true;
   }
 
@@ -294,6 +324,7 @@ export function createTimelineManager(initialWorkspace = createInitialWorkspace(
     createTimeline,
     selectTimeline,
     deleteTimeline,
+    renameTimeline,
     dispatch,
     setAutoplay,
     setAutoplayFlag,

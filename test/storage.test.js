@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { MAX_TIMELINE_NAME_LENGTH } from '../src/runtime/manager.js';
 import {
   AUTOPLAY_STORAGE_KEY,
   COLLAPSIBLE_SECTION_IDS,
@@ -851,4 +852,34 @@ test('saveTimelinesWorkspace and sanitizeTimelinesWorkspace preserve valid saved
     const sanitized = sanitizeTimelinesWorkspace({ ...baseWorkspace, savedAt: invalidSavedAt });
     assert.equal('savedAt' in sanitized, false);
   }
+});
+
+test('sanitizeTimelinesWorkspace normalizes timeline names, clamps length, and falls back when blank', () => {
+  const longName = `  ${'X'.repeat(MAX_TIMELINE_NAME_LENGTH + 10)}  `;
+  const sanitized = sanitizeTimelinesWorkspace({
+    version: 1,
+    activeTimelineId: 'timeline-1',
+    nextNumber: 4,
+    timelines: [
+      {
+        id: 'timeline-1',
+        name: '  Space   Race\tRun ',
+        state: { version: 1, tick: 0, resources: { food: 12 }, buildings: { gardenPlot: 0 } },
+      },
+      {
+        id: 'timeline-2',
+        name: longName,
+        state: { version: 1, tick: 0, resources: { food: 12 }, buildings: { gardenPlot: 0 } },
+      },
+      {
+        id: 'timeline-3',
+        name: '   ',
+        state: { version: 1, tick: 0, resources: { food: 12 }, buildings: { gardenPlot: 0 } },
+      },
+    ],
+  });
+
+  assert.equal(sanitized.timelines[0].name, 'Space Race Run');
+  assert.equal(sanitized.timelines[1].name, 'X'.repeat(MAX_TIMELINE_NAME_LENGTH));
+  assert.equal(sanitized.timelines[2].name, 'Timeline 3');
 });
