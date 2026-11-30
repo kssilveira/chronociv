@@ -216,7 +216,9 @@ test('switching tabs redraws and hides Science resource card when new timeline h
     globalThis.window = prevWindow;
   });
 
-  const ui = mountUI(root, {});
+  const ui = mountUI(root, {
+    initialHideLockedOrMaxByTimeline: { 'timeline-1': false },
+  });
 
   const scienceState = createInitialState();
   scienceState.buildings.library = 1;
@@ -252,16 +254,16 @@ test('switching tabs redraws and hides Science resource card when new timeline h
 
   const amountEl = findOne(scienceCard, (el) => el.classList?.contains('resource-amount'));
   const rateEl = findOne(scienceCard, (el) => el.classList?.contains('resource-rate'));
-  const fullBadge = findOne(scienceCard, (el) => el.classList?.contains('status-full'));
   const deficitBadge = findOne(scienceCard, (el) => el.classList?.contains('status-deficit'));
   const progressFill = findOne(scienceCard, (el) => el.classList?.contains('progress-fill'));
 
+  assert.equal(findOne(scienceCard, (el) => el.classList?.contains('status-full')), null);
   assert.equal(scienceCard.hidden, false);
   assert.equal(amountEl.textContent, '200.0 / 200');
   assert.equal(rateEl.textContent, '+0.44/s');
   assert.equal(rateEl.classList.contains('is-positive'), true);
   assert.equal(scienceCard.classList.contains('is-full'), true);
-  assert.equal(fullBadge.hidden, false);
+  assert.equal(scienceCard.dataset.tooltipStatus, 'Full');
   assert.equal(progressFill.style.width, '100.00%');
 
   // Switch to Timeline 2 (no Library, 0 Science)
@@ -274,7 +276,6 @@ test('switching tabs redraws and hides Science resource card when new timeline h
   assert.equal(rateEl.classList.contains('is-negative'), false);
   assert.equal(scienceCard.classList.contains('is-full'), false);
   assert.equal(scienceCard.classList.contains('is-deficit'), false);
-  assert.equal(fullBadge.hidden, true);
   assert.equal(deficitBadge.hidden, true);
   assert.equal(progressFill.style.width, '0.00%');
   assert.equal(scienceCard.dataset.tooltipStatus, 'Full in —');
@@ -290,9 +291,11 @@ test('switching tabs redraws and hides Science resource card when new timeline h
 
 test('main.css explicitly hides .resource-card[hidden] with display: none', async () => {
   const css = await readFile(new URL('../src/styles/main.css', import.meta.url), 'utf8');
-  assert.match(css, /\.resource-card\[hidden\]\s*\{[^}]*display:\s*none\s*;/);
+  assert.match(css, /\.resource-list\[hidden\][^{]*\{[^}]*display:\s*none\s*;/);
+  assert.match(css, /\.resource-card\[hidden\][^{]*\{[^}]*display:\s*none\s*;/);
   assert.match(css, /\.progress-track\[hidden\]\s*\{[^}]*display:\s*none\s*;/);
   assert.match(css, /\.building-max-progress-track\[hidden\]\s*\{[^}]*display:\s*none\s*;/);
+  assert.equal(css.includes('.status-full'), false);
 });
 
 test('Barn card renders locked until Agriculture is researched, unlocks with max count 6, and restores locked state on tab switch', (t) => {
@@ -307,7 +310,9 @@ test('Barn card renders locked until Agriculture is researched, unlocks with max
     globalThis.window = prevWindow;
   });
 
-  const ui = mountUI(root, {});
+  const ui = mountUI(root, {
+    initialHideLockedOrMaxByTimeline: { 'timeline-1': false },
+  });
 
   const lockedState = createInitialState();
   lockedState.resources.wood = 50;
@@ -761,7 +766,9 @@ test('offline summary banner renders multi-timeline gains and autoplay actions, 
     globalThis.window = prevWindow;
   });
 
-  const ui = mountUI(root, {});
+  const ui = mountUI(root, {
+    initialHideLockedOrMaxByTimeline: { 'timeline-1': false },
+  });
   const banner = findOne(root, (el) => el.classList?.contains('offline-banner'));
   assert.ok(banner);
   assert.equal(banner.hidden, true);
@@ -844,7 +851,9 @@ test('timeline tabs render compact 2-item summaries, full hover tooltips, and no
     globalThis.window = prevWindow;
   });
 
-  const ui = mountUI(root, {});
+  const ui = mountUI(root, {
+    initialHideLockedOrMaxByTimeline: { 'timeline-1': false },
+  });
 
   // 1. Fresh start: Food + Plots
   const freshState = createInitialState();
@@ -970,7 +979,9 @@ test('researched tech cards omit the Researched badge while keeping researched s
     globalThis.window = prevWindow;
   });
 
-  const ui = mountUI(root, {});
+  const ui = mountUI(root, {
+    initialHideLockedOrMaxByTimeline: { 'timeline-1': false },
+  });
   const state = createInitialState();
   state.technologies.agriculture = true;
 
@@ -1125,6 +1136,11 @@ test('Hide locked/max timeline toggle replaces Hide researched, filters per time
   assert.equal(hideToggle.dataset.tooltipStatusTone, 'ready');
 
   assert.equal(
+    findOne(root, (el) => el.classList?.contains('status-full')),
+    null,
+    'Full status badge should be removed from resource cards',
+  );
+  assert.equal(
     findOne(root, (el) => el.textContent === 'Hide researched'),
     null,
     'Legacy Hide researched toggle should be removed',
@@ -1226,9 +1242,10 @@ test('Hide locked/max timeline toggle replaces Hide researched, filters per time
   assert.equal(hideToggle.dataset.tooltipStatus, 'Hiding locked and maxed items');
   assert.equal(hideToggle.dataset.tooltipStatusTone, 'ready');
 
-  // Full resources stay visible
+  // Full resources stay visible when in deficit (Food 1000/1000 at -0.4/s),
+  // while full non-deficit resources (Wood 200/200 at +0.4/s) are hidden
   assert.equal(foodResourceCard.hidden, false);
-  assert.equal(woodResourceCard.hidden, false);
+  assert.equal(woodResourceCard.hidden, true);
 
   // Full-output recipe (Wood 200/200) is hidden and Refining section hides when empty
   assert.equal(refineFoodCard.hidden, true);
@@ -1254,9 +1271,10 @@ test('Hide locked/max timeline toggle replaces Hide researched, filters per time
   assert.equal(sendHuntersCard.hidden, true);
   assert.equal(expeditionsGroup.hidden, true);
 
-  // Dropping Wood below cap on t2 makes Refine Food and Refining section visible again
+  // Dropping Wood below cap on t2 makes Wood, Refine Food, and Refining section visible again
   midState.resources.wood = 199;
   ui.update({ version: 1, activeTimelineId: 't2', nextNumber: 4, timelines });
+  assert.equal(woodResourceCard.hidden, false);
   assert.equal(refineFoodCard.hidden, false);
   assert.equal(refiningGroup.hidden, false);
 
@@ -1283,6 +1301,7 @@ test('Hide locked/max timeline toggle replaces Hide researched, filters per time
   // 4. Switch to t3 (omitted -> defaults to ON): all buildings maxed, techs researched, wood full
   ui.update({ version: 1, activeTimelineId: 't3', nextNumber: 4, timelines });
   assert.equal(hideCheckbox.checked, true);
+  assert.equal(woodResourceCard.hidden, true);
   assert.equal(gardenPlotCard.hidden, true);
   assert.equal(barnCard.hidden, true);
   assert.equal(structuresGroup.hidden, true);
@@ -1300,6 +1319,7 @@ test('Hide locked/max timeline toggle replaces Hide researched, filters per time
     { timelineId: 't1', enabled: true },
     { timelineId: 't3', enabled: false },
   ]);
+  assert.equal(woodResourceCard.hidden, false);
   assert.equal(structuresGroup.hidden, false);
   assert.equal(refiningGroup.hidden, false);
   assert.equal(researchGroup.hidden, false);
@@ -1307,7 +1327,7 @@ test('Hide locked/max timeline toggle replaces Hide researched, filters per time
   assert.equal(gardenPlotCard.hidden, false);
   assert.equal(barnCard.hidden, false);
 
-  // Toggle back ON on t3: hides maxed items & empty sections again and emits enabled: true
+  // Toggle back ON on t3: hides maxed/full items & empty sections again and emits enabled: true
   hideCheckbox.checked = true;
   for (const fn of hideCheckbox.listeners.get('change') ?? []) {
     fn({ target: hideCheckbox });
@@ -1317,6 +1337,7 @@ test('Hide locked/max timeline toggle replaces Hide researched, filters per time
     { timelineId: 't3', enabled: false },
     { timelineId: 't3', enabled: true },
   ]);
+  assert.equal(woodResourceCard.hidden, true);
   assert.equal(structuresGroup.hidden, true);
   assert.equal(refiningGroup.hidden, true);
   assert.equal(researchGroup.hidden, true);
@@ -1349,7 +1370,9 @@ test('early-game unlock ladder reveals only Food and Garden Plot at tick 0 and u
     globalThis.window = prevWindow;
   });
 
-  const ui = mountUI(root, {});
+  const ui = mountUI(root, {
+    initialHideLockedOrMaxByTimeline: { 'timeline-1': false },
+  });
   const state = createInitialState();
   const timeline = {
     id: 't1',
@@ -1454,4 +1477,67 @@ test('early-game unlock ladder reveals only Food and Garden Plot at tick 0 and u
   assert.equal(woodcutterCard.hidden, false);
   assert.equal(researchGroup.hidden, true);
   assert.equal(expeditionsGroup.hidden, true);
+});
+
+test('Hide locked/max collapses empty resource-list when all revealed resources are full without revealing locked resources', (t) => {
+  const prevDocument = globalThis.document;
+  const prevWindow = globalThis.window;
+  const { root, documentStub, windowStub } = createDomStub();
+
+  globalThis.document = documentStub;
+  globalThis.window = windowStub;
+  t.after(() => {
+    globalThis.document = prevDocument;
+    globalThis.window = prevWindow;
+  });
+
+  const ui = mountUI(root, {});
+  const state = createInitialState();
+  state.resources.food = 1000; // Full Food at 0/s
+
+  ui.update({
+    version: 1,
+    activeTimelineId: 't1',
+    nextNumber: 2,
+    timelines: [
+      { id: 't1', name: 'T1', state, autoplay: createDefaultAutoplay(), speed: 1 },
+    ],
+  });
+
+  const resourceList = findOne(root, (el) => el.classList?.contains('resource-list'));
+  const findResourceCard = (label) =>
+    findAll(root, (el) => el.classList?.contains('resource-card')).find((card) =>
+      findOne(card, (el) => el.classList?.contains('resource-name') && el.textContent === label),
+    );
+
+  const foodCard = findResourceCard('Food');
+  const woodCard = findResourceCard('Wood');
+  const scienceCard = findResourceCard('Science');
+  const hideCheckbox = findOne(root, (el) =>
+    el.getAttribute?.('aria-label') === 'Hide locked/max',
+  );
+
+  // All revealed resources are full & non-deficit -> resourceList hides while unrevealed stay hidden
+  assert.equal(foodCard.hidden, true);
+  assert.equal(woodCard.hidden, true);
+  assert.equal(scienceCard.hidden, true);
+  assert.equal(resourceList.hidden, true);
+
+  // Toggling OFF reveals full Food and shows resourceList, without exposing unrevealed Wood/Science
+  hideCheckbox.checked = false;
+  for (const fn of hideCheckbox.listeners.get('change') ?? []) {
+    fn({ target: hideCheckbox });
+  }
+  assert.equal(resourceList.hidden, false);
+  assert.equal(foodCard.hidden, false);
+  assert.equal(woodCard.hidden, true);
+  assert.equal(scienceCard.hidden, true);
+
+  // Toggling back ON hides full Food and collapses resourceList again
+  hideCheckbox.checked = true;
+  for (const fn of hideCheckbox.listeners.get('change') ?? []) {
+    fn({ target: hideCheckbox });
+  }
+  assert.equal(foodCard.hidden, true);
+  assert.equal(resourceList.hidden, true);
 });

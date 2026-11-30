@@ -419,7 +419,7 @@ export function mountUI(
 
   const hideLockedOrMaxToggle = el('label', 'section-toggle hide-locked-max-toggle');
   hideLockedOrMaxToggle.dataset.tooltip =
-    'Hide locked, researched, maxed, and full-output items in this timeline';
+    'Hide locked, researched, maxed, and full resources/items in this timeline';
   setTooltipStatus(hideLockedOrMaxToggle, 'Hiding locked and maxed items', 'ready');
   hideLockedOrMaxToggle.classList.add('is-active');
   const hideLockedOrMaxLabel = el('span', 'section-toggle-label', 'Hide locked/max');
@@ -503,11 +503,9 @@ export function mountUI(
     const row = el('div', 'resource-header');
     const nameGroup = el('div', 'resource-name-group');
     const nameEl = el('span', 'resource-name', def.name);
-    const fullBadge = el('span', 'status-pill status-full', 'Full');
-    fullBadge.hidden = true;
     const deficitBadge = el('span', 'status-pill status-deficit', 'Deficit');
     deficitBadge.hidden = true;
-    nameGroup.append(nameEl, fullBadge, deficitBadge);
+    nameGroup.append(nameEl, deficitBadge);
 
     const statsEl = el('div', 'resource-stats');
     const initialCapLabel = isUncappedDef ? '0' : `0 / ${integerFormatter.format(def.baseCap)}`;
@@ -542,12 +540,13 @@ export function mountUI(
     resourceCards.set(def.id, {
       def,
       card,
-      fullBadge,
       deficitBadge,
       amountEl,
       rateEl,
       progressTrack,
       progressFill,
+      isVisible: false,
+      hideWhenFiltered: false,
     });
   }
 
@@ -942,8 +941,21 @@ export function mountUI(
     groupEl.hidden = filterEnabled && visibleCount === 0;
   }
 
+  function syncResourceVisibility(filterEnabled) {
+    let visibleCount = 0;
+    for (const card of resourceCards.values()) {
+      const isHidden = !card.isVisible || (filterEnabled && Boolean(card.hideWhenFiltered));
+      card.card.hidden = isHidden;
+      if (!isHidden) {
+        visibleCount += 1;
+      }
+    }
+    resourceList.hidden = filterEnabled && visibleCount === 0;
+  }
+
   function syncVisibility() {
     const filterEnabled = isHideLockedOrMaxEnabled();
+    syncResourceVisibility(filterEnabled);
     syncCardGroupVisibility(refiningGroup, recipeCards, filterEnabled);
     syncCardGroupVisibility(researchGroup, techCards, filterEnabled);
     syncCardGroupVisibility(buildingGroup, buildingCards, filterEnabled);
@@ -1161,8 +1173,7 @@ export function mountUI(
       const amount = state.resources?.[resourceId] ?? 0;
       const cap = caps[resourceId] ?? Infinity;
       const rate = rates[resourceId] ?? 0;
-      const isHidden = !isResourceVisible(state, card.def, amount, cap, rate);
-      card.card.hidden = isHidden;
+      const isVisible = isResourceVisible(state, card.def, amount, cap, rate);
 
       const isUncapped = !Number.isFinite(cap);
       const isFull = !isUncapped && cap > 0 && amount >= cap - 1e-6;
@@ -1172,13 +1183,15 @@ export function mountUI(
       const fillPct = !isUncapped && cap > 0 ? Math.min(100, Math.max(0, (amount / cap) * 100)) : 0;
       const decimals = card.def.displayDecimals ?? 1;
 
+      card.isVisible = isVisible;
+      card.hideWhenFiltered = isFull && !isDeficit;
+
       card.amountEl.textContent = isUncapped
         ? formatAmount(amount, rate, decimals)
         : `${formatAmount(amount, rate, decimals)} / ${integerFormatter.format(cap)}`;
       card.rateEl.textContent = formatRate(rate);
       card.rateEl.classList.toggle('is-positive', rate > 0);
       card.rateEl.classList.toggle('is-negative', isDeficit);
-      card.fullBadge.hidden = !isFull || isDeficit;
       card.deficitBadge.hidden = isLuxury || !isDeficit;
       card.card.classList.toggle('is-full', isFull && !isDeficit);
       card.card.classList.toggle('is-deficit', !isLuxury && isDeficit);
