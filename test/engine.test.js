@@ -28,6 +28,7 @@ import {
   getTimeToMaxBuilding,
   hasRecipeOutputRoom,
   tick,
+  wouldBuildingMakeRateNegative,
 } from '../src/engine/simulation.js';
 
 test('createInitialState starts with enough food to buy the first Garden Plot and round-trips through JSON', () => {
@@ -603,4 +604,77 @@ test('autoplay handles hut purchase, immediate woodcutter assignment, and food r
   });
   assert.equal(afterFull.events.some((e) => e.type === 'RECIPE_CRAFTED'), false);
   assert.ok(afterFull.state.resources.food >= 200);
+});
+
+test('auto-buy skips buildings that make or worsen negative resource production while allowing recovery and manual buys', () => {
+  const hutAutoplay = {
+    buildings: { gardenPlot: false, hut: true },
+    recipes: { refineFood: false },
+    jobs: { woodcutter: false },
+  };
+
+  // 0 or 1 Garden Plot (< 1.2 food/s): buying a Hut would push food rate negative (-1.2/s or -0.4/s)
+  for (const gardenPlot of [0, 1]) {
+    const lowFoodState = {
+      ...createInitialState(),
+      resources: { food: 50, wood: 5 },
+      buildings: { gardenPlot, hut: 0 },
+    };
+    assert.equal(wouldBuildingMakeRateNegative(lowFoodState, 'hut'), true);
+    const autoRes = tick(lowFoodState, [], hutAutoplay);
+    assert.equal(autoRes.state.buildings.hut, 0);
+    assert.deepEqual(autoRes.events, []);
+  }
+
+  // 2 Garden Plots (1.6 food/s): 1st Hut leaves +0.4 food/s (>= 0) so auto-buy succeeds
+  const twoPlots = {
+    ...createInitialState(),
+    resources: { food: 50, wood: 15 },
+    buildings: { gardenPlot: 2, hut: 0 },
+  };
+  assert.equal(wouldBuildingMakeRateNegative(twoPlots, 'hut'), false);
+  const firstAuto = tick(twoPlots, [], hutAutoplay);
+  assert.equal(firstAuto.state.buildings.hut, 1);
+  // 2nd Hut would drop food rate from +0.4 to -0.8, so it is skipped even though 10 wood is affordable
+  assert.equal(wouldBuildingMakeRateNegative(firstAuto.state, 'hut'), true);
+  const secondAuto = tick(firstAuto.state, [], hutAutoplay);
+  assert.equal(secondAuto.state.buildings.hut, 1);
+
+  // 3 Garden Plots (2.4 food/s) and 1 Hut: 2nd Hut breaks even at exactly 0.0 food/s, so auto-buy succeeds
+  const threePlots = {
+    ...createInitialState(),
+    resources: { food: 50, wood: 10 },
+    buildings: { gardenPlot: 3, hut: 1 },
+  };
+  assert.equal(wouldBuildingMakeRateNegative(threePlots, 'hut'), false);
+  const breakEvenAuto = tick(threePlots, [], hutAutoplay);
+  assert.equal(breakEvenAuto.state.buildings.hut, 2);
+  assert.equal(getResourceRates(breakEvenAuto.state).food, 0);
+
+  // Already in a food deficit: auto-buy Hut must not worsen it, while auto-buy Garden Plot is allowed to recover
+  const deficitState = {
+    ...createInitialState(),
+    resources: { food: 20, wood: 10 },
+    buildings: { gardenPlot: 1, hut: 1 }, // 0.8 - 1.2 = -0.4 food/s
+  };
+  assert.equal(wouldBuildingMakeRateNegative(deficitState, 'hut'), true);
+  assert.equal(wouldBuildingMakeRateNegative(deficitState, 'gardenPlot'), false);
+  const recoveryRes = tick(deficitState, [], {
+    buildings: { gardenPlot: true, hut: true },
+    recipes: { refineFood: false },
+    jobs: { woodcutter: false },
+  });
+  assert.equal(recoveryRes.state.buildings.gardenPlot, 2);
+  assert.equal(recoveryRes.state.buildings.hut, 1);
+
+  // Manual player purchase of Hut remains unrestricted even when it causes negative food rate
+  const manualState = {
+    ...createInitialState(),
+    resources: { food: 50, wood: 5 },
+    buildings: { gardenPlot: 0, hut: 0 },
+  };
+  const manualRes = tick(manualState, [{ type: 'BUY_BUILDING', buildingId: 'hut' }], hutAutoplay);
+  assert.equal(manualRes.state.buildings.hut, 1);
+  assert.equal(manualRes.events.length, 1);
+  assert.equal(manualRes.events[0].source, 'player');
 });

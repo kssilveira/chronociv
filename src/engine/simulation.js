@@ -418,6 +418,34 @@ export function createDefaultAutoplay() {
   return { buildings, recipes, jobs };
 }
 
+/**
+ * Return true if buying one more `buildingId` would make any resource's net rate
+ * negative or worsen an already-negative net rate.
+ */
+export function wouldBuildingMakeRateNegative(state, buildingId) {
+  const building = BUILDINGS[buildingId];
+  if (!building) return false;
+
+  const beforeRates = getResourceRates(state);
+  const afterState = {
+    ...state,
+    buildings: {
+      ...state.buildings,
+      [building.id]: (state.buildings?.[building.id] ?? 0) + 1,
+    },
+  };
+  const afterRates = getResourceRates(afterState);
+
+  for (const resourceId of Object.keys(RESOURCES)) {
+    const before = beforeRates[resourceId] ?? 0;
+    const after = afterRates[resourceId] ?? 0;
+    if (after < -EPSILON && after < before - EPSILON) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function tryBuyBuilding(next, buildingId, source, events) {
   const building = BUILDINGS[buildingId];
   if (!building) return false;
@@ -518,7 +546,10 @@ export function tick(state, actions = [], autoplay = null) {
 
   if (autoplay?.buildings && typeof autoplay.buildings === 'object') {
     for (const buildingId of Object.keys(BUILDINGS)) {
-      if (autoplay.buildings[buildingId] === true) {
+      if (
+        autoplay.buildings[buildingId] === true &&
+        !wouldBuildingMakeRateNegative(next, buildingId)
+      ) {
         tryBuyBuilding(next, buildingId, 'autoplay', events);
       }
     }
