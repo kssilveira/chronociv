@@ -26,17 +26,21 @@ export function createGameLoop({ initialState, onSnapshot }) {
     accumulatorMs += deltaMs;
 
     let ticksRun = 0;
+    const frameEvents = [];
     while (accumulatorMs >= TICK_DURATION_MS) {
       const actionsForTick = pendingActions;
       pendingActions = [];
       const result = tick(state, actionsForTick);
       state = result.state;
+      if (result.events.length > 0) {
+        frameEvents.push(...result.events);
+      }
       accumulatorMs -= TICK_DURATION_MS;
       ticksRun += 1;
     }
 
     if (ticksRun > 0 && typeof onSnapshot === 'function') {
-      onSnapshot(state);
+      onSnapshot(state, frameEvents);
     }
 
     rafId = requestAnimationFrame(frame);
@@ -49,7 +53,7 @@ export function createGameLoop({ initialState, onSnapshot }) {
     accumulatorMs = 0;
 
     if (typeof onSnapshot === 'function') {
-      onSnapshot(state);
+      onSnapshot(state, []);
     }
 
     rafId = requestAnimationFrame(frame);
