@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <rect width="512" height="512" rx="96" fill="#141619" />
+  <rect x="16" y="16" width="480" height="480" rx="82" fill="none" stroke="#2f3642" stroke-width="4" />
+  <circle cx="256" cy="256" r="184" fill="#1c2026" stroke="#2f3642" stroke-width="6" />
+  <circle cx="256" cy="256" r="154" fill="none" stroke="#434d5e" stroke-width="2" stroke-dasharray="6 10" />
+
+  <!-- Hourglass sand fills -->
+  <path d="M188 156 H324 L268 242 H244 Z" fill="#d4a259" fill-opacity="0.28" />
+  <path d="M242 272 H270 L324 356 H188 Z" fill="#d4a259" fill-opacity="0.72" />
+
+  <!-- Hourglass frame -->
+  <line x1="168" y1="138" x2="344" y2="138" stroke="#d4a259" stroke-width="14" stroke-linecap="round" />
+  <line x1="168" y1="374" x2="344" y2="374" stroke="#d4a259" stroke-width="14" stroke-linecap="round" />
+  <path
+    d="M184 144 C184 202 240 236 248 256 C240 276 184 310 184 368"
+    fill="none"
+    stroke="#d4a259"
+    stroke-width="12"
+    stroke-linecap="round"
+  />
+  <path
+    d="M328 144 C328 202 272 236 264 256 C272 276 328 310 328 368"
+    fill="none"
+    stroke="#d4a259"
+    stroke-width="12"
+    stroke-linecap="round"
+  />
+  <line x1="256" y1="246" x2="256" y2="296" stroke="#d4a259" stroke-width="5" stroke-linecap="round" />
+
+  <!-- Parallel timeline branch nodes -->
+  <line x1="112" y1="256" x2="152" y2="256" stroke="#6fb98f" stroke-width="5" stroke-linecap="round" />
+  <line x1="360" y1="256" x2="400" y2="256" stroke="#6fb98f" stroke-width="5" stroke-linecap="round" />
+  <circle cx="112" cy="256" r="11" fill="#6fb98f" />
+  <circle cx="400" cy="256" r="11" fill="#6fb98f" />
+  <circle cx="256" cy="96" r="8" fill="#d4a259" />
+  <circle cx="256" cy="416" r="8" fill="#d4a259" />
+</svg>
