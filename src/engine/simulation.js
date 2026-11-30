@@ -16,8 +16,8 @@ function clamp(value, min, max) {
  */
 export function createInitialState() {
   const resources = {};
-  for (const id of Object.keys(RESOURCES)) {
-    resources[id] = 0;
+  for (const [id, def] of Object.entries(RESOURCES)) {
+    resources[id] = def.initialAmount ?? 0;
   }
 
   const buildings = {};
@@ -114,24 +114,7 @@ export function tick(state, actions = []) {
   for (const action of actions) {
     if (!action || typeof action !== 'object') continue;
 
-    if (action.type === 'GATHER') {
-      const def = RESOURCES[action.resourceId];
-      if (!def) continue;
-
-      const before = next.resources[def.id] ?? 0;
-      const cap = caps[def.id] ?? Infinity;
-      const after = roundResource(clamp(before + def.gatherAmount, 0, cap));
-      const delta = roundResource(after - before);
-      next.resources[def.id] = after;
-
-      if (delta > 0) {
-        events.push({
-          type: 'GATHERED',
-          resourceId: def.id,
-          amount: delta,
-        });
-      }
-    } else if (action.type === 'BUY_BUILDING') {
+    if (action.type === 'BUY_BUILDING') {
       const building = BUILDINGS[action.buildingId];
       if (!building) continue;
 

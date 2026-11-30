@@ -10,39 +10,20 @@ import {
   tick,
 } from '../src/engine/simulation.js';
 
-test('createInitialState returns expected shape and round-trips through JSON', () => {
+test('createInitialState starts with enough food to buy the first Garden Plot and round-trips through JSON', () => {
   const state = createInitialState();
   assert.deepEqual(state, {
     version: 1,
     tick: 0,
-    resources: { food: 0 },
+    resources: { food: 12 },
     buildings: { gardenPlot: 0 },
   });
 
+  assert.equal(RESOURCES.food.initialAmount, 12);
+  assert.equal(canAfford(state, getBuildingCost('gardenPlot', 0)), true);
+
   const roundTripped = JSON.parse(JSON.stringify(state));
   assert.deepEqual(roundTripped, state);
-});
-
-test('GATHER adds +1 food and clamps at baseCap (1000)', () => {
-  let state = createInitialState();
-
-  let result = tick(state, [{ type: 'GATHER', resourceId: 'food' }]);
-  state = result.state;
-  assert.equal(state.resources.food, 1);
-  assert.equal(state.tick, 1);
-  assert.deepEqual(result.events, [{ type: 'GATHERED', resourceId: 'food', amount: 1 }]);
-
-  const nearCapState = {
-    ...createInitialState(),
-    resources: { food: RESOURCES.food.baseCap - 0.4 },
-  };
-  result = tick(nearCapState, [{ type: 'GATHER', resourceId: 'food' }]);
-  assert.equal(result.state.resources.food, RESOURCES.food.baseCap);
-  assert.deepEqual(result.events, [{ type: 'GATHERED', resourceId: 'food', amount: 0.4 }]);
-
-  const atCapResult = tick(result.state, [{ type: 'GATHER', resourceId: 'food' }]);
-  assert.equal(atCapResult.state.resources.food, RESOURCES.food.baseCap);
-  assert.deepEqual(atCapResult.events, []);
 });
 
 test('getBuildingCost scales exponentially with Math.ceil(12 * 1.15 ** n)', () => {
@@ -58,18 +39,10 @@ test('getBuildingCost scales exponentially with Math.ceil(12 * 1.15 ** n)', () =
   });
 });
 
-test('BUY_BUILDING is rejected when unaffordable and succeeds when affordable', () => {
+test('BUY_BUILDING succeeds from initial state and is rejected when unaffordable', () => {
   const initial = createInitialState();
-  const rejected = tick(initial, [{ type: 'BUY_BUILDING', buildingId: 'gardenPlot' }]);
-  assert.equal(rejected.state.buildings.gardenPlot, 0);
-  assert.equal(rejected.state.resources.food, 0);
-  assert.deepEqual(rejected.events, []);
+  const bought = tick(initial, [{ type: 'BUY_BUILDING', buildingId: 'gardenPlot' }]);
 
-  let state = {
-    ...createInitialState(),
-    resources: { food: 12 },
-  };
-  const bought = tick(state, [{ type: 'BUY_BUILDING', buildingId: 'gardenPlot' }]);
   assert.equal(bought.state.buildings.gardenPlot, 1);
   // 12 paid, then 1 tick of production from 1 Garden Plot (+0.04)
   assert.equal(bought.state.resources.food, 0.04);
@@ -81,11 +54,18 @@ test('BUY_BUILDING is rejected when unaffordable and succeeds when affordable', 
       cost: { food: 12 },
     },
   ]);
+
+  // Second Garden Plot costs 14, only 0.04 available
+  const rejected = tick(bought.state, [{ type: 'BUY_BUILDING', buildingId: 'gardenPlot' }]);
+  assert.equal(rejected.state.buildings.gardenPlot, 1);
+  assert.equal(rejected.state.resources.food, 0.08);
+  assert.deepEqual(rejected.events, []);
 });
 
 test('gardenPlot generates 0.04 food/tick (0.8/sec over 20 ticks) and clamps at cap', () => {
   let state = {
     ...createInitialState(),
+    resources: { food: 0 },
     buildings: { gardenPlot: 1 },
   };
 
@@ -112,31 +92,31 @@ test('gardenPlot generates 0.04 food/tick (0.8/sec over 20 ticks) and clamps at 
   assert.equal(cappedState.resources.food, 1000);
 });
 
-test('300 ticks of 1 Garden Plot yields 12.0 food and permits buying the next Garden Plot cleanly', () => {
+test('350 ticks of 1 Garden Plot yields 14.0 food and permits buying the 2nd Garden Plot cleanly', () => {
   let state = {
     ...createInitialState(),
+    resources: { food: 0 },
     buildings: { gardenPlot: 1 },
   };
 
-  for (let i = 0; i < 300; i += 1) {
+  for (let i = 0; i < 350; i += 1) {
     state = tick(state).state;
   }
 
-  assert.equal(state.resources.food, 12);
-  // Wait: with 1 Garden Plot owned, cost for the 2nd is ceil(12 * 1.15) = 14.
-  // Verify exact 12.000000 food and test buying when cost is 12 (0 owned, 12 food via accumulation).
-  assert.equal(canAfford(state, { food: 12 }), true);
+  assert.equal(state.resources.food, 14);
+  assert.equal(canAfford(state, getBuildingCost('gardenPlot', 1)), true);
 
-  // Also test buying a 12-food Garden Plot directly from accumulated 12 food (0 owned)
-  const freshWithAccumulated = {
-    ...createInitialState(),
-    resources: { food: state.resources.food },
-  };
-  const purchase = tick(freshWithAccumulated, [
-    { type: 'BUY_BUILDING', buildingId: 'gardenPlot' },
+  const purchase = tick(state, [{ type: 'BUY_BUILDING', buildingId: 'gardenPlot' }]);
+  assert.equal(purchase.state.buildings.gardenPlot, 2);
+  assert.equal(purchase.state.resources.food, 0.08);
+  assert.deepEqual(purchase.events, [
+    {
+      type: 'BUILDING_PURCHASED',
+      buildingId: 'gardenPlot',
+      count: 2,
+      cost: { food: 14 },
+    },
   ]);
-  assert.equal(purchase.state.buildings.gardenPlot, 1);
-  assert.equal(purchase.events.length, 1);
 });
 
 test('tick is deterministic and does not mutate input state', () => {
@@ -147,10 +127,7 @@ test('tick is deterministic and does not mutate input state', () => {
     buildings: { gardenPlot: 1 },
   };
   const snapshot = structuredClone(input);
-  const actions = [
-    { type: 'GATHER', resourceId: 'food' },
-    { type: 'BUY_BUILDING', buildingId: 'gardenPlot' },
-  ];
+  const actions = [{ type: 'BUY_BUILDING', buildingId: 'gardenPlot' }];
 
   const runA = tick(input, actions);
   const runB = tick(input, actions);

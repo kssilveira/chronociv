@@ -21,7 +21,7 @@ export const RESOURCES = deepFreeze({
     name: 'Food',
     description: 'Staple provisions gathered from wild growth and cultivated plots.',
     baseCap: 1000,
-    gatherAmount: 1,
+    initialAmount: 12,
   },
 });
 

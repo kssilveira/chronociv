@@ -10,9 +10,6 @@ if (!root) {
 let loop;
 
 const ui = mountUI(root, {
-  onGather(resourceId) {
-    loop.dispatch({ type: 'GATHER', resourceId });
-  },
   onBuyBuilding(buildingId) {
     loop.dispatch({ type: 'BUY_BUILDING', buildingId });
   },

@@ -48,7 +48,7 @@ function el(tag, className, text) {
  * Mount the ChronoCiv UI once into `root` and return an `update(state)` handle
  * that mutates existing DOM nodes in place.
  */
-export function mountUI(root, { onGather, onBuyBuilding }) {
+export function mountUI(root, { onBuyBuilding }) {
   const foodDef = RESOURCES.food;
   const gardenDef = BUILDINGS.gardenPlot;
 
@@ -107,23 +107,6 @@ export function mountUI(root, { onGather, onBuyBuilding }) {
   const settlementHeading = el('h2', 'panel-title', 'Settlement');
   settlementHeading.id = 'settlement-heading';
 
-  // Gather action
-  const actionGroup = el('div', 'control-group');
-  const actionLabel = el('h3', 'section-subtitle', 'Foraging');
-  const gatherButton = el('button', 'action-btn gather-btn');
-  gatherButton.type = 'button';
-  const gatherTitle = el('span', 'btn-title', `Gather ${foodDef.name}`);
-  const gatherMeta = el(
-    'span',
-    'btn-meta',
-    `+${integerFormatter.format(foodDef.gatherAmount)} ${foodDef.name}`,
-  );
-  gatherButton.append(gatherTitle, gatherMeta);
-  gatherButton.addEventListener('click', () => {
-    onGather?.(foodDef.id);
-  });
-  actionGroup.append(actionLabel, gatherButton);
-
   // Buildings section
   const buildingGroup = el('div', 'control-group');
   const buildingLabel = el('h3', 'section-subtitle', 'Structures');
@@ -152,7 +135,7 @@ export function mountUI(root, { onGather, onBuyBuilding }) {
   });
 
   buildingGroup.append(buildingLabel, gardenButton);
-  settlementPanel.append(settlementHeading, actionGroup, buildingGroup);
+  settlementPanel.append(settlementHeading, buildingGroup);
 
   main.append(resourcesPanel, settlementPanel);
   shell.append(header, main);
@@ -177,8 +160,6 @@ export function mountUI(root, { onGather, onBuyBuilding }) {
     progressFill.style.width = `${fillPct.toFixed(2)}%`;
     progressTrack.setAttribute('aria-valuemax', String(foodCap));
     progressTrack.setAttribute('aria-valuenow', String(Math.round(foodAmount * 10) / 10));
-
-    gatherButton.disabled = isFull;
 
     const ownedGardenPlots = state.buildings[gardenDef.id] ?? 0;
     const nextCost = getBuildingCost(gardenDef.id, ownedGardenPlots);
