@@ -1,10 +1,14 @@
 import {
   BASE_MORALE,
   BUILDINGS,
+  DAYS_PER_SEASON,
+  DAYS_PER_YEAR,
   EXPEDITIONS,
   JOBS,
   RECIPES,
   RESOURCES,
+  SEASONS,
+  SECONDS_PER_GAME_DAY,
   SETTLER_FOOD_UPKEEP_PER_SECOND,
   TECHNOLOGIES,
   TICKS_PER_SECOND,
@@ -59,6 +63,36 @@ export function createInitialState() {
     buildings,
     jobs,
     technologies,
+  };
+}
+
+/**
+ * Derive deterministic elapsed simulation time and in-game calendar date from `state.tick`.
+ */
+export function getGameClock(state) {
+  const rawTick = state?.tick;
+  const tick =
+    typeof rawTick === 'number' && Number.isFinite(rawTick) && rawTick >= 0
+      ? Math.floor(rawTick)
+      : 0;
+  const elapsedSeconds = tick / TICKS_PER_SECOND;
+  const totalDays = Math.floor(elapsedSeconds / SECONDS_PER_GAME_DAY);
+  const year = Math.floor(totalDays / DAYS_PER_YEAR) + 1;
+  const dayOfYear = totalDays % DAYS_PER_YEAR;
+  const seasonIndex = Math.floor(dayOfYear / DAYS_PER_SEASON);
+  const season = SEASONS[seasonIndex];
+  const dayOfSeason = (dayOfYear % DAYS_PER_SEASON) + 1;
+
+  return {
+    tick,
+    elapsedSeconds,
+    totalDays,
+    year,
+    seasonId: season.id,
+    seasonName: season.name,
+    seasonShortName: season.shortName,
+    dayOfSeason,
+    dayOfYear: dayOfYear + 1,
   };
 }
 

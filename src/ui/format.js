@@ -53,3 +53,55 @@ export function formatDuration(seconds) {
   const minutes = Math.floor((totalSeconds % 3600) / 60);
   return `${days}d ${String(hours).padStart(2, '0')}h ${String(minutes).padStart(2, '0')}m`;
 }
+
+/**
+ * Format elapsed simulation seconds (floored) into a compact human-readable duration string.
+ */
+export function formatElapsed(seconds) {
+  if (seconds === null || typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds < 0) {
+    return '—';
+  }
+
+  const totalSeconds = Math.floor(seconds);
+  if (totalSeconds < 60) {
+    return `${totalSeconds}s`;
+  }
+
+  if (totalSeconds < 3600) {
+    const minutes = Math.floor(totalSeconds / 60);
+    const secs = totalSeconds % 60;
+    return `${minutes}m ${String(secs).padStart(2, '0')}s`;
+  }
+
+  if (totalSeconds < 86400) {
+    const hours = Math.floor(totalSeconds / 3600);
+    const minutes = Math.floor((totalSeconds % 3600) / 60);
+    const secs = totalSeconds % 60;
+    return `${hours}h ${String(minutes).padStart(2, '0')}m ${String(secs).padStart(2, '0')}s`;
+  }
+
+  const totalDays = Math.floor(totalSeconds / 86400);
+  const hours = Math.floor((totalSeconds % 86400) / 3600);
+  if (totalDays < 365) {
+    const minutes = Math.floor((totalSeconds % 3600) / 60);
+    return `${totalDays}d ${String(hours).padStart(2, '0')}h ${String(minutes).padStart(2, '0')}m`;
+  }
+
+  const years = Math.floor(totalDays / 365);
+  const days = totalDays % 365;
+  return `${compactIntegerFormatter.format(years)}y ${days}d ${String(hours).padStart(2, '0')}h`;
+}
+
+/**
+ * Format an in-game clock object as a full or compact calendar date.
+ */
+export function formatGameDate(clock, { compact = false } = {}) {
+  if (!clock || typeof clock.year !== 'number' || !Number.isFinite(clock.year)) {
+    return '—';
+  }
+  const yearText = compactIntegerFormatter.format(clock.year);
+  if (compact) {
+    return `Y${yearText} · ${clock.seasonShortName} ${clock.dayOfSeason}`;
+  }
+  return `Year ${yearText} · ${clock.seasonName} ${clock.dayOfSeason}`;
+}

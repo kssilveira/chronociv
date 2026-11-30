@@ -27,6 +27,7 @@ import {
   getBuildingMaxCount,
   getBuildingMaxProgress,
   getCostProgress,
+  getGameClock,
   getIdleSettlers,
   getMorale,
   getPopulation,
@@ -1793,4 +1794,72 @@ test('createDefaultAutoplay supports defaultEnabled boolean and getAutoplaySumma
     allEnabled: false,
     partial: true,
   });
+});
+
+test('getGameClock derives deterministic calendar dates, season rollovers, and elapsed seconds from tick', () => {
+  assert.deepEqual(getGameClock(createInitialState()), {
+    tick: 0,
+    elapsedSeconds: 0,
+    totalDays: 0,
+    year: 1,
+    seasonId: 'spring',
+    seasonName: 'Spring',
+    seasonShortName: 'Spr',
+    dayOfSeason: 1,
+    dayOfYear: 1,
+  });
+
+  // 40 ticks = 2 seconds = 1 game day (tick 39 is still Day 1, tick 40 is Day 2)
+  assert.equal(getGameClock({ tick: 39 }).dayOfSeason, 1);
+  assert.equal(getGameClock({ tick: 40 }).dayOfSeason, 2);
+  assert.equal(getGameClock({ tick: 40 }).elapsedSeconds, 2);
+
+  // Season rollovers (90 days/season * 40 ticks/day = 3600 ticks/season)
+  assert.deepEqual(getGameClock({ tick: 3599 }), {
+    tick: 3599,
+    elapsedSeconds: 3599 / 20,
+    totalDays: 89,
+    year: 1,
+    seasonId: 'spring',
+    seasonName: 'Spring',
+    seasonShortName: 'Spr',
+    dayOfSeason: 90,
+    dayOfYear: 90,
+  });
+
+  assert.deepEqual(getGameClock({ tick: 3600 }), {
+    tick: 3600,
+    elapsedSeconds: 180,
+    totalDays: 90,
+    year: 1,
+    seasonId: 'summer',
+    seasonName: 'Summer',
+    seasonShortName: 'Sum',
+    dayOfSeason: 1,
+    dayOfYear: 91,
+  });
+
+  assert.equal(getGameClock({ tick: 7200 }).seasonId, 'autumn');
+  assert.equal(getGameClock({ tick: 10800 }).seasonId, 'winter');
+
+  // Year rollover (360 days * 40 ticks/day = 14400 ticks/year)
+  assert.deepEqual(getGameClock({ tick: 14400 }), {
+    tick: 14400,
+    elapsedSeconds: 720,
+    totalDays: 360,
+    year: 2,
+    seasonId: 'spring',
+    seasonName: 'Spring',
+    seasonShortName: 'Spr',
+    dayOfSeason: 1,
+    dayOfYear: 1,
+  });
+
+  // Invalid / negative / missing ticks clamp safely to tick 0
+  for (const badState of [null, undefined, {}, { tick: -5 }, { tick: NaN }, { tick: Infinity }]) {
+    assert.equal(getGameClock(badState).tick, 0);
+    assert.equal(getGameClock(badState).year, 1);
+    assert.equal(getGameClock(badState).seasonId, 'spring');
+    assert.equal(getGameClock(badState).dayOfSeason, 1);
+  }
 });

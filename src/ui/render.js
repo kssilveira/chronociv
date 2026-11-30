@@ -1,6 +1,7 @@
 import {
   BASE_MORALE,
   BUILDINGS,
+  DAYS_PER_YEAR,
   EXPEDITIONS,
   JOBS,
   RECIPES,
@@ -18,6 +19,7 @@ import {
   getBuildingCost,
   getBuildingMaxProgress,
   getCostProgress,
+  getGameClock,
   getIdleSettlers,
   getMorale,
   getPopulation,
@@ -53,7 +55,7 @@ import {
   sanitizeHideLockedOrMaxByTimeline,
   sanitizeJobQuantity,
 } from '../runtime/storage.js';
-import { formatCompact, formatDuration } from './format.js';
+import { formatCompact, formatDuration, formatElapsed, formatGameDate } from './format.js';
 import { createTooltipController } from './tooltip.js';
 
 const JOB_QUANTITY_ALL_DELTA = Number.MAX_SAFE_INTEGER;
@@ -519,7 +521,8 @@ export function mountUI(
     tabHeader.append(nameEl, badgesEl);
 
     const metaEl = el('div', 'timeline-tab-meta');
-    selectBtn.append(tabHeader, metaEl);
+    const clockEl = el('div', 'timeline-tab-clock', 'Y1 · Spr 1 · 0s');
+    selectBtn.append(tabHeader, metaEl, clockEl);
 
     selectBtn.addEventListener('click', () => {
       if (pendingDeleteId !== null) {
@@ -561,6 +564,7 @@ export function mountUI(
       speedBadge,
       autoBadge,
       metaEl,
+      clockEl,
       name: timeline.name,
     };
     return tab;
@@ -663,7 +667,22 @@ export function mountUI(
     stopRename({ commit: true, restoreFocus: false });
   });
 
-  timelineControlsTitle.append(timelineControlsToggle, timelineRenameBtn, timelineRenameInput);
+  const timelineClock = el('span', 'timeline-clock');
+  timelineClock.tabIndex = 0;
+  timelineClock.dataset.tooltip =
+    'In-game calendar and elapsed simulation time for this timeline.';
+  const timelineClockDate = el('span', 'timeline-clock-date', 'Year 1 · Spring 1');
+  const timelineClockSep = el('span', 'timeline-clock-sep', '·');
+  timelineClockSep.setAttribute('aria-hidden', 'true');
+  const timelineClockElapsed = el('span', 'timeline-clock-elapsed', '0s');
+  timelineClock.append(timelineClockDate, timelineClockSep, timelineClockElapsed);
+
+  timelineControlsTitle.append(
+    timelineControlsToggle,
+    timelineRenameBtn,
+    timelineRenameInput,
+    timelineClock,
+  );
 
   const timelineControlsActions = el('div', 'timeline-controls-actions');
   registerCollapsibleSection({
@@ -1477,6 +1496,12 @@ export function mountUI(
         tab.metaEl.textContent = metaText;
       }
 
+      const clock = getGameClock(timeline.state);
+      const clockText = `${formatGameDate(clock, { compact: true })} · ${formatElapsed(clock.elapsedSeconds)}`;
+      if (tab.clockEl.textContent !== clockText) {
+        tab.clockEl.textContent = clockText;
+      }
+
       const tooltipText = resourceLines.join('\n');
       if (tab.selectBtn.dataset.tooltip !== tooltipText) {
         tab.selectBtn.dataset.tooltip = tooltipText;
@@ -1547,6 +1572,26 @@ export function mountUI(
 
     activeTimelineLabel.textContent = activeTimeline.name;
     timelineRenameBtn.setAttribute('aria-label', `Rename ${activeTimeline.name}`);
+
+    const activeClock = getGameClock(state);
+    const clockDateText = formatGameDate(activeClock);
+    if (timelineClockDate.textContent !== clockDateText) {
+      timelineClockDate.textContent = clockDateText;
+    }
+    const clockElapsedText = formatElapsed(activeClock.elapsedSeconds);
+    if (timelineClockElapsed.textContent !== clockElapsedText) {
+      timelineClockElapsed.textContent = clockElapsedText;
+    }
+    const clockEffectText = `Year ${integerFormatter.format(activeClock.year)} · ${activeClock.seasonName}, Day ${activeClock.dayOfSeason} (Day ${activeClock.dayOfYear}/${DAYS_PER_YEAR})`;
+    if (timelineClock.dataset.tooltipEffect !== clockEffectText) {
+      timelineClock.dataset.tooltipEffect = clockEffectText;
+    }
+    setTooltipStatus(
+      timelineClock,
+      `Elapsed: ${clockElapsedText} · Speed: ${speed}×`,
+      speed > 1 ? 'active' : 'muted',
+    );
+
     if (pendingRenameTimelineId !== null && pendingRenameTimelineId === activeTimeline.id) {
       startRename(activeTimeline.id, activeTimeline.name);
     }

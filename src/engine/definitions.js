@@ -5,6 +5,8 @@
 
 export const TICKS_PER_SECOND = 20;
 export const TICK_DURATION_MS = 1000 / TICKS_PER_SECOND;
+export const SECONDS_PER_GAME_DAY = 2;
+export const DAYS_PER_SEASON = 90;
 export const SETTLER_FOOD_UPKEEP_PER_SECOND = 0.6;
 export const BASE_MORALE = 1;
 
@@ -16,6 +18,14 @@ function deepFreeze(obj) {
   }
   return Object.freeze(obj);
 }
+
+export const SEASONS = deepFreeze([
+  { id: 'spring', name: 'Spring', shortName: 'Spr' },
+  { id: 'summer', name: 'Summer', shortName: 'Sum' },
+  { id: 'autumn', name: 'Autumn', shortName: 'Aut' },
+  { id: 'winter', name: 'Winter', shortName: 'Win' },
+]);
+export const DAYS_PER_YEAR = DAYS_PER_SEASON * SEASONS.length;
 
 export const RESOURCES = deepFreeze({
   food: {

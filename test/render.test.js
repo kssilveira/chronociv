@@ -1887,3 +1887,55 @@ test('inline timeline rename supports rename button, tab dblclick, Enter/blur co
   const css = await readFile(new URL('../src/styles/main.css', import.meta.url), 'utf8');
   assert.match(css, /\.timeline-controls-toggle\[hidden\][\s\S]*\.timeline-rename-input\[hidden\]\s*\{[^}]*display:\s*none\s*;/);
 });
+
+test('timeline clock and tab clock readouts track game date, elapsed time, and speed across parallel timelines', (t) => {
+  const prevDocument = globalThis.document;
+  const prevWindow = globalThis.window;
+  const { root, documentStub, windowStub } = createDomStub();
+
+  globalThis.document = documentStub;
+  globalThis.window = windowStub;
+  t.after(() => {
+    globalThis.document = prevDocument;
+    globalThis.window = prevWindow;
+  });
+
+  const s1 = createInitialState();
+  const s2 = createInitialState();
+  s2.tick = 3600; // 180s = 3m 00s -> Year 1 · Summer 1
+
+  const timelines = [
+    { id: 't1', name: 'Slow 1x', state: s1, autoplay: createDefaultAutoplay(), speed: 1 },
+    { id: 't2', name: 'Fast 100x', state: s2, autoplay: createDefaultAutoplay(), speed: 100 },
+  ];
+
+  const ui = mountUI(root, {});
+  ui.update({ version: 1, activeTimelineId: 't1', nextNumber: 3, timelines });
+
+  const clockEl = findOne(root, (el) => el.classList?.contains('timeline-clock'));
+  const clockDateEl = findOne(root, (el) => el.classList?.contains('timeline-clock-date'));
+  const clockElapsedEl = findOne(root, (el) => el.classList?.contains('timeline-clock-elapsed'));
+  const tabClocks = findAll(root, (el) => el.classList?.contains('timeline-tab-clock'));
+
+  assert.equal(clockDateEl.textContent, 'Year 1 · Spring 1');
+  assert.equal(clockElapsedEl.textContent, '0s');
+  assert.equal(clockEl.dataset.tooltipEffect, 'Year 1 · Spring, Day 1 (Day 1/360)');
+  assert.equal(clockEl.dataset.tooltipStatus, 'Elapsed: 0s · Speed: 1×');
+  assert.equal(clockEl.dataset.tooltipStatusTone, 'muted');
+
+  assert.equal(tabClocks.length, 2);
+  assert.equal(tabClocks[0].textContent, 'Y1 · Spr 1 · 0s');
+  assert.equal(tabClocks[1].textContent, 'Y1 · Sum 1 · 3m 00s');
+
+  // Advance t1 by 185s (3700 ticks -> Year 1 · Summer 3) and switch to t2
+  s1.tick = 3700;
+  ui.update({ version: 1, activeTimelineId: 't2', nextNumber: 3, timelines });
+
+  assert.equal(clockDateEl.textContent, 'Year 1 · Summer 1');
+  assert.equal(clockElapsedEl.textContent, '3m 00s');
+  assert.equal(clockEl.dataset.tooltipEffect, 'Year 1 · Summer, Day 1 (Day 91/360)');
+  assert.equal(clockEl.dataset.tooltipStatus, 'Elapsed: 3m 00s · Speed: 100×');
+  assert.equal(clockEl.dataset.tooltipStatusTone, 'active');
+  assert.equal(tabClocks[0].textContent, 'Y1 · Sum 3 · 3m 05s');
+  assert.equal(tabClocks[1].textContent, 'Y1 · Sum 1 · 3m 00s');
+});
