@@ -305,3 +305,26 @@ test('queued player actions apply only once during a multi-tick step at high spe
     timelineId: 'timeline-1',
   });
 });
+
+test('setAutoplayFlag toggles individual flags without disturbing sibling flags or other timelines', () => {
+  const manager = createTimelineManager();
+  manager.setAutoplay({
+    buildings: { gardenPlot: true, hut: false },
+    jobs: { woodcutter: true },
+  });
+  manager.createTimeline(); // timeline-2 (active)
+
+  assert.equal(manager.setAutoplayFlag('buildings', 'hut', true, 'timeline-1'), true);
+  assert.equal(manager.setAutoplayFlag('jobs', 'woodcutter', false, 'timeline-1'), true);
+  assert.equal(manager.setAutoplayFlag('buildings', 'gardenPlot', true), true);
+
+  const snapshot = manager.getSnapshot();
+  const [t1, t2] = snapshot.timelines;
+  assert.equal(t1.autoplay.buildings.gardenPlot, true);
+  assert.equal(t1.autoplay.buildings.hut, true);
+  assert.equal(t1.autoplay.jobs.woodcutter, false);
+  assert.equal(t2.autoplay.buildings.gardenPlot, true);
+  assert.equal(t2.autoplay.buildings.hut, false);
+
+  assert.equal(manager.setAutoplayFlag('buildings', 'hut', false, 'missing-timeline'), false);
+});

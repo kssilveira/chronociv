@@ -164,6 +164,21 @@ export function createTimelineManager(initialWorkspace = createInitialWorkspace(
     return true;
   }
 
+  function setAutoplayFlag(section, key, enabled, timelineId = activeTimelineId) {
+    const timeline = findTimeline(timelineId);
+    if (!timeline) {
+      return false;
+    }
+    timeline.autoplay = {
+      ...timeline.autoplay,
+      [section]: {
+        ...timeline.autoplay?.[section],
+        [key]: Boolean(enabled),
+      },
+    };
+    return true;
+  }
+
   function setTimelineSpeed(speed, timelineId = activeTimelineId) {
     if (!isValidTimelineSpeed(speed)) {
       return false;
@@ -212,6 +227,7 @@ export function createTimelineManager(initialWorkspace = createInitialWorkspace(
     deleteTimeline,
     dispatch,
     setAutoplay,
+    setAutoplayFlag,
     setTimelineSpeed,
     stepTick,
   };

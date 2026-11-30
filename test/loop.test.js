@@ -1,0 +1,533 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { TICK_DURATION_MS, TICKS_PER_SECOND } from '../src/engine/definitions.js';
+import { createGameLoop } from '../src/runtime/loop.js';
+import { createInitialWorkspace, createTimelineManager } from '../src/runtime/manager.js';
+import { createWorkerMessageHandler } from '../src/runtime/worker.js';
+import { createWorkerGameLoop } from '../src/runtime/worker-client.js';
+
+function createFakeScheduler(startMs = 1000) {
+  let currentMs = startMs;
+  let nextTimerId = 1;
+  const timers = new Map();
+
+  function now() {
+    return currentMs;
+  }
+
+  function setTimer(fn, delayMs) {
+    const id = nextTimerId;
+    nextTimerId += 1;
+    timers.set(id, { id, fn, runAt: currentMs + delayMs, delayMs });
+    return id;
+  }
+
+  function clearTimer(id) {
+    timers.delete(id);
+  }
+
+  function advanceBy(ms) {
+    currentMs += ms;
+  }
+
+  function runNextTimer() {
+    let earliest = null;
+    for (const entry of timers.values()) {
+      if (!earliest || entry.runAt < earliest.runAt || (entry.runAt === earliest.runAt && entry.id < earliest.id)) {
+        earliest = entry;
+      }
+    }
+    if (!earliest) return null;
+    timers.delete(earliest.id);
+    if (earliest.runAt > currentMs) {
+      currentMs = earliest.runAt;
+    }
+    earliest.fn();
+    return earliest;
+  }
+
+  function getScheduledTimers() {
+    return [...timers.values()];
+  }
+
+  return {
+    now,
+    setTimer,
+    clearTimer,
+    advanceBy,
+    runNextTimer,
+    getScheduledTimers,
+  };
+}
+
+function createMockWorker() {
+  const postedMessages = [];
+  let terminated = false;
+  const worker = {
+    onmessage: null,
+    onerror: null,
+    postMessage(message) {
+      postedMessages.push(message);
+    },
+    terminate() {
+      terminated = true;
+    },
+    emitMessage(data) {
+      worker.onmessage?.({ data });
+    },
+    emitError(event = {}) {
+      worker.onerror?.(event);
+    },
+    getPostedMessages() {
+      return postedMessages;
+    },
+    isTerminated() {
+      return terminated;
+    },
+  };
+  return worker;
+}
+
+test('createGameLoop steps deterministically at TICK_DURATION_MS without requestAnimationFrame', () => {
+  const scheduler = createFakeScheduler(0);
+  const snapshots = [];
+
+  const loop = createGameLoop({
+    now: scheduler.now,
+    setTimer: scheduler.setTimer,
+    clearTimer: scheduler.clearTimer,
+    onSnapshot(snapshot, events, meta) {
+      snapshots.push({ snapshot, events, meta });
+    },
+  });
+
+  loop.start();
+  assert.equal(snapshots.length, 1);
+  assert.equal(snapshots[0].meta.immediate, true);
+  assert.equal(snapshots[0].meta.ticksRun, 0);
+  assert.equal(scheduler.getScheduledTimers()[0].delayMs, TICK_DURATION_MS);
+
+  loop.dispatch({ type: 'BUY_BUILDING', buildingId: 'gardenPlot' });
+  scheduler.runNextTimer();
+
+  assert.equal(snapshots.length, 2);
+  assert.equal(snapshots[1].meta.immediate, false);
+  assert.equal(snapshots[1].meta.ticksRun, 1);
+  assert.equal(snapshots[1].snapshot.timelines[0].state.tick, 1);
+  assert.equal(snapshots[1].snapshot.timelines[0].state.buildings.gardenPlot, 1);
+  assert.equal(snapshots[1].events.length, 1);
+
+  loop.stop();
+  assert.equal(scheduler.getScheduledTimers().length, 0);
+});
+
+test('background catch-up executes full elapsed backlog across multiple timelines bit-for-bit', () => {
+  const reference = createTimelineManager();
+  reference.dispatch({ type: 'BUY_BUILDING', buildingId: 'gardenPlot' });
+  reference.setAutoplay({ buildings: { gardenPlot: true } });
+  reference.createTimeline();
+  reference.setTimelineSpeed(10, 'timeline-2');
+  reference.dispatch({ type: 'BUY_BUILDING', buildingId: 'gardenPlot' }, 'timeline-2');
+
+  const refEvents = [];
+  for (let i = 0; i < 100; i += 1) {
+    refEvents.push(...reference.stepTick().events);
+  }
+
+  const scheduler = createFakeScheduler(10_000);
+  const loopSnapshots = [];
+  const loopEvents = [];
+
+  const loop = createGameLoop({
+    now: scheduler.now,
+    setTimer: scheduler.setTimer,
+    clearTimer: scheduler.clearTimer,
+    maxStepWorkMs: 10_000,
+    onSnapshot(snapshot, events, meta) {
+      loopSnapshots.push({ snapshot, meta });
+      loopEvents.push(...events);
+    },
+  });
+
+  loop.start();
+  loop.dispatch({ type: 'BUY_BUILDING', buildingId: 'gardenPlot' });
+  loop.setAutoplay({ buildings: { gardenPlot: true } });
+  loop.createTimeline();
+  loop.setTimelineSpeed(10, 'timeline-2');
+  loop.dispatch({ type: 'BUY_BUILDING', buildingId: 'gardenPlot' }, 'timeline-2');
+
+  // Simulate a throttled 5-second background timer wakeup (100 base ticks)
+  scheduler.advanceBy(5000);
+  scheduler.runNextTimer();
+
+  assert.deepEqual(loop.getSnapshot(), reference.getSnapshot());
+  assert.deepEqual(loopEvents, refEvents);
+  assert.equal(loop.getSnapshot().timelines[0].state.tick, 100);
+  assert.equal(loop.getSnapshot().timelines[1].state.tick, 1000);
+  loop.stop();
+});
+
+test('work-budget chunking yields after maxStepWorkMs, schedules 0ms continuation, and processes dispatched actions', () => {
+  const chunkedTimers = new Map();
+  let chunkNextId = 1;
+  let baseMs = 0;
+  let insideWork = false;
+  let nowCallsDuringWork = 0;
+  const chunkSnapshots = [];
+
+  const chunkLoop = createGameLoop({
+    now() {
+      if (insideWork) {
+        nowCallsDuringWork += 1;
+        if (nowCallsDuringWork > 2) {
+          baseMs += 1;
+        }
+      }
+      return baseMs;
+    },
+    setTimer(fn, delayMs) {
+      const id = chunkNextId++;
+      chunkedTimers.set(id, { id, fn, delayMs });
+      return id;
+    },
+    clearTimer(id) {
+      chunkedTimers.delete(id);
+    },
+    maxStepWorkMs: 3,
+    onSnapshot(snapshot, events, meta) {
+      chunkSnapshots.push({ snapshot, events, meta });
+    },
+  });
+
+  chunkLoop.start();
+  // Simulate 500ms backlog (10 ticks at 50ms/tick)
+  baseMs += 500;
+  const firstTimer = [...chunkedTimers.values()][0];
+  chunkedTimers.delete(firstTimer.id);
+
+  insideWork = true;
+  firstTimer.fn();
+  insideWork = false;
+
+  const afterFirstChunk = chunkSnapshots[chunkSnapshots.length - 1];
+  assert.ok(afterFirstChunk.meta.ticksRun > 0 && afterFirstChunk.meta.ticksRun < 10);
+  assert.equal([...chunkedTimers.values()][0].delayMs, 0);
+
+  // Dispatch an action mid-catch-up and drain remaining chunks
+  chunkLoop.dispatch({ type: 'BUY_BUILDING', buildingId: 'gardenPlot' });
+  while (chunkedTimers.size > 0) {
+    const next = [...chunkedTimers.values()][0];
+    if (next.delayMs > 0) break;
+    chunkedTimers.delete(next.id);
+    nowCallsDuringWork = 0;
+    insideWork = true;
+    next.fn();
+    insideWork = false;
+  }
+
+  assert.equal(chunkLoop.getSnapshot().timelines[0].state.tick, 10);
+  assert.equal(chunkLoop.getSnapshot().timelines[0].state.buildings.gardenPlot, 1);
+  chunkLoop.stop();
+});
+
+test('maxCatchUpMs caps runaway accumulated backlog', () => {
+  const scheduler = createFakeScheduler(0);
+  const loop = createGameLoop({
+    now: scheduler.now,
+    setTimer: scheduler.setTimer,
+    clearTimer: scheduler.clearTimer,
+    maxCatchUpMs: 500, // max 10 ticks
+    maxStepWorkMs: 10_000,
+  });
+
+  loop.start();
+  scheduler.advanceBy(60_000);
+  scheduler.runNextTimer();
+
+  assert.equal(loop.getSnapshot().timelines[0].state.tick, 10);
+  loop.stop();
+});
+
+test('setBackground batches quiet hidden ticks to interval, flushes immediately on events, and flushes on return to foreground', () => {
+  const scheduler = createFakeScheduler(0);
+  const emissions = [];
+
+  const loop = createGameLoop({
+    now: scheduler.now,
+    setTimer: scheduler.setTimer,
+    clearTimer: scheduler.clearTimer,
+    hiddenSnapshotIntervalTicks: TICKS_PER_SECOND,
+    onSnapshot(snapshot, events, meta) {
+      emissions.push({
+        tick: snapshot.timelines[0].state.tick,
+        events,
+        meta,
+      });
+    },
+  });
+
+  loop.start();
+  assert.equal(emissions.length, 1); // initial immediate snapshot
+
+  loop.setBackground(true);
+
+  // Run 19 quiet ticks while hidden: no snapshot emitted yet
+  for (let i = 0; i < 19; i += 1) {
+    scheduler.runNextTimer();
+  }
+  assert.equal(emissions.length, 1);
+  assert.equal(loop.getSnapshot().timelines[0].state.tick, 19);
+
+  // 20th tick crosses hiddenSnapshotIntervalTicks -> flushes batched ticks
+  scheduler.runNextTimer();
+  assert.equal(emissions.length, 2);
+  assert.equal(emissions[1].tick, 20);
+  assert.equal(emissions[1].meta.ticksRun, 20);
+
+  // Dispatching an action that emits an event flushes immediately even before 20 ticks
+  loop.dispatch({ type: 'BUY_BUILDING', buildingId: 'gardenPlot' });
+  scheduler.runNextTimer();
+  assert.equal(emissions.length, 3);
+  assert.equal(emissions[2].tick, 21);
+  assert.equal(emissions[2].meta.ticksRun, 1);
+  assert.equal(emissions[2].events.length, 1);
+
+  // Run 5 quiet hidden ticks, then return to foreground after 150ms elapsed
+  for (let i = 0; i < 5; i += 1) {
+    scheduler.runNextTimer();
+  }
+  assert.equal(emissions.length, 3);
+
+  scheduler.advanceBy(150);
+  loop.setBackground(false);
+
+  // Should immediately flush the 5 buffered ticks + 3 newly caught-up ticks = 8 ticks
+  assert.equal(emissions.length, 4);
+  assert.equal(emissions[3].tick, 29);
+  assert.equal(emissions[3].meta.ticksRun, 8);
+  loop.stop();
+});
+
+test('wake catches up elapsed time immediately without waiting for the scheduled timer', () => {
+  const scheduler = createFakeScheduler(0);
+  const loop = createGameLoop({
+    now: scheduler.now,
+    setTimer: scheduler.setTimer,
+    clearTimer: scheduler.clearTimer,
+  });
+
+  loop.start();
+  assert.equal(loop.getSnapshot().timelines[0].state.tick, 0);
+
+  scheduler.advanceBy(1000);
+  loop.wake();
+
+  assert.equal(loop.getSnapshot().timelines[0].state.tick, 20);
+  assert.equal(scheduler.getScheduledTimers().length, 1);
+  loop.stop();
+});
+
+test('createWorkerMessageHandler handles full worker protocol including rapid SET_AUTOPLAY_FLAG toggles', () => {
+  const scheduler = createFakeScheduler(0);
+  const posted = [];
+
+  const handler = createWorkerMessageHandler({
+    postMessage(msg) {
+      posted.push(msg);
+    },
+    loopOptions: {
+      now: scheduler.now,
+      setTimer: scheduler.setTimer,
+      clearTimer: scheduler.clearTimer,
+    },
+  });
+
+  // Ignores invalid messages
+  handler.handleMessage(null);
+  handler.handleMessage('invalid');
+
+  handler.handleMessage({
+    type: 'INIT',
+    workspace: createInitialWorkspace(),
+    backgrounded: false,
+  });
+
+  assert.equal(posted.length, 1);
+  assert.equal(posted[0].type, 'SNAPSHOT');
+  assert.equal(posted[0].immediate, true);
+
+  handler.handleMessage({ type: 'SET_AUTOPLAY_FLAG', section: 'buildings', key: 'gardenPlot', enabled: true });
+  handler.handleMessage({ type: 'SET_AUTOPLAY_FLAG', section: 'buildings', key: 'hut', enabled: true });
+  const latestAfterFlags = posted[posted.length - 1].snapshot;
+  assert.equal(latestAfterFlags.timelines[0].autoplay.buildings.gardenPlot, true);
+  assert.equal(latestAfterFlags.timelines[0].autoplay.buildings.hut, true);
+
+  handler.handleMessage({ type: 'SET_SPEED', speed: 10 });
+  assert.equal(posted[posted.length - 1].snapshot.timelines[0].speed, 10);
+
+  handler.handleMessage({ type: 'CREATE_TIMELINE' });
+  assert.equal(posted[posted.length - 1].snapshot.timelines.length, 2);
+  assert.equal(posted[posted.length - 1].snapshot.activeTimelineId, 'timeline-2');
+
+  handler.handleMessage({ type: 'SELECT_TIMELINE', timelineId: 'timeline-1' });
+  assert.equal(posted[posted.length - 1].snapshot.activeTimelineId, 'timeline-1');
+
+  handler.handleMessage({ type: 'DISPATCH', action: { type: 'BUY_BUILDING', buildingId: 'gardenPlot' } });
+  scheduler.advanceBy(TICK_DURATION_MS);
+  handler.handleMessage({ type: 'WAKE' });
+  assert.equal(posted[posted.length - 1].snapshot.timelines[0].state.buildings.gardenPlot, 1);
+
+  handler.handleMessage({ type: 'SET_BACKGROUND', backgrounded: true });
+  scheduler.advanceBy(TICK_DURATION_MS * 5);
+  handler.handleMessage({ type: 'WAKE' });
+  // Quiet background ticks are buffered until foregrounded
+  const countBeforeForeground = posted.length;
+  handler.handleMessage({ type: 'SET_BACKGROUND', backgrounded: false });
+  assert.equal(posted.length, countBeforeForeground + 1);
+  assert.equal(posted[posted.length - 1].ticksRun, 5);
+
+  handler.handleMessage({ type: 'DELETE_TIMELINE', timelineId: 'timeline-2' });
+  assert.equal(posted[posted.length - 1].snapshot.timelines.length, 1);
+
+  handler.handleMessage({ type: 'STOP' });
+  assert.equal(scheduler.getScheduledTimers().length, 0);
+});
+
+test('createWorkerGameLoop forwards commands, tracks snapshots, terminates on stop, and falls back cleanly on unavailability or error', () => {
+  const mockWorker = createMockWorker();
+  const received = [];
+
+  const client = createWorkerGameLoop({
+    createWorker: () => mockWorker,
+    onSnapshot(snapshot, events, meta) {
+      received.push({ snapshot, events, meta });
+    },
+  });
+
+  client.start();
+  assert.equal(client.isUsingWorker(), true);
+  assert.equal(received.length, 1);
+  assert.equal(mockWorker.getPostedMessages()[0].type, 'INIT');
+
+  client.setBackground(true);
+  client.setAutoplayFlag('buildings', 'gardenPlot', true);
+  client.dispatch({ type: 'BUY_BUILDING', buildingId: 'gardenPlot' });
+  client.setTimelineSpeed(10);
+  client.createTimeline();
+  client.selectTimeline('timeline-1');
+  client.deleteTimeline('timeline-2');
+  client.wake();
+
+  assert.deepEqual(
+    mockWorker.getPostedMessages().map((m) => m.type),
+    [
+      'INIT',
+      'SET_BACKGROUND',
+      'SET_AUTOPLAY_FLAG',
+      'DISPATCH',
+      'SET_SPEED',
+      'CREATE_TIMELINE',
+      'SELECT_TIMELINE',
+      'DELETE_TIMELINE',
+      'WAKE',
+    ],
+  );
+
+  // Worker sends back an updated snapshot
+  const updatedWorkspace = createInitialWorkspace();
+  updatedWorkspace.timelines[0].state.tick = 42;
+  updatedWorkspace.timelines[0].state.buildings.gardenPlot = 3;
+  mockWorker.emitMessage({
+    type: 'SNAPSHOT',
+    snapshot: updatedWorkspace,
+    events: [],
+    ticksRun: 42,
+    immediate: false,
+  });
+
+  assert.equal(client.getSnapshot().timelines[0].state.tick, 42);
+  assert.equal(client.getActiveTimeline().state.buildings.gardenPlot, 3);
+
+  // Worker error triggers automatic fallback preserving latestSnapshot
+  const scheduler = createFakeScheduler(0);
+  const errorClient = createWorkerGameLoop({
+    createWorker: () => mockWorker,
+    fallbackLoopFactory: (opts) =>
+      createGameLoop({
+        ...opts,
+        now: scheduler.now,
+        setTimer: scheduler.setTimer,
+        clearTimer: scheduler.clearTimer,
+      }),
+    onSnapshot(snapshot, events, meta) {
+      received.push({ snapshot, events, meta });
+    },
+  });
+
+  errorClient.start();
+  const progressed = createInitialWorkspace();
+  progressed.timelines[0].state.tick = 15;
+  mockWorker.emitMessage({
+    type: 'SNAPSHOT',
+    snapshot: progressed,
+    events: [],
+    ticksRun: 15,
+    immediate: false,
+  });
+  mockWorker.emitError({ preventDefault() {} });
+
+  assert.equal(errorClient.isUsingWorker(), false);
+  assert.equal(mockWorker.isTerminated(), true);
+  assert.equal(errorClient.getSnapshot().timelines[0].state.tick, 15);
+  scheduler.runNextTimer();
+  assert.equal(errorClient.getSnapshot().timelines[0].state.tick, 16);
+  errorClient.stop();
+
+  // Unavailable Worker falls back immediately
+  const unavailableScheduler = createFakeScheduler(0);
+  const noWorkerClient = createWorkerGameLoop({
+    createWorker: () => null,
+    fallbackLoopFactory: (opts) =>
+      createGameLoop({
+        ...opts,
+        now: unavailableScheduler.now,
+        setTimer: unavailableScheduler.setTimer,
+        clearTimer: unavailableScheduler.clearTimer,
+      }),
+  });
+  noWorkerClient.start();
+  assert.equal(noWorkerClient.isUsingWorker(), false);
+  unavailableScheduler.runNextTimer();
+  assert.equal(noWorkerClient.getSnapshot().timelines[0].state.tick, 1);
+  noWorkerClient.stop();
+
+  // Throwing Worker constructor also falls back immediately
+  const throwScheduler = createFakeScheduler(0);
+  const throwingClient = createWorkerGameLoop({
+    createWorker: () => {
+      throw new Error('Worker blocked');
+    },
+    fallbackLoopFactory: (opts) =>
+      createGameLoop({
+        ...opts,
+        now: throwScheduler.now,
+        setTimer: throwScheduler.setTimer,
+        clearTimer: throwScheduler.clearTimer,
+      }),
+  });
+  throwingClient.start();
+  assert.equal(throwingClient.isUsingWorker(), false);
+  throwScheduler.runNextTimer();
+  assert.equal(throwingClient.getSnapshot().timelines[0].state.tick, 1);
+  throwingClient.stop();
+
+  // Stopping worker client posts STOP and terminates worker
+  const cleanWorker = createMockWorker();
+  const stopClient = createWorkerGameLoop({
+    createWorker: () => cleanWorker,
+  });
+  stopClient.start();
+  stopClient.stop();
+  assert.equal(cleanWorker.getPostedMessages().at(-1).type, 'STOP');
+  assert.equal(cleanWorker.isTerminated(), true);
+});

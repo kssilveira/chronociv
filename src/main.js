@@ -1,6 +1,5 @@
 import { TICKS_PER_SECOND } from './engine/definitions.js';
-import { createGameLoop } from './runtime/loop.js';
-import { createInitialWorkspace, createTimelineManager } from './runtime/manager.js';
+import { createInitialWorkspace } from './runtime/manager.js';
 import {
   createDefaultUiPreferences,
   loadTimelinesWorkspace,
@@ -8,6 +7,7 @@ import {
   saveTimelinesWorkspace,
   saveUiPreferences,
 } from './runtime/storage.js';
+import { createWorkerGameLoop } from './runtime/worker-client.js';
 import { mountUI } from './ui/render.js';
 
 const root = document.getElementById('app');
@@ -17,8 +17,8 @@ if (!root) {
 
 const initialWorkspace = loadTimelinesWorkspace() ?? createInitialWorkspace();
 let uiPreferences = loadUiPreferences() ?? createDefaultUiPreferences();
-const manager = createTimelineManager(initialWorkspace);
 let ticksSinceLastSave = 0;
+let uiDirty = false;
 let loop;
 
 function persistWorkspace(snapshot = loop.getSnapshot()) {
@@ -27,17 +27,7 @@ function persistWorkspace(snapshot = loop.getSnapshot()) {
 }
 
 function updateAutoplayFlag(section, key, enabled) {
-  const active = loop.getActiveTimeline();
-  const current = active.autoplay;
-  const nextAutoplay = {
-    ...current,
-    [section]: {
-      ...current?.[section],
-      [key]: Boolean(enabled),
-    },
-  };
-  loop.setAutoplay(nextAutoplay, active.id);
-  persistWorkspace();
+  loop.setAutoplayFlag(section, key, enabled);
 }
 
 const ui = mountUI(root, {
@@ -92,46 +82,54 @@ const ui = mountUI(root, {
   },
   onNewTimeline() {
     loop.createTimeline();
-    persistWorkspace();
   },
   onSelectTimeline(timelineId) {
-    if (loop.selectTimeline(timelineId)) {
-      persistWorkspace();
-    }
+    loop.selectTimeline(timelineId);
   },
   onDeleteTimeline(timelineId) {
-    if (loop.deleteTimeline(timelineId)) {
-      persistWorkspace();
-    }
+    loop.deleteTimeline(timelineId);
   },
   onSetTimelineSpeed(speed, timelineId) {
-    const targetId = timelineId ?? loop.getActiveTimeline().id;
-    if (loop.setTimelineSpeed(speed, targetId)) {
-      persistWorkspace();
-    }
+    loop.setTimelineSpeed(speed, timelineId);
   },
 });
 
-loop = createGameLoop({
-  manager,
-  onSnapshot(snapshot, events, { ticksRun }) {
-    ui.update(snapshot);
+loop = createWorkerGameLoop({
+  initialWorkspace,
+  onSnapshot(snapshot, events, { ticksRun, immediate }) {
+    if (document.visibilityState === 'hidden') {
+      uiDirty = true;
+    } else {
+      ui.update(snapshot);
+      uiDirty = false;
+    }
     ticksSinceLastSave += ticksRun;
-    if (events.length > 0 || ticksSinceLastSave >= TICKS_PER_SECOND) {
+    if (immediate || events.length > 0 || ticksSinceLastSave >= TICKS_PER_SECOND) {
       persistWorkspace(snapshot);
     }
   },
 });
 
 function flushSave() {
-  persistWorkspace();
+  persistWorkspace(loop.getSnapshot());
+}
+
+function handleVisibilityChange() {
+  const hidden = document.visibilityState === 'hidden';
+  loop.setBackground(hidden);
+  if (hidden) {
+    flushSave();
+  } else {
+    if (uiDirty) {
+      ui.update(loop.getSnapshot());
+      uiDirty = false;
+    }
+    loop.wake();
+  }
 }
 
 window.addEventListener('pagehide', flushSave);
-document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'hidden') {
-    flushSave();
-  }
-});
+document.addEventListener('visibilitychange', handleVisibilityChange);
 
+loop.setBackground(document.visibilityState === 'hidden');
 loop.start();
