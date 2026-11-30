@@ -97,6 +97,14 @@ export function createGameLoop({
     return updated;
   }
 
+  function setTimelineSpeed(speed, timelineId) {
+    const updated = manager.setTimelineSpeed(speed, timelineId);
+    if (updated && running) {
+      emitSnapshot([], 0, true);
+    }
+    return updated;
+  }
+
   function createTimeline() {
     const created = manager.createTimeline();
     if (running) {
@@ -128,6 +136,7 @@ export function createGameLoop({
     getSnapshot,
     getActiveTimeline,
     setAutoplay,
+    setTimelineSpeed,
     createTimeline,
     selectTimeline,
     deleteTimeline,

@@ -2,9 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { TICKS_PER_SECOND } from '../src/engine/definitions.js';
 import { createDefaultAutoplay, createInitialState } from '../src/engine/simulation.js';
-import { createInitialWorkspace, createTimelineManager } from '../src/runtime/manager.js';
+import {
+  DEFAULT_TIMELINE_SPEED,
+  TIMELINE_SPEED_OPTIONS,
+  createInitialWorkspace,
+  createTimelineManager,
+} from '../src/runtime/manager.js';
 
-test('createInitialWorkspace initializes Timeline 1 at fresh state and default autoplay', () => {
+test('createInitialWorkspace initializes Timeline 1 at fresh state, default autoplay, and 1x speed', () => {
   const workspace = createInitialWorkspace();
   assert.deepEqual(workspace, {
     version: 1,
@@ -16,6 +21,7 @@ test('createInitialWorkspace initializes Timeline 1 at fresh state and default a
         name: 'Timeline 1',
         state: createInitialState(),
         autoplay: createDefaultAutoplay(),
+        speed: DEFAULT_TIMELINE_SPEED,
       },
     ],
   });
@@ -25,6 +31,7 @@ test('createTimeline adds Timeline 2 with fresh state, switches activeTimelineId
   const manager = createTimelineManager();
   manager.dispatch({ type: 'BUY_BUILDING', buildingId: 'gardenPlot' });
   manager.setAutoplay({ buildings: { gardenPlot: true } });
+  manager.setTimelineSpeed(10);
   manager.stepTick();
 
   const created = manager.createTimeline();
@@ -32,6 +39,7 @@ test('createTimeline adds Timeline 2 with fresh state, switches activeTimelineId
   assert.equal(created.name, 'Timeline 2');
   assert.deepEqual(created.state, createInitialState());
   assert.deepEqual(created.autoplay, createDefaultAutoplay());
+  assert.equal(created.speed, 1);
 
   const snapshot = manager.getSnapshot();
   assert.equal(snapshot.activeTimelineId, 'timeline-2');
@@ -193,4 +201,107 @@ test('createTimelineManager avoids ID collisions when initialized with a post-de
   const created = manager.createTimeline();
   assert.equal(created.id, 'timeline-4');
   assert.equal(created.name, 'Timeline 4');
+});
+
+test('setTimelineSpeed updates active or specified timelines and rejects invalid speeds and unknown IDs', () => {
+  const manager = createTimelineManager();
+  manager.createTimeline(); // timeline-2 (active)
+
+  for (const speed of TIMELINE_SPEED_OPTIONS) {
+    assert.equal(manager.setTimelineSpeed(speed), true);
+    assert.equal(manager.getActiveTimeline().speed, speed);
+  }
+
+  assert.equal(manager.setTimelineSpeed(5, 'timeline-1'), true);
+  assert.equal(manager.getSnapshot().timelines[0].speed, 5);
+  assert.equal(manager.getSnapshot().timelines[1].speed, 100);
+
+  for (const invalidSpeed of [0, -1, 3, 1000, NaN, '10', null, undefined]) {
+    assert.equal(manager.setTimelineSpeed(invalidSpeed), false);
+    assert.equal(manager.getActiveTimeline().speed, 100);
+  }
+
+  assert.equal(manager.setTimelineSpeed(10, 'missing-timeline'), false);
+});
+
+test('stepTick advances each timeline independently by its own speed multiplier', () => {
+  const manager = createTimelineManager();
+  manager.dispatch({ type: 'BUY_BUILDING', buildingId: 'gardenPlot' }, 'timeline-1');
+  manager.setTimelineSpeed(10, 'timeline-1');
+
+  manager.createTimeline(); // timeline-2 stays at 1x
+  manager.dispatch({ type: 'BUY_BUILDING', buildingId: 'gardenPlot' }, 'timeline-2');
+
+  const result = manager.stepTick();
+  const [t1, t2] = result.snapshot.timelines;
+
+  assert.equal(t1.state.tick, 10);
+  assert.equal(t1.state.buildings.gardenPlot, 1);
+  assert.equal(t1.state.resources.food, 0.4);
+
+  assert.equal(t2.state.tick, 1);
+  assert.equal(t2.state.buildings.gardenPlot, 1);
+  assert.equal(t2.state.resources.food, 0.04);
+});
+
+test('running a timeline at 10x for 36 base ticks matches 1x for 360 base ticks bit-for-bit', () => {
+  const managerFast = createTimelineManager();
+  managerFast.setAutoplay({ buildings: { gardenPlot: true } });
+  managerFast.setTimelineSpeed(10);
+
+  const managerBase = createTimelineManager();
+  managerBase.setAutoplay({ buildings: { gardenPlot: true } });
+
+  const fastEvents = [];
+  for (let i = 0; i < 36; i += 1) {
+    fastEvents.push(...managerFast.stepTick().events);
+  }
+
+  const baseEvents = [];
+  for (let i = 0; i < 360; i += 1) {
+    baseEvents.push(...managerBase.stepTick().events);
+  }
+
+  assert.deepEqual(managerFast.getActiveTimeline().state, managerBase.getActiveTimeline().state);
+  assert.deepEqual(fastEvents, baseEvents);
+});
+
+test('queued player actions apply only once during a multi-tick step at high speed', () => {
+  const manager = createTimelineManager();
+  // Give enough food to afford multiple plots if action were accidentally duplicated
+  manager.createTimeline();
+  const customManager = createTimelineManager({
+    version: 1,
+    activeTimelineId: 'timeline-1',
+    nextNumber: 2,
+    timelines: [
+      {
+        id: 'timeline-1',
+        name: 'Timeline 1',
+        state: {
+          version: 1,
+          tick: 0,
+          resources: { food: 100 },
+          buildings: { gardenPlot: 0 },
+        },
+        autoplay: createDefaultAutoplay(),
+        speed: 10,
+      },
+    ],
+  });
+
+  customManager.dispatch({ type: 'BUY_BUILDING', buildingId: 'gardenPlot' });
+  const result = customManager.stepTick();
+
+  assert.equal(result.snapshot.timelines[0].state.tick, 10);
+  assert.equal(result.snapshot.timelines[0].state.buildings.gardenPlot, 1);
+  assert.equal(result.events.length, 1);
+  assert.deepEqual(result.events[0], {
+    type: 'BUILDING_PURCHASED',
+    buildingId: 'gardenPlot',
+    count: 1,
+    cost: { food: 12 },
+    source: 'player',
+    timelineId: 'timeline-1',
+  });
 });

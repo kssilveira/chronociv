@@ -212,6 +212,24 @@ body {
   color: var(--accent-amber);
 }
 
+.timeline-tab-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.timeline-tab-speed {
+  font-size: 0.68rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.03em;
+  color: var(--accent-amber);
+  background: var(--accent-amber-dim);
+  border: 1px solid rgba(212, 162, 89, 0.38);
+  padding: 0.06rem 0.4rem;
+  border-radius: 999px;
+}
+
 .timeline-tab-auto {
   font-size: 0.68rem;
   font-weight: 700;
@@ -224,10 +242,91 @@ body {
   border-radius: 999px;
 }
 
+.timeline-tab-speed[hidden],
+.timeline-tab-auto[hidden] {
+  display: none;
+}
+
 .timeline-tab-meta {
   font-size: 0.76rem;
   font-variant-numeric: tabular-nums;
   color: var(--text-secondary);
+}
+
+.timeline-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 0.65rem 1rem;
+}
+
+.timeline-controls-name {
+  font-size: 0.88rem;
+  font-weight: 700;
+  color: var(--accent-amber);
+}
+
+.speed-control {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+}
+
+.speed-label {
+  font-size: 0.76rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-muted);
+}
+
+.speed-buttons {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  padding: 0.2rem;
+}
+
+.speed-btn {
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  padding: 0.25rem 0.55rem;
+  cursor: pointer;
+  transition:
+    color 120ms ease,
+    background-color 120ms ease,
+    border-color 120ms ease;
+}
+
+.speed-btn:hover {
+  color: var(--text-primary);
+  background: var(--bg-elevated);
+}
+
+.speed-btn.is-active {
+  color: var(--accent-amber);
+  background: var(--accent-amber-dim);
+  border-color: rgba(212, 162, 89, 0.45);
+}
+
+.speed-btn:focus-visible {
+  outline: 2px solid var(--accent-amber);
+  outline-offset: 2px;
 }
 
 .title-group {
@@ -699,6 +798,15 @@ body {
 
   .timeline-tab {
     flex: 1 1 100%;
+  }
+
+  .timeline-controls {
+    padding: 0.65rem 0.85rem;
+  }
+
+  .speed-control {
+    width: 100%;
+    justify-content: space-between;
   }
 
   .workspace {

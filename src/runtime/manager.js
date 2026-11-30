@@ -1,5 +1,22 @@
 import { createDefaultAutoplay, createInitialState, tick } from '../engine/simulation.js';
 
+export const DEFAULT_TIMELINE_SPEED = 1;
+export const TIMELINE_SPEED_OPTIONS = Object.freeze([1, 2, 5, 10, 100]);
+
+/**
+ * Return true if `speed` is a supported timeline speed multiplier.
+ */
+export function isValidTimelineSpeed(speed) {
+  return TIMELINE_SPEED_OPTIONS.includes(speed);
+}
+
+/**
+ * Return `speed` if valid, otherwise `DEFAULT_TIMELINE_SPEED`.
+ */
+export function sanitizeTimelineSpeed(speed) {
+  return isValidTimelineSpeed(speed) ? speed : DEFAULT_TIMELINE_SPEED;
+}
+
 /**
  * Create a fresh single-timeline workspace payload.
  */
@@ -14,6 +31,7 @@ export function createInitialWorkspace() {
         name: 'Timeline 1',
         state: createInitialState(),
         autoplay: createDefaultAutoplay(),
+        speed: DEFAULT_TIMELINE_SPEED,
       },
     ],
   };
@@ -25,6 +43,7 @@ function cloneTimeline(timeline) {
     name: timeline.name,
     state: structuredClone(timeline.state),
     autoplay: structuredClone(timeline.autoplay),
+    speed: sanitizeTimelineSpeed(timeline.speed),
   };
 }
 
@@ -73,6 +92,7 @@ export function createTimelineManager(initialWorkspace = createInitialWorkspace(
         name: t.name,
         state: t.state,
         autoplay: t.autoplay,
+        speed: t.speed,
       })),
     };
   }
@@ -90,6 +110,7 @@ export function createTimelineManager(initialWorkspace = createInitialWorkspace(
       name: `Timeline ${num}`,
       state: createInitialState(),
       autoplay: createDefaultAutoplay(),
+      speed: DEFAULT_TIMELINE_SPEED,
     };
     timelines.push(timeline);
     activeTimelineId = timeline.id;
@@ -143,6 +164,18 @@ export function createTimelineManager(initialWorkspace = createInitialWorkspace(
     return true;
   }
 
+  function setTimelineSpeed(speed, timelineId = activeTimelineId) {
+    if (!isValidTimelineSpeed(speed)) {
+      return false;
+    }
+    const timeline = findTimeline(timelineId);
+    if (!timeline) {
+      return false;
+    }
+    timeline.speed = speed;
+    return true;
+  }
+
   function stepTick() {
     const events = [];
 
@@ -152,13 +185,16 @@ export function createTimelineManager(initialWorkspace = createInitialWorkspace(
         pendingActionsByTimeline.delete(timeline.id);
       }
 
-      const result = tick(timeline.state, queuedActions, timeline.autoplay);
-      timeline.state = result.state;
-      for (const event of result.events) {
-        events.push({
-          ...event,
-          timelineId: timeline.id,
-        });
+      for (let step = 0; step < timeline.speed; step += 1) {
+        const stepActions = step === 0 ? queuedActions : [];
+        const result = tick(timeline.state, stepActions, timeline.autoplay);
+        timeline.state = result.state;
+        for (const event of result.events) {
+          events.push({
+            ...event,
+            timelineId: timeline.id,
+          });
+        }
       }
     }
 
@@ -176,6 +212,7 @@ export function createTimelineManager(initialWorkspace = createInitialWorkspace(
     deleteTimeline,
     dispatch,
     setAutoplay,
+    setTimelineSpeed,
     stepTick,
   };
 }

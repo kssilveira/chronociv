@@ -217,6 +217,7 @@ test('saveTimelinesWorkspace, loadTimelinesWorkspace, and clearTimelinesWorkspac
           buildings: { gardenPlot: 2 },
         },
         autoplay: { buildings: { gardenPlot: true } },
+        speed: 10,
       },
       {
         id: 'timeline-2',
@@ -228,6 +229,7 @@ test('saveTimelinesWorkspace, loadTimelinesWorkspace, and clearTimelinesWorkspac
           buildings: { gardenPlot: 0 },
         },
         autoplay: { buildings: { gardenPlot: false } },
+        speed: 100,
       },
     ],
   };
@@ -269,12 +271,13 @@ test('loadTimelinesWorkspace migrates legacy chronociv:state and chronociv:autop
           buildings: { gardenPlot: 3 },
         },
         autoplay: { buildings: { gardenPlot: true } },
+        speed: 1,
       },
     ],
   });
 });
 
-test('sanitizeTimelinesWorkspace rejects corrupt payloads, deduplicates IDs, and normalizes activeTimelineId and nextNumber', () => {
+test('sanitizeTimelinesWorkspace rejects corrupt payloads, deduplicates IDs, and normalizes activeTimelineId, nextNumber, and speed', () => {
   assert.equal(sanitizeTimelinesWorkspace(null), null);
   assert.equal(sanitizeTimelinesWorkspace([]), null);
   assert.equal(sanitizeTimelinesWorkspace({ version: 2, timelines: [] }), null);
@@ -295,6 +298,18 @@ test('sanitizeTimelinesWorkspace rejects corrupt payloads, deduplicates IDs, and
           buildings: { gardenPlot: 1 },
         },
         autoplay: { buildings: { gardenPlot: 'yes' } },
+        speed: 999,
+      },
+      {
+        id: 'timeline-4',
+        name: 'Missing Speed',
+        state: {
+          version: 1,
+          tick: 0,
+          resources: { food: 12 },
+          buildings: { gardenPlot: 0 },
+        },
+        autoplay: { buildings: { gardenPlot: false } },
       },
       {
         id: 'timeline-3',
@@ -317,7 +332,7 @@ test('sanitizeTimelinesWorkspace rejects corrupt payloads, deduplicates IDs, and
   assert.deepEqual(sanitized, {
     version: 1,
     activeTimelineId: 'timeline-3',
-    nextNumber: 4,
+    nextNumber: 5,
     timelines: [
       {
         id: 'timeline-3',
@@ -329,6 +344,19 @@ test('sanitizeTimelinesWorkspace rejects corrupt payloads, deduplicates IDs, and
           buildings: { gardenPlot: 1 },
         },
         autoplay: { buildings: { gardenPlot: true } },
+        speed: 1,
+      },
+      {
+        id: 'timeline-4',
+        name: 'Missing Speed',
+        state: {
+          version: 1,
+          tick: 0,
+          resources: { food: 12 },
+          buildings: { gardenPlot: 0 },
+        },
+        autoplay: { buildings: { gardenPlot: false } },
+        speed: 1,
       },
     ],
   });

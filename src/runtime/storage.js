@@ -4,6 +4,7 @@ import {
   createInitialState,
   getResourceCaps,
 } from '../engine/simulation.js';
+import { DEFAULT_TIMELINE_SPEED, sanitizeTimelineSpeed } from './manager.js';
 
 export const STORAGE_KEY = 'chronociv:state';
 export const AUTOPLAY_STORAGE_KEY = 'chronociv:autoplay';
@@ -191,6 +192,7 @@ export function sanitizeTimelinesWorkspace(raw) {
     }
 
     const autoplay = sanitizeAutoplayConfig(entry.autoplay) ?? createDefaultAutoplay();
+    const speed = sanitizeTimelineSpeed(entry.speed);
     const name = typeof entry.name === 'string' && entry.name.trim() !== ''
       ? entry.name.trim()
       : `Timeline ${timelines.length + 1}`;
@@ -201,6 +203,7 @@ export function sanitizeTimelinesWorkspace(raw) {
       name,
       state,
       autoplay,
+      speed,
     });
 
     const match = /^timeline-(\d+)$/.exec(entry.id);
@@ -256,6 +259,7 @@ export function loadTimelinesWorkspace(storage = getDefaultStorage()) {
           name: 'Timeline 1',
           state: legacyState ?? createInitialState(),
           autoplay: legacyAutoplay ?? createDefaultAutoplay(),
+          speed: DEFAULT_TIMELINE_SPEED,
         },
       ],
     };

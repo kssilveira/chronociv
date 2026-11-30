@@ -50,6 +50,12 @@ const ui = mountUI(root, {
       persistWorkspace();
     }
   },
+  onSetTimelineSpeed(speed, timelineId) {
+    const targetId = timelineId ?? loop.getActiveTimeline().id;
+    if (loop.setTimelineSpeed(speed, targetId)) {
+      persistWorkspace();
+    }
+  },
 });
 
 loop = createGameLoop({

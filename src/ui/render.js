@@ -10,6 +10,7 @@ import {
   getTimeToCapSeconds,
   getTimeToMaxBuilding,
 } from '../engine/simulation.js';
+import { DEFAULT_TIMELINE_SPEED, TIMELINE_SPEED_OPTIONS } from '../runtime/manager.js';
 import { formatDuration } from './format.js';
 
 const integerFormatter = new Intl.NumberFormat('en-US', {
@@ -56,7 +57,14 @@ function el(tag, className, text) {
  */
 export function mountUI(
   root,
-  { onBuyBuilding, onToggleAutoBuy, onNewTimeline, onSelectTimeline, onDeleteTimeline },
+  {
+    onBuyBuilding,
+    onToggleAutoBuy,
+    onNewTimeline,
+    onSelectTimeline,
+    onDeleteTimeline,
+    onSetTimelineSpeed,
+  },
 ) {
   const foodDef = RESOURCES.food;
   const gardenDef = BUILDINGS.gardenPlot;
@@ -122,9 +130,13 @@ export function mountUI(
 
     const tabHeader = el('div', 'timeline-tab-header');
     const nameEl = el('span', 'timeline-tab-name', timeline.name);
+    const badgesEl = el('div', 'timeline-tab-badges');
+    const speedBadge = el('span', 'timeline-tab-speed', '1×');
+    speedBadge.hidden = true;
     const autoBadge = el('span', 'timeline-tab-auto', 'Auto');
     autoBadge.hidden = true;
-    tabHeader.append(nameEl, autoBadge);
+    badgesEl.append(speedBadge, autoBadge);
+    tabHeader.append(nameEl, badgesEl);
 
     const metaEl = el('div', 'timeline-tab-meta');
     selectBtn.append(tabHeader, metaEl);
@@ -155,11 +167,38 @@ export function mountUI(
       selectBtn,
       deleteBtn,
       nameEl,
+      speedBadge,
       autoBadge,
       metaEl,
       name: timeline.name,
     };
   }
+
+  // Per-timeline speed controls bar
+  const timelineControls = el('section', 'timeline-controls');
+  timelineControls.setAttribute('aria-label', 'Timeline controls');
+  const activeTimelineLabel = el('span', 'timeline-controls-name', 'Timeline 1');
+
+  const speedControl = el('div', 'speed-control');
+  const speedLabel = el('span', 'speed-label', 'Speed');
+  const speedButtonsGroup = el('div', 'speed-buttons');
+  speedButtonsGroup.setAttribute('role', 'group');
+  speedButtonsGroup.setAttribute('aria-label', 'Timeline speed');
+
+  const speedButtons = new Map();
+  for (const speedOption of TIMELINE_SPEED_OPTIONS) {
+    const btn = el('button', 'speed-btn', `${speedOption}×`);
+    btn.type = 'button';
+    btn.setAttribute('aria-label', `Set timeline speed to ${speedOption}x`);
+    btn.setAttribute('aria-pressed', 'false');
+    btn.addEventListener('click', () => {
+      onSetTimelineSpeed?.(speedOption);
+    });
+    speedButtons.set(speedOption, btn);
+    speedButtonsGroup.append(btn);
+  }
+  speedControl.append(speedLabel, speedButtonsGroup);
+  timelineControls.append(activeTimelineLabel, speedControl);
 
   // Main two-column grid
   const main = el('main', 'workspace');
@@ -285,7 +324,7 @@ export function mountUI(
   settlementPanel.append(settlementHeading, buildingGroup);
 
   main.append(resourcesPanel, settlementPanel);
-  shell.append(header, timelineBar, main);
+  shell.append(header, timelineBar, timelineControls, main);
   root.replaceChildren(shell);
 
   function updateTimelineTabs(snapshot) {
@@ -325,6 +364,10 @@ export function mountUI(
 
       applyDeleteButtonState(tab, timeline.id, canDelete);
 
+      const speed = timeline.speed ?? DEFAULT_TIMELINE_SPEED;
+      tab.speedBadge.hidden = speed <= 1;
+      tab.speedBadge.textContent = `${speed}×`;
+
       const hasAuto = Object.values(timeline.autoplay?.buildings ?? {}).some(Boolean);
       tab.autoBadge.hidden = !hasAuto;
 
@@ -354,6 +397,15 @@ export function mountUI(
 
     const state = activeTimeline.state;
     const autoplay = activeTimeline.autoplay ?? null;
+    const speed = activeTimeline.speed ?? DEFAULT_TIMELINE_SPEED;
+
+    activeTimelineLabel.textContent = activeTimeline.name;
+    for (const [option, btn] of speedButtons.entries()) {
+      const isSelected = option === speed;
+      btn.classList.toggle('is-active', isSelected);
+      btn.setAttribute('aria-pressed', isSelected ? 'true' : 'false');
+    }
+
     const caps = getResourceCaps(state);
     const rates = getResourceRates(state);
 
@@ -379,7 +431,7 @@ export function mountUI(
     } else if (timeToCap === null) {
       resourceEta.textContent = 'Full in —';
     } else {
-      resourceEta.textContent = `Full in ${formatDuration(timeToCap)}`;
+      resourceEta.textContent = `Full in ${formatDuration(timeToCap / speed)}`;
     }
     resourceEta.classList.toggle('is-full', timeToCap === 0);
     resourceEta.classList.toggle('is-active', timeToCap !== null && timeToCap > 0);
@@ -409,7 +461,7 @@ export function mountUI(
     if (afford.status === 'ready') {
       buildingEta.textContent = 'Ready';
     } else if (afford.status === 'waiting') {
-      buildingEta.textContent = `Ready in ${formatDuration(afford.seconds)}`;
+      buildingEta.textContent = `Ready in ${formatDuration(afford.seconds / speed)}`;
     } else if (afford.status === 'capped') {
       buildingEta.textContent = 'Exceeds cap';
     } else {
@@ -422,7 +474,7 @@ export function mountUI(
     if (maxTime.status === 'maxed') {
       buildingMaxEta.textContent = 'Max';
     } else if (maxTime.status === 'waiting') {
-      buildingMaxEta.textContent = `Max in ${formatDuration(maxTime.seconds)}`;
+      buildingMaxEta.textContent = `Max in ${formatDuration(maxTime.seconds / speed)}`;
     } else {
       buildingMaxEta.textContent = 'Max in —';
     }
