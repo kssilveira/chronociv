@@ -418,6 +418,11 @@ body {
   border-color: rgba(217, 107, 107, 0.55);
 }
 
+.resource-card:focus-visible {
+  outline: 2px solid var(--accent-amber);
+  outline-offset: 2px;
+}
+
 .resource-header {
   display: flex;
   align-items: center;
@@ -532,12 +537,6 @@ body {
   font-weight: 600;
 }
 
-.resource-description {
-  margin: 0;
-  font-size: 0.82rem;
-  color: var(--text-secondary);
-}
-
 .control-group {
   display: flex;
   flex-direction: column;
@@ -617,12 +616,6 @@ body {
   border-radius: 999px;
 }
 
-.building-desc {
-  margin: 0;
-  font-size: 0.82rem;
-  color: var(--text-secondary);
-}
-
 .building-footer {
   display: flex;
   align-items: center;
@@ -669,6 +662,18 @@ body {
 .tech-card .building-btn {
   border: none;
   border-radius: 0;
+}
+
+.building-card .building-btn:disabled,
+.recipe-card .building-btn:disabled,
+.tech-card .building-btn:disabled {
+  pointer-events: none;
+}
+
+.building-card:has(> .building-btn:disabled),
+.recipe-card:has(> .building-btn:disabled),
+.tech-card:has(> .building-btn:disabled) {
+  cursor: not-allowed;
 }
 
 .tech-card.is-researched {
@@ -856,6 +861,7 @@ body {
   padding: 0.5rem 0.9rem;
   border-top: 1px solid var(--border-subtle);
   background: rgba(20, 22, 25, 0.45);
+  cursor: default;
 }
 
 .building-etas {
@@ -968,6 +974,41 @@ body {
 .auto-buy-checkbox:focus-visible + .toggle-switch {
   outline: 2px solid var(--accent-amber);
   outline-offset: 2px;
+}
+
+.ui-tooltip {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 1000;
+  pointer-events: none;
+  width: max-content;
+  max-width: min(280px, calc(100vw - 16px));
+  background: #101216;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.48);
+  color: var(--text-primary);
+  font-size: 0.8rem;
+  line-height: 1.4;
+  padding: 0.45rem 0.65rem;
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(4px);
+  transition:
+    opacity 110ms ease,
+    visibility 110ms ease,
+    transform 110ms ease;
+}
+
+.ui-tooltip.is-below {
+  transform: translateY(-4px);
+}
+
+.ui-tooltip.is-visible {
+  opacity: 1;
+  visibility: visible;
+  transform: translateY(0);
 }
 
 @media (max-width: 720px) {

@@ -29,6 +29,7 @@ import {
 } from '../engine/simulation.js';
 import { DEFAULT_TIMELINE_SPEED, TIMELINE_SPEED_OPTIONS } from '../runtime/manager.js';
 import { formatDuration } from './format.js';
+import { createTooltipController } from './tooltip.js';
 
 const integerFormatter = new Intl.NumberFormat('en-US', {
   maximumFractionDigits: 0,
@@ -338,9 +339,10 @@ export function mountUI(
     const etaEl = el('span', 'resource-eta', 'Full in —');
     metaEl.append(etaEl);
 
-    const descEl = el('p', 'resource-description', def.description);
+    card.dataset.tooltip = def.description;
+    card.tabIndex = 0;
 
-    card.append(row, progressTrack, metaEl, descEl);
+    card.append(row, progressTrack, metaEl);
     resourceList.append(card);
 
     resourceCards.set(def.id, {
@@ -364,6 +366,7 @@ export function mountUI(
 
   for (const def of Object.values(RECIPES)) {
     const card = el('div', 'recipe-card');
+    card.dataset.tooltip = def.description;
     const button = el('button', 'action-btn building-btn');
     button.type = 'button';
 
@@ -372,14 +375,12 @@ export function mountUI(
     const outputBadge = el('span', 'recipe-output-badge', `+${formatResourceList(def.outputs)}`);
     cardHeader.append(cardTitle, outputBadge);
 
-    const descEl = el('p', 'building-desc', def.description);
-
     const footerEl = el('div', 'building-footer');
     const outputEl = el('span', 'building-output', `Yields ${formatResourceList(def.outputs)}`);
     const costEl = el('span', 'building-cost', `Cost: ${formatResourceList(def.inputs)}`);
     footerEl.append(outputEl, costEl);
 
-    button.append(cardHeader, descEl, footerEl);
+    button.append(cardHeader, footerEl);
     button.addEventListener('click', () => {
       onCraftRecipe?.(def.id);
     });
@@ -422,6 +423,7 @@ export function mountUI(
 
   for (const def of Object.values(TECHNOLOGIES)) {
     const card = el('div', 'tech-card');
+    card.dataset.tooltip = def.description;
     const button = el('button', 'action-btn building-btn');
     button.type = 'button';
 
@@ -431,14 +433,12 @@ export function mountUI(
     statusBadge.hidden = true;
     cardHeader.append(cardTitle, statusBadge);
 
-    const descEl = el('p', 'building-desc', def.description);
-
     const footerEl = el('div', 'building-footer');
     const effectEl = el('span', 'building-output', def.effectLabel);
     const costEl = el('span', 'building-cost', `Cost: ${formatResourceList(def.cost)}`);
     footerEl.append(effectEl, costEl);
 
-    button.append(cardHeader, descEl, footerEl);
+    button.append(cardHeader, footerEl);
     button.addEventListener('click', () => {
       onResearchTech?.(def.id);
     });
@@ -489,6 +489,7 @@ export function mountUI(
 
   for (const def of Object.values(BUILDINGS)) {
     const card = el('div', 'building-card');
+    card.dataset.tooltip = def.description;
 
     const button = el('button', 'action-btn building-btn');
     button.type = 'button';
@@ -498,14 +499,12 @@ export function mountUI(
     const countEl = el('span', 'building-count', '0');
     cardHeader.append(cardTitle, countEl);
 
-    const descEl = el('p', 'building-desc', def.description);
-
     const footerEl = el('div', 'building-footer');
     const outputEl = el('span', 'building-output', formatBuildingEffect(def));
     const costEl = el('span', 'building-cost', `Cost: ${formatResourceList(def.baseCost)}`);
     footerEl.append(outputEl, costEl);
 
-    button.append(cardHeader, descEl, footerEl);
+    button.append(cardHeader, footerEl);
     button.addEventListener('click', () => {
       onBuyBuilding?.(def.id);
     });
@@ -573,6 +572,7 @@ export function mountUI(
 
   for (const def of Object.values(JOBS)) {
     const card = el('div', 'job-card');
+    card.dataset.tooltip = def.description;
     const mainEl = el('div', 'job-main');
 
     const jobHeader = el('div', 'job-header');
@@ -599,8 +599,6 @@ export function mountUI(
     stepper.append(minusBtn, plusBtn);
     jobHeader.append(jobTitleGroup, stepper);
 
-    const descEl = el('p', 'building-desc', def.description);
-
     const footerEl = el('div', 'building-footer');
     const zeroRates = {};
     for (const resourceId of Object.keys(def.productionPerSecond)) {
@@ -610,7 +608,7 @@ export function mountUI(
     const totalOutputEl = el('span', 'building-output', formatRateMap(zeroRates));
     footerEl.append(perWorkerEl, totalOutputEl);
 
-    mainEl.append(jobHeader, descEl, footerEl);
+    mainEl.append(jobHeader, footerEl);
 
     const controlsEl = el('div', 'building-controls');
     const statusEl = el('span', 'building-eta', 'Build a Hut for settlers');
@@ -643,6 +641,7 @@ export function mountUI(
 
   main.append(resourcesPanel, settlementPanel);
   shell.append(header, timelineBar, timelineControls, main);
+  const tooltip = createTooltipController(shell);
   root.replaceChildren(shell);
 
   function updateTimelineTabs(snapshot) {
@@ -1006,6 +1005,8 @@ export function mountUI(
       card.autoToggle.classList.toggle('is-auto', autoEnabled);
       card.card.classList.toggle('is-auto', autoEnabled);
     }
+
+    tooltip.sync();
   }
 
   return { update };
