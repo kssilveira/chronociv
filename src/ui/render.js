@@ -42,7 +42,7 @@ import {
   JOB_QUANTITY_OPTIONS,
   sanitizeJobQuantity,
 } from '../runtime/storage.js';
-import { formatDuration } from './format.js';
+import { formatCompact, formatDuration } from './format.js';
 import { createTooltipController } from './tooltip.js';
 
 const JOB_QUANTITY_ALL_DELTA = Number.MAX_SAFE_INTEGER;
@@ -171,6 +171,16 @@ function setTooltipStatus(target, text, tone = '') {
 
 function setTooltipMaxStatus(target, text, tone = '') {
   setTooltipField(target, 'tooltipMax', 'tooltipMaxTone', text, tone);
+}
+
+function isResourceVisible(state, def, amount, cap, rate) {
+  if (def.hiddenWhenEmpty) {
+    return !(amount <= 1e-6 && rate === 0);
+  }
+  if (def.requires) {
+    return isRequirementMet(state, def.requires) || amount > 1e-6 || rate !== 0;
+  }
+  return !((def.baseCap ?? 0) <= 0 && cap <= 0 && amount <= 1e-6);
 }
 
 function createAutoToggle(ariaLabel, onChange) {
@@ -316,11 +326,13 @@ export function mountUI(
     const tabHeader = el('div', 'timeline-tab-header');
     const nameEl = el('span', 'timeline-tab-name', timeline.name);
     const badgesEl = el('div', 'timeline-tab-badges');
+    const deficitBadge = el('span', 'timeline-tab-deficit', 'Deficit');
+    deficitBadge.hidden = true;
     const speedBadge = el('span', 'timeline-tab-speed', '1×');
     speedBadge.hidden = true;
     const autoBadge = el('span', 'timeline-tab-auto', 'Auto');
     autoBadge.hidden = true;
-    badgesEl.append(speedBadge, autoBadge);
+    badgesEl.append(deficitBadge, speedBadge, autoBadge);
     tabHeader.append(nameEl, badgesEl);
 
     const metaEl = el('div', 'timeline-tab-meta');
@@ -352,6 +364,7 @@ export function mountUI(
       selectBtn,
       deleteBtn,
       nameEl,
+      deficitBadge,
       speedBadge,
       autoBadge,
       metaEl,
@@ -921,25 +934,102 @@ export function mountUI(
       ].some(Boolean);
       tab.autoBadge.hidden = !hasAuto;
 
+      const timelineCaps = getResourceCaps(timeline.state);
+      const timelineRates = getResourceRates(timeline.state);
+      const timelineMorale = getMorale(timeline.state);
+      const population = getPopulation(timeline.state);
+      const idleSettlers = getIdleSettlers(timeline.state);
+      const techIds = Object.keys(TECHNOLOGIES);
+      const totalTechs = techIds.length;
+      const researchedTechCount = techIds.filter((techId) =>
+        isTechResearched(timeline.state, techId),
+      ).length;
       const timelineFood = timeline.state.resources?.food ?? 0;
       const timelineWood = timeline.state.resources?.wood ?? 0;
       const timelineScience = timeline.state.resources?.science ?? 0;
-      const timelineRates = getResourceRates(timeline.state);
-      const timelineFoodRate = timelineRates.food ?? 0;
-      const timelineWoodRate = timelineRates.wood ?? 0;
       const timelineScienceRate = timelineRates.science ?? 0;
-      const population = getPopulation(timeline.state);
+      const plots = timeline.state.buildings?.gardenPlot ?? 0;
+      const plotLabel = plots === 1 ? 'Plot' : 'Plots';
 
-      if (timelineWood > 0 || timelineWoodRate > 0 || population > 0 || timelineScience > 0 || timelineScienceRate > 0) {
-        const scienceSegment =
-          timelineScience > 0 || timelineScienceRate > 0
-            ? ` · ${formatAmount(timelineScience, timelineScienceRate)} Sci`
-            : '';
-        tab.metaEl.textContent = `${formatAmount(timelineFood, timelineFoodRate)} Food (${formatRate(timelineFoodRate)}) · ${formatAmount(timelineWood, timelineWoodRate)} Wood · ${integerFormatter.format(population)} Pop${scienceSegment}`;
+      const deficitResources = [];
+      const resourceLines = [];
+      for (const def of Object.values(RESOURCES)) {
+        const amount = timeline.state.resources?.[def.id] ?? 0;
+        const cap = timelineCaps[def.id] ?? Infinity;
+        const rate = timelineRates[def.id] ?? 0;
+        if (def.luxury !== true && rate < 0) {
+          deficitResources.push(def);
+        }
+        if (!isResourceVisible(timeline.state, def, amount, cap, rate)) {
+          continue;
+        }
+        const formattedAmount =
+          (def.displayDecimals ?? 0) >= 2 && Math.abs(amount) < 1000
+            ? formatAmount(amount, rate, def.displayDecimals)
+            : formatCompact(amount);
+        const rateSuffix = rate !== 0 ? ` (${formatRate(rate)})` : '';
+        resourceLines.push(`${def.name}: ${formattedAmount}${rateSuffix}`);
+      }
+
+      const hasDeficit = deficitResources.length > 0;
+      tab.deficitBadge.hidden = !hasDeficit;
+      tab.root.classList.toggle('is-deficit', hasDeficit);
+
+      let metaText;
+      if (population > 0) {
+        if (researchedTechCount > 0) {
+          metaText = `${integerFormatter.format(population)} Pop · ${integerFormatter.format(researchedTechCount)}/${integerFormatter.format(totalTechs)} Techs`;
+        } else if (timelineScience > 0 || timelineScienceRate > 0) {
+          metaText = `${integerFormatter.format(population)} Pop · ${formatCompact(timelineScience)} Sci`;
+        } else {
+          metaText = `${integerFormatter.format(population)} Pop · ${formatCompact(timelineWood)} Wood`;
+        }
+      } else if (timelineWood > 0 || (timelineRates.wood ?? 0) > 0) {
+        metaText = `${formatCompact(timelineFood)} Food · ${formatCompact(timelineWood)} Wood`;
       } else {
-        const plots = timeline.state.buildings?.gardenPlot ?? 0;
-        const plotLabel = plots === 1 ? 'Plot' : 'Plots';
-        tab.metaEl.textContent = `${formatAmount(timelineFood, timelineFoodRate)} Food · ${formatRate(timelineFoodRate)} · ${integerFormatter.format(plots)} ${plotLabel}`;
+        metaText = `${formatCompact(timelineFood)} Food · ${integerFormatter.format(plots)} ${plotLabel}`;
+      }
+
+      if (tab.metaEl.textContent !== metaText) {
+        tab.metaEl.textContent = metaText;
+      }
+
+      const tooltipText = resourceLines.join('\n');
+      if (tab.selectBtn.dataset.tooltip !== tooltipText) {
+        tab.selectBtn.dataset.tooltip = tooltipText;
+      }
+
+      let effectText;
+      if (population > 0) {
+        const moralePct = Math.round(timelineMorale * 100);
+        const settlerLabel = population === 1 ? 'Settler' : 'Settlers';
+        const idleSegment =
+          idleSettlers > 0 ? ` (${integerFormatter.format(idleSettlers)} idle)` : '';
+        effectText = `${integerFormatter.format(population)} ${settlerLabel}${idleSegment} · Morale ${integerFormatter.format(moralePct)}%`;
+      } else {
+        const plotFullLabel = plots === 1 ? 'Garden Plot' : 'Garden Plots';
+        effectText = `${integerFormatter.format(plots)} ${plotFullLabel}`;
+      }
+      if (tab.selectBtn.dataset.tooltipEffect !== effectText) {
+        tab.selectBtn.dataset.tooltipEffect = effectText;
+      }
+
+      const techStatusText = `Techs: ${integerFormatter.format(researchedTechCount)}/${integerFormatter.format(totalTechs)}`;
+      const techStatusTone =
+        totalTechs > 0 && researchedTechCount >= totalTechs
+          ? 'ready'
+          : researchedTechCount > 0
+            ? 'active'
+            : 'muted';
+      setTooltipStatus(tab.selectBtn, techStatusText, techStatusTone);
+
+      if (hasDeficit) {
+        const deficitList = deficitResources
+          .map((def) => `${def.name} (${formatRate(timelineRates[def.id] ?? 0)})`)
+          .join(', ');
+        setTooltipMaxStatus(tab.selectBtn, `Deficit: ${deficitList}`, 'deficit');
+      } else {
+        setTooltipMaxStatus(tab.selectBtn, '', '');
       }
     }
 
@@ -980,14 +1070,7 @@ export function mountUI(
       const amount = state.resources?.[resourceId] ?? 0;
       const cap = caps[resourceId] ?? Infinity;
       const rate = rates[resourceId] ?? 0;
-      let isHidden = false;
-      if (card.def.hiddenWhenEmpty) {
-        isHidden = amount <= 1e-6 && rate === 0;
-      } else if (card.def.requires) {
-        isHidden = !isRequirementMet(state, card.def.requires) && amount <= 1e-6 && rate === 0;
-      } else {
-        isHidden = (card.def.baseCap ?? 0) <= 0 && cap <= 0 && amount <= 1e-6;
-      }
+      const isHidden = !isResourceVisible(state, card.def, amount, cap, rate);
       card.card.hidden = isHidden;
 
       const isUncapped = !Number.isFinite(cap);

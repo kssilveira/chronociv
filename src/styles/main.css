@@ -257,7 +257,8 @@ body {
 .timeline-tab {
   display: flex;
   align-items: stretch;
-  min-width: 190px;
+  min-width: 175px;
+  max-width: 260px;
   color: var(--text-primary);
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
@@ -265,6 +266,10 @@ body {
   transition:
     background-color 120ms ease,
     border-color 120ms ease;
+}
+
+.timeline-tab.is-deficit:not(.is-active) {
+  border-color: rgba(217, 107, 107, 0.55);
 }
 
 .timeline-tab:hover {
@@ -362,6 +367,10 @@ body {
   font-size: 0.86rem;
   font-weight: 700;
   color: var(--text-primary);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .timeline-tab.is-active .timeline-tab-name {
@@ -371,7 +380,20 @@ body {
 .timeline-tab-badges {
   display: inline-flex;
   align-items: center;
+  flex-shrink: 0;
   gap: 0.35rem;
+}
+
+.timeline-tab-deficit {
+  font-size: 0.68rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--accent-danger);
+  background: var(--accent-danger-dim);
+  border: 1px solid rgba(217, 107, 107, 0.42);
+  padding: 0.06rem 0.4rem;
+  border-radius: 999px;
 }
 
 .timeline-tab-speed {
@@ -398,6 +420,7 @@ body {
   border-radius: 999px;
 }
 
+.timeline-tab-deficit[hidden],
 .timeline-tab-speed[hidden],
 .timeline-tab-auto[hidden] {
   display: none;
@@ -407,6 +430,9 @@ body {
   font-size: 0.76rem;
   font-variant-numeric: tabular-nums;
   color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .timeline-controls {
@@ -1196,6 +1222,10 @@ body {
     transform 110ms ease;
 }
 
+.ui-tooltip-desc {
+  white-space: pre-line;
+}
+
 .ui-tooltip-desc[hidden],
 .ui-tooltip-meta[hidden],
 .ui-tooltip-effect[hidden],
@@ -1270,6 +1300,7 @@ body {
 
   .timeline-tab {
     flex: 1 1 100%;
+    max-width: none;
   }
 
   .timeline-controls {

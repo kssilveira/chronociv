@@ -797,3 +797,129 @@ test('offline summary banner renders multi-timeline gains and autoplay actions, 
   const css = await readFile(new URL('../src/styles/main.css', import.meta.url), 'utf8');
   assert.match(css, /\.offline-banner\[hidden\]\s*\{[^}]*display:\s*none\s*;/);
 });
+
+test('timeline tabs render compact 2-item summaries, full hover tooltips, and non-luxury deficit badges', async (t) => {
+  const prevDocument = globalThis.document;
+  const prevWindow = globalThis.window;
+  const { root, documentStub, windowStub } = createDomStub();
+
+  globalThis.document = documentStub;
+  globalThis.window = windowStub;
+  t.after(() => {
+    globalThis.document = prevDocument;
+    globalThis.window = prevWindow;
+  });
+
+  const ui = mountUI(root, {});
+
+  // 1. Fresh start: Food + Plots
+  const freshState = createInitialState();
+
+  // 2. Wood refined with 0 population: Food + Wood
+  const woodZeroPopState = createInitialState();
+  woodZeroPopState.resources.food = 250;
+  woodZeroPopState.resources.wood = 5;
+
+  // 3. Early settlement (2 Pop, no Science): Pop + Wood
+  const earlySettlementState = createInitialState();
+  earlySettlementState.buildings.gardenPlot = 3; // 2.4 Food/s >= 1.2 Food/s upkeep
+  earlySettlementState.buildings.hut = 1; // 2 settlers
+  earlySettlementState.jobs.woodcutter = 2; // +0.4 Wood/s
+  earlySettlementState.resources.food = 120;
+  earlySettlementState.resources.wood = 18;
+
+  // 4. Science active before first tech: Pop + compact Sci
+  const scienceState = createInitialState();
+  scienceState.buildings.gardenPlot = 3;
+  scienceState.buildings.hut = 1; // 2 settlers
+  scienceState.buildings.library = 8; // Science cap 1,600
+  scienceState.jobs.scholar = 1;
+  scienceState.resources.food = 400;
+  scienceState.resources.wood = 40;
+  scienceState.resources.science = 1500;
+
+  // 5. 1/2 Techs researched + food deficit
+  const oneTechDeficitState = createInitialState();
+  oneTechDeficitState.buildings.hut = 2; // 4 settlers -> -2.4 Food/s upkeep
+  oneTechDeficitState.buildings.library = 1;
+  oneTechDeficitState.technologies.agriculture = true;
+  oneTechDeficitState.resources.food = 150;
+  oneTechDeficitState.resources.wood = 50;
+  oneTechDeficitState.resources.science = 20;
+
+  // 6. 2/2 Techs researched + luxury decay only (no non-luxury deficit)
+  const twoTechLuxuryDecayState = createInitialState();
+  twoTechLuxuryDecayState.buildings.gardenPlot = 5; // +4.0 Food/s > 2.4 Food/s upkeep
+  twoTechLuxuryDecayState.buildings.hut = 2; // 4 settlers
+  twoTechLuxuryDecayState.buildings.library = 1;
+  twoTechLuxuryDecayState.technologies.agriculture = true;
+  twoTechLuxuryDecayState.technologies.archery = true;
+  twoTechLuxuryDecayState.resources.food = 600;
+  twoTechLuxuryDecayState.resources.wood = 80;
+  twoTechLuxuryDecayState.resources.furs = 25; // decays at -0.08/s, luxury only!
+
+  const timelines = [
+    { id: 't1', name: 'Fresh', state: freshState, autoplay: createDefaultAutoplay(), speed: 1 },
+    { id: 't2', name: 'Refined', state: woodZeroPopState, autoplay: createDefaultAutoplay(), speed: 1 },
+    { id: 't3', name: 'Camp', state: earlySettlementState, autoplay: createDefaultAutoplay(), speed: 1 },
+    { id: 't4', name: 'Scholars', state: scienceState, autoplay: createDefaultAutoplay(), speed: 1 },
+    { id: 't5', name: 'Starving', state: oneTechDeficitState, autoplay: createDefaultAutoplay(), speed: 1 },
+    { id: 't6', name: 'Luxury', state: twoTechLuxuryDecayState, autoplay: createDefaultAutoplay(), speed: 1 },
+  ];
+
+  ui.update({ version: 1, activeTimelineId: 't1', nextNumber: 7, timelines });
+
+  const tabs = findAll(root, (el) => el.classList?.contains('timeline-tab'));
+  assert.equal(tabs.length, 6);
+
+  const getTabParts = (tab) => ({
+    tab,
+    selectBtn: findOne(tab, (el) => el.classList?.contains('timeline-tab-select')),
+    metaEl: findOne(tab, (el) => el.classList?.contains('timeline-tab-meta')),
+    deficitBadge: findOne(tab, (el) => el.classList?.contains('timeline-tab-deficit')),
+  });
+
+  const [t1, t2, t3, t4, t5, t6] = tabs.map(getTabParts);
+
+  // Progression stage compact 2-item summaries
+  assert.equal(t1.metaEl.textContent, '12 Food · 0 Plots');
+  assert.equal(t2.metaEl.textContent, '250 Food · 5 Wood');
+  assert.equal(t3.metaEl.textContent, '2 Pop · 18 Wood');
+  assert.equal(t4.metaEl.textContent, '2 Pop · 1.5K Sci');
+  assert.equal(t5.metaEl.textContent, '4 Pop · 1/2 Techs');
+  assert.equal(t6.metaEl.textContent, '4 Pop · 2/2 Techs');
+
+  // Tooltip datasets live on selectBtn (never tab root)
+  assert.equal(t1.tab.dataset.tooltip, undefined);
+  assert.equal(t1.selectBtn.dataset.tooltip, 'Food: 12\nWood: 0');
+  assert.equal(t1.selectBtn.dataset.tooltipEffect, '0 Garden Plots');
+  assert.equal(t1.selectBtn.dataset.tooltipStatus, 'Techs: 0/2');
+  assert.equal(t1.selectBtn.dataset.tooltipStatusTone, 'muted');
+  assert.equal(t1.selectBtn.dataset.tooltipMax, '');
+
+  assert.equal(t4.selectBtn.dataset.tooltipStatus, 'Techs: 0/2');
+  assert.match(t4.selectBtn.dataset.tooltip, /Science: 1\.5K \(\+0\.72\/s\)/);
+  assert.equal(t4.selectBtn.dataset.tooltipEffect, '2 Settlers (1 idle) · Morale 100%');
+
+  // Non-luxury Food deficit triggers badge, .is-deficit, and tooltipMax alert
+  assert.equal(t5.deficitBadge.hidden, false);
+  assert.equal(t5.tab.classList.contains('is-deficit'), true);
+  assert.equal(t5.selectBtn.dataset.tooltipStatus, 'Techs: 1/2');
+  assert.equal(t5.selectBtn.dataset.tooltipStatusTone, 'active');
+  assert.equal(t5.selectBtn.dataset.tooltipMax, 'Deficit: Food (-2.4/s)');
+  assert.equal(t5.selectBtn.dataset.tooltipMaxTone, 'deficit');
+
+  // Luxury-only decay (Furs) does NOT trigger deficit badge or .is-deficit, and 2/2 techs has ready tone
+  assert.equal(t6.deficitBadge.hidden, true);
+  assert.equal(t6.tab.classList.contains('is-deficit'), false);
+  assert.equal(t6.selectBtn.dataset.tooltipStatus, 'Techs: 2/2');
+  assert.equal(t6.selectBtn.dataset.tooltipStatusTone, 'ready');
+  assert.equal(t6.selectBtn.dataset.tooltipEffect, '4 Settlers (4 idle) · Morale 110%');
+  assert.equal(t6.selectBtn.dataset.tooltipMax, '');
+  assert.match(t6.selectBtn.dataset.tooltip, /Furs: 25 \(-0\.08\/s\)/);
+
+  // CSS rules verification
+  const css = await readFile(new URL('../src/styles/main.css', import.meta.url), 'utf8');
+  assert.match(css, /\.timeline-tab-deficit\[hidden\][^{]*\{[^}]*display:\s*none\s*;/);
+  assert.match(css, /\.ui-tooltip-desc\s*\{[^}]*white-space:\s*pre-line\s*;/);
+});
