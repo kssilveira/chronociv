@@ -257,6 +257,30 @@ export function getCostProgress(state, cost) {
 }
 
 /**
+ * Compute count-based progress in [0, 1] toward the cap-limited maximum of `buildingId`,
+ * incorporating fractional affordability progress toward the next unit, or null if unbounded.
+ */
+export function getBuildingMaxProgress(state, buildingId) {
+  const building = BUILDINGS[buildingId];
+  if (!building) {
+    throw new Error(`Unknown building: ${buildingId}`);
+  }
+
+  const maxCount = getBuildingMaxCount(state, buildingId);
+  if (maxCount === null) {
+    return null;
+  }
+
+  const owned = state.buildings?.[buildingId] ?? 0;
+  if (maxCount <= 0 || owned >= maxCount) {
+    return 1;
+  }
+
+  const nextProgress = getCostProgress(state, getBuildingCost(buildingId, owned));
+  return clamp((owned + nextProgress) / maxCount, 0, 1);
+}
+
+/**
  * Check whether the current state has enough resources to pay `cost`.
  */
 export function canAfford(state, cost) {

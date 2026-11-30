@@ -2,6 +2,7 @@ import { BUILDINGS, RESOURCES } from '../engine/definitions.js';
 import {
   canAfford,
   getBuildingCost,
+  getBuildingMaxProgress,
   getCostProgress,
   getResourceCaps,
   getResourceRates,
@@ -209,7 +210,21 @@ export function mountUI(root, { onBuyBuilding, onToggleAutoBuy, onNewTimeline, o
   const buildingProgressFill = el('div', 'building-progress-fill');
   buildingProgressTrack.append(buildingProgressFill);
 
-  buildingCard.append(gardenButton, buildingProgressTrack, buildingControls);
+  const buildingMaxProgressTrack = el('div', 'building-max-progress-track');
+  buildingMaxProgressTrack.setAttribute('role', 'progressbar');
+  buildingMaxProgressTrack.setAttribute('aria-label', `${gardenDef.name} max count progress`);
+  buildingMaxProgressTrack.setAttribute('aria-valuemin', '0');
+  buildingMaxProgressTrack.setAttribute('aria-valuemax', '0');
+  buildingMaxProgressTrack.setAttribute('aria-valuenow', '0');
+  const buildingMaxProgressFill = el('div', 'building-max-progress-fill');
+  buildingMaxProgressTrack.append(buildingMaxProgressFill);
+
+  buildingCard.append(
+    gardenButton,
+    buildingProgressTrack,
+    buildingControls,
+    buildingMaxProgressTrack,
+  );
   buildingGroup.append(buildingLabel, buildingCard);
   settlementPanel.append(settlementHeading, buildingGroup);
 
@@ -308,8 +323,13 @@ export function mountUI(root, { onBuyBuilding, onToggleAutoBuy, onNewTimeline, o
     const afford = getTimeToAfford(state, nextCost);
     const progress = getCostProgress(state, nextCost);
     const autoEnabled = Boolean(autoplay?.buildings?.[gardenDef.id]);
+    const maxTime = getTimeToMaxBuilding(state, gardenDef.id);
+    const maxProgress = getBuildingMaxProgress(state, gardenDef.id);
 
-    gardenCount.textContent = integerFormatter.format(ownedGardenPlots);
+    gardenCount.textContent =
+      maxTime.maxCount !== null
+        ? `${integerFormatter.format(ownedGardenPlots)} / ${integerFormatter.format(maxTime.maxCount)}`
+        : integerFormatter.format(ownedGardenPlots);
     gardenCost.textContent = `Cost: ${formatCost(nextCost)}`;
     gardenButton.disabled = !affordable;
     gardenButton.classList.toggle('is-affordable', affordable);
@@ -332,7 +352,6 @@ export function mountUI(root, { onBuyBuilding, onToggleAutoBuy, onNewTimeline, o
     buildingEta.classList.toggle('is-waiting', afford.status === 'waiting');
     buildingEta.classList.toggle('is-capped', afford.status === 'capped');
 
-    const maxTime = getTimeToMaxBuilding(state, gardenDef.id);
     if (maxTime.status === 'maxed') {
       buildingMaxEta.textContent = 'Max';
     } else if (maxTime.status === 'waiting') {
@@ -342,6 +361,17 @@ export function mountUI(root, { onBuyBuilding, onToggleAutoBuy, onNewTimeline, o
     }
     buildingMaxEta.classList.toggle('is-maxed', maxTime.status === 'maxed');
     buildingMaxEta.classList.toggle('is-waiting', maxTime.status === 'waiting');
+
+    if (maxProgress === null || maxTime.maxCount === null) {
+      buildingMaxProgressTrack.hidden = true;
+    } else {
+      buildingMaxProgressTrack.hidden = false;
+      buildingMaxProgressFill.style.width = `${(maxProgress * 100).toFixed(2)}%`;
+      buildingMaxProgressFill.classList.toggle('is-maxed', maxTime.status === 'maxed');
+      buildingMaxProgressFill.classList.toggle('is-waiting', maxTime.status === 'waiting');
+      buildingMaxProgressTrack.setAttribute('aria-valuemax', String(maxTime.maxCount));
+      buildingMaxProgressTrack.setAttribute('aria-valuenow', String(ownedGardenPlots));
+    }
 
     autoBuyCheckbox.checked = autoEnabled;
     autoBuyToggle.classList.toggle('is-auto', autoEnabled);

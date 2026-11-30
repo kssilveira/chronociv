@@ -7,6 +7,7 @@ import {
   createInitialState,
   getBuildingCost,
   getBuildingMaxCount,
+  getBuildingMaxProgress,
   getCostProgress,
   getResourceCaps,
   getResourceRates,
@@ -369,4 +370,44 @@ test('getTimeToMaxBuilding handles stalled, surplus, maxed-without-full-cap, max
   });
 
   assert.throws(() => getTimeToMaxBuilding(initial, 'unknownBuilding'), /Unknown building/);
+});
+
+test('getBuildingMaxProgress computes continuous count-based progress toward maxCount', () => {
+  const initial = createInitialState();
+  // owned = 0, food = 12 (next cost = 12), maxCount = 32 -> (0 + 1) / 32
+  assert.equal(getBuildingMaxProgress(initial, 'gardenPlot'), 1 / 32);
+
+  // Continuity immediately after purchasing the 1st plot with 0 leftover food
+  const afterFirstBuy = {
+    ...initial,
+    resources: { food: 0 },
+    buildings: { gardenPlot: 1 },
+  };
+  assert.equal(getBuildingMaxProgress(afterFirstBuy, 'gardenPlot'), 1 / 32);
+
+  // Fractional progress toward the 2nd plot (next cost = 14)
+  const midSecond = {
+    ...initial,
+    resources: { food: 7 },
+    buildings: { gardenPlot: 1 },
+  };
+  assert.equal(getBuildingMaxProgress(midSecond, 'gardenPlot'), 1.5 / 32);
+
+  // Surplus food clamps next-unit progress to 1
+  const surplusState = {
+    ...initial,
+    resources: { food: 100 },
+    buildings: { gardenPlot: 1 },
+  };
+  assert.equal(getBuildingMaxProgress(surplusState, 'gardenPlot'), 2 / 32);
+
+  // Maxed state clamps at 1 without adding progress toward the capped 33rd unit
+  const maxedState = {
+    ...initial,
+    resources: { food: 200 },
+    buildings: { gardenPlot: 32 },
+  };
+  assert.equal(getBuildingMaxProgress(maxedState, 'gardenPlot'), 1);
+
+  assert.throws(() => getBuildingMaxProgress(initial, 'unknownBuilding'), /Unknown building/);
 });
