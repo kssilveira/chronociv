@@ -238,6 +238,34 @@ export function mountUI(
 
   header.append(titleGroup, newTimelineBtn);
 
+  // Offline progress summary banner
+  const offlineBanner = el('section', 'offline-banner');
+  offlineBanner.setAttribute('role', 'status');
+  offlineBanner.setAttribute('aria-live', 'polite');
+  offlineBanner.setAttribute('aria-label', 'Offline progress summary');
+  offlineBanner.hidden = true;
+
+  const offlineHeader = el('div', 'offline-banner-header');
+  const offlineTitleGroup = el('div', 'offline-banner-title-group');
+  const offlineTitle = el('h2', 'offline-banner-title', 'Welcome back');
+  const offlineDurationEl = el('span', 'offline-banner-duration', '');
+  offlineTitleGroup.append(offlineTitle, offlineDurationEl);
+
+  const offlineDismissBtn = el('button', 'offline-banner-dismiss', 'Dismiss');
+  offlineDismissBtn.type = 'button';
+  offlineDismissBtn.setAttribute('aria-label', 'Dismiss offline summary');
+
+  offlineHeader.append(offlineTitleGroup, offlineDismissBtn);
+
+  const offlineTimelineList = el('div', 'offline-timeline-list');
+  offlineBanner.append(offlineHeader, offlineTimelineList);
+
+  function hideOfflineSummary() {
+    offlineBanner.hidden = true;
+  }
+
+  offlineDismissBtn.addEventListener('click', hideOfflineSummary);
+
   // Parallel timelines switcher bar
   const timelineBar = el('nav', 'timeline-bar');
   timelineBar.setAttribute('aria-label', 'Parallel timelines');
@@ -269,8 +297,13 @@ export function mountUI(
   });
 
   document.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape' && pendingDeleteId !== null) {
-      setPendingDelete(null);
+    if (event.key === 'Escape') {
+      if (pendingDeleteId !== null) {
+        setPendingDelete(null);
+      }
+      if (!offlineBanner.hidden) {
+        hideOfflineSummary();
+      }
     }
   });
 
@@ -817,7 +850,7 @@ export function mountUI(
   settlementPanel.append(settlementHeading, buildingGroup, workforceGroup, expeditionGroup);
 
   main.append(resourcesPanel, settlementPanel);
-  shell.append(header, timelineBar, timelineControls, main);
+  shell.append(header, offlineBanner, timelineBar, timelineControls, main);
   const tooltip = createTooltipController(shell);
   root.replaceChildren(shell);
 
@@ -1303,5 +1336,107 @@ export function mountUI(
     tooltip.sync();
   }
 
-  return { update };
+  function formatSignedDelta(delta, def) {
+    const sign = delta >= 0 ? '+' : '−';
+    const abs = Math.abs(delta);
+    const formatter = (def?.displayDecimals ?? 0) >= 2 ? twoDecimalFormatter : preciseAmountFormatter;
+    return `${sign}${formatter.format(abs)} ${def?.name ?? ''}`.trim();
+  }
+
+  function showOfflineSummary(report) {
+    if (!report || !Array.isArray(report.timelines) || report.timelines.length === 0) {
+      return;
+    }
+
+    offlineDurationEl.textContent = `Away for ${formatDuration(report.elapsedSeconds)}`;
+
+    const items = [];
+    for (const entry of report.timelines) {
+      const item = el('div', 'offline-timeline-item');
+      if (entry.id === report.activeTimelineId) {
+        item.classList.add('is-active');
+      }
+
+      const itemHeader = el('div', 'offline-timeline-header');
+      const itemName = el('span', 'offline-timeline-name', entry.name);
+      const speed = entry.speed ?? DEFAULT_TIMELINE_SPEED;
+      const simText =
+        speed > 1
+          ? `${speed}× · ${formatDuration(entry.simulatedSeconds)} simulated`
+          : `${formatDuration(entry.simulatedSeconds)} simulated`;
+      const itemMeta = el('span', 'offline-timeline-meta', simText);
+      itemHeader.append(itemName, itemMeta);
+      item.append(itemHeader);
+
+      const resourceChips = [];
+      for (const resourceId of Object.keys(RESOURCES)) {
+        const delta = entry.resourceDeltas?.[resourceId] ?? 0;
+        if (Math.abs(delta) <= 1e-6) continue;
+        const def = RESOURCES[resourceId];
+        const chip = el(
+          'span',
+          `offline-chip ${delta >= 0 ? 'is-positive' : 'is-negative'}`,
+          formatSignedDelta(delta, def),
+        );
+        resourceChips.push(chip);
+      }
+
+      if (resourceChips.length > 0) {
+        const resRow = el('div', 'offline-chip-row');
+        resRow.append(...resourceChips);
+        item.append(resRow);
+      }
+
+      const actionChips = [];
+      for (const [buildingId, count] of Object.entries(entry.buildings ?? {})) {
+        if (count > 0) {
+          const name = BUILDINGS[buildingId]?.name ?? buildingId;
+          actionChips.push(el('span', 'offline-chip is-action', `+${integerFormatter.format(count)} ${name}`));
+        }
+      }
+      for (const techId of entry.technologies ?? []) {
+        const name = TECHNOLOGIES[techId]?.name ?? techId;
+        actionChips.push(el('span', 'offline-chip is-action', `Researched ${name}`));
+      }
+      for (const [jobId, delta] of Object.entries(entry.jobs ?? {})) {
+        if (delta > 0) {
+          const name = JOBS[jobId]?.name ?? jobId;
+          actionChips.push(el('span', 'offline-chip is-action', `+${integerFormatter.format(delta)} ${name}`));
+        }
+      }
+      for (const [recipeId, count] of Object.entries(entry.recipes ?? {})) {
+        if (count > 0) {
+          const name = RECIPES[recipeId]?.name ?? recipeId;
+          actionChips.push(
+            el('span', 'offline-chip is-action', `${name} ×${integerFormatter.format(count)}`),
+          );
+        }
+      }
+      for (const [expeditionId, count] of Object.entries(entry.expeditions ?? {})) {
+        if (count > 0) {
+          const name = EXPEDITIONS[expeditionId]?.name ?? expeditionId;
+          actionChips.push(
+            el('span', 'offline-chip is-action', `${name} ×${integerFormatter.format(count)}`),
+          );
+        }
+      }
+
+      if (actionChips.length > 0) {
+        const actionRow = el('div', 'offline-chip-row offline-actions-row');
+        actionRow.append(...actionChips);
+        item.append(actionRow);
+      }
+
+      if (resourceChips.length === 0 && actionChips.length === 0) {
+        item.append(el('p', 'offline-empty', 'No changes while away'));
+      }
+
+      items.push(item);
+    }
+
+    offlineTimelineList.replaceChildren(...items);
+    offlineBanner.hidden = false;
+  }
+
+  return { update, showOfflineSummary, hideOfflineSummary };
 }

@@ -328,3 +328,43 @@ test('setAutoplayFlag toggles individual flags without disturbing sibling flags 
 
   assert.equal(manager.setAutoplayFlag('buildings', 'hut', false, 'missing-timeline'), false);
 });
+
+test('fastForward advances all timelines using each timeline speed and autoplay and builds per-timeline report', () => {
+  const manager = createTimelineManager();
+  manager.dispatch({ type: 'BUY_BUILDING', buildingId: 'gardenPlot' }, 'timeline-1');
+  manager.setAutoplay({ buildings: { gardenPlot: true } }, 'timeline-1');
+  manager.stepTick(); // timeline-1 has 1 plot, 0 food
+
+  manager.createTimeline(); // timeline-2 (active)
+  manager.dispatch({ type: 'BUY_BUILDING', buildingId: 'gardenPlot' }, 'timeline-2');
+  manager.setTimelineSpeed(100, 'timeline-2');
+  manager.stepTick(); // timeline-2 advances 100 ticks -> 1 plot, 4 food
+
+  const beforeT1Tick = manager.getSnapshot().timelines[0].state.tick;
+  const beforeT2Tick = manager.getSnapshot().timelines[1].state.tick;
+
+  const res = manager.fastForward(60_000); // 60s = 1200 base ticks
+  assert.ok(res);
+  assert.equal(res.report.elapsedMs, 60_000);
+  assert.equal(res.report.elapsedSeconds, 60);
+  assert.equal(res.report.activeTimelineId, 'timeline-2');
+  assert.equal(res.report.timelines.length, 2);
+
+  const [r1, r2] = res.report.timelines;
+  assert.equal(r1.speed, 1);
+  assert.equal(r1.ticksSimulated, 1200);
+  assert.equal(r1.simulatedSeconds, 60);
+  assert.ok(r1.buildings.gardenPlot >= 1);
+  assert.equal(res.snapshot.timelines[0].state.tick, beforeT1Tick + 1200);
+
+  assert.equal(r2.speed, 100);
+  assert.equal(r2.ticksSimulated, 120_000);
+  assert.equal(r2.simulatedSeconds, 6000);
+  assert.equal(res.snapshot.timelines[1].state.tick, beforeT2Tick + 120_000);
+  assert.equal(res.snapshot.timelines[1].state.resources.food, 1000);
+  assert.equal(r2.resourceDeltas.food, 996);
+
+  assert.equal(manager.fastForward(0), null);
+  assert.equal(manager.fastForward(-100), null);
+  assert.equal(manager.fastForward(10), null);
+});

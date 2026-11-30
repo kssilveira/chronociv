@@ -714,3 +714,85 @@ test('Stamina, Furs, Ivory, White Stags, Send Hunters, and Morale render, update
   assert.equal(sendHuntersBtn.disabled, true);
   assert.equal(moraleStat.textContent, 'Morale: 100%');
 });
+
+test('offline summary banner renders multi-timeline gains and autoplay actions, dismisses on click, and hides via CSS', async (t) => {
+  const prevDocument = globalThis.document;
+  const prevWindow = globalThis.window;
+  const { root, documentStub, windowStub } = createDomStub();
+
+  globalThis.document = documentStub;
+  globalThis.window = windowStub;
+  t.after(() => {
+    globalThis.document = prevDocument;
+    globalThis.window = prevWindow;
+  });
+
+  const ui = mountUI(root, {});
+  const banner = findOne(root, (el) => el.classList?.contains('offline-banner'));
+  assert.ok(banner);
+  assert.equal(banner.hidden, true);
+
+  ui.showOfflineSummary({
+    elapsedMs: 3_600_000,
+    elapsedSeconds: 3600,
+    activeTimelineId: 'timeline-2',
+    timelines: [
+      {
+        id: 'timeline-1',
+        name: 'Timeline 1',
+        speed: 1,
+        ticksSimulated: 72_000,
+        simulatedSeconds: 3600,
+        resourceDeltas: { food: 120, furs: -5.5 },
+        buildings: { gardenPlot: 2 },
+        technologies: ['agriculture'],
+        jobs: { farmer: 1 },
+        recipes: { refineFood: 3 },
+        expeditions: { sendHunters: 4 },
+      },
+      {
+        id: 'timeline-2',
+        name: 'Timeline 2',
+        speed: 10,
+        ticksSimulated: 720_000,
+        simulatedSeconds: 36_000,
+        resourceDeltas: {},
+        buildings: {},
+        technologies: [],
+        jobs: {},
+        recipes: {},
+        expeditions: {},
+      },
+    ],
+  });
+
+  assert.equal(banner.hidden, false);
+  const durationEl = findOne(banner, (el) => el.classList?.contains('offline-banner-duration'));
+  assert.equal(durationEl.textContent, 'Away for 1h 00m 00s');
+
+  const items = findAll(banner, (el) => el.classList?.contains('offline-timeline-item'));
+  assert.equal(items.length, 2);
+  assert.equal(items[0].classList.contains('is-active'), false);
+  assert.equal(items[1].classList.contains('is-active'), true);
+
+  const chips = findAll(items[0], (el) => el.classList?.contains('offline-chip')).map((c) => c.textContent);
+  assert.deepEqual(chips, [
+    '+120 Food',
+    '−5.5 Furs',
+    '+2 Garden Plot',
+    'Researched Agriculture',
+    '+1 Farmer',
+    'Refine Food ×3',
+    'Send Hunters ×4',
+  ]);
+
+  const emptyMsg = findOne(items[1], (el) => el.classList?.contains('offline-empty'));
+  assert.equal(emptyMsg.textContent, 'No changes while away');
+
+  const dismissBtn = findOne(banner, (el) => el.classList?.contains('offline-banner-dismiss'));
+  dismissBtn.click();
+  assert.equal(banner.hidden, true);
+
+  const css = await readFile(new URL('../src/styles/main.css', import.meta.url), 'utf8');
+  assert.match(css, /\.offline-banner\[hidden\]\s*\{[^}]*display:\s*none\s*;/);
+});

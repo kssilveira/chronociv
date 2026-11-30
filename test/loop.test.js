@@ -531,3 +531,170 @@ test('createWorkerGameLoop forwards commands, tracks snapshots, terminates on st
   assert.equal(cleanWorker.getPostedMessages().at(-1).type, 'STOP');
   assert.equal(cleanWorker.isTerminated(), true);
 });
+
+test('createGameLoop applies uncapped initialOfflineMs on start without re-applying on restart', () => {
+  const scheduler = createFakeScheduler(0);
+  const workspace = createInitialWorkspace();
+  workspace.timelines[0].state.buildings.gardenPlot = 1;
+  workspace.timelines[0].state.resources.food = 0;
+
+  const emissions = [];
+  const fortyEightHoursMs = 48 * 60 * 60 * 1000;
+  const loop = createGameLoop({
+    initialWorkspace: workspace,
+    initialOfflineMs: fortyEightHoursMs,
+    now: scheduler.now,
+    setTimer: scheduler.setTimer,
+    clearTimer: scheduler.clearTimer,
+    onSnapshot(snapshot, events, meta) {
+      emissions.push({ snapshot, events, meta });
+    },
+  });
+
+  loop.start();
+  assert.equal(emissions.length, 1);
+  assert.equal(emissions[0].meta.immediate, true);
+  assert.ok(emissions[0].meta.offlineReport);
+  assert.equal(emissions[0].meta.offlineReport.elapsedMs, fortyEightHoursMs);
+  // 48h exceeds old 24h cap -> 48 * 3600 * 20 ticks
+  const expectedTicks = 48 * 3600 * TICKS_PER_SECOND;
+  assert.equal(emissions[0].snapshot.timelines[0].state.tick, expectedTicks);
+  assert.equal(emissions[0].snapshot.timelines[0].state.resources.food, 1000);
+
+  // Stop & start again: initialOfflineMs is not re-applied
+  loop.stop();
+  loop.start();
+  assert.equal(emissions[1].meta.offlineReport, null);
+  assert.equal(emissions[1].snapshot.timelines[0].state.tick, expectedTicks);
+  loop.stop();
+});
+
+test('createGameLoop fast-forwards wake-from-sleep gaps >= wakeFastForwardThresholdMs', () => {
+  const scheduler = createFakeScheduler(0);
+  const workspace = createInitialWorkspace();
+  workspace.timelines[0].state.buildings.gardenPlot = 1;
+  workspace.timelines[0].state.resources.food = 0;
+
+  const emissions = [];
+  const loop = createGameLoop({
+    initialWorkspace: workspace,
+    now: scheduler.now,
+    setTimer: scheduler.setTimer,
+    clearTimer: scheduler.clearTimer,
+    onSnapshot(snapshot, events, meta) {
+      emissions.push({ snapshot, events, meta });
+    },
+  });
+
+  loop.start();
+  // Advance 2 hours in a single wake jump (> 60s threshold)
+  const twoHoursMs = 2 * 60 * 60 * 1000;
+  scheduler.advanceBy(twoHoursMs);
+  loop.wake();
+
+  const last = emissions.at(-1);
+  assert.ok(last.meta.offlineReport);
+  assert.equal(last.meta.offlineReport.elapsedMs, twoHoursMs);
+  assert.equal(last.snapshot.timelines[0].state.tick, 2 * 3600 * TICKS_PER_SECOND);
+  assert.equal(last.snapshot.timelines[0].state.resources.food, 1000);
+  loop.stop();
+});
+
+test('worker message handler and worker client forward initialOfflineMs and offlineReport without double-applying on fallback', () => {
+  const scheduler = createFakeScheduler(0);
+  const posted = [];
+  const workspace = createInitialWorkspace();
+  workspace.timelines[0].state.buildings.gardenPlot = 1;
+  workspace.timelines[0].state.resources.food = 0;
+
+  const handler = createWorkerMessageHandler({
+    postMessage(msg) {
+      posted.push(msg);
+    },
+    loopOptions: {
+      now: scheduler.now,
+      setTimer: scheduler.setTimer,
+      clearTimer: scheduler.clearTimer,
+    },
+  });
+
+  handler.handleMessage({
+    type: 'INIT',
+    workspace,
+    backgrounded: false,
+    initialOfflineMs: 120_000,
+  });
+
+  assert.equal(posted.length, 1);
+  assert.ok(posted[0].offlineReport);
+  assert.equal(posted[0].offlineReport.elapsedMs, 120_000);
+  assert.equal(posted[0].snapshot.timelines[0].state.tick, 120 * TICKS_PER_SECOND);
+  handler.handleMessage({ type: 'STOP' });
+
+  // Client with initialOfflineMs > 0 suppresses premature pre-catchup snapshot
+  const mockWorker = createMockWorker();
+  const clientSnapshots = [];
+  const client = createWorkerGameLoop({
+    initialWorkspace: workspace,
+    initialOfflineMs: 120_000,
+    createWorker: () => mockWorker,
+    fallbackLoopFactory: (opts) =>
+      createGameLoop({
+        ...opts,
+        now: scheduler.now,
+        setTimer: scheduler.setTimer,
+        clearTimer: scheduler.clearTimer,
+      }),
+    onSnapshot(snapshot, events, meta) {
+      clientSnapshots.push({ snapshot, events, meta });
+    },
+  });
+
+  client.start();
+  assert.equal(clientSnapshots.length, 0);
+  assert.equal(mockWorker.getPostedMessages()[0].initialOfflineMs, 120_000);
+
+  // Worker completes catch-up and emits SNAPSHOT with offlineReport
+  mockWorker.emitMessage({
+    type: 'SNAPSHOT',
+    snapshot: posted[0].snapshot,
+    events: [],
+    ticksRun: posted[0].ticksRun,
+    immediate: true,
+    offlineReport: posted[0].offlineReport,
+  });
+  assert.equal(clientSnapshots.length, 1);
+  assert.equal(clientSnapshots[0].meta.offlineReport.elapsedMs, 120_000);
+
+  // Subsequent worker crash falls back with 0 offlineMs (no double-application)
+  mockWorker.emitError({ preventDefault() {} });
+  assert.equal(client.isUsingWorker(), false);
+  assert.equal(client.getSnapshot().timelines[0].state.tick, 120 * TICKS_PER_SECOND);
+  client.stop();
+
+  // If worker dies BEFORE returning initial SNAPSHOT, fallback applies initialOfflineMs once
+  const failingWorker = createMockWorker();
+  const fallbackSnapshots = [];
+  const fallbackClient = createWorkerGameLoop({
+    initialWorkspace: workspace,
+    initialOfflineMs: 120_000,
+    createWorker: () => failingWorker,
+    fallbackLoopFactory: (opts) =>
+      createGameLoop({
+        ...opts,
+        now: scheduler.now,
+        setTimer: scheduler.setTimer,
+        clearTimer: scheduler.clearTimer,
+      }),
+    onSnapshot(snapshot, events, meta) {
+      fallbackSnapshots.push({ snapshot, events, meta });
+    },
+  });
+
+  fallbackClient.start();
+  failingWorker.emitError({ preventDefault() {} });
+  assert.equal(fallbackSnapshots.length, 1);
+  assert.equal(fallbackSnapshots[0].meta.offlineReport.elapsedMs, 120_000);
+  assert.equal(fallbackClient.getSnapshot().timelines[0].state.tick, 120 * TICKS_PER_SECOND);
+  fallbackClient.stop();
+});

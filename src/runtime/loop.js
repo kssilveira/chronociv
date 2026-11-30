@@ -4,6 +4,7 @@ import { createInitialWorkspace, createTimelineManager } from './manager.js';
 export const MAX_CATCHUP_MS = 24 * 60 * 60 * 1000;
 export const MAX_STEP_WORK_MS = 35;
 export const HIDDEN_SNAPSHOT_INTERVAL_TICKS = TICKS_PER_SECOND;
+export const WAKE_FAST_FORWARD_THRESHOLD_MS = 60 * 1000;
 
 /**
  * Create a fixed-timestep simulation loop driven by a wall-clock catch-up timer
@@ -12,15 +13,21 @@ export const HIDDEN_SNAPSHOT_INTERVAL_TICKS = TICKS_PER_SECOND;
 export function createGameLoop({
   manager: providedManager,
   initialWorkspace = createInitialWorkspace(),
+  initialOfflineMs = 0,
   onSnapshot,
   now = () => Date.now(),
   setTimer = (fn, ms) => globalThis.setTimeout(fn, ms),
   clearTimer = (id) => globalThis.clearTimeout(id),
-  maxCatchUpMs = MAX_CATCHUP_MS,
+  maxCatchUpMs = Infinity,
   maxStepWorkMs = MAX_STEP_WORK_MS,
   hiddenSnapshotIntervalTicks = HIDDEN_SNAPSHOT_INTERVAL_TICKS,
+  wakeFastForwardThresholdMs = WAKE_FAST_FORWARD_THRESHOLD_MS,
 } = {}) {
   const manager = providedManager ?? createTimelineManager(initialWorkspace);
+  let pendingInitialOfflineMs =
+    typeof initialOfflineMs === 'number' && Number.isFinite(initialOfflineMs) && initialOfflineMs > 0
+      ? initialOfflineMs
+      : 0;
   let accumulatorMs = 0;
   let lastTimestampMs = null;
   let timerId = null;
@@ -43,7 +50,7 @@ export function createGameLoop({
     pendingHiddenEvents = [];
   }
 
-  function flushSnapshot(snapshot, events, ticksRun, immediate) {
+  function flushSnapshot(snapshot, events, ticksRun, immediate, offlineReport = null) {
     const mergedEvents = pendingHiddenEvents.length > 0
       ? [...pendingHiddenEvents, ...events]
       : events;
@@ -51,7 +58,11 @@ export function createGameLoop({
     clearHiddenBuffer();
 
     if (typeof onSnapshot === 'function') {
-      onSnapshot(snapshot, mergedEvents, { ticksRun: mergedTicks, immediate });
+      onSnapshot(snapshot, mergedEvents, {
+        ticksRun: mergedTicks,
+        immediate,
+        offlineReport,
+      });
     }
   }
 
@@ -66,7 +77,41 @@ export function createGameLoop({
 
     const deltaMs = Math.max(0, currentMs - lastTimestampMs);
     lastTimestampMs = currentMs;
-    accumulatorMs = Math.min(accumulatorMs + deltaMs, maxCatchUpMs);
+    const effectiveDeltaMs = Number.isFinite(maxCatchUpMs)
+      ? Math.min(deltaMs, maxCatchUpMs)
+      : deltaMs;
+
+    if (
+      effectiveDeltaMs >= wakeFastForwardThresholdMs &&
+      typeof manager.fastForward === 'function'
+    ) {
+      const caughtUp = manager.fastForward(effectiveDeltaMs);
+      if (caughtUp) {
+        const nextAccumulator = accumulatorMs + (effectiveDeltaMs % TICK_DURATION_MS);
+        accumulatorMs = Number.isFinite(maxCatchUpMs)
+          ? Math.min(nextAccumulator, maxCatchUpMs)
+          : nextAccumulator;
+        flushSnapshot(
+          caughtUp.snapshot,
+          [],
+          Math.floor(effectiveDeltaMs / TICK_DURATION_MS),
+          false,
+          caughtUp.report,
+        );
+        if (running) {
+          const nextDelayMs = accumulatorMs >= TICK_DURATION_MS
+            ? 0
+            : Math.max(1, Math.ceil(TICK_DURATION_MS - accumulatorMs));
+          timerId = setTimer(step, nextDelayMs);
+        }
+        return;
+      }
+    }
+
+    const nextAccumulator = accumulatorMs + effectiveDeltaMs;
+    accumulatorMs = Number.isFinite(maxCatchUpMs)
+      ? Math.min(nextAccumulator, maxCatchUpMs)
+      : nextAccumulator;
 
     const workStartMs = now();
     let ticksRun = 0;
@@ -118,9 +163,31 @@ export function createGameLoop({
     accumulatorMs = 0;
     clearHiddenBuffer();
 
-    flushSnapshot(manager.getSnapshot(), [], 0, true);
+    if (pendingInitialOfflineMs > 0 && typeof manager.fastForward === 'function') {
+      const offlineMs = pendingInitialOfflineMs;
+      pendingInitialOfflineMs = 0;
+      const caughtUp = manager.fastForward(offlineMs);
+      if (caughtUp) {
+        accumulatorMs = offlineMs % TICK_DURATION_MS;
+        flushSnapshot(
+          caughtUp.snapshot,
+          [],
+          Math.floor(caughtUp.report.elapsedMs / TICK_DURATION_MS),
+          true,
+          caughtUp.report,
+        );
+      } else {
+        flushSnapshot(manager.getSnapshot(), [], 0, true, null);
+      }
+    } else {
+      pendingInitialOfflineMs = 0;
+      flushSnapshot(manager.getSnapshot(), [], 0, true, null);
+    }
 
-    timerId = setTimer(step, TICK_DURATION_MS);
+    const initialDelayMs = accumulatorMs > 0
+      ? Math.max(1, Math.ceil(TICK_DURATION_MS - accumulatorMs))
+      : TICK_DURATION_MS;
+    timerId = setTimer(step, initialDelayMs);
   }
 
   function stop() {

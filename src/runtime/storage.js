@@ -301,12 +301,18 @@ export function sanitizeTimelinesWorkspace(raw) {
     ? raw.nextNumber
     : minNextNumber;
 
-  return {
+  const result = {
     version: 1,
     activeTimelineId,
     nextNumber,
     timelines,
   };
+
+  if (typeof raw.savedAt === 'number' && Number.isFinite(raw.savedAt) && raw.savedAt >= 0) {
+    result.savedAt = Math.floor(raw.savedAt);
+  }
+
+  return result;
 }
 
 /**
@@ -344,8 +350,12 @@ export function loadTimelinesWorkspace(storage = getDefaultStorage()) {
 /**
  * Persist the multi-timeline workspace to storage. Returns true on success.
  */
-export function saveTimelinesWorkspace(workspace, storage = getDefaultStorage()) {
-  return writeJson(storage, TIMELINES_STORAGE_KEY, workspace);
+export function saveTimelinesWorkspace(workspace, storage = getDefaultStorage(), savedAt = undefined) {
+  const payload =
+    typeof savedAt === 'number' && Number.isFinite(savedAt) && savedAt >= 0
+      ? { ...workspace, savedAt: Math.floor(savedAt) }
+      : workspace;
+  return writeJson(storage, TIMELINES_STORAGE_KEY, payload);
 }
 
 /**

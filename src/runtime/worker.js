@@ -22,6 +22,7 @@ export function createWorkerMessageHandler({
         loop = loopFactory({
           ...loopOptions,
           initialWorkspace: message.workspace,
+          initialOfflineMs: message.initialOfflineMs ?? 0,
           onSnapshot(snapshot, events, meta) {
             postMessage({
               type: 'SNAPSHOT',
@@ -29,6 +30,7 @@ export function createWorkerMessageHandler({
               events,
               ticksRun: meta.ticksRun,
               immediate: meta.immediate,
+              offlineReport: meta.offlineReport ?? null,
             });
           },
         });

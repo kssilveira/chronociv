@@ -1,4 +1,5 @@
-import { createDefaultAutoplay, createInitialState, tick } from '../engine/simulation.js';
+import { RESOURCES, TICK_DURATION_MS, TICKS_PER_SECOND } from '../engine/definitions.js';
+import { createDefaultAutoplay, createInitialState, fastForward as fastForwardState, tick } from '../engine/simulation.js';
 
 export const DEFAULT_TIMELINE_SPEED = 1;
 export const TIMELINE_SPEED_OPTIONS = Object.freeze([1, 2, 5, 10, 100]);
@@ -219,6 +220,65 @@ export function createTimelineManager(initialWorkspace = createInitialWorkspace(
     };
   }
 
+  function fastForward(elapsedMs) {
+    if (typeof elapsedMs !== 'number' || !Number.isFinite(elapsedMs) || elapsedMs <= 0) {
+      return null;
+    }
+
+    const baseTicks = Math.floor(elapsedMs / TICK_DURATION_MS);
+    if (baseTicks <= 0) {
+      return null;
+    }
+
+    const timelineReports = [];
+    for (const timeline of timelines) {
+      const totalTicks = baseTicks * timeline.speed;
+      const beforeResources = { ...timeline.state.resources };
+      const result = fastForwardState(timeline.state, totalTicks, timeline.autoplay);
+      timeline.state = result.state;
+
+      const resourceDeltas = {};
+      for (const resourceId of Object.keys(RESOURCES)) {
+        const before = beforeResources[resourceId] ?? 0;
+        const after = timeline.state.resources?.[resourceId] ?? 0;
+        const rawDelta = after - before;
+        if (Math.abs(rawDelta) > 1e-6) {
+          const rounded =
+            Math.abs(rawDelta) >= 1e9
+              ? Math.round(rawDelta * 1e3) / 1e3
+              : Math.round(rawDelta * 1e6) / 1e6;
+          if (rounded !== 0) {
+            resourceDeltas[resourceId] = rounded;
+          }
+        }
+      }
+
+      timelineReports.push({
+        id: timeline.id,
+        name: timeline.name,
+        speed: timeline.speed,
+        ticksSimulated: result.ticksSimulated,
+        simulatedSeconds: result.ticksSimulated / TICKS_PER_SECOND,
+        resourceDeltas,
+        buildings: result.summary.buildings,
+        technologies: result.summary.technologies,
+        jobs: result.summary.jobs,
+        recipes: result.summary.recipes,
+        expeditions: result.summary.expeditions,
+      });
+    }
+
+    return {
+      snapshot: getSnapshot(),
+      report: {
+        elapsedMs,
+        elapsedSeconds: elapsedMs / 1000,
+        activeTimelineId,
+        timelines: timelineReports,
+      },
+    };
+  }
+
   return {
     getSnapshot,
     getActiveTimeline,
@@ -230,5 +290,6 @@ export function createTimelineManager(initialWorkspace = createInitialWorkspace(
     setAutoplayFlag,
     setTimelineSpeed,
     stepTick,
+    fastForward,
   };
 }

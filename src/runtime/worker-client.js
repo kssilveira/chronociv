@@ -14,11 +14,16 @@ function createDefaultWorker() {
  */
 export function createWorkerGameLoop({
   initialWorkspace = createInitialWorkspace(),
+  initialOfflineMs = 0,
   onSnapshot,
   createWorker = createDefaultWorker,
   fallbackLoopFactory = createGameLoop,
 } = {}) {
   let latestSnapshot = structuredClone(initialWorkspace);
+  let pendingOfflineMs =
+    typeof initialOfflineMs === 'number' && Number.isFinite(initialOfflineMs) && initialOfflineMs > 0
+      ? initialOfflineMs
+      : 0;
   let worker = null;
   let fallbackLoop = null;
   let running = false;
@@ -47,8 +52,12 @@ export function createWorkerGameLoop({
     detachWorker();
     if (fallbackLoop) return;
 
+    const offlineMs = pendingOfflineMs;
+    pendingOfflineMs = 0;
+
     fallbackLoop = fallbackLoopFactory({
       initialWorkspace: latestSnapshot,
+      initialOfflineMs: offlineMs,
       onSnapshot: emitSnapshot,
     });
     if (backgrounded) {
@@ -75,15 +84,18 @@ export function createWorkerGameLoop({
       return;
     }
 
+    const offlineMs = pendingOfflineMs;
     worker = nextWorker;
     worker.onmessage = (event) => {
       const data = event?.data;
       if (!running || !data || data.type !== 'SNAPSHOT') {
         return;
       }
+      pendingOfflineMs = 0;
       emitSnapshot(data.snapshot, data.events ?? [], {
         ticksRun: data.ticksRun ?? 0,
         immediate: Boolean(data.immediate),
+        offlineReport: data.offlineReport ?? null,
       });
     };
     worker.onerror = (event) => {
@@ -91,11 +103,14 @@ export function createWorkerGameLoop({
       activateFallback();
     };
 
-    emitSnapshot(latestSnapshot, [], { ticksRun: 0, immediate: true });
+    if (offlineMs === 0) {
+      emitSnapshot(latestSnapshot, [], { ticksRun: 0, immediate: true, offlineReport: null });
+    }
     worker.postMessage({
       type: 'INIT',
       workspace: latestSnapshot,
       backgrounded,
+      initialOfflineMs: offlineMs,
     });
   }
 

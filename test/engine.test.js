@@ -18,6 +18,7 @@ import {
   canResearchTech,
   createDefaultAutoplay,
   createInitialState,
+  fastForward,
   getActiveLuxuries,
   getAssignedWorkers,
   getBuildingCost,
@@ -1318,4 +1319,183 @@ test('wouldBuildingMakeRateNegative ignores luxury decay so Auto-buy Hut still e
   });
   assert.equal(res.state.buildings.hut, 1);
   assert.equal(res.state.jobs.woodcutter, 2);
+});
+
+test('fastForward handles zero, negative, and invalid ticks without mutating input state', () => {
+  const initial = createInitialState();
+  const snapshot = structuredClone(initial);
+
+  for (const invalid of [0, -10, NaN, Infinity, null, '10']) {
+    const res = fastForward(initial, invalid, { buildings: { gardenPlot: true } });
+    assert.deepEqual(res.state, initial);
+    assert.equal(res.ticksSimulated, 0);
+    assert.deepEqual(res.summary, {
+      buildings: {},
+      technologies: [],
+      jobs: {},
+      recipes: {},
+      expeditions: {},
+    });
+  }
+  assert.deepEqual(initial, snapshot);
+});
+
+test('fastForward matches tick-by-tick simulation for linear growth and staggered luxury decay', () => {
+  const start = {
+    ...createInitialState(),
+    resources: { ...createInitialState().resources, food: 50, furs: 12, ivory: 10 },
+    buildings: { gardenPlot: 2, hut: 1, library: 2, barn: 0 },
+    jobs: { woodcutter: 1, scholar: 1, farmer: 0, hunter: 0 },
+  };
+
+  let ref = start;
+  const totalTicks = 20_000;
+  for (let i = 0; i < totalTicks; i += 1) {
+    ref = tick(ref).state;
+  }
+
+  const ff = fastForward(start, totalTicks);
+  assert.equal(ff.ticksSimulated, totalTicks);
+  assert.equal(ff.state.tick, ref.tick);
+  assert.deepEqual(ff.state.buildings, ref.buildings);
+  assert.deepEqual(ff.state.jobs, ref.jobs);
+  assert.deepEqual(ff.state.technologies, ref.technologies);
+  for (const r of Object.keys(RESOURCES)) {
+    assert.ok(
+      Math.abs((ff.state.resources[r] ?? 0) - (ref.resources[r] ?? 0)) <= 1e-4,
+      `resource ${r} mismatch: ff=${ff.state.resources[r]} vs ref=${ref.resources[r]}`,
+    );
+  }
+});
+
+test('fastForward matches tick-by-tick simulation across full autoplay progression', () => {
+  const start = createInitialState();
+  const autoplay = {
+    buildings: { gardenPlot: true, hut: true, library: true, barn: true },
+    recipes: { refineFood: true },
+    jobs: { woodcutter: true, scholar: true, farmer: true, hunter: true },
+    technologies: { agriculture: true, archery: true },
+    expeditions: { sendHunters: false },
+  };
+
+  let ref = start;
+  const totalTicks = 12_000;
+  for (let i = 0; i < totalTicks; i += 1) {
+    ref = tick(ref, [], autoplay).state;
+  }
+
+  const ff = fastForward(start, totalTicks, autoplay);
+  assert.equal(ff.ticksSimulated, totalTicks);
+  assert.equal(ff.state.tick, ref.tick);
+  assert.deepEqual(ff.state.buildings, ref.buildings);
+  assert.deepEqual(ff.state.jobs, ref.jobs);
+  assert.deepEqual(ff.state.technologies, ref.technologies);
+  for (const r of Object.keys(RESOURCES)) {
+    assert.ok(
+      Math.abs((ff.state.resources[r] ?? 0) - (ref.resources[r] ?? 0)) <= 1e-3,
+      `resource ${r} mismatch: ff=${ff.state.resources[r]} vs ref=${ref.resources[r]}`,
+    );
+  }
+  assert.ok(ff.summary.buildings.gardenPlot >= 1);
+  assert.ok(ff.summary.buildings.hut >= 1);
+  assert.ok(ff.summary.technologies.includes('agriculture'));
+});
+
+test('fastForward Case I accelerates constant-morale repeatable expeditions accurately', () => {
+  // 2 Huts (4 settlers): 2 Hunters (+1.0 stamina/s -> ~1 hunt/100s = 2000 ticks),
+  // 2 Farmers (+3.0 food/s - 2.4 = +0.6 food/s). Furs/Ivory net positive!
+  const start = {
+    ...createInitialState(),
+    resources: { ...createInitialState().resources, food: 100, furs: 30, ivory: 10 },
+    buildings: { gardenPlot: 2, hut: 2, library: 1, barn: 0 },
+    jobs: { woodcutter: 0, scholar: 0, farmer: 2, hunter: 2 },
+    technologies: { agriculture: true, archery: true },
+  };
+  const autoplay = {
+    ...createDefaultAutoplay(),
+    expeditions: { sendHunters: true },
+  };
+
+  let ref = start;
+  let refHunts = 0;
+  const totalTicks = 60_000;
+  for (let i = 0; i < totalTicks; i += 1) {
+    const res = tick(ref, [], autoplay);
+    ref = res.state;
+    for (const ev of res.events) {
+      if (ev.type === 'EXPEDITION_LAUNCHED') refHunts += 1;
+    }
+  }
+
+  const ff = fastForward(start, totalTicks, autoplay);
+  assert.equal(ff.state.tick, ref.tick);
+  assert.equal(ff.summary.expeditions.sendHunters, refHunts);
+  for (const r of Object.keys(RESOURCES)) {
+    assert.ok(
+      Math.abs((ff.state.resources[r] ?? 0) - (ref.resources[r] ?? 0)) <= 1e-3,
+      `resource ${r} mismatch: ff=${ff.state.resources[r]} vs ref=${ref.resources[r]}`,
+    );
+  }
+});
+
+test('fastForward Case II accelerates oscillating-luxury expedition cycles accurately', () => {
+  // 6 Huts (12 settlers): 12 * 0.02 = 0.24 furs/s drain; 1 Hunter (+0.5 stamina/s -> 1 hunt / 200s -> 0.15 furs/s avg).
+  // So furs & ivory drain completely to 0 between hunts, oscillating morale between 1.2 and 1.0!
+  const start = {
+    ...createInitialState(),
+    resources: { ...createInitialState().resources, food: 500 },
+    buildings: { gardenPlot: 15, hut: 6, library: 1, barn: 0 },
+    jobs: { woodcutter: 0, scholar: 0, farmer: 10, hunter: 2 },
+    technologies: { agriculture: true, archery: true },
+  };
+  const autoplay = {
+    ...createDefaultAutoplay(),
+    expeditions: { sendHunters: true },
+  };
+
+  let ref = start;
+  let refHunts = 0;
+  const totalTicks = 60_000;
+  for (let i = 0; i < totalTicks; i += 1) {
+    const res = tick(ref, [], autoplay);
+    ref = res.state;
+    for (const ev of res.events) {
+      if (ev.type === 'EXPEDITION_LAUNCHED') refHunts += 1;
+    }
+  }
+
+  const ff = fastForward(start, totalTicks, autoplay);
+  assert.equal(ff.state.tick, ref.tick);
+  assert.ok(Math.abs((ff.summary.expeditions.sendHunters ?? 0) - refHunts) <= 1);
+  for (const r of Object.keys(RESOURCES)) {
+    assert.ok(
+      Math.abs((ff.state.resources[r] ?? 0) - (ref.resources[r] ?? 0)) <= 1e-2,
+      `resource ${r} mismatch: ff=${ff.state.resources[r]} vs ref=${ref.resources[r]}`,
+    );
+  }
+});
+
+test('fastForward simulates 365 days at 100x speed with all autoplay enabled quickly and cleanly', () => {
+  const start = createInitialState();
+  const autoplay = {
+    buildings: { gardenPlot: true, hut: true, library: true, barn: true },
+    recipes: { refineFood: true },
+    jobs: { woodcutter: true, scholar: true, farmer: true, hunter: true },
+    technologies: { agriculture: true, archery: true },
+    expeditions: { sendHunters: true },
+  };
+
+  const oneYearAt100xTicks = 365 * 86400 * TICKS_PER_SECOND * 100;
+  const t0 = performance.now();
+  const ff = fastForward(start, oneYearAt100xTicks, autoplay);
+  const elapsedMs = performance.now() - t0;
+
+  assert.equal(ff.ticksSimulated, oneYearAt100xTicks);
+  assert.equal(ff.state.tick, oneYearAt100xTicks);
+  assert.ok(elapsedMs < 500, `expected < 500ms, took ${elapsedMs.toFixed(1)}ms`);
+  assert.equal(ff.state.technologies.agriculture, true);
+  assert.equal(ff.state.technologies.archery, true);
+  assert.ok(ff.summary.expeditions.sendHunters > 1_000_000);
+  assert.ok(Number.isFinite(ff.state.resources.whiteStags) && ff.state.resources.whiteStags > 50_000);
+  assert.ok(Number.isFinite(ff.state.resources.furs) && ff.state.resources.furs >= 0);
 });

@@ -10,19 +10,27 @@ import {
 import { createWorkerGameLoop } from './runtime/worker-client.js';
 import { mountUI } from './ui/render.js';
 
+const OFFLINE_SUMMARY_MIN_MS = 5_000;
+
 const root = document.getElementById('app');
 if (!root) {
   throw new Error('Missing #app mount container');
 }
 
-const initialWorkspace = loadTimelinesWorkspace() ?? createInitialWorkspace();
+const loadedWorkspace = loadTimelinesWorkspace();
+const initialWorkspace = loadedWorkspace ?? createInitialWorkspace();
+const initialOfflineMs =
+  typeof loadedWorkspace?.savedAt === 'number'
+    ? Math.max(0, Date.now() - loadedWorkspace.savedAt)
+    : 0;
 let uiPreferences = loadUiPreferences() ?? createDefaultUiPreferences();
 let ticksSinceLastSave = 0;
 let uiDirty = false;
+let pendingOfflineReport = null;
 let loop;
 
 function persistWorkspace(snapshot = loop.getSnapshot()) {
-  saveTimelinesWorkspace(snapshot);
+  saveTimelinesWorkspace(snapshot, undefined, Date.now());
   ticksSinceLastSave = 0;
 }
 
@@ -96,7 +104,15 @@ const ui = mountUI(root, {
 
 loop = createWorkerGameLoop({
   initialWorkspace,
-  onSnapshot(snapshot, events, { ticksRun, immediate }) {
+  initialOfflineMs,
+  onSnapshot(snapshot, events, { ticksRun, immediate, offlineReport }) {
+    if (offlineReport && offlineReport.elapsedMs >= OFFLINE_SUMMARY_MIN_MS) {
+      if (document.visibilityState === 'hidden') {
+        pendingOfflineReport = offlineReport;
+      } else {
+        ui.showOfflineSummary(offlineReport);
+      }
+    }
     if (document.visibilityState === 'hidden') {
       uiDirty = true;
     } else {
@@ -104,7 +120,7 @@ loop = createWorkerGameLoop({
       uiDirty = false;
     }
     ticksSinceLastSave += ticksRun;
-    if (immediate || events.length > 0 || ticksSinceLastSave >= TICKS_PER_SECOND) {
+    if (immediate || offlineReport || events.length > 0 || ticksSinceLastSave >= TICKS_PER_SECOND) {
       persistWorkspace(snapshot);
     }
   },
@@ -123,6 +139,10 @@ function handleVisibilityChange() {
     if (uiDirty) {
       ui.update(loop.getSnapshot());
       uiDirty = false;
+    }
+    if (pendingOfflineReport) {
+      ui.showOfflineSummary(pendingOfflineReport);
+      pendingOfflineReport = null;
     }
     loop.wake();
   }

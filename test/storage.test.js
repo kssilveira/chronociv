@@ -660,3 +660,33 @@ test('sanitizeUiPreferences and loadUiPreferences normalize invalid inputs and f
   assert.equal(loadUiPreferences(null), null);
   assert.equal(clearUiPreferences(null), false);
 });
+
+test('saveTimelinesWorkspace and sanitizeTimelinesWorkspace preserve valid savedAt and strip invalid values', () => {
+  const storage = createMemoryStorage();
+  const baseWorkspace = {
+    version: 1,
+    activeTimelineId: 'timeline-1',
+    nextNumber: 2,
+    timelines: [
+      {
+        id: 'timeline-1',
+        name: 'Timeline 1',
+        state: {
+          version: 1,
+          tick: 10,
+          resources: { food: 12 },
+          buildings: { gardenPlot: 0 },
+        },
+      },
+    ],
+  };
+
+  assert.equal(saveTimelinesWorkspace(baseWorkspace, storage, 1_700_000_123_456.7), true);
+  const loaded = loadTimelinesWorkspace(storage);
+  assert.equal(loaded.savedAt, 1_700_000_123_456);
+
+  for (const invalidSavedAt of [-1, NaN, Infinity, '1234', null, undefined]) {
+    const sanitized = sanitizeTimelinesWorkspace({ ...baseWorkspace, savedAt: invalidSavedAt });
+    assert.equal('savedAt' in sanitized, false);
+  }
+});
