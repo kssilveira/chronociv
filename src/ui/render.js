@@ -1399,9 +1399,12 @@ export function mountUI(
         actionChips.push(el('span', 'offline-chip is-action', `Researched ${name}`));
       }
       for (const [jobId, delta] of Object.entries(entry.jobs ?? {})) {
-        if (delta > 0) {
+        if (delta !== 0) {
           const name = JOBS[jobId]?.name ?? jobId;
-          actionChips.push(el('span', 'offline-chip is-action', `+${integerFormatter.format(delta)} ${name}`));
+          const sign = delta > 0 ? '+' : '−';
+          actionChips.push(
+            el('span', 'offline-chip is-action', `${sign}${integerFormatter.format(Math.abs(delta))} ${name}`),
+          );
         }
       }
       for (const [recipeId, count] of Object.entries(entry.recipes ?? {})) {

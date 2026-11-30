@@ -16,6 +16,7 @@ import {
   canCraftRecipe,
   canLaunchExpedition,
   canResearchTech,
+  computeAutoplayJobTargets,
   createDefaultAutoplay,
   createInitialState,
   fastForward,
@@ -1498,4 +1499,181 @@ test('fastForward simulates 365 days at 100x speed with all autoplay enabled qui
   assert.ok(ff.summary.expeditions.sendHunters > 1_000_000);
   assert.ok(Number.isFinite(ff.state.resources.whiteStags) && ff.state.resources.whiteStags > 50_000);
   assert.ok(Number.isFinite(ff.state.resources.furs) && ff.state.resources.furs >= 0);
+});
+
+test('autoplay rebalances enabled jobs when zero idle settlers exist and is idempotent', () => {
+  const state = {
+    ...createInitialState(),
+    resources: { ...createInitialState().resources, food: 100 },
+    buildings: { gardenPlot: 4, hut: 2, library: 1, barn: 0 }, // 4 settlers
+    jobs: { woodcutter: 4, scholar: 0, farmer: 0, hunter: 0 },
+  };
+  const autoplay = {
+    jobs: { woodcutter: true, scholar: true },
+  };
+
+  assert.deepEqual(computeAutoplayJobTargets(state, autoplay), {
+    woodcutter: 2,
+    scholar: 2,
+    farmer: 0,
+    hunter: 0,
+  });
+
+  const first = tick(state, [], autoplay);
+  assert.deepEqual(first.state.jobs, {
+    woodcutter: 2,
+    scholar: 2,
+    farmer: 0,
+    hunter: 0,
+  });
+  assert.deepEqual(first.events, [
+    { type: 'JOB_ASSIGNED', jobId: 'woodcutter', delta: -2, assigned: 2, source: 'autoplay' },
+    { type: 'JOB_ASSIGNED', jobId: 'scholar', delta: 2, assigned: 2, source: 'autoplay' },
+  ]);
+
+  const second = tick(first.state, [], autoplay);
+  assert.deepEqual(second.state.jobs, first.state.jobs);
+  assert.deepEqual(second.events, []);
+});
+
+test('autoplay rebalances with farmer priority on tech unlock and returns to equal split as plots increase', () => {
+  // 3 huts = 6 settlers (-3.6 food/s), 0 plots, 1 library, 100 science
+  const preTech = {
+    ...createInitialState(),
+    resources: { ...createInitialState().resources, food: 100, science: 100 },
+    buildings: { gardenPlot: 0, hut: 3, library: 1, barn: 0 },
+    jobs: { woodcutter: 3, scholar: 3, farmer: 0, hunter: 0 },
+  };
+  const autoplay = {
+    technologies: { agriculture: true },
+    jobs: { woodcutter: true, scholar: true, farmer: true },
+  };
+
+  // Researches Agriculture and shifts existing workers so 3 Farmers cover -3.6 food/s (+0.9/s)
+  const afterUnlock = tick(preTech, [], autoplay);
+  assert.equal(afterUnlock.state.technologies.agriculture, true);
+  assert.deepEqual(afterUnlock.state.jobs, {
+    woodcutter: 2,
+    scholar: 1,
+    farmer: 3,
+    hunter: 0,
+  });
+  assert.equal(getResourceRates(afterUnlock.state).food, 0.9);
+
+  // With 3 Garden Plots (+2.4 food/s), only 1 Farmer is required so all 3 enabled jobs split 2/2/2
+  const withPlots = {
+    ...afterUnlock.state,
+    buildings: { ...afterUnlock.state.buildings, gardenPlot: 3 },
+  };
+  const recovered = tick(withPlots, [], autoplay);
+  assert.deepEqual(recovered.state.jobs, {
+    woodcutter: 2,
+    scholar: 2,
+    farmer: 2,
+    hunter: 0,
+  });
+});
+
+test('autoplay preserves disabled jobs during rebalancing and caps farmers to the enabled pool', () => {
+  // 3 huts = 6 settlers, 5 garden plots (+4.0 food/s - 3.6 = +0.4/s), scholar disabled
+  const positiveState = {
+    ...createInitialState(),
+    resources: { ...createInitialState().resources, food: 100 },
+    buildings: { gardenPlot: 5, hut: 3, library: 1, barn: 0 },
+    jobs: { woodcutter: 4, scholar: 2, farmer: 0, hunter: 0 },
+    technologies: { agriculture: true },
+  };
+  const autoplay = {
+    jobs: { woodcutter: true, scholar: false, farmer: true },
+  };
+
+  const rebalanced = tick(positiveState, [], autoplay);
+  assert.deepEqual(rebalanced.state.jobs, {
+    woodcutter: 2,
+    scholar: 2,
+    farmer: 2,
+    hunter: 0,
+  });
+
+  // Extreme deficit where total enabled pool (2) < needed farmers (6 huts = 12 settlers -> -7.2 food/s -> needs 5 farmers):
+  // disabled jobs (scholar=6, hunter=4) stay untouched and pool (2) goes completely to farmer.
+  const deficitState = {
+    ...createInitialState(),
+    resources: { ...createInitialState().resources, food: 100 },
+    buildings: { gardenPlot: 0, hut: 6, library: 1, barn: 0 },
+    jobs: { woodcutter: 2, scholar: 6, farmer: 0, hunter: 4 },
+    technologies: { agriculture: true, archery: true },
+  };
+  const capped = tick(deficitState, [], autoplay);
+  assert.deepEqual(capped.state.jobs, {
+    woodcutter: 0,
+    scholar: 6,
+    farmer: 2,
+    hunter: 4,
+  });
+});
+
+test('morale decay triggers farmer rebalance in both tick() and fastForward()', () => {
+  // 5 huts = 10 settlers (-6.0 food/s), 1 plot (+0.8 food/s -> base deficit -5.2 food/s)
+  // With furs + ivory stocked (morale 1.2), 1 farmer produces 1.8/s -> 3 farmers = +5.4/s (>= 5.2)
+  // When luxuries run out (morale 1.0), 1 farmer produces 1.5/s -> 4 farmers needed (+6.0/s >= 5.2)
+  const start = {
+    ...createInitialState(),
+    resources: { ...createInitialState().resources, food: 200, furs: 0.4, ivory: 0.2 },
+    buildings: { gardenPlot: 1, hut: 5, library: 1, barn: 0 },
+    jobs: { woodcutter: 4, scholar: 3, farmer: 3, hunter: 0 },
+    technologies: { agriculture: true },
+  };
+  const autoplay = {
+    jobs: { woodcutter: true, scholar: true, farmer: true },
+  };
+
+  assert.deepEqual(computeAutoplayJobTargets(start, autoplay), {
+    woodcutter: 4,
+    scholar: 3,
+    farmer: 3,
+    hunter: 0,
+  });
+
+  let ref = start;
+  const totalTicks = 100; // 5s; luxuries run out after 2s (40 ticks)
+  for (let i = 0; i < totalTicks; i += 1) {
+    ref = tick(ref, [], autoplay).state;
+  }
+
+  assert.deepEqual(ref.jobs, {
+    woodcutter: 3,
+    scholar: 3,
+    farmer: 4,
+    hunter: 0,
+  });
+
+  const ff = fastForward(start, totalTicks, autoplay);
+  assert.equal(ff.ticksSimulated, totalTicks);
+  assert.equal(ff.state.tick, ref.tick);
+  assert.deepEqual(ff.state.jobs, ref.jobs);
+  assert.ok(Math.abs(ff.state.resources.food - ref.resources.food) <= 1e-4);
+  assert.equal(ff.summary.jobs.farmer, 1);
+  assert.equal(ff.summary.jobs.woodcutter, -1);
+});
+
+test('wouldBuildingMakeRateNegative accounts for rebalancing existing enabled workers into farmers', () => {
+  // 2 huts = 4 settlers (-2.4 food/s), 0 plots, all 4 settlers currently woodcutters (0 idle)
+  // Buying a 3rd hut -> 6 settlers (-3.6 food/s); rebalancing shifts 3 of the enabled woodcutters into farmers (+4.5 - 3.6 = +0.9 >= 0)
+  const state = {
+    ...createInitialState(),
+    resources: { ...createInitialState().resources, food: 100, wood: 20 },
+    buildings: { gardenPlot: 0, hut: 2, library: 0, barn: 0 },
+    jobs: { woodcutter: 4, scholar: 0, farmer: 0, hunter: 0 },
+    technologies: { agriculture: true },
+  };
+
+  assert.equal(
+    wouldBuildingMakeRateNegative(state, 'hut', { jobs: { woodcutter: true, farmer: true } }),
+    false,
+  );
+  assert.equal(
+    wouldBuildingMakeRateNegative(state, 'hut', { jobs: { woodcutter: true, farmer: false } }),
+    true,
+  );
 });

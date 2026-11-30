@@ -668,10 +668,9 @@ export function wouldBuildingMakeRateNegative(state, buildingId, autoplay = null
     technologies: { ...state.technologies },
   };
 
-  if (autoplay?.jobs?.farmer === true && isJobUnlocked(afterState, 'farmer')) {
-    while ((getResourceRates(afterState).food ?? 0) < -EPSILON && getIdleSettlers(afterState) > 0) {
-      afterState.jobs.farmer = (afterState.jobs.farmer ?? 0) + 1;
-    }
+  const targetJobs = computeAutoplayJobTargets(afterState, autoplay);
+  if (targetJobs) {
+    afterState.jobs = targetJobs;
   }
 
   const afterRates = getResourceRates(afterState);
@@ -803,46 +802,124 @@ function tryLaunchExpedition(next, expeditionId, source, events) {
   return true;
 }
 
-function runAutoplayJobs(next, autoplay, events) {
-  const enabledJobs = Object.keys(JOBS).filter(
-    (jobId) => autoplay.jobs[jobId] === true && isJobUnlocked(next, jobId),
-  );
-  if (enabledJobs.length === 0 || getIdleSettlers(next) <= 0) {
-    return;
+/**
+ * Compute target job assignments when rebalancing idle settlers and workers
+ * in enabled, unlocked jobs equally, prioritizing extra Farmers if needed to
+ * avoid a net food deficit. Returns null if no enabled jobs are unlocked.
+ */
+export function computeAutoplayJobTargets(state, autoplay) {
+  if (!autoplay?.jobs || typeof autoplay.jobs !== 'object') {
+    return null;
   }
 
-  const deltas = {};
-  const farmerEnabled = enabledJobs.includes('farmer');
+  const enabledJobs = Object.keys(JOBS).filter(
+    (jobId) => autoplay.jobs[jobId] === true && isJobUnlocked(state, jobId),
+  );
+  if (enabledJobs.length === 0) {
+    return null;
+  }
 
-  while (getIdleSettlers(next) > 0) {
-    let chosenJobId = null;
+  const targetJobs = {};
+  for (const jobId of Object.keys(JOBS)) {
+    targetJobs[jobId] = state.jobs?.[jobId] ?? 0;
+  }
 
-    if (farmerEnabled && (getResourceRates(next).food ?? 0) < -EPSILON) {
-      chosenJobId = 'farmer';
-    } else {
-      let minAssigned = Infinity;
-      for (const jobId of enabledJobs) {
-        const assigned = next.jobs[jobId] ?? 0;
-        if (assigned < minAssigned) {
-          minAssigned = assigned;
-          chosenJobId = jobId;
+  let totalPool = getIdleSettlers(state);
+  for (const jobId of enabledJobs) {
+    totalPool += targetJobs[jobId];
+    targetJobs[jobId] = 0;
+  }
+
+  if (totalPool <= 0) {
+    return targetJobs;
+  }
+
+  const farmerIdx = enabledJobs.indexOf('farmer');
+  const farmerEnabled = farmerIdx !== -1;
+  let minFarmers = 0;
+
+  if (farmerEnabled) {
+    const draft = { ...state, jobs: targetJobs };
+    const baseFoodRate = getResourceRates(draft).food ?? 0;
+    if (baseFoodRate < -EPSILON) {
+      const farmerOutput =
+        (JOBS.farmer.productionPerSecond.food ?? 0) *
+        getMorale(draft) *
+        (getResourceMultipliers(draft).food ?? 1);
+      if (farmerOutput > EPSILON) {
+        minFarmers = Math.min(totalPool, Math.max(0, Math.ceil((-baseFoodRate - EPSILON) / farmerOutput)));
+        targetJobs.farmer = minFarmers;
+        while (minFarmers < totalPool && (getResourceRates(draft).food ?? 0) < -EPSILON) {
+          minFarmers += 1;
+          targetJobs.farmer = minFarmers;
+        }
+        while (minFarmers > 0) {
+          targetJobs.farmer = minFarmers - 1;
+          if ((getResourceRates(draft).food ?? 0) >= -EPSILON) {
+            minFarmers -= 1;
+          } else {
+            targetJobs.farmer = minFarmers;
+            break;
+          }
         }
       }
     }
-
-    if (!chosenJobId) break;
-    next.jobs[chosenJobId] = (next.jobs[chosenJobId] ?? 0) + 1;
-    deltas[chosenJobId] = (deltas[chosenJobId] ?? 0) + 1;
   }
 
-  for (const jobId of enabledJobs) {
-    const delta = deltas[jobId] ?? 0;
-    if (delta > 0) {
+  const count = enabledJobs.length;
+  const baseShare = Math.floor(totalPool / count);
+  const remainder = totalPool % count;
+  const equalFarmerShare = farmerEnabled ? baseShare + (farmerIdx < remainder ? 1 : 0) : 0;
+
+  if (!farmerEnabled || minFarmers <= equalFarmerShare) {
+    for (let i = 0; i < count; i += 1) {
+      targetJobs[enabledJobs[i]] = baseShare + (i < remainder ? 1 : 0);
+    }
+  } else {
+    targetJobs.farmer = minFarmers;
+    const otherJobs = enabledJobs.filter((jobId) => jobId !== 'farmer');
+    const remainingPool = totalPool - minFarmers;
+    if (otherJobs.length > 0 && remainingPool > 0) {
+      const otherBase = Math.floor(remainingPool / otherJobs.length);
+      const otherRem = remainingPool % otherJobs.length;
+      for (let i = 0; i < otherJobs.length; i += 1) {
+        targetJobs[otherJobs[i]] = otherBase + (i < otherRem ? 1 : 0);
+      }
+    }
+  }
+
+  return targetJobs;
+}
+
+function needsAutoplayJobRebalance(state, autoplay) {
+  const targetJobs = computeAutoplayJobTargets(state, autoplay);
+  if (!targetJobs) return false;
+
+  for (const jobId of Object.keys(JOBS)) {
+    if ((state.jobs?.[jobId] ?? 0) !== (targetJobs[jobId] ?? 0)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function runAutoplayJobs(next, autoplay, events) {
+  const targetJobs = computeAutoplayJobTargets(next, autoplay);
+  if (!targetJobs) {
+    return;
+  }
+
+  for (const jobId of Object.keys(JOBS)) {
+    const before = next.jobs[jobId] ?? 0;
+    const after = targetJobs[jobId] ?? 0;
+    const delta = after - before;
+    if (delta !== 0) {
+      next.jobs[jobId] = after;
       events.push({
         type: 'JOB_ASSIGNED',
         jobId,
         delta,
-        assigned: next.jobs[jobId],
+        assigned: after,
         source: 'autoplay',
       });
     }
@@ -1033,12 +1110,8 @@ function hasImmediateAutoplayAction(state, autoplay) {
     }
   }
 
-  if (autoplay.jobs && typeof autoplay.jobs === 'object' && getIdleSettlers(state) > 0) {
-    for (const jobId of Object.keys(JOBS)) {
-      if (autoplay.jobs[jobId] === true && isJobUnlocked(state, jobId)) {
-        return true;
-      }
-    }
+  if (needsAutoplayJobRebalance(state, autoplay)) {
+    return true;
   }
 
   if (autoplay.recipes && typeof autoplay.recipes === 'object') {
