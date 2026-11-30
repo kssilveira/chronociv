@@ -4,7 +4,9 @@ import {
   getBuildingCost,
   getResourceCaps,
   getResourceRates,
+  getTimeToCapSeconds,
 } from '../engine/simulation.js';
+import { formatDuration } from './format.js';
 
 const integerFormatter = new Intl.NumberFormat('en-US', {
   maximumFractionDigits: 0,
@@ -96,9 +98,13 @@ export function mountUI(root, { onBuyBuilding, onToggleAutoBuy }) {
   const progressFill = el('div', 'progress-fill');
   progressTrack.append(progressFill);
 
+  const resourceMeta = el('div', 'resource-meta');
+  const resourceEta = el('span', 'resource-eta', 'Full in —');
+  resourceMeta.append(resourceEta);
+
   const resourceDesc = el('p', 'resource-description', foodDef.description);
 
-  resourceCard.append(resourceRow, progressTrack, resourceDesc);
+  resourceCard.append(resourceRow, progressTrack, resourceMeta, resourceDesc);
   resourcesPanel.append(resourcesHeading, resourceCard);
 
   // Settlement panel
@@ -181,6 +187,17 @@ export function mountUI(root, { onBuyBuilding, onToggleAutoBuy }) {
     progressFill.style.width = `${fillPct.toFixed(2)}%`;
     progressTrack.setAttribute('aria-valuemax', String(foodCap));
     progressTrack.setAttribute('aria-valuenow', String(Math.round(foodAmount * 10) / 10));
+
+    const timeToCap = getTimeToCapSeconds(state, foodDef.id);
+    if (timeToCap === 0) {
+      resourceEta.textContent = 'Full';
+    } else if (timeToCap === null) {
+      resourceEta.textContent = 'Full in —';
+    } else {
+      resourceEta.textContent = `Full in ${formatDuration(timeToCap)}`;
+    }
+    resourceEta.classList.toggle('is-full', timeToCap === 0);
+    resourceEta.classList.toggle('is-active', timeToCap !== null && timeToCap > 0);
 
     const ownedGardenPlots = state.buildings[gardenDef.id] ?? 0;
     const nextCost = getBuildingCost(gardenDef.id, ownedGardenPlots);

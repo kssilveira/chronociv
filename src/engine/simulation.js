@@ -86,6 +86,30 @@ export function getResourceRates(state) {
 }
 
 /**
+ * Compute seconds remaining until a resource reaches its storage cap,
+ * returning 0 if full or null if the resource has no finite cap or positive rate.
+ */
+export function getTimeToCapSeconds(state, resourceId) {
+  const amount = state.resources?.[resourceId] ?? 0;
+  const cap = getResourceCaps(state)[resourceId];
+  const rate = getResourceRates(state)[resourceId] ?? 0;
+
+  if (!Number.isFinite(cap)) {
+    return null;
+  }
+
+  const remaining = cap - amount;
+  if (remaining <= 1e-6) {
+    return 0;
+  }
+  if (rate <= 0) {
+    return null;
+  }
+
+  return remaining / rate;
+}
+
+/**
  * Check whether the current state has enough resources to pay `cost`.
  */
 export function canAfford(state, cost) {

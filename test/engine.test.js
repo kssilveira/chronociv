@@ -8,6 +8,7 @@ import {
   getBuildingCost,
   getResourceCaps,
   getResourceRates,
+  getTimeToCapSeconds,
   tick,
 } from '../src/engine/simulation.js';
 
@@ -188,4 +189,24 @@ test('autoplay automatically buys Garden Plot when enabled and affordable, and d
     cost: { food: 14 },
     source: 'autoplay',
   });
+});
+
+test('getTimeToCapSeconds computes remaining fill duration, 0 when full, and null when rate is 0', () => {
+  const initial = createInitialState();
+  assert.equal(getTimeToCapSeconds(initial, 'food'), null);
+
+  const fullState = {
+    ...initial,
+    resources: { food: 1000 },
+    buildings: { gardenPlot: 0 },
+  };
+  assert.equal(getTimeToCapSeconds(fullState, 'food'), 0);
+
+  const fillingState = {
+    ...initial,
+    resources: { food: 200 },
+    buildings: { gardenPlot: 1 },
+  };
+  // (1000 - 200) / 0.8 = 1000 seconds
+  assert.equal(getTimeToCapSeconds(fillingState, 'food'), 1000);
 });

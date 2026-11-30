@@ -206,6 +206,27 @@ body {
   transition: width 80ms linear;
 }
 
+.resource-meta {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+}
+
+.resource-eta {
+  font-size: 0.78rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+}
+
+.resource-eta.is-active {
+  color: var(--text-secondary);
+}
+
+.resource-eta.is-full {
+  color: var(--accent-amber);
+  font-weight: 600;
+}
+
 .resource-description {
   margin: 0;
   font-size: 0.82rem;
