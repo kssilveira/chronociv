@@ -41,6 +41,7 @@ import { DEFAULT_TIMELINE_SPEED, TIMELINE_SPEED_OPTIONS } from '../runtime/manag
 import {
   DEFAULT_JOB_QUANTITY,
   JOB_QUANTITY_OPTIONS,
+  sanitizeHideLockedOrMaxByTimeline,
   sanitizeJobQuantity,
 } from '../runtime/storage.js';
 import { formatCompact, formatDuration } from './format.js';
@@ -210,7 +211,7 @@ function createAutoToggle(ariaLabel, onChange) {
 export function mountUI(
   root,
   {
-    initialHideResearched = false,
+    initialHideLockedOrMaxByTimeline = {},
     initialJobQuantity = DEFAULT_JOB_QUANTITY,
     onBuyBuilding,
     onToggleAutoBuy,
@@ -224,15 +225,22 @@ export function mountUI(
     onLaunchExpedition,
     onToggleAutoExpedition,
     onToggleAllAuto,
-    onToggleHideResearched,
+    onToggleHideLockedOrMax,
     onNewTimeline,
     onSelectTimeline,
     onDeleteTimeline,
     onSetTimelineSpeed,
   },
 ) {
-  let hideResearched = Boolean(initialHideResearched);
+  const hideLockedOrMaxByTimeline = sanitizeHideLockedOrMaxByTimeline(
+    initialHideLockedOrMaxByTimeline,
+  );
+  let activeTimelineId = null;
   let jobQuantity = sanitizeJobQuantity(initialJobQuantity);
+
+  function isHideLockedOrMaxEnabled(timelineId = activeTimelineId) {
+    return Boolean(timelineId && hideLockedOrMaxByTimeline[timelineId] === true);
+  }
   const shell = el('div', 'app-shell');
 
   // Header
@@ -395,6 +403,50 @@ export function mountUI(
   });
   allAutoToggle.append(allAutoLabel, allAutoCheckbox, allAutoSwitch);
 
+  const hideLockedOrMaxToggle = el('label', 'section-toggle hide-locked-max-toggle');
+  hideLockedOrMaxToggle.dataset.tooltip =
+    'Hide locked, researched, maxed, and full-output items in this timeline';
+  setTooltipStatus(hideLockedOrMaxToggle, 'Showing all items', 'muted');
+  const hideLockedOrMaxLabel = el('span', 'section-toggle-label', 'Hide locked/max');
+  const hideLockedOrMaxCheckbox = document.createElement('input');
+  hideLockedOrMaxCheckbox.type = 'checkbox';
+  hideLockedOrMaxCheckbox.className = 'auto-buy-checkbox';
+  hideLockedOrMaxCheckbox.setAttribute('aria-label', 'Hide locked/max');
+  const hideLockedOrMaxSwitch = el('span', 'toggle-switch');
+  hideLockedOrMaxSwitch.setAttribute('aria-hidden', 'true');
+  hideLockedOrMaxToggle.append(
+    hideLockedOrMaxLabel,
+    hideLockedOrMaxCheckbox,
+    hideLockedOrMaxSwitch,
+  );
+
+  function syncHideLockedOrMaxToggleUI() {
+    const enabled = isHideLockedOrMaxEnabled();
+    hideLockedOrMaxCheckbox.checked = enabled;
+    hideLockedOrMaxToggle.classList.toggle('is-active', enabled);
+    if (enabled) {
+      setTooltipStatus(hideLockedOrMaxToggle, 'Hiding locked and maxed items', 'ready');
+    } else {
+      setTooltipStatus(hideLockedOrMaxToggle, 'Showing all items', 'muted');
+    }
+  }
+
+  hideLockedOrMaxCheckbox.addEventListener('change', () => {
+    if (!activeTimelineId) {
+      hideLockedOrMaxCheckbox.checked = false;
+      return;
+    }
+    const enabled = hideLockedOrMaxCheckbox.checked;
+    if (enabled) {
+      hideLockedOrMaxByTimeline[activeTimelineId] = true;
+    } else {
+      delete hideLockedOrMaxByTimeline[activeTimelineId];
+    }
+    syncHideLockedOrMaxToggleUI();
+    syncVisibility();
+    onToggleHideLockedOrMax?.(activeTimelineId, enabled);
+  });
+
   const speedControl = el('div', 'speed-control');
   const speedLabel = el('span', 'speed-label', 'Speed');
   const speedButtonsGroup = el('div', 'speed-buttons');
@@ -414,7 +466,7 @@ export function mountUI(
     speedButtonsGroup.append(btn);
   }
   speedControl.append(speedLabel, speedButtonsGroup);
-  timelineControlsActions.append(allAutoToggle, speedControl);
+  timelineControlsActions.append(allAutoToggle, hideLockedOrMaxToggle, speedControl);
   timelineControls.append(activeTimelineLabel, timelineControlsActions);
 
   // Main two-column grid
@@ -529,6 +581,7 @@ export function mountUI(
       progressFill,
       autoToggle,
       autoCheckbox,
+      hideWhenFiltered: false,
     });
   }
 
@@ -536,25 +589,10 @@ export function mountUI(
 
   // Research subsection
   const researchGroup = el('div', 'control-group');
-  const researchHeader = el('div', 'section-header');
   const researchLabel = el('h3', 'section-subtitle', 'Research');
-
-  const hideResearchedToggle = el('label', 'section-toggle');
-  const hideResearchedLabel = el('span', 'section-toggle-label', 'Hide researched');
-  const hideResearchedCheckbox = document.createElement('input');
-  hideResearchedCheckbox.type = 'checkbox';
-  hideResearchedCheckbox.className = 'auto-buy-checkbox';
-  hideResearchedCheckbox.checked = hideResearched;
-  const hideResearchedSwitch = el('span', 'toggle-switch');
-  hideResearchedSwitch.setAttribute('aria-hidden', 'true');
-  hideResearchedToggle.classList.toggle('is-active', hideResearched);
-  hideResearchedToggle.append(hideResearchedLabel, hideResearchedCheckbox, hideResearchedSwitch);
-  researchHeader.append(researchLabel, hideResearchedToggle);
 
   const techList = el('div', 'tech-list');
   const techCards = new Map();
-  const techEmptyState = el('p', 'tech-empty-state', 'All technologies researched');
-  techEmptyState.hidden = true;
 
   for (const def of Object.values(TECHNOLOGIES)) {
     const card = el('div', 'tech-card');
@@ -596,18 +634,11 @@ export function mountUI(
       progressFill,
       autoToggle,
       autoCheckbox,
-      researched: false,
+      hideWhenFiltered: false,
     });
   }
 
-  hideResearchedCheckbox.addEventListener('change', () => {
-    hideResearched = hideResearchedCheckbox.checked;
-    hideResearchedToggle.classList.toggle('is-active', hideResearched);
-    syncTechVisibility();
-    onToggleHideResearched?.(hideResearched);
-  });
-
-  researchGroup.append(researchHeader, techList, techEmptyState);
+  researchGroup.append(researchLabel, techList);
   resourcesPanel.append(resourcesHeading, resourceList, refiningGroup, researchGroup);
 
   // Settlement panel (structures + workforce)
@@ -678,6 +709,7 @@ export function mountUI(
       maxProgressFill,
       autoToggle,
       autoCheckbox,
+      hideWhenFiltered: false,
     });
   }
 
@@ -815,6 +847,7 @@ export function mountUI(
       plusBtn,
       autoToggle,
       autoCheckbox,
+      hideWhenFiltered: false,
     });
   }
 
@@ -869,6 +902,7 @@ export function mountUI(
       progressFill,
       autoToggle,
       autoCheckbox,
+      hideWhenFiltered: false,
     });
   }
 
@@ -880,20 +914,25 @@ export function mountUI(
   const tooltip = createTooltipController(shell);
   root.replaceChildren(shell);
 
-  function syncTechVisibility() {
-    let researchedCount = 0;
+  function syncCardGroupVisibility(groupEl, cardsMap, filterEnabled) {
     let visibleCount = 0;
-    for (const card of techCards.values()) {
-      if (card.researched) {
-        researchedCount += 1;
-      }
-      const isHidden = hideResearched && card.researched;
+    for (const card of cardsMap.values()) {
+      const isHidden = filterEnabled && Boolean(card.hideWhenFiltered);
       card.card.hidden = isHidden;
       if (!isHidden) {
         visibleCount += 1;
       }
     }
-    techEmptyState.hidden = !(hideResearched && researchedCount > 0 && visibleCount === 0);
+    groupEl.hidden = filterEnabled && visibleCount === 0;
+  }
+
+  function syncVisibility() {
+    const filterEnabled = isHideLockedOrMaxEnabled();
+    syncCardGroupVisibility(refiningGroup, recipeCards, filterEnabled);
+    syncCardGroupVisibility(researchGroup, techCards, filterEnabled);
+    syncCardGroupVisibility(buildingGroup, buildingCards, filterEnabled);
+    syncCardGroupVisibility(workforceGroup, jobCards, filterEnabled);
+    syncCardGroupVisibility(expeditionGroup, expeditionCards, filterEnabled);
     tooltip.sync();
   }
 
@@ -1044,6 +1083,7 @@ export function mountUI(
       if (!activeIds.has(id)) {
         tab.root.remove();
         timelineTabs.delete(id);
+        delete hideLockedOrMaxByTimeline[id];
       }
     }
   }
@@ -1055,6 +1095,9 @@ export function mountUI(
     const activeTimeline =
       timelines.find((timeline) => timeline.id === snapshot.activeTimelineId) ?? timelines[0];
     if (!activeTimeline) return;
+
+    activeTimelineId = activeTimeline.id;
+    syncHideLockedOrMaxToggleUI();
 
     const state = activeTimeline.state;
     const autoplay = activeTimeline.autoplay ?? null;
@@ -1171,12 +1214,14 @@ export function mountUI(
     }
 
     for (const [recipeId, card] of recipeCards.entries()) {
+      const unlocked = card.def.requires ? isRequirementMet(state, card.def.requires) : true;
       const hasRoom = hasRecipeOutputRoom(state, recipeId);
-      const craftable = canCraftRecipe(state, recipeId);
+      const craftable = unlocked && canCraftRecipe(state, recipeId);
       const afford = getTimeToAfford(state, card.def.inputs);
       const progress = getCostProgress(state, card.def.inputs);
       const autoEnabled = Boolean(autoplay?.recipes?.[recipeId]);
 
+      card.hideWhenFiltered = !unlocked || !hasRoom;
       card.button.disabled = !craftable;
       card.button.classList.toggle('is-affordable', craftable);
 
@@ -1211,7 +1256,7 @@ export function mountUI(
       const researchable = canResearchTech(state, techId);
       const autoEnabled = Boolean(autoplay?.technologies?.[techId]);
 
-      card.researched = researched;
+      card.hideWhenFiltered = researched || !unlocked;
       card.card.classList.toggle('is-researched', researched);
       card.card.classList.toggle('is-locked', !researched && !unlocked);
 
@@ -1255,8 +1300,6 @@ export function mountUI(
       card.card.classList.toggle('is-auto', autoEnabled);
     }
 
-    syncTechVisibility();
-
     for (const [buildingId, card] of buildingCards.entries()) {
       const owned = state.buildings?.[buildingId] ?? 0;
       const unlocked = isBuildingUnlocked(state, buildingId);
@@ -1270,6 +1313,7 @@ export function mountUI(
       }
 
       if (!unlocked) {
+        card.hideWhenFiltered = true;
         card.countEl.textContent = integerFormatter.format(owned);
         card.button.disabled = true;
         card.button.classList.remove('is-affordable');
@@ -1284,6 +1328,8 @@ export function mountUI(
         const progress = getCostProgress(state, nextCost);
         const maxTime = getTimeToMaxBuilding(state, buildingId);
         const maxProgress = getBuildingMaxProgress(state, buildingId);
+
+        card.hideWhenFiltered = maxTime.status === 'maxed';
 
         card.countEl.textContent =
           maxTime.maxCount !== null
@@ -1365,6 +1411,7 @@ export function mountUI(
       const unlocked = isJobUnlocked(state, jobId);
       const autoEnabled = Boolean(autoplay?.jobs?.[jobId]);
 
+      card.hideWhenFiltered = !unlocked;
       card.card.classList.toggle('is-locked', !unlocked);
       card.countEl.textContent = integerFormatter.format(assigned);
       card.minusBtn.disabled = !unlocked || assigned <= 0;
@@ -1407,6 +1454,7 @@ export function mountUI(
       card.card.classList.toggle('is-locked', !unlocked);
 
       if (!unlocked) {
+        card.hideWhenFiltered = true;
         card.button.disabled = true;
         card.button.classList.remove('is-affordable');
         card.progressFill.style.width = '0%';
@@ -1417,6 +1465,8 @@ export function mountUI(
         const launchable = canLaunchExpedition(state, expeditionId);
         const afford = getTimeToAfford(state, card.def.cost);
         const progress = getCostProgress(state, card.def.cost);
+
+        card.hideWhenFiltered = !hasRoom;
 
         card.button.disabled = !launchable;
         card.button.classList.toggle('is-affordable', launchable);
@@ -1443,7 +1493,7 @@ export function mountUI(
       card.card.classList.toggle('is-auto', autoEnabled);
     }
 
-    tooltip.sync();
+    syncVisibility();
   }
 
   function formatSignedDelta(delta, def) {

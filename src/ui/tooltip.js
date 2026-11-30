@@ -145,7 +145,7 @@ export function createTooltipController(container, { id = 'chronociv-tooltip' } 
 
   function show(target) {
     const content = getTooltipContent(target);
-    if (!content || target.hidden) {
+    if (!content || target.hidden || target.closest?.('[hidden]')) {
       hide();
       return;
     }
@@ -196,7 +196,7 @@ export function createTooltipController(container, { id = 'chronociv-tooltip' } 
     if (!activeTarget) {
       return;
     }
-    if (activeTarget.hidden || !activeTarget.isConnected) {
+    if (activeTarget.hidden || !activeTarget.isConnected || activeTarget.closest?.('[hidden]')) {
       hide();
       return;
     }

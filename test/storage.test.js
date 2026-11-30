@@ -17,6 +17,7 @@ import {
   loadTimelinesWorkspace,
   loadUiPreferences,
   sanitizeAutoplayConfig,
+  sanitizeHideLockedOrMaxByTimeline,
   sanitizeJobQuantity,
   sanitizeState,
   sanitizeTimelinesWorkspace,
@@ -592,17 +593,41 @@ test('saveUiPreferences writes under chronociv:ui and round-trips safely', () =>
   assert.equal(UI_PREFS_STORAGE_KEY, 'chronociv:ui');
   assert.equal(DEFAULT_JOB_QUANTITY, 1);
   assert.deepEqual(JOB_QUANTITY_OPTIONS, [1, 5, 'all']);
-  assert.deepEqual(createDefaultUiPreferences(), { hideResearched: false, jobQuantity: 1 });
+  assert.deepEqual(createDefaultUiPreferences(), {
+    hideLockedOrMaxByTimeline: {},
+    jobQuantity: 1,
+  });
 
-  assert.equal(saveUiPreferences({ hideResearched: true, jobQuantity: 5 }, storage), true);
+  assert.equal(
+    saveUiPreferences(
+      { hideLockedOrMaxByTimeline: { 'timeline-1': true }, jobQuantity: 5 },
+      storage,
+    ),
+    true,
+  );
   assert.ok(storage.raw.has(UI_PREFS_STORAGE_KEY));
-  assert.deepEqual(loadUiPreferences(storage), { hideResearched: true, jobQuantity: 5 });
+  assert.deepEqual(loadUiPreferences(storage), {
+    hideLockedOrMaxByTimeline: { 'timeline-1': true },
+    jobQuantity: 5,
+  });
 
-  assert.equal(saveUiPreferences({ hideResearched: false, jobQuantity: 'all' }, storage), true);
-  assert.deepEqual(loadUiPreferences(storage), { hideResearched: false, jobQuantity: 'all' });
+  assert.equal(
+    saveUiPreferences({ hideLockedOrMaxByTimeline: {}, jobQuantity: 'all' }, storage),
+    true,
+  );
+  assert.deepEqual(loadUiPreferences(storage), {
+    hideLockedOrMaxByTimeline: {},
+    jobQuantity: 'all',
+  });
 
-  assert.equal(saveUiPreferences({ hideResearched: false, jobQuantity: 1 }, storage), true);
-  assert.deepEqual(loadUiPreferences(storage), { hideResearched: false, jobQuantity: 1 });
+  assert.equal(
+    saveUiPreferences({ hideLockedOrMaxByTimeline: {}, jobQuantity: 1 }, storage),
+    true,
+  );
+  assert.deepEqual(loadUiPreferences(storage), {
+    hideLockedOrMaxByTimeline: {},
+    jobQuantity: 1,
+  });
 
   assert.equal(clearUiPreferences(storage), true);
   assert.equal(loadUiPreferences(storage), null);
@@ -622,25 +647,65 @@ test('sanitizeUiPreferences and loadUiPreferences normalize invalid inputs and f
   assert.equal(sanitizeJobQuantity('5'), 1);
   assert.equal(sanitizeJobQuantity(null), 1);
 
+  assert.deepEqual(sanitizeHideLockedOrMaxByTimeline(null), {});
+  assert.deepEqual(sanitizeHideLockedOrMaxByTimeline([]), {});
+  assert.deepEqual(
+    sanitizeHideLockedOrMaxByTimeline({
+      'timeline-1': true,
+      'timeline-2': false,
+      'timeline-3': 'true',
+      '': true,
+      '   ': true,
+      'timeline-4': true,
+    }),
+    { 'timeline-1': true, 'timeline-4': true },
+  );
+
   assert.equal(sanitizeUiPreferences(null), null);
   assert.equal(sanitizeUiPreferences([]), null);
-  assert.deepEqual(sanitizeUiPreferences({}), { hideResearched: false, jobQuantity: 1 });
-  assert.deepEqual(sanitizeUiPreferences({ hideResearched: 'true', jobQuantity: 99 }), {
-    hideResearched: false,
+  assert.deepEqual(sanitizeUiPreferences({}), {
+    hideLockedOrMaxByTimeline: {},
     jobQuantity: 1,
   });
-  assert.deepEqual(sanitizeUiPreferences({ hideResearched: 1, jobQuantity: 'all' }), {
-    hideResearched: false,
-    jobQuantity: 'all',
-  });
-  assert.deepEqual(sanitizeUiPreferences({ hideResearched: true, jobQuantity: 5, extra: 'ignored' }), {
-    hideResearched: true,
-    jobQuantity: 5,
-  });
-  assert.deepEqual(sanitizeUiPreferences({ hideResearched: true }), {
-    hideResearched: true,
-    jobQuantity: 1,
-  });
+  assert.deepEqual(
+    sanitizeUiPreferences({
+      hideResearched: true,
+      hideLockedOrMaxByTimeline: { 'timeline-1': 'true', 'timeline-2': false },
+      jobQuantity: 99,
+    }),
+    {
+      hideLockedOrMaxByTimeline: {},
+      jobQuantity: 1,
+    },
+  );
+  assert.deepEqual(
+    sanitizeUiPreferences({
+      hideLockedOrMaxByTimeline: ['timeline-1'],
+      jobQuantity: 'all',
+    }),
+    {
+      hideLockedOrMaxByTimeline: {},
+      jobQuantity: 'all',
+    },
+  );
+  assert.deepEqual(
+    sanitizeUiPreferences({
+      hideLockedOrMaxByTimeline: { 'timeline-1': true, 'timeline-2': false, '': true },
+      jobQuantity: 5,
+      extra: 'ignored',
+    }),
+    {
+      hideLockedOrMaxByTimeline: { 'timeline-1': true },
+      jobQuantity: 5,
+    },
+  );
+  assert.deepEqual(
+    sanitizeUiPreferences({ hideLockedOrMaxByTimeline: { 'timeline-2': true } }),
+    {
+      hideLockedOrMaxByTimeline: { 'timeline-2': true },
+      jobQuantity: 1,
+    },
+  );
 
   const brokenStorage = {
     getItem() {
@@ -653,10 +718,16 @@ test('sanitizeUiPreferences and loadUiPreferences normalize invalid inputs and f
       throw new Error('SecurityError');
     },
   };
-  assert.equal(saveUiPreferences({ hideResearched: true }, brokenStorage), false);
+  assert.equal(
+    saveUiPreferences({ hideLockedOrMaxByTimeline: { 'timeline-1': true } }, brokenStorage),
+    false,
+  );
   assert.equal(loadUiPreferences(brokenStorage), null);
   assert.equal(clearUiPreferences(brokenStorage), false);
-  assert.equal(saveUiPreferences({ hideResearched: true }, null), false);
+  assert.equal(
+    saveUiPreferences({ hideLockedOrMaxByTimeline: { 'timeline-1': true } }, null),
+    false,
+  );
   assert.equal(loadUiPreferences(null), null);
   assert.equal(clearUiPreferences(null), false);
 });

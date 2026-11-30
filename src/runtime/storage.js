@@ -366,10 +366,26 @@ export function clearTimelinesWorkspace(storage = getDefaultStorage()) {
 }
 
 /**
+ * Normalize a per-timeline "Hide locked/max" map, keeping only enabled timeline IDs.
+ */
+export function sanitizeHideLockedOrMaxByTimeline(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return {};
+  }
+  const result = {};
+  for (const [timelineId, enabled] of Object.entries(raw)) {
+    if (typeof timelineId === 'string' && timelineId.trim() !== '' && enabled === true) {
+      result[timelineId] = true;
+    }
+  }
+  return result;
+}
+
+/**
  * Create the default persisted UI preferences.
  */
 export function createDefaultUiPreferences() {
-  return { hideResearched: false, jobQuantity: DEFAULT_JOB_QUANTITY };
+  return { hideLockedOrMaxByTimeline: {}, jobQuantity: DEFAULT_JOB_QUANTITY };
 }
 
 /**
@@ -380,7 +396,7 @@ export function sanitizeUiPreferences(raw) {
     return null;
   }
   return {
-    hideResearched: raw.hideResearched === true,
+    hideLockedOrMaxByTimeline: sanitizeHideLockedOrMaxByTimeline(raw.hideLockedOrMaxByTimeline),
     jobQuantity: sanitizeJobQuantity(raw.jobQuantity),
   };
 }

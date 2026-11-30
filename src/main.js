@@ -39,7 +39,7 @@ function updateAutoplayFlag(section, key, enabled) {
 }
 
 const ui = mountUI(root, {
-  initialHideResearched: uiPreferences.hideResearched,
+  initialHideLockedOrMaxByTimeline: uiPreferences.hideLockedOrMaxByTimeline,
   initialJobQuantity: uiPreferences.jobQuantity,
   onBuyBuilding(buildingId) {
     loop.dispatch({ type: 'BUY_BUILDING', buildingId });
@@ -84,10 +84,17 @@ const ui = mountUI(root, {
   onToggleAllAuto(enabled) {
     loop.setAllAutoplay(enabled);
   },
-  onToggleHideResearched(enabled) {
+  onToggleHideLockedOrMax(timelineId, enabled) {
+    if (!timelineId) return;
+    const nextMap = { ...uiPreferences.hideLockedOrMaxByTimeline };
+    if (enabled) {
+      nextMap[timelineId] = true;
+    } else {
+      delete nextMap[timelineId];
+    }
     uiPreferences = {
       ...uiPreferences,
-      hideResearched: Boolean(enabled),
+      hideLockedOrMaxByTimeline: nextMap,
     };
     saveUiPreferences(uiPreferences);
   },
@@ -98,7 +105,17 @@ const ui = mountUI(root, {
     loop.selectTimeline(timelineId);
   },
   onDeleteTimeline(timelineId) {
+    const canDelete = (loop.getSnapshot().timelines?.length ?? 0) > 1;
     loop.deleteTimeline(timelineId);
+    if (canDelete && uiPreferences.hideLockedOrMaxByTimeline?.[timelineId]) {
+      const nextMap = { ...uiPreferences.hideLockedOrMaxByTimeline };
+      delete nextMap[timelineId];
+      uiPreferences = {
+        ...uiPreferences,
+        hideLockedOrMaxByTimeline: nextMap,
+      };
+      saveUiPreferences(uiPreferences);
+    }
   },
   onSetTimelineSpeed(speed, timelineId) {
     loop.setTimelineSpeed(speed, timelineId);

@@ -592,18 +592,6 @@ body {
   color: var(--text-muted);
 }
 
-.section-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem;
-  margin-bottom: 0.55rem;
-}
-
-.section-header > .section-subtitle {
-  margin: 0;
-}
-
 .section-toggle {
   position: relative;
   display: inline-flex;
@@ -761,6 +749,10 @@ body {
   flex-direction: column;
 }
 
+.control-group[hidden] {
+  display: none;
+}
+
 .action-btn {
   width: 100%;
   text-align: left;
@@ -898,20 +890,12 @@ body {
   opacity: 0.78;
 }
 
+.building-card[hidden],
+.recipe-card[hidden],
 .tech-card[hidden],
-.tech-empty-state[hidden] {
+.job-card[hidden],
+.expedition-card[hidden] {
   display: none;
-}
-
-.tech-empty-state {
-  margin: 0;
-  padding: 0.75rem 0.9rem;
-  font-size: 0.8rem;
-  color: var(--text-muted);
-  background: var(--bg-elevated);
-  border: 1px dashed var(--border-subtle);
-  border-radius: var(--radius-sm);
-  text-align: center;
 }
 
 .workforce-summary {
