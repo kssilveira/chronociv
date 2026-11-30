@@ -1,0 +1,82 @@
+import { TICK_DURATION_MS } from '../engine/definitions.js';
+import { tick } from '../engine/simulation.js';
+
+const MAX_FRAME_DELTA_MS = 250;
+
+/**
+ * Create a fixed-timestep simulation loop driven by requestAnimationFrame.
+ */
+export function createGameLoop({ initialState, onSnapshot }) {
+  let state = initialState;
+  let pendingActions = [];
+  let accumulatorMs = 0;
+  let lastTimestampMs = null;
+  let rafId = null;
+  let running = false;
+
+  function frame(timestampMs) {
+    if (!running) return;
+
+    if (lastTimestampMs === null) {
+      lastTimestampMs = timestampMs;
+    }
+
+    const deltaMs = Math.min(Math.max(0, timestampMs - lastTimestampMs), MAX_FRAME_DELTA_MS);
+    lastTimestampMs = timestampMs;
+    accumulatorMs += deltaMs;
+
+    let ticksRun = 0;
+    while (accumulatorMs >= TICK_DURATION_MS) {
+      const actionsForTick = pendingActions;
+      pendingActions = [];
+      const result = tick(state, actionsForTick);
+      state = result.state;
+      accumulatorMs -= TICK_DURATION_MS;
+      ticksRun += 1;
+    }
+
+    if (ticksRun > 0 && typeof onSnapshot === 'function') {
+      onSnapshot(state);
+    }
+
+    rafId = requestAnimationFrame(frame);
+  }
+
+  function start() {
+    if (running) return;
+    running = true;
+    lastTimestampMs = performance.now();
+    accumulatorMs = 0;
+
+    if (typeof onSnapshot === 'function') {
+      onSnapshot(state);
+    }
+
+    rafId = requestAnimationFrame(frame);
+  }
+
+  function stop() {
+    if (!running) return;
+    running = false;
+    if (rafId !== null) {
+      cancelAnimationFrame(rafId);
+      rafId = null;
+    }
+    lastTimestampMs = null;
+  }
+
+  function dispatch(action) {
+    pendingActions.push(action);
+  }
+
+  function getState() {
+    return state;
+  }
+
+  return {
+    start,
+    stop,
+    dispatch,
+    getState,
+  };
+}

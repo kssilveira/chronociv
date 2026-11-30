@@ -1,0 +1,168 @@
+import { BUILDINGS, RESOURCES, TICKS_PER_SECOND } from './definitions.js';
+
+const RESOURCE_PRECISION = 1e6;
+const EPSILON = 1e-9;
+
+function roundResource(value) {
+  return Math.round(value * RESOURCE_PRECISION) / RESOURCE_PRECISION;
+}
+
+function clamp(value, min, max) {
+  return Math.min(max, Math.max(min, value));
+}
+
+/**
+ * Create a fresh, JSON-serializable initial GameState.
+ */
+export function createInitialState() {
+  const resources = {};
+  for (const id of Object.keys(RESOURCES)) {
+    resources[id] = 0;
+  }
+
+  const buildings = {};
+  for (const id of Object.keys(BUILDINGS)) {
+    buildings[id] = 0;
+  }
+
+  return {
+    version: 1,
+    tick: 0,
+    resources,
+    buildings,
+  };
+}
+
+/**
+ * Compute the scaled resource cost for the next unit of a building.
+ */
+export function getBuildingCost(buildingId, count) {
+  const building = BUILDINGS[buildingId];
+  if (!building) {
+    throw new Error(`Unknown building: ${buildingId}`);
+  }
+  if (!Number.isInteger(count) || count < 0) {
+    throw new Error(`Invalid building count for ${buildingId}: ${count}`);
+  }
+
+  const cost = {};
+  const multiplier = Math.pow(building.costRatio, count);
+  for (const [resourceId, baseAmount] of Object.entries(building.baseCost)) {
+    cost[resourceId] = Math.ceil(baseAmount * multiplier);
+  }
+  return cost;
+}
+
+/**
+ * Compute storage caps for all defined resources.
+ */
+export function getResourceCaps(_state) {
+  const caps = {};
+  for (const [id, def] of Object.entries(RESOURCES)) {
+    caps[id] = def.baseCap;
+  }
+  return caps;
+}
+
+/**
+ * Compute net per-second production rates for all defined resources.
+ */
+export function getResourceRates(state) {
+  const rates = {};
+  for (const id of Object.keys(RESOURCES)) {
+    rates[id] = 0;
+  }
+
+  for (const [buildingId, def] of Object.entries(BUILDINGS)) {
+    const count = state.buildings?.[buildingId] ?? 0;
+    if (count <= 0) continue;
+
+    for (const [resourceId, perSecond] of Object.entries(def.productionPerSecond)) {
+      rates[resourceId] = roundResource((rates[resourceId] ?? 0) + count * perSecond);
+    }
+  }
+
+  return rates;
+}
+
+/**
+ * Check whether the current state has enough resources to pay `cost`.
+ */
+export function canAfford(state, cost) {
+  for (const [resourceId, amount] of Object.entries(cost)) {
+    const available = state.resources?.[resourceId] ?? 0;
+    if (available + EPSILON < amount) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Advance the simulation by one fixed tick, applying queued player actions first.
+ */
+export function tick(state, actions = []) {
+  const next = {
+    version: state.version,
+    tick: state.tick,
+    resources: { ...state.resources },
+    buildings: { ...state.buildings },
+  };
+  const events = [];
+  const caps = getResourceCaps(next);
+
+  for (const action of actions) {
+    if (!action || typeof action !== 'object') continue;
+
+    if (action.type === 'GATHER') {
+      const def = RESOURCES[action.resourceId];
+      if (!def) continue;
+
+      const before = next.resources[def.id] ?? 0;
+      const cap = caps[def.id] ?? Infinity;
+      const after = roundResource(clamp(before + def.gatherAmount, 0, cap));
+      const delta = roundResource(after - before);
+      next.resources[def.id] = after;
+
+      if (delta > 0) {
+        events.push({
+          type: 'GATHERED',
+          resourceId: def.id,
+          amount: delta,
+        });
+      }
+    } else if (action.type === 'BUY_BUILDING') {
+      const building = BUILDINGS[action.buildingId];
+      if (!building) continue;
+
+      const currentCount = next.buildings[building.id] ?? 0;
+      const cost = getBuildingCost(building.id, currentCount);
+      if (!canAfford(next, cost)) continue;
+
+      for (const [resourceId, amount] of Object.entries(cost)) {
+        const currentAmount = next.resources[resourceId] ?? 0;
+        next.resources[resourceId] = roundResource(Math.max(0, currentAmount - amount));
+      }
+
+      const newCount = currentCount + 1;
+      next.buildings[building.id] = newCount;
+      events.push({
+        type: 'BUILDING_PURCHASED',
+        buildingId: building.id,
+        count: newCount,
+        cost,
+      });
+    }
+  }
+
+  const rates = getResourceRates(next);
+  for (const [resourceId, perSecond] of Object.entries(rates)) {
+    const before = next.resources[resourceId] ?? 0;
+    const cap = caps[resourceId] ?? Infinity;
+    const perTick = perSecond / TICKS_PER_SECOND;
+    next.resources[resourceId] = roundResource(clamp(before + perTick, 0, cap));
+  }
+
+  next.tick += 1;
+  return { state: next, events };
+}

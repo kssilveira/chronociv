@@ -1,0 +1,194 @@
+import { BUILDINGS, RESOURCES } from '../engine/definitions.js';
+import {
+  canAfford,
+  getBuildingCost,
+  getResourceCaps,
+  getResourceRates,
+} from '../engine/simulation.js';
+
+const integerFormatter = new Intl.NumberFormat('en-US', {
+  maximumFractionDigits: 0,
+});
+
+const decimalFormatter = new Intl.NumberFormat('en-US', {
+  minimumFractionDigits: 1,
+  maximumFractionDigits: 1,
+});
+
+function formatAmount(value, rate) {
+  const isWhole = Math.abs(value - Math.round(value)) < 1e-6;
+  if (isWhole && rate === 0) {
+    return integerFormatter.format(Math.round(value));
+  }
+  return decimalFormatter.format(value);
+}
+
+function formatRate(rate) {
+  const sign = rate >= 0 ? '+' : '';
+  return `${sign}${decimalFormatter.format(rate)}/s`;
+}
+
+function formatCost(cost) {
+  return Object.entries(cost)
+    .map(([resourceId, amount]) => {
+      const name = RESOURCES[resourceId]?.name ?? resourceId;
+      return `${integerFormatter.format(amount)} ${name}`;
+    })
+    .join(', ');
+}
+
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+/**
+ * Mount the ChronoCiv UI once into `root` and return an `update(state)` handle
+ * that mutates existing DOM nodes in place.
+ */
+export function mountUI(root, { onGather, onBuyBuilding }) {
+  const foodDef = RESOURCES.food;
+  const gardenDef = BUILDINGS.gardenPlot;
+
+  const shell = el('div', 'app-shell');
+
+  // Header
+  const header = el('header', 'top-bar');
+  const titleGroup = el('div', 'title-group');
+  const title = el('h1', 'brand-title', 'ChronoCiv');
+  const eraBadge = el('span', 'era-badge', 'Era I · Dawn Camp');
+  titleGroup.append(title, eraBadge);
+  header.append(titleGroup);
+
+  // Main two-column grid
+  const main = el('main', 'workspace');
+
+  // Resources panel
+  const resourcesPanel = el('section', 'panel resources-panel');
+  resourcesPanel.setAttribute('aria-labelledby', 'resources-heading');
+  const resourcesHeading = el('h2', 'panel-title', 'Resources');
+  resourcesHeading.id = 'resources-heading';
+
+  const resourceCard = el('div', 'resource-card');
+  const resourceRow = el('div', 'resource-header');
+  const resourceNameGroup = el('div', 'resource-name-group');
+  const resourceName = el('span', 'resource-name', foodDef.name);
+  const fullBadge = el('span', 'status-pill status-full', 'Full');
+  fullBadge.hidden = true;
+  resourceNameGroup.append(resourceName, fullBadge);
+
+  const resourceStats = el('div', 'resource-stats');
+  const resourceAmount = el('span', 'resource-amount', '0 / 1,000');
+  const resourceRate = el('span', 'resource-rate', '+0.0/s');
+  resourceStats.append(resourceAmount, resourceRate);
+
+  resourceRow.append(resourceNameGroup, resourceStats);
+
+  const progressTrack = el('div', 'progress-track');
+  progressTrack.setAttribute('role', 'progressbar');
+  progressTrack.setAttribute('aria-label', `${foodDef.name} storage`);
+  progressTrack.setAttribute('aria-valuemin', '0');
+  progressTrack.setAttribute('aria-valuemax', String(foodDef.baseCap));
+  progressTrack.setAttribute('aria-valuenow', '0');
+
+  const progressFill = el('div', 'progress-fill');
+  progressTrack.append(progressFill);
+
+  const resourceDesc = el('p', 'resource-description', foodDef.description);
+
+  resourceCard.append(resourceRow, progressTrack, resourceDesc);
+  resourcesPanel.append(resourcesHeading, resourceCard);
+
+  // Settlement panel
+  const settlementPanel = el('section', 'panel settlement-panel');
+  settlementPanel.setAttribute('aria-labelledby', 'settlement-heading');
+  const settlementHeading = el('h2', 'panel-title', 'Settlement');
+  settlementHeading.id = 'settlement-heading';
+
+  // Gather action
+  const actionGroup = el('div', 'control-group');
+  const actionLabel = el('h3', 'section-subtitle', 'Foraging');
+  const gatherButton = el('button', 'action-btn gather-btn');
+  gatherButton.type = 'button';
+  const gatherTitle = el('span', 'btn-title', `Gather ${foodDef.name}`);
+  const gatherMeta = el(
+    'span',
+    'btn-meta',
+    `+${integerFormatter.format(foodDef.gatherAmount)} ${foodDef.name}`,
+  );
+  gatherButton.append(gatherTitle, gatherMeta);
+  gatherButton.addEventListener('click', () => {
+    onGather?.(foodDef.id);
+  });
+  actionGroup.append(actionLabel, gatherButton);
+
+  // Buildings section
+  const buildingGroup = el('div', 'control-group');
+  const buildingLabel = el('h3', 'section-subtitle', 'Structures');
+  const gardenButton = el('button', 'action-btn building-btn');
+  gardenButton.type = 'button';
+
+  const gardenHeader = el('div', 'building-header');
+  const gardenTitle = el('span', 'btn-title', gardenDef.name);
+  const gardenCount = el('span', 'building-count', '0');
+  gardenHeader.append(gardenTitle, gardenCount);
+
+  const gardenDesc = el('p', 'building-desc', gardenDef.description);
+
+  const gardenFooter = el('div', 'building-footer');
+  const gardenOutput = el(
+    'span',
+    'building-output',
+    `+${decimalFormatter.format(gardenDef.productionPerSecond.food)} ${foodDef.name}/s`,
+  );
+  const gardenCost = el('span', 'building-cost', `Cost: ${formatCost(gardenDef.baseCost)}`);
+  gardenFooter.append(gardenOutput, gardenCost);
+
+  gardenButton.append(gardenHeader, gardenDesc, gardenFooter);
+  gardenButton.addEventListener('click', () => {
+    onBuyBuilding?.(gardenDef.id);
+  });
+
+  buildingGroup.append(buildingLabel, gardenButton);
+  settlementPanel.append(settlementHeading, actionGroup, buildingGroup);
+
+  main.append(resourcesPanel, settlementPanel);
+  shell.append(header, main);
+  root.replaceChildren(shell);
+
+  function update(state) {
+    const caps = getResourceCaps(state);
+    const rates = getResourceRates(state);
+
+    const foodAmount = state.resources[foodDef.id] ?? 0;
+    const foodCap = caps[foodDef.id] ?? foodDef.baseCap;
+    const foodRate = rates[foodDef.id] ?? 0;
+    const isFull = foodAmount >= foodCap - 1e-6;
+    const fillPct = foodCap > 0 ? Math.min(100, Math.max(0, (foodAmount / foodCap) * 100)) : 0;
+
+    resourceAmount.textContent = `${formatAmount(foodAmount, foodRate)} / ${integerFormatter.format(foodCap)}`;
+    resourceRate.textContent = formatRate(foodRate);
+    resourceRate.classList.toggle('is-positive', foodRate > 0);
+    fullBadge.hidden = !isFull;
+    resourceCard.classList.toggle('is-full', isFull);
+
+    progressFill.style.width = `${fillPct.toFixed(2)}%`;
+    progressTrack.setAttribute('aria-valuemax', String(foodCap));
+    progressTrack.setAttribute('aria-valuenow', String(Math.round(foodAmount * 10) / 10));
+
+    gatherButton.disabled = isFull;
+
+    const ownedGardenPlots = state.buildings[gardenDef.id] ?? 0;
+    const nextCost = getBuildingCost(gardenDef.id, ownedGardenPlots);
+    const affordable = canAfford(state, nextCost);
+
+    gardenCount.textContent = integerFormatter.format(ownedGardenPlots);
+    gardenCost.textContent = `Cost: ${formatCost(nextCost)}`;
+    gardenButton.disabled = !affordable;
+    gardenButton.classList.toggle('is-affordable', affordable);
+  }
+
+  return { update };
+}
