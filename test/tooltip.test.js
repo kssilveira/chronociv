@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { computeTooltipPosition } from '../src/ui/tooltip.js';
+import { computeTooltipPosition, getTooltipContent } from '../src/ui/tooltip.js';
 
 test('computeTooltipPosition centers above target when enough space exists', () => {
   const pos = computeTooltipPosition({
@@ -71,4 +71,46 @@ test('computeTooltipPosition clamps vertically when viewport is short', () => {
     top: 142,
     placement: 'bottom',
   });
+});
+
+test('getTooltipContent returns trimmed description and effect or null when empty', () => {
+  assert.deepEqual(
+    getTooltipContent({
+      dataset: {
+        tooltip: '  Tended soil beds.  ',
+        tooltipEffect: ' +0.8 Food/s ',
+      },
+    }),
+    {
+      description: 'Tended soil beds.',
+      effect: '+0.8 Food/s',
+    },
+  );
+
+  assert.deepEqual(
+    getTooltipContent({
+      dataset: {
+        tooltip: 'Staple provisions.',
+      },
+    }),
+    {
+      description: 'Staple provisions.',
+      effect: '',
+    },
+  );
+
+  assert.deepEqual(
+    getTooltipContent({
+      dataset: {
+        tooltipEffect: 'Unlocks Farmer',
+      },
+    }),
+    {
+      description: '',
+      effect: 'Unlocks Farmer',
+    },
+  );
+
+  assert.equal(getTooltipContent({ dataset: { tooltip: '   ', tooltipEffect: '' } }), null);
+  assert.equal(getTooltipContent(null), null);
 });

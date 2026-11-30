@@ -627,11 +627,6 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
-.building-output {
-  color: var(--accent-sage);
-  font-weight: 600;
-}
-
 .building-cost {
   color: var(--accent-amber);
   font-weight: 600;
@@ -699,17 +694,6 @@ body {
 
 .tech-status-badge[hidden] {
   display: none;
-}
-
-.recipe-output-badge {
-  font-size: 0.78rem;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-  color: var(--accent-sage);
-  background: var(--accent-sage-dim);
-  border: 1px solid rgba(111, 185, 143, 0.38);
-  padding: 0.1rem 0.5rem;
-  border-radius: 999px;
 }
 
 .workforce-summary {
@@ -807,10 +791,6 @@ body {
   opacity: 0.4;
   cursor: not-allowed;
   border-color: var(--border-subtle);
-}
-
-.job-per-worker {
-  color: var(--text-secondary);
 }
 
 .building-progress-track {
@@ -982,6 +962,9 @@ body {
   left: 0;
   z-index: 1000;
   pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
   width: max-content;
   max-width: min(280px, calc(100vw - 16px));
   background: #101216;
@@ -999,6 +982,22 @@ body {
     opacity 110ms ease,
     visibility 110ms ease,
     transform 110ms ease;
+}
+
+.ui-tooltip-desc[hidden],
+.ui-tooltip-effect[hidden] {
+  display: none;
+}
+
+.ui-tooltip-effect {
+  color: var(--accent-sage);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.ui-tooltip-desc:not([hidden]) + .ui-tooltip-effect {
+  padding-top: 0.3rem;
+  border-top: 1px solid var(--border-subtle);
 }
 
 .ui-tooltip.is-below {

@@ -38,6 +38,20 @@ export function computeTooltipPosition({
   };
 }
 
+const TOOLTIP_SELECTOR = '[data-tooltip], [data-tooltip-effect]';
+
+/**
+ * Extract trimmed description and effect text from a tooltip target element.
+ */
+export function getTooltipContent(target) {
+  const description = target?.dataset?.tooltip?.trim() ?? '';
+  const effect = target?.dataset?.tooltipEffect?.trim() ?? '';
+  if (!description && !effect) {
+    return null;
+  }
+  return { description, effect };
+}
+
 function isFocusVisible(element) {
   try {
     return element?.matches?.(':focus-visible') ?? true;
@@ -47,7 +61,7 @@ function isFocusVisible(element) {
 }
 
 /**
- * Mount a shared floating tooltip controller inside `container` for `[data-tooltip]` targets.
+ * Mount a shared floating tooltip controller inside `container` for tooltip targets.
  */
 export function createTooltipController(container, { id = 'chronociv-tooltip' } = {}) {
   const tooltipEl = document.createElement('div');
@@ -55,9 +69,21 @@ export function createTooltipController(container, { id = 'chronociv-tooltip' } 
   tooltipEl.className = 'ui-tooltip';
   tooltipEl.setAttribute('role', 'tooltip');
   tooltipEl.setAttribute('aria-hidden', 'true');
+
+  const descEl = document.createElement('div');
+  descEl.className = 'ui-tooltip-desc';
+  descEl.hidden = true;
+
+  const effectEl = document.createElement('div');
+  effectEl.className = 'ui-tooltip-effect';
+  effectEl.hidden = true;
+
+  tooltipEl.append(descEl, effectEl);
   container.append(tooltipEl);
 
   let activeTarget = null;
+  let lastDescription = '';
+  let lastEffect = '';
 
   function clearDescribedBy(target) {
     if (target && target.getAttribute('aria-describedby') === id) {
@@ -68,13 +94,15 @@ export function createTooltipController(container, { id = 'chronociv-tooltip' } 
   function hide() {
     clearDescribedBy(activeTarget);
     activeTarget = null;
+    lastDescription = '';
+    lastEffect = '';
     tooltipEl.classList.remove('is-visible');
     tooltipEl.setAttribute('aria-hidden', 'true');
   }
 
   function show(target) {
-    const text = target?.dataset?.tooltip?.trim();
-    if (!text || target.hidden) {
+    const content = getTooltipContent(target);
+    if (!content || target.hidden) {
       hide();
       return;
     }
@@ -84,7 +112,12 @@ export function createTooltipController(container, { id = 'chronociv-tooltip' } 
     }
 
     activeTarget = target;
-    tooltipEl.textContent = text;
+    lastDescription = content.description;
+    lastEffect = content.effect;
+    descEl.textContent = content.description;
+    descEl.hidden = !content.description;
+    effectEl.textContent = content.effect;
+    effectEl.hidden = !content.effect;
     tooltipEl.setAttribute('aria-hidden', 'false');
 
     const targetRect = target.getBoundingClientRect();
@@ -107,8 +140,20 @@ export function createTooltipController(container, { id = 'chronociv-tooltip' } 
   }
 
   function sync() {
-    if (activeTarget && (activeTarget.hidden || !activeTarget.isConnected)) {
+    if (!activeTarget) {
+      return;
+    }
+    if (activeTarget.hidden || !activeTarget.isConnected) {
       hide();
+      return;
+    }
+    const content = getTooltipContent(activeTarget);
+    if (!content) {
+      hide();
+      return;
+    }
+    if (content.description !== lastDescription || content.effect !== lastEffect) {
+      show(activeTarget);
     }
   }
 
@@ -116,7 +161,7 @@ export function createTooltipController(container, { id = 'chronociv-tooltip' } 
     if (event.pointerType === 'touch') {
       return;
     }
-    const target = event.target?.closest?.('[data-tooltip]');
+    const target = event.target?.closest?.(TOOLTIP_SELECTOR);
     if (target) {
       if (target !== activeTarget) {
         show(target);
@@ -130,7 +175,7 @@ export function createTooltipController(container, { id = 'chronociv-tooltip' } 
     if (!activeTarget) {
       return;
     }
-    const nextTarget = event.relatedTarget?.closest?.('[data-tooltip]');
+    const nextTarget = event.relatedTarget?.closest?.(TOOLTIP_SELECTOR);
     if (nextTarget !== activeTarget) {
       hide();
     }
@@ -141,7 +186,7 @@ export function createTooltipController(container, { id = 'chronociv-tooltip' } 
   });
 
   container.addEventListener('focusin', (event) => {
-    const target = event.target?.closest?.('[data-tooltip]');
+    const target = event.target?.closest?.(TOOLTIP_SELECTOR);
     if (target && isFocusVisible(event.target)) {
       show(target);
     }

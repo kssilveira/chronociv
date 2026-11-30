@@ -367,18 +367,17 @@ export function mountUI(
   for (const def of Object.values(RECIPES)) {
     const card = el('div', 'recipe-card');
     card.dataset.tooltip = def.description;
+    card.dataset.tooltipEffect = `Yields ${formatResourceList(def.outputs)}`;
     const button = el('button', 'action-btn building-btn');
     button.type = 'button';
 
     const cardHeader = el('div', 'building-header');
     const cardTitle = el('span', 'btn-title', def.name);
-    const outputBadge = el('span', 'recipe-output-badge', `+${formatResourceList(def.outputs)}`);
-    cardHeader.append(cardTitle, outputBadge);
+    cardHeader.append(cardTitle);
 
     const footerEl = el('div', 'building-footer');
-    const outputEl = el('span', 'building-output', `Yields ${formatResourceList(def.outputs)}`);
     const costEl = el('span', 'building-cost', `Cost: ${formatResourceList(def.inputs)}`);
-    footerEl.append(outputEl, costEl);
+    footerEl.append(costEl);
 
     button.append(cardHeader, footerEl);
     button.addEventListener('click', () => {
@@ -424,6 +423,7 @@ export function mountUI(
   for (const def of Object.values(TECHNOLOGIES)) {
     const card = el('div', 'tech-card');
     card.dataset.tooltip = def.description;
+    card.dataset.tooltipEffect = def.effectLabel;
     const button = el('button', 'action-btn building-btn');
     button.type = 'button';
 
@@ -434,9 +434,8 @@ export function mountUI(
     cardHeader.append(cardTitle, statusBadge);
 
     const footerEl = el('div', 'building-footer');
-    const effectEl = el('span', 'building-output', def.effectLabel);
     const costEl = el('span', 'building-cost', `Cost: ${formatResourceList(def.cost)}`);
-    footerEl.append(effectEl, costEl);
+    footerEl.append(costEl);
 
     button.append(cardHeader, footerEl);
     button.addEventListener('click', () => {
@@ -490,6 +489,7 @@ export function mountUI(
   for (const def of Object.values(BUILDINGS)) {
     const card = el('div', 'building-card');
     card.dataset.tooltip = def.description;
+    card.dataset.tooltipEffect = formatBuildingEffect(def);
 
     const button = el('button', 'action-btn building-btn');
     button.type = 'button';
@@ -500,9 +500,8 @@ export function mountUI(
     cardHeader.append(cardTitle, countEl);
 
     const footerEl = el('div', 'building-footer');
-    const outputEl = el('span', 'building-output', formatBuildingEffect(def));
     const costEl = el('span', 'building-cost', `Cost: ${formatResourceList(def.baseCost)}`);
-    footerEl.append(outputEl, costEl);
+    footerEl.append(costEl);
 
     button.append(cardHeader, footerEl);
     button.addEventListener('click', () => {
@@ -573,6 +572,7 @@ export function mountUI(
   for (const def of Object.values(JOBS)) {
     const card = el('div', 'job-card');
     card.dataset.tooltip = def.description;
+    card.dataset.tooltipEffect = `${formatRateMap(def.productionPerSecond)} each`;
     const mainEl = el('div', 'job-main');
 
     const jobHeader = el('div', 'job-header');
@@ -599,16 +599,7 @@ export function mountUI(
     stepper.append(minusBtn, plusBtn);
     jobHeader.append(jobTitleGroup, stepper);
 
-    const footerEl = el('div', 'building-footer');
-    const zeroRates = {};
-    for (const resourceId of Object.keys(def.productionPerSecond)) {
-      zeroRates[resourceId] = 0;
-    }
-    const perWorkerEl = el('span', 'job-per-worker', `${formatRateMap(def.productionPerSecond)} each`);
-    const totalOutputEl = el('span', 'building-output', formatRateMap(zeroRates));
-    footerEl.append(perWorkerEl, totalOutputEl);
-
-    mainEl.append(jobHeader, footerEl);
+    mainEl.append(jobHeader);
 
     const controlsEl = el('div', 'building-controls');
     const statusEl = el('span', 'building-eta', 'Build a Hut for settlers');
@@ -628,8 +619,6 @@ export function mountUI(
       countEl: jobCount,
       minusBtn,
       plusBtn,
-      perWorkerEl,
-      totalOutputEl,
       statusEl,
       autoToggle,
       autoCheckbox,
@@ -986,8 +975,13 @@ export function mountUI(
         perWorkerRates[resourceId] = effectivePerSecond;
         totalRates[resourceId] = assigned * effectivePerSecond;
       }
-      card.perWorkerEl.textContent = `${formatRateMap(perWorkerRates)} each`;
-      card.totalOutputEl.textContent = formatRateMap(totalRates);
+      const effectText =
+        assigned > 0
+          ? `${formatRateMap(perWorkerRates)} each · Total: ${formatRateMap(totalRates)}`
+          : `${formatRateMap(perWorkerRates)} each`;
+      if (card.card.dataset.tooltipEffect !== effectText) {
+        card.card.dataset.tooltipEffect = effectText;
+      }
 
       if (!unlocked) {
         card.statusEl.textContent = formatRequirementText(card.def.requires);
