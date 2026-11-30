@@ -33,6 +33,7 @@ import {
   isBuildingUnlocked,
   isExpeditionUnlocked,
   isJobUnlocked,
+  isRecipeUnlocked,
   isRequirementMet,
   isTechResearched,
   isTechUnlocked,
@@ -134,16 +135,28 @@ function formatBuildingEffect(def) {
   return parts.join(' · ');
 }
 
-function formatRequirementText(requires) {
-  const parts = [];
-  for (const [buildingId, minCount] of Object.entries(requires?.buildings ?? {})) {
+function formatRequirementParts(requires, parts = []) {
+  if (!requires) return parts;
+  if (Array.isArray(requires.any) && requires.any.length > 0) {
+    return formatRequirementParts(requires.any[0], parts);
+  }
+  for (const [buildingId, minCount] of Object.entries(requires.buildings ?? {})) {
     const name = BUILDINGS[buildingId]?.name ?? buildingId;
     parts.push(`${integerFormatter.format(minCount)} ${name}`);
   }
-  for (const techId of requires?.technologies ?? []) {
+  for (const techId of requires.technologies ?? []) {
     const name = TECHNOLOGIES[techId]?.name ?? techId;
     parts.push(name);
   }
+  for (const [resourceId, minAmount] of Object.entries(requires.resources ?? {})) {
+    const name = RESOURCES[resourceId]?.name ?? resourceId;
+    parts.push(`${integerFormatter.format(minAmount)} ${name}`);
+  }
+  return parts;
+}
+
+function formatRequirementText(requires) {
+  const parts = formatRequirementParts(requires);
   return parts.length > 0 ? `Requires ${parts.join(', ')}` : '';
 }
 
@@ -239,7 +252,8 @@ export function mountUI(
   let jobQuantity = sanitizeJobQuantity(initialJobQuantity);
 
   function isHideLockedOrMaxEnabled(timelineId = activeTimelineId) {
-    return Boolean(timelineId && hideLockedOrMaxByTimeline[timelineId] === true);
+    if (!timelineId) return true;
+    return hideLockedOrMaxByTimeline[timelineId] !== false;
   }
   const shell = el('div', 'app-shell');
 
@@ -406,11 +420,13 @@ export function mountUI(
   const hideLockedOrMaxToggle = el('label', 'section-toggle hide-locked-max-toggle');
   hideLockedOrMaxToggle.dataset.tooltip =
     'Hide locked, researched, maxed, and full-output items in this timeline';
-  setTooltipStatus(hideLockedOrMaxToggle, 'Showing all items', 'muted');
+  setTooltipStatus(hideLockedOrMaxToggle, 'Hiding locked and maxed items', 'ready');
+  hideLockedOrMaxToggle.classList.add('is-active');
   const hideLockedOrMaxLabel = el('span', 'section-toggle-label', 'Hide locked/max');
   const hideLockedOrMaxCheckbox = document.createElement('input');
   hideLockedOrMaxCheckbox.type = 'checkbox';
   hideLockedOrMaxCheckbox.className = 'auto-buy-checkbox';
+  hideLockedOrMaxCheckbox.checked = true;
   hideLockedOrMaxCheckbox.setAttribute('aria-label', 'Hide locked/max');
   const hideLockedOrMaxSwitch = el('span', 'toggle-switch');
   hideLockedOrMaxSwitch.setAttribute('aria-hidden', 'true');
@@ -433,14 +449,14 @@ export function mountUI(
 
   hideLockedOrMaxCheckbox.addEventListener('change', () => {
     if (!activeTimelineId) {
-      hideLockedOrMaxCheckbox.checked = false;
+      hideLockedOrMaxCheckbox.checked = true;
       return;
     }
     const enabled = hideLockedOrMaxCheckbox.checked;
     if (enabled) {
-      hideLockedOrMaxByTimeline[activeTimelineId] = true;
-    } else {
       delete hideLockedOrMaxByTimeline[activeTimelineId];
+    } else {
+      hideLockedOrMaxByTimeline[activeTimelineId] = false;
     }
     syncHideLockedOrMaxToggleUI();
     syncVisibility();
@@ -1214,35 +1230,47 @@ export function mountUI(
     }
 
     for (const [recipeId, card] of recipeCards.entries()) {
-      const unlocked = card.def.requires ? isRequirementMet(state, card.def.requires) : true;
-      const hasRoom = hasRecipeOutputRoom(state, recipeId);
-      const craftable = unlocked && canCraftRecipe(state, recipeId);
-      const afford = getTimeToAfford(state, card.def.inputs);
-      const progress = getCostProgress(state, card.def.inputs);
+      const unlocked = isRecipeUnlocked(state, recipeId);
       const autoEnabled = Boolean(autoplay?.recipes?.[recipeId]);
 
-      card.hideWhenFiltered = !unlocked || !hasRoom;
-      card.button.disabled = !craftable;
-      card.button.classList.toggle('is-affordable', craftable);
+      card.card.classList.toggle('is-locked', !unlocked);
 
-      card.progressFill.style.width = `${(progress * 100).toFixed(2)}%`;
-      card.progressFill.classList.toggle('is-ready', craftable);
-      card.progressFill.classList.toggle('is-waiting', !craftable && afford.status === 'waiting');
-      card.progressFill.classList.toggle('is-capped', !hasRoom || afford.status === 'capped');
-
-      if (!hasRoom) {
-        const outputNames = Object.keys(card.def.outputs)
-          .map((resId) => RESOURCES[resId]?.name ?? resId)
-          .join(', ');
-        setTooltipStatus(card.card, `${outputNames} full`, 'capped');
-      } else if (afford.status === 'ready') {
-        setTooltipStatus(card.card, 'Ready', 'ready');
-      } else if (afford.status === 'waiting') {
-        setTooltipStatus(card.card, `Ready in ${formatDuration(afford.seconds / speed)}`, 'waiting');
-      } else if (afford.status === 'capped') {
-        setTooltipStatus(card.card, 'Exceeds cap', 'capped');
+      if (!unlocked) {
+        card.hideWhenFiltered = true;
+        card.button.disabled = true;
+        card.button.classList.remove('is-affordable');
+        card.progressFill.style.width = '0%';
+        card.progressFill.classList.remove('is-ready', 'is-waiting', 'is-capped');
+        setTooltipStatus(card.card, formatRequirementText(card.def.requires), 'muted');
       } else {
-        setTooltipStatus(card.card, 'Ready in —', 'muted');
+        const hasRoom = hasRecipeOutputRoom(state, recipeId);
+        const craftable = canCraftRecipe(state, recipeId);
+        const afford = getTimeToAfford(state, card.def.inputs);
+        const progress = getCostProgress(state, card.def.inputs);
+
+        card.hideWhenFiltered = !hasRoom;
+        card.button.disabled = !craftable;
+        card.button.classList.toggle('is-affordable', craftable);
+
+        card.progressFill.style.width = `${(progress * 100).toFixed(2)}%`;
+        card.progressFill.classList.toggle('is-ready', craftable);
+        card.progressFill.classList.toggle('is-waiting', !craftable && afford.status === 'waiting');
+        card.progressFill.classList.toggle('is-capped', !hasRoom || afford.status === 'capped');
+
+        if (!hasRoom) {
+          const outputNames = Object.keys(card.def.outputs)
+            .map((resId) => RESOURCES[resId]?.name ?? resId)
+            .join(', ');
+          setTooltipStatus(card.card, `${outputNames} full`, 'capped');
+        } else if (afford.status === 'ready') {
+          setTooltipStatus(card.card, 'Ready', 'ready');
+        } else if (afford.status === 'waiting') {
+          setTooltipStatus(card.card, `Ready in ${formatDuration(afford.seconds / speed)}`, 'waiting');
+        } else if (afford.status === 'capped') {
+          setTooltipStatus(card.card, 'Exceeds cap', 'capped');
+        } else {
+          setTooltipStatus(card.card, 'Ready in —', 'muted');
+        }
       }
 
       card.autoCheckbox.checked = autoEnabled;

@@ -63,21 +63,46 @@ export function createInitialState() {
 }
 
 /**
- * Check whether all building and technology requirements in `requires` are met.
+ * Check whether all building, technology, resource, and alternative requirements in `requires` are met.
  */
 export function isRequirementMet(state, requires) {
   if (!requires) {
     return true;
   }
 
-  for (const [buildingId, minCount] of Object.entries(requires.buildings ?? {})) {
-    if ((state.buildings?.[buildingId] ?? 0) < minCount) {
-      return false;
+  if (requires.buildings) {
+    for (const buildingId in requires.buildings) {
+      if ((state.buildings?.[buildingId] ?? 0) < requires.buildings[buildingId]) {
+        return false;
+      }
     }
   }
 
-  for (const techId of requires.technologies ?? []) {
-    if (state.technologies?.[techId] !== true) {
+  if (requires.technologies) {
+    for (let i = 0; i < requires.technologies.length; i += 1) {
+      if (state.technologies?.[requires.technologies[i]] !== true) {
+        return false;
+      }
+    }
+  }
+
+  if (requires.resources) {
+    for (const resourceId in requires.resources) {
+      if ((state.resources?.[resourceId] ?? 0) + EPSILON < requires.resources[resourceId]) {
+        return false;
+      }
+    }
+  }
+
+  if (Array.isArray(requires.any) && requires.any.length > 0) {
+    let matched = false;
+    for (let i = 0; i < requires.any.length; i += 1) {
+      if (isRequirementMet(state, requires.any[i])) {
+        matched = true;
+        break;
+      }
+    }
+    if (!matched) {
       return false;
     }
   }
@@ -569,12 +594,25 @@ export function hasRecipeOutputRoom(state, recipeId) {
 }
 
 /**
- * Check whether `recipeId` can be crafted with current resources and storage room.
+ * Check whether `recipeId` is unlocked in the given state.
+ */
+export function isRecipeUnlocked(state, recipeId) {
+  const recipe = RECIPES[recipeId];
+  if (!recipe) return false;
+  return isRequirementMet(state, recipe.requires);
+}
+
+/**
+ * Check whether `recipeId` can be crafted with current unlock status, resources, and storage room.
  */
 export function canCraftRecipe(state, recipeId) {
   const recipe = RECIPES[recipeId];
   if (!recipe) return false;
-  return canAfford(state, recipe.inputs) && hasRecipeOutputRoom(state, recipeId);
+  return (
+    isRecipeUnlocked(state, recipeId) &&
+    canAfford(state, recipe.inputs) &&
+    hasRecipeOutputRoom(state, recipeId)
+  );
 }
 
 /**
@@ -1213,6 +1251,7 @@ function getTicksUntilNextEvent(state, autoplay) {
   if (autoplay?.recipes && typeof autoplay.recipes === 'object') {
     for (const [recipeId, def] of Object.entries(RECIPES)) {
       if (autoplay.recipes[recipeId] !== true) continue;
+      if (!isRecipeUnlocked(state, recipeId)) continue;
       if (!hasRecipeOutputRoom(state, recipeId)) {
         for (const [resId, gain] of Object.entries(def.outputs)) {
           if (gain > 0 && (rates[resId] ?? 0) < -EPSILON) {
@@ -1319,6 +1358,7 @@ function getSafeTicksBeforeOtherAutoplay(state, autoplay, caps, effPerTick, excl
     for (const [recipeId, def] of Object.entries(RECIPES)) {
       if (autoplay.recipes[recipeId] !== true) continue;
       if (`R:${recipeId}` === excludedActionKey) continue;
+      if (!isRecipeUnlocked(state, recipeId)) continue;
       if (!hasRecipeOutputRoom(state, recipeId)) {
         const roomOpening = Object.entries(def.outputs).some(
           ([resId, gain]) => gain > 0 && (effPerTick[resId] ?? 0) < -EPSILON,

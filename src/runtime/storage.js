@@ -366,7 +366,7 @@ export function clearTimelinesWorkspace(storage = getDefaultStorage()) {
 }
 
 /**
- * Normalize a per-timeline "Hide locked/max" map, keeping only enabled timeline IDs.
+ * Normalize a per-timeline "Hide locked/max" map, preserving valid boolean overrides.
  */
 export function sanitizeHideLockedOrMaxByTimeline(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
@@ -374,8 +374,8 @@ export function sanitizeHideLockedOrMaxByTimeline(raw) {
   }
   const result = {};
   for (const [timelineId, enabled] of Object.entries(raw)) {
-    if (typeof timelineId === 'string' && timelineId.trim() !== '' && enabled === true) {
-      result[timelineId] = true;
+    if (typeof timelineId === 'string' && timelineId.trim() !== '' && typeof enabled === 'boolean') {
+      result[timelineId] = enabled;
     }
   }
   return result;

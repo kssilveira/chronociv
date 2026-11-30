@@ -31,6 +31,13 @@ export const RESOURCES = deepFreeze({
     description: 'Cut timber and bundled brushwood used for shelters and tools.',
     baseCap: 200,
     initialAmount: 0,
+    requires: {
+      any: [
+        { buildings: { hut: 1 } },
+        { buildings: { library: 1 } },
+        { buildings: { barn: 1 } },
+      ],
+    },
   },
   science: {
     id: 'science',
@@ -107,6 +114,12 @@ export const BUILDINGS = deepFreeze({
     storageBonus: {
       stamina: 50,
     },
+    requires: {
+      any: [
+        { resources: { wood: 1 } },
+        { buildings: { hut: 1 } },
+      ],
+    },
   },
   library: {
     id: 'library',
@@ -121,6 +134,11 @@ export const BUILDINGS = deepFreeze({
     },
     productionMultiplier: {
       science: 0.1,
+    },
+    requires: {
+      buildings: {
+        hut: 1,
+      },
     },
   },
   barn: {
@@ -146,6 +164,11 @@ export const RECIPES = deepFreeze({
     id: 'refineFood',
     name: 'Refine Food',
     description: 'Bundle surplus provisions and fibrous stalks into usable wood.',
+    requires: {
+      buildings: {
+        gardenPlot: 1,
+      },
+    },
     inputs: {
       food: 100,
     },
@@ -160,6 +183,11 @@ export const JOBS = deepFreeze({
     id: 'woodcutter',
     name: 'Woodcutter',
     description: 'Fells timber from nearby groves for a steady supply of wood.',
+    requires: {
+      buildings: {
+        hut: 1,
+      },
+    },
     productionPerSecond: {
       wood: 0.2,
     },

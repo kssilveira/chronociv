@@ -209,11 +209,12 @@ test('sanitizeState clamps out-of-range resources and resets invalid counts and 
   );
 
   // Locked Barn (agriculture: false) resets to 0 and clamps food/wood to base caps (1000/200)
+  // Monotonic Hut (hut: 1 with wood: 0) stays preserved
   assert.deepEqual(
     sanitizeState({
       version: 1,
       tick: 90,
-      resources: { food: 3500, wood: 400, science: 0 },
+      resources: { food: 3500, wood: 0, science: 0 },
       buildings: { gardenPlot: 2, hut: 1, library: 0, barn: 2 },
       jobs: { woodcutter: 1, scholar: 0, farmer: 0 },
       technologies: { agriculture: false },
@@ -221,9 +222,29 @@ test('sanitizeState clamps out-of-range resources and resets invalid counts and 
     {
       version: 1,
       tick: 90,
-      resources: { food: 1000, wood: 200, science: 0, stamina: 0, furs: 0, ivory: 0, whiteStags: 0 },
+      resources: { food: 1000, wood: 0, science: 0, stamina: 0, furs: 0, ivory: 0, whiteStags: 0 },
       buildings: { gardenPlot: 2, hut: 1, library: 0, barn: 0 },
       jobs: { woodcutter: 1, scholar: 0, farmer: 0, hunter: 0 },
+      technologies: { agriculture: false, archery: false },
+    },
+  );
+
+  // Locked Library (hut: 0) resets to 0 and clamps science to 0
+  assert.deepEqual(
+    sanitizeState({
+      version: 1,
+      tick: 92,
+      resources: { food: 50, wood: 25, science: 150 },
+      buildings: { gardenPlot: 2, hut: 0, library: 1, barn: 0 },
+      jobs: { woodcutter: 0, scholar: 0, farmer: 0 },
+      technologies: { agriculture: false },
+    }),
+    {
+      version: 1,
+      tick: 92,
+      resources: { food: 50, wood: 25, science: 0, stamina: 0, furs: 0, ivory: 0, whiteStags: 0 },
+      buildings: { gardenPlot: 2, hut: 0, library: 0, barn: 0 },
+      jobs: { woodcutter: 0, scholar: 0, farmer: 0, hunter: 0 },
       technologies: { agriculture: false, archery: false },
     },
   );
@@ -600,14 +621,14 @@ test('saveUiPreferences writes under chronociv:ui and round-trips safely', () =>
 
   assert.equal(
     saveUiPreferences(
-      { hideLockedOrMaxByTimeline: { 'timeline-1': true }, jobQuantity: 5 },
+      { hideLockedOrMaxByTimeline: { 'timeline-1': false, 'timeline-2': true }, jobQuantity: 5 },
       storage,
     ),
     true,
   );
   assert.ok(storage.raw.has(UI_PREFS_STORAGE_KEY));
   assert.deepEqual(loadUiPreferences(storage), {
-    hideLockedOrMaxByTimeline: { 'timeline-1': true },
+    hideLockedOrMaxByTimeline: { 'timeline-1': false, 'timeline-2': true },
     jobQuantity: 5,
   });
 
@@ -654,11 +675,14 @@ test('sanitizeUiPreferences and loadUiPreferences normalize invalid inputs and f
       'timeline-1': true,
       'timeline-2': false,
       'timeline-3': 'true',
+      'timeline-4': 'false',
+      'timeline-5': 0,
+      'timeline-6': 1,
       '': true,
-      '   ': true,
-      'timeline-4': true,
+      '   ': false,
+      'timeline-7': true,
     }),
-    { 'timeline-1': true, 'timeline-4': true },
+    { 'timeline-1': true, 'timeline-2': false, 'timeline-7': true },
   );
 
   assert.equal(sanitizeUiPreferences(null), null);
@@ -670,11 +694,11 @@ test('sanitizeUiPreferences and loadUiPreferences normalize invalid inputs and f
   assert.deepEqual(
     sanitizeUiPreferences({
       hideResearched: true,
-      hideLockedOrMaxByTimeline: { 'timeline-1': 'true', 'timeline-2': false },
+      hideLockedOrMaxByTimeline: { 'timeline-1': 'true', 'timeline-2': false, 'timeline-3': 1 },
       jobQuantity: 99,
     }),
     {
-      hideLockedOrMaxByTimeline: {},
+      hideLockedOrMaxByTimeline: { 'timeline-2': false },
       jobQuantity: 1,
     },
   );
@@ -695,14 +719,14 @@ test('sanitizeUiPreferences and loadUiPreferences normalize invalid inputs and f
       extra: 'ignored',
     }),
     {
-      hideLockedOrMaxByTimeline: { 'timeline-1': true },
+      hideLockedOrMaxByTimeline: { 'timeline-1': true, 'timeline-2': false },
       jobQuantity: 5,
     },
   );
   assert.deepEqual(
-    sanitizeUiPreferences({ hideLockedOrMaxByTimeline: { 'timeline-2': true } }),
+    sanitizeUiPreferences({ hideLockedOrMaxByTimeline: { 'timeline-2': false } }),
     {
-      hideLockedOrMaxByTimeline: { 'timeline-2': true },
+      hideLockedOrMaxByTimeline: { 'timeline-2': false },
       jobQuantity: 1,
     },
   );

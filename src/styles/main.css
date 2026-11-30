@@ -884,6 +884,7 @@ body {
 }
 
 .building-card.is-locked,
+.recipe-card.is-locked,
 .tech-card.is-locked,
 .job-card.is-locked,
 .expedition-card.is-locked {

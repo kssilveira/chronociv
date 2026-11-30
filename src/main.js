@@ -87,8 +87,8 @@ const ui = mountUI(root, {
   onToggleHideLockedOrMax(timelineId, enabled) {
     if (!timelineId) return;
     const nextMap = { ...uiPreferences.hideLockedOrMaxByTimeline };
-    if (enabled) {
-      nextMap[timelineId] = true;
+    if (enabled === false) {
+      nextMap[timelineId] = false;
     } else {
       delete nextMap[timelineId];
     }
@@ -107,7 +107,7 @@ const ui = mountUI(root, {
   onDeleteTimeline(timelineId) {
     const canDelete = (loop.getSnapshot().timelines?.length ?? 0) > 1;
     loop.deleteTimeline(timelineId);
-    if (canDelete && uiPreferences.hideLockedOrMaxByTimeline?.[timelineId]) {
+    if (canDelete && uiPreferences.hideLockedOrMaxByTimeline?.[timelineId] !== undefined) {
       const nextMap = { ...uiPreferences.hideLockedOrMaxByTimeline };
       delete nextMap[timelineId];
       uiPreferences = {

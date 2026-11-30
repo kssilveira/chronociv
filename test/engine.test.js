@@ -42,6 +42,7 @@ import {
   isBuildingUnlocked,
   isExpeditionUnlocked,
   isJobUnlocked,
+  isRecipeUnlocked,
   isTechResearched,
   isTechUnlocked,
   tick,
@@ -467,23 +468,39 @@ test('getBuildingMaxProgress computes continuous count-based progress toward max
   assert.throws(() => getBuildingMaxProgress(initial, 'unknownBuilding'), /Unknown building/);
 });
 
-test('CRAFT_RECIPE refineFood converts 100 food to 1 wood and refuses when unaffordable or wood is full', () => {
+test('CRAFT_RECIPE refineFood requires 1 Garden Plot, converts 100 food to 1 wood, and refuses when locked, unaffordable, or wood is full', () => {
   const initial = createInitialState();
+  assert.equal(isRecipeUnlocked(initial, 'refineFood'), false);
   assert.equal(hasRecipeOutputRoom(initial, 'refineFood'), true);
   assert.equal(canCraftRecipe(initial, 'refineFood'), false);
 
-  const rejectedPoor = tick(initial, [{ type: 'CRAFT_RECIPE', recipeId: 'refineFood' }]);
-  assert.equal(rejectedPoor.state.resources.food, 12);
+  const rejectedLocked = tick(
+    { ...initial, resources: { ...initial.resources, food: 105 } },
+    [{ type: 'CRAFT_RECIPE', recipeId: 'refineFood' }],
+  );
+  assert.equal(rejectedLocked.state.resources.food, 105);
+  assert.equal(rejectedLocked.state.resources.wood, 0);
+  assert.deepEqual(rejectedLocked.events, []);
+
+  const unlockedPoor = {
+    ...initial,
+    buildings: { ...initial.buildings, gardenPlot: 1 },
+  };
+  assert.equal(isRecipeUnlocked(unlockedPoor, 'refineFood'), true);
+  assert.equal(canCraftRecipe(unlockedPoor, 'refineFood'), false);
+
+  const rejectedPoor = tick(unlockedPoor, [{ type: 'CRAFT_RECIPE', recipeId: 'refineFood' }]);
+  assert.equal(rejectedPoor.state.resources.food, 12.04);
   assert.equal(rejectedPoor.state.resources.wood, 0);
   assert.deepEqual(rejectedPoor.events, []);
 
   const readyState = {
-    ...initial,
-    resources: { food: 105, wood: 0 },
+    ...unlockedPoor,
+    resources: { ...unlockedPoor.resources, food: 105, wood: 0 },
   };
   assert.equal(canCraftRecipe(readyState, 'refineFood'), true);
   const crafted = tick(readyState, [{ type: 'CRAFT_RECIPE', recipeId: 'refineFood' }]);
-  assert.equal(crafted.state.resources.food, 5);
+  assert.equal(crafted.state.resources.food, 5.04);
   assert.equal(crafted.state.resources.wood, 1);
   assert.deepEqual(crafted.events, [
     {
@@ -496,15 +513,63 @@ test('CRAFT_RECIPE refineFood converts 100 food to 1 wood and refuses when unaff
   ]);
 
   const fullWoodState = {
-    ...initial,
-    resources: { food: 250, wood: RESOURCES.wood.baseCap },
+    ...unlockedPoor,
+    resources: { ...unlockedPoor.resources, food: 250, wood: RESOURCES.wood.baseCap },
   };
   assert.equal(hasRecipeOutputRoom(fullWoodState, 'refineFood'), false);
   assert.equal(canCraftRecipe(fullWoodState, 'refineFood'), false);
   const rejectedFull = tick(fullWoodState, [{ type: 'CRAFT_RECIPE', recipeId: 'refineFood' }]);
-  assert.equal(rejectedFull.state.resources.food, 250);
+  assert.equal(rejectedFull.state.resources.food, 250.04);
   assert.equal(rejectedFull.state.resources.wood, RESOURCES.wood.baseCap);
   assert.deepEqual(rejectedFull.events, []);
+});
+
+test('early-game unlock ladder gates Refine Food, Hut, Woodcutter, and Library cleanly without flickering on spend', () => {
+  const initial = createInitialState();
+  assert.equal(isBuildingUnlocked(initial, 'gardenPlot'), true);
+  assert.equal(isRecipeUnlocked(initial, 'refineFood'), false);
+  assert.equal(isBuildingUnlocked(initial, 'hut'), false);
+  assert.equal(isBuildingUnlocked(initial, 'library'), false);
+  assert.equal(isJobUnlocked(initial, 'woodcutter'), false);
+
+  // Buying a locked Hut or Library or assigning locked Woodcutter is rejected
+  const blockedBuy = tick(
+    { ...initial, resources: { ...initial.resources, wood: 0 } },
+    [
+      { type: 'BUY_BUILDING', buildingId: 'hut' },
+      { type: 'BUY_BUILDING', buildingId: 'library' },
+    ],
+  );
+  assert.equal(blockedBuy.state.buildings.hut, 0);
+  assert.equal(blockedBuy.state.buildings.library, 0);
+  assert.deepEqual(blockedBuy.events, []);
+
+  // 1st Garden Plot unlocks Refine Food only
+  const withPlot = {
+    ...initial,
+    buildings: { ...initial.buildings, gardenPlot: 1 },
+  };
+  assert.equal(isRecipeUnlocked(withPlot, 'refineFood'), true);
+  assert.equal(isBuildingUnlocked(withPlot, 'hut'), false);
+  assert.equal(isBuildingUnlocked(withPlot, 'library'), false);
+  assert.equal(isJobUnlocked(withPlot, 'woodcutter'), false);
+
+  // Reaching 1 Wood unlocks Hut (still keeps Library and Woodcutter locked)
+  const withWood = {
+    ...withPlot,
+    resources: { ...withPlot.resources, wood: 5 },
+  };
+  assert.equal(isBuildingUnlocked(withWood, 'hut'), true);
+  assert.equal(isBuildingUnlocked(withWood, 'library'), false);
+  assert.equal(isJobUnlocked(withWood, 'woodcutter'), false);
+
+  // Buying 1st Hut spends Wood back to 0: Hut stays unlocked and Library + Woodcutter unlock
+  const afterHut = tick(withWood, [{ type: 'BUY_BUILDING', buildingId: 'hut' }]).state;
+  assert.equal(afterHut.buildings.hut, 1);
+  assert.equal(afterHut.resources.wood, 0);
+  assert.equal(isBuildingUnlocked(afterHut, 'hut'), true);
+  assert.equal(isBuildingUnlocked(afterHut, 'library'), true);
+  assert.equal(isJobUnlocked(afterHut, 'woodcutter'), true);
 });
 
 test('Hut scales 5 * 2^n up to max 6, adds 2 immediate settlers, and applies food upkeep', () => {

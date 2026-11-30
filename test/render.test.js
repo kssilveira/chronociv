@@ -925,7 +925,7 @@ test('timeline tabs render compact 2-item summaries, full hover tooltips, and no
 
   // Tooltip datasets live on selectBtn (never tab root)
   assert.equal(t1.tab.dataset.tooltip, undefined);
-  assert.equal(t1.selectBtn.dataset.tooltip, 'Food: 12\nWood: 0');
+  assert.equal(t1.selectBtn.dataset.tooltip, 'Food: 12');
   assert.equal(t1.selectBtn.dataset.tooltipEffect, '0 Garden Plots');
   assert.equal(t1.selectBtn.dataset.tooltipStatus, 'Techs: 0/2');
   assert.equal(t1.selectBtn.dataset.tooltipStatusTone, 'muted');
@@ -1103,7 +1103,7 @@ test('Hide locked/max timeline toggle replaces Hide researched, filters per time
 
   const toggleCalls = [];
   const ui = mountUI(root, {
-    initialHideLockedOrMaxByTimeline: { t2: true },
+    initialHideLockedOrMaxByTimeline: { t1: false },
     onToggleHideLockedOrMax(timelineId, enabled) {
       toggleCalls.push({ timelineId, enabled });
     },
@@ -1118,6 +1118,11 @@ test('Hide locked/max timeline toggle replaces Hide researched, filters per time
   const hideCheckbox = findOne(hideToggle, (el) => el.type === 'checkbox');
   assert.ok(hideCheckbox);
   assert.equal(hideCheckbox.getAttribute('aria-label'), 'Hide locked/max');
+  // Defaults to checked/active before first update
+  assert.equal(hideCheckbox.checked, true);
+  assert.equal(hideToggle.classList.contains('is-active'), true);
+  assert.equal(hideToggle.dataset.tooltipStatus, 'Hiding locked and maxed items');
+  assert.equal(hideToggle.dataset.tooltipStatusTone, 'ready');
 
   assert.equal(
     findOne(root, (el) => el.textContent === 'Hide researched'),
@@ -1130,12 +1135,14 @@ test('Hide locked/max timeline toggle replaces Hide researched, filters per time
     'Legacy .tech-empty-state should be removed',
   );
 
-  // t1: fresh start (all items unlocked/non-maxed, plus locked items), toggle starts OFF
+  // t1: explicitly initialized with toggle OFF (false)
   const freshState = createInitialState();
 
-  // t2: initialized with toggle ON; Wood is full (200/200), Library=1, Agriculture researched,
-  // 2 settlers both assigned to Woodcutter (0 idle)
+  // t2: omitted from initialHideLockedOrMaxByTimeline -> defaults to ON (true);
+  // Garden Plot=1 (Refine Food unlocked), Wood is full (200/200), Library=1, Agriculture researched,
+  // 2 settlers assigned to Woodcutter (0 idle)
   const midState = createInitialState();
+  midState.buildings.gardenPlot = 1;
   midState.buildings.hut = 1;
   midState.buildings.library = 1;
   midState.jobs.woodcutter = 2;
@@ -1143,7 +1150,8 @@ test('Hide locked/max timeline toggle replaces Hide researched, filters per time
   midState.resources.food = 1000; // Full food
   midState.resources.wood = 200; // Full wood -> Refine Food has no room!
 
-  // t3: all buildings maxed (including Barn 6), all techs researched, wood full -> Refining, Research, Structures all empty
+  // t3: omitted from initialHideLockedOrMaxByTimeline -> defaults to ON (true);
+  // all buildings maxed (including Barn 6), all techs researched, wood full -> Refining, Research, Structures all empty
   const maxedState = createInitialState();
   maxedState.technologies.agriculture = true;
   maxedState.technologies.archery = true;
@@ -1199,7 +1207,7 @@ test('Hide locked/max timeline toggle replaces Hide researched, filters per time
     (card) => findOne(card, (el) => el.classList?.contains('resource-name') && el.textContent === 'Wood'),
   );
 
-  // 1. t1 starts with toggle OFF: locked cards and sections remain visible
+  // 1. t1 starts with toggle OFF (explicit false): locked cards and sections remain visible
   ui.update({ version: 1, activeTimelineId: 't1', nextNumber: 4, timelines });
   assert.equal(hideCheckbox.checked, false);
   assert.equal(hideToggle.classList.contains('is-active'), false);
@@ -1211,7 +1219,7 @@ test('Hide locked/max timeline toggle replaces Hide researched, filters per time
   assert.equal(sendHuntersCard.hidden, false);
   assert.equal(expeditionsGroup.hidden, false);
 
-  // 2. Switch to t2 (initialHideLockedOrMaxByTimeline.t2 === true)
+  // 2. Switch to t2 (omitted -> defaults to ON)
   ui.update({ version: 1, activeTimelineId: 't2', nextNumber: 4, timelines });
   assert.equal(hideCheckbox.checked, true);
   assert.equal(hideToggle.classList.contains('is-active'), true);
@@ -1268,20 +1276,13 @@ test('Hide locked/max timeline toggle replaces Hide researched, filters per time
   assert.equal(barnCard.hidden, true);
   assert.equal(researchGroup.hidden, true); // Both Agriculture & Archery require Library=1
   assert.equal(expeditionsGroup.hidden, true); // Send Hunters requires Archery
-  assert.equal(woodcutterCard.hidden, false);
+  assert.equal(woodcutterCard.hidden, true); // Woodcutter requires Hut=1
   assert.equal(farmerCard.hidden, true);
+  assert.equal(workforceGroup.hidden, true);
 
-  // 4. Switch to t3, toggle ON: all buildings maxed/locked -> Structures section hides
+  // 4. Switch to t3 (omitted -> defaults to ON): all buildings maxed, techs researched, wood full
   ui.update({ version: 1, activeTimelineId: 't3', nextNumber: 4, timelines });
-  assert.equal(hideCheckbox.checked, false);
-  hideCheckbox.checked = true;
-  for (const fn of hideCheckbox.listeners.get('change') ?? []) {
-    fn({ target: hideCheckbox });
-  }
-  assert.deepEqual(toggleCalls, [
-    { timelineId: 't1', enabled: true },
-    { timelineId: 't3', enabled: true },
-  ]);
+  assert.equal(hideCheckbox.checked, true);
   assert.equal(gardenPlotCard.hidden, true);
   assert.equal(barnCard.hidden, true);
   assert.equal(structuresGroup.hidden, true);
@@ -1290,17 +1291,40 @@ test('Hide locked/max timeline toggle replaces Hide researched, filters per time
   assert.equal(expeditionsGroup.hidden, false);
   assert.equal(workforceGroup.hidden, false);
 
-  // Toggle OFF on t3: everything returns immediately
+  // Toggle OFF on t3: everything returns immediately and emits enabled: false
   hideCheckbox.checked = false;
   for (const fn of hideCheckbox.listeners.get('change') ?? []) {
     fn({ target: hideCheckbox });
   }
+  assert.deepEqual(toggleCalls, [
+    { timelineId: 't1', enabled: true },
+    { timelineId: 't3', enabled: false },
+  ]);
   assert.equal(structuresGroup.hidden, false);
   assert.equal(refiningGroup.hidden, false);
   assert.equal(researchGroup.hidden, false);
   assert.equal(expeditionsGroup.hidden, false);
   assert.equal(gardenPlotCard.hidden, false);
   assert.equal(barnCard.hidden, false);
+
+  // Toggle back ON on t3: hides maxed items & empty sections again and emits enabled: true
+  hideCheckbox.checked = true;
+  for (const fn of hideCheckbox.listeners.get('change') ?? []) {
+    fn({ target: hideCheckbox });
+  }
+  assert.deepEqual(toggleCalls, [
+    { timelineId: 't1', enabled: true },
+    { timelineId: 't3', enabled: false },
+    { timelineId: 't3', enabled: true },
+  ]);
+  assert.equal(structuresGroup.hidden, true);
+  assert.equal(refiningGroup.hidden, true);
+  assert.equal(researchGroup.hidden, true);
+
+  // Switching back to t2 keeps t2 ON while t3 was toggled back ON
+  ui.update({ version: 1, activeTimelineId: 't2', nextNumber: 4, timelines });
+  assert.equal(hideCheckbox.checked, true);
+  assert.equal(expeditionsGroup.hidden, true);
 
   // 5. CSS rules verification
   const css = await readFile(new URL('../src/styles/main.css', import.meta.url), 'utf8');
@@ -1311,4 +1335,123 @@ test('Hide locked/max timeline toggle replaces Hide researched, filters per time
   assert.match(css, /\.job-card\[hidden\][^{]*\{[^}]*display:\s*none\s*;/);
   assert.match(css, /\.expedition-card\[hidden\][^{]*\{[^}]*display:\s*none\s*;/);
   assert.equal(css.includes('.tech-empty-state'), false);
+});
+
+test('early-game unlock ladder reveals only Food and Garden Plot at tick 0 and unfolds step-by-step', async (t) => {
+  const prevDocument = globalThis.document;
+  const prevWindow = globalThis.window;
+  const { root, documentStub, windowStub } = createDomStub();
+
+  globalThis.document = documentStub;
+  globalThis.window = windowStub;
+  t.after(() => {
+    globalThis.document = prevDocument;
+    globalThis.window = prevWindow;
+  });
+
+  const ui = mountUI(root, {});
+  const state = createInitialState();
+  const timeline = {
+    id: 't1',
+    name: 'T1',
+    state,
+    autoplay: createDefaultAutoplay(),
+    speed: 1,
+  };
+  const snapshot = { version: 1, activeTimelineId: 't1', nextNumber: 2, timelines: [timeline] };
+
+  const findControlGroup = (subtitle) =>
+    findAll(root, (el) => el.classList?.contains('control-group')).find((group) =>
+      findOne(group, (el) => el.classList?.contains('section-subtitle') && el.textContent === subtitle),
+    );
+  const findResourceCard = (label) =>
+    findAll(root, (el) => el.classList?.contains('resource-card')).find((card) =>
+      findOne(card, (el) => el.classList?.contains('resource-name') && el.textContent === label),
+    );
+  const findCardByTitle = (group, title) =>
+    findAll(group, (el) => el.dataset?.tooltip !== undefined).find((card) =>
+      findOne(card, (el) => el.classList?.contains('btn-title') && el.textContent === title),
+    );
+
+  const foodCard = findResourceCard('Food');
+  const woodCard = findResourceCard('Wood');
+  const refiningGroup = findControlGroup('Refining');
+  const researchGroup = findControlGroup('Research');
+  const structuresGroup = findControlGroup('Structures');
+  const workforceGroup = findControlGroup('Workforce');
+  const expeditionsGroup = findControlGroup('Expeditions');
+
+  const refineFoodCard = findCardByTitle(refiningGroup, 'Refine Food');
+  const gardenPlotCard = findCardByTitle(structuresGroup, 'Garden Plot');
+  const hutCard = findCardByTitle(structuresGroup, 'Hut');
+  const libraryCard = findCardByTitle(structuresGroup, 'Library');
+  const barnCard = findCardByTitle(structuresGroup, 'Barn');
+  const woodcutterCard = findCardByTitle(workforceGroup, 'Woodcutter');
+  const hideCheckbox = findOne(root, (el) =>
+    el.getAttribute?.('aria-label') === 'Hide locked/max',
+  );
+
+  // 1. tick = 0 with default Hide locked/max ON: only Food and Garden Plot are visible
+  ui.update(snapshot);
+  assert.equal(foodCard.hidden, false);
+  assert.equal(woodCard.hidden, true);
+  assert.equal(structuresGroup.hidden, false);
+  assert.equal(gardenPlotCard.hidden, false);
+  assert.equal(hutCard.hidden, true);
+  assert.equal(libraryCard.hidden, true);
+  assert.equal(barnCard.hidden, true);
+  assert.equal(refiningGroup.hidden, true);
+  assert.equal(researchGroup.hidden, true);
+  assert.equal(workforceGroup.hidden, true);
+  assert.equal(expeditionsGroup.hidden, true);
+
+  // Toggling Hide locked/max OFF lets players peek at locked tooltips
+  hideCheckbox.checked = false;
+  for (const fn of hideCheckbox.listeners.get('change') ?? []) {
+    fn({ target: hideCheckbox });
+  }
+  assert.equal(refiningGroup.hidden, false);
+  assert.equal(refineFoodCard.classList.contains('is-locked'), true);
+  assert.equal(refineFoodCard.dataset.tooltipStatus, 'Requires 1 Garden Plot');
+  assert.equal(hutCard.hidden, false);
+  assert.equal(hutCard.dataset.tooltipStatus, 'Requires 1 Wood');
+  assert.equal(libraryCard.dataset.tooltipStatus, 'Requires 1 Hut');
+  assert.equal(woodcutterCard.dataset.tooltipStatus, 'Requires 1 Hut');
+
+  // Toggle back ON for step-by-step progression checks
+  hideCheckbox.checked = true;
+  for (const fn of hideCheckbox.listeners.get('change') ?? []) {
+    fn({ target: hideCheckbox });
+  }
+
+  // 2. gardenPlot = 1 -> Refining -> Refine Food appears; Wood/Hut/Library/Workforce stay hidden
+  state.buildings.gardenPlot = 1;
+  ui.update(snapshot);
+  assert.equal(refiningGroup.hidden, false);
+  assert.equal(refineFoodCard.hidden, false);
+  assert.equal(refineFoodCard.classList.contains('is-locked'), false);
+  assert.equal(woodCard.hidden, true);
+  assert.equal(hutCard.hidden, true);
+  assert.equal(libraryCard.hidden, true);
+  assert.equal(workforceGroup.hidden, true);
+
+  // 3. wood = 1 -> Wood and Hut appear; Library and Workforce stay hidden
+  state.resources.wood = 1;
+  ui.update(snapshot);
+  assert.equal(woodCard.hidden, false);
+  assert.equal(hutCard.hidden, false);
+  assert.equal(libraryCard.hidden, true);
+  assert.equal(workforceGroup.hidden, true);
+
+  // 4. hut = 1, wood = 0 -> Wood and Hut stay visible (no flicker), Workforce -> Woodcutter + Library appear
+  state.buildings.hut = 1;
+  state.resources.wood = 0;
+  ui.update(snapshot);
+  assert.equal(woodCard.hidden, false);
+  assert.equal(hutCard.hidden, false);
+  assert.equal(libraryCard.hidden, false);
+  assert.equal(workforceGroup.hidden, false);
+  assert.equal(woodcutterCard.hidden, false);
+  assert.equal(researchGroup.hidden, true);
+  assert.equal(expeditionsGroup.hidden, true);
 });
