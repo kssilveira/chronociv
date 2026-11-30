@@ -511,32 +511,6 @@ body {
   transition: width 80ms linear;
 }
 
-.resource-meta {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-}
-
-.resource-eta {
-  font-size: 0.78rem;
-  font-variant-numeric: tabular-nums;
-  color: var(--text-muted);
-}
-
-.resource-eta.is-active {
-  color: var(--text-secondary);
-}
-
-.resource-eta.is-full {
-  color: var(--accent-amber);
-  font-weight: 600;
-}
-
-.resource-eta.is-deficit {
-  color: var(--accent-danger);
-  font-weight: 600;
-}
-
 .control-group {
   display: flex;
   flex-direction: column;
@@ -828,32 +802,8 @@ body {
   cursor: default;
 }
 
-.building-etas {
-  display: flex;
-  flex-direction: column;
-  gap: 0.1rem;
-  min-width: 0;
-  line-height: 1.3;
-}
-
-.building-eta {
-  font-size: 0.78rem;
-  font-variant-numeric: tabular-nums;
-  color: var(--text-muted);
-}
-
-.building-eta.is-waiting {
-  color: var(--text-secondary);
-}
-
-.building-eta.is-ready {
-  color: var(--accent-sage);
-  font-weight: 600;
-}
-
-.building-eta.is-capped {
-  color: var(--accent-amber);
-  font-weight: 600;
+.building-controls .auto-buy-toggle {
+  margin-left: auto;
 }
 
 .building-max-eta {
@@ -971,7 +921,8 @@ body {
 .ui-tooltip-desc[hidden],
 .ui-tooltip-meta[hidden],
 .ui-tooltip-effect[hidden],
-.ui-tooltip-cost[hidden] {
+.ui-tooltip-cost[hidden],
+.ui-tooltip-status[hidden] {
   display: none;
 }
 
@@ -996,6 +947,32 @@ body {
   color: var(--accent-amber);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
+}
+
+.ui-tooltip-status {
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.ui-tooltip-status[data-tone='active'],
+.ui-tooltip-status[data-tone='waiting'] {
+  color: var(--text-secondary);
+}
+
+.ui-tooltip-status[data-tone='ready'] {
+  color: var(--accent-sage);
+  font-weight: 600;
+}
+
+.ui-tooltip-status[data-tone='capped'],
+.ui-tooltip-status[data-tone='full'] {
+  color: var(--accent-amber);
+  font-weight: 600;
+}
+
+.ui-tooltip-status[data-tone='deficit'] {
+  color: var(--accent-danger);
+  font-weight: 600;
 }
 
 .ui-tooltip.is-below {

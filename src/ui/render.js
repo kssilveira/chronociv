@@ -124,6 +124,19 @@ function el(tag, className, text) {
   return node;
 }
 
+function setTooltipStatus(target, text, tone = '') {
+  if (target.dataset.tooltipStatus !== text) {
+    target.dataset.tooltipStatus = text;
+  }
+  if ((target.dataset.tooltipStatusTone ?? '') !== tone) {
+    if (tone) {
+      target.dataset.tooltipStatusTone = tone;
+    } else {
+      delete target.dataset.tooltipStatusTone;
+    }
+  }
+}
+
 function createAutoToggle(labelText, ariaLabel, onChange) {
   const label = el('label', 'auto-buy-toggle');
   const checkbox = document.createElement('input');
@@ -335,14 +348,11 @@ export function mountUI(
     const progressFill = el('div', 'progress-fill');
     progressTrack.append(progressFill);
 
-    const metaEl = el('div', 'resource-meta');
-    const etaEl = el('span', 'resource-eta', 'Full in —');
-    metaEl.append(etaEl);
-
     card.dataset.tooltip = def.description;
+    setTooltipStatus(card, 'Full in —', 'muted');
     card.tabIndex = 0;
 
-    card.append(row, progressTrack, metaEl);
+    card.append(row, progressTrack);
     resourceList.append(card);
 
     resourceCards.set(def.id, {
@@ -354,7 +364,6 @@ export function mountUI(
       rateEl,
       progressTrack,
       progressFill,
-      etaEl,
     });
   }
 
@@ -369,6 +378,7 @@ export function mountUI(
     card.dataset.tooltip = def.description;
     card.dataset.tooltipEffect = `Yields ${formatResourceList(def.outputs)}`;
     card.dataset.tooltipCost = `Cost: ${formatResourceList(def.inputs)}`;
+    setTooltipStatus(card, 'Ready in —', 'muted');
     const button = el('button', 'action-btn building-btn');
     button.type = 'button';
 
@@ -387,13 +397,12 @@ export function mountUI(
     progressTrack.append(progressFill);
 
     const controlsEl = el('div', 'building-controls');
-    const etaEl = el('span', 'building-eta', 'Ready in —');
     const { label: autoToggle, checkbox: autoCheckbox } = createAutoToggle(
       'Auto-refine',
       `Auto-refine ${def.name}`,
       (checked) => onToggleAutoRecipe?.(def.id, checked),
     );
-    controlsEl.append(etaEl, autoToggle);
+    controlsEl.append(autoToggle);
 
     card.append(button, progressTrack, controlsEl);
     recipeList.append(card);
@@ -403,7 +412,6 @@ export function mountUI(
       card,
       button,
       progressFill,
-      etaEl,
       autoToggle,
       autoCheckbox,
     });
@@ -422,6 +430,7 @@ export function mountUI(
     card.dataset.tooltip = def.description;
     card.dataset.tooltipEffect = def.effectLabel;
     card.dataset.tooltipCost = `Cost: ${formatResourceList(def.cost)}`;
+    setTooltipStatus(card, 'Ready in —', 'muted');
     const button = el('button', 'action-btn building-btn');
     button.type = 'button';
 
@@ -442,13 +451,12 @@ export function mountUI(
     progressTrack.append(progressFill);
 
     const controlsEl = el('div', 'building-controls');
-    const etaEl = el('span', 'building-eta', 'Ready in —');
     const { label: autoToggle, checkbox: autoCheckbox } = createAutoToggle(
       'Auto-research',
       `Auto-research ${def.name}`,
       (checked) => onToggleAutoTech?.(def.id, checked),
     );
-    controlsEl.append(etaEl, autoToggle);
+    controlsEl.append(autoToggle);
 
     card.append(button, progressTrack, controlsEl);
     techList.append(card);
@@ -459,7 +467,6 @@ export function mountUI(
       button,
       statusBadge,
       progressFill,
-      etaEl,
       autoToggle,
       autoCheckbox,
     });
@@ -485,6 +492,7 @@ export function mountUI(
     card.dataset.tooltip = def.description;
     card.dataset.tooltipEffect = formatBuildingEffect(def);
     card.dataset.tooltipCost = `Cost: ${formatResourceList(def.baseCost)}`;
+    setTooltipStatus(card, 'Ready', 'ready');
 
     const button = el('button', 'action-btn building-btn');
     button.type = 'button';
@@ -500,17 +508,14 @@ export function mountUI(
     });
 
     const controlsEl = el('div', 'building-controls');
-    const etasEl = el('div', 'building-etas');
-    const etaEl = el('span', 'building-eta', 'Ready');
     const maxEtaEl = el('span', 'building-max-eta', 'Max in —');
-    etasEl.append(etaEl, maxEtaEl);
 
     const { label: autoToggle, checkbox: autoCheckbox } = createAutoToggle(
       'Auto-buy',
       `Auto-buy ${def.name}`,
       (checked) => onToggleAutoBuy?.(def.id, checked),
     );
-    controlsEl.append(etasEl, autoToggle);
+    controlsEl.append(maxEtaEl, autoToggle);
 
     const progressTrack = el('div', 'building-progress-track');
     progressTrack.setAttribute('aria-hidden', 'true');
@@ -535,7 +540,6 @@ export function mountUI(
       button,
       countEl,
       progressFill,
-      etaEl,
       maxEtaEl,
       maxProgressTrack,
       maxProgressFill,
@@ -563,6 +567,7 @@ export function mountUI(
     const card = el('div', 'job-card');
     card.dataset.tooltip = def.description;
     card.dataset.tooltipEffect = `${formatRateMap(def.productionPerSecond)} each`;
+    setTooltipStatus(card, 'Build a Hut for settlers', 'muted');
     const mainEl = el('div', 'job-main');
 
     const jobHeader = el('div', 'job-header');
@@ -592,13 +597,12 @@ export function mountUI(
     mainEl.append(jobHeader);
 
     const controlsEl = el('div', 'building-controls');
-    const statusEl = el('span', 'building-eta', 'Build a Hut for settlers');
     const { label: autoToggle, checkbox: autoCheckbox } = createAutoToggle(
       'Auto-assign',
       `Auto-assign ${def.name}`,
       (checked) => onToggleAutoJob?.(def.id, checked),
     );
-    controlsEl.append(statusEl, autoToggle);
+    controlsEl.append(autoToggle);
 
     card.append(mainEl, controlsEl);
     jobList.append(card);
@@ -609,7 +613,6 @@ export function mountUI(
       countEl: jobCount,
       minusBtn,
       plusBtn,
-      statusEl,
       autoToggle,
       autoCheckbox,
     });
@@ -755,24 +758,19 @@ export function mountUI(
       if (isDeficit) {
         const timeToEmpty = getTimeToEmptySeconds(state, resourceId);
         if (timeToEmpty === 0) {
-          card.etaEl.textContent = 'Depleted';
+          setTooltipStatus(card.card, 'Depleted', 'deficit');
         } else {
-          card.etaEl.textContent = `Empty in ${formatDuration(timeToEmpty / speed)}`;
+          setTooltipStatus(card.card, `Empty in ${formatDuration(timeToEmpty / speed)}`, 'deficit');
         }
-        card.etaEl.classList.remove('is-full', 'is-active');
-        card.etaEl.classList.add('is-deficit');
       } else {
         const timeToCap = getTimeToCapSeconds(state, resourceId);
         if (timeToCap === 0) {
-          card.etaEl.textContent = 'Full';
+          setTooltipStatus(card.card, 'Full', 'full');
         } else if (timeToCap === null) {
-          card.etaEl.textContent = 'Full in —';
+          setTooltipStatus(card.card, 'Full in —', 'muted');
         } else {
-          card.etaEl.textContent = `Full in ${formatDuration(timeToCap / speed)}`;
+          setTooltipStatus(card.card, `Full in ${formatDuration(timeToCap / speed)}`, 'active');
         }
-        card.etaEl.classList.toggle('is-full', timeToCap === 0);
-        card.etaEl.classList.toggle('is-active', timeToCap !== null && timeToCap > 0);
-        card.etaEl.classList.remove('is-deficit');
       }
     }
 
@@ -795,20 +793,16 @@ export function mountUI(
         const outputNames = Object.keys(card.def.outputs)
           .map((resId) => RESOURCES[resId]?.name ?? resId)
           .join(', ');
-        card.etaEl.textContent = `${outputNames} full`;
+        setTooltipStatus(card.card, `${outputNames} full`, 'capped');
       } else if (afford.status === 'ready') {
-        card.etaEl.textContent = 'Ready';
+        setTooltipStatus(card.card, 'Ready', 'ready');
       } else if (afford.status === 'waiting') {
-        card.etaEl.textContent = `Ready in ${formatDuration(afford.seconds / speed)}`;
+        setTooltipStatus(card.card, `Ready in ${formatDuration(afford.seconds / speed)}`, 'waiting');
       } else if (afford.status === 'capped') {
-        card.etaEl.textContent = 'Exceeds cap';
+        setTooltipStatus(card.card, 'Exceeds cap', 'capped');
       } else {
-        card.etaEl.textContent = 'Ready in —';
+        setTooltipStatus(card.card, 'Ready in —', 'muted');
       }
-
-      card.etaEl.classList.toggle('is-ready', hasRoom && afford.status === 'ready');
-      card.etaEl.classList.toggle('is-waiting', hasRoom && afford.status === 'waiting');
-      card.etaEl.classList.toggle('is-capped', !hasRoom || afford.status === 'capped');
 
       card.autoCheckbox.checked = autoEnabled;
       card.autoToggle.classList.toggle('is-auto', autoEnabled);
@@ -831,16 +825,13 @@ export function mountUI(
         card.progressFill.style.width = '100%';
         card.progressFill.classList.add('is-ready');
         card.progressFill.classList.remove('is-waiting', 'is-capped');
-        card.etaEl.textContent = 'Researched';
-        card.etaEl.classList.add('is-ready');
-        card.etaEl.classList.remove('is-waiting', 'is-capped');
+        setTooltipStatus(card.card, 'Researched', 'ready');
       } else if (!unlocked) {
         card.button.disabled = true;
         card.button.classList.remove('is-affordable');
         card.progressFill.style.width = '0%';
         card.progressFill.classList.remove('is-ready', 'is-waiting', 'is-capped');
-        card.etaEl.textContent = formatRequirementText(card.def.requires);
-        card.etaEl.classList.remove('is-ready', 'is-waiting', 'is-capped');
+        setTooltipStatus(card.card, formatRequirementText(card.def.requires), 'muted');
       } else {
         const afford = getTimeToAfford(state, card.def.cost);
         const progress = getCostProgress(state, card.def.cost);
@@ -853,18 +844,14 @@ export function mountUI(
         card.progressFill.classList.toggle('is-capped', afford.status === 'capped');
 
         if (afford.status === 'ready') {
-          card.etaEl.textContent = 'Ready';
+          setTooltipStatus(card.card, 'Ready', 'ready');
         } else if (afford.status === 'waiting') {
-          card.etaEl.textContent = `Ready in ${formatDuration(afford.seconds / speed)}`;
+          setTooltipStatus(card.card, `Ready in ${formatDuration(afford.seconds / speed)}`, 'waiting');
         } else if (afford.status === 'capped') {
-          card.etaEl.textContent = 'Exceeds cap';
+          setTooltipStatus(card.card, 'Exceeds cap', 'capped');
         } else {
-          card.etaEl.textContent = 'Ready in —';
+          setTooltipStatus(card.card, 'Ready in —', 'muted');
         }
-
-        card.etaEl.classList.toggle('is-ready', afford.status === 'ready');
-        card.etaEl.classList.toggle('is-waiting', afford.status === 'waiting');
-        card.etaEl.classList.toggle('is-capped', afford.status === 'capped');
       }
 
       card.autoCheckbox.checked = autoEnabled;
@@ -899,17 +886,14 @@ export function mountUI(
       card.progressFill.classList.toggle('is-capped', afford.status === 'capped');
 
       if (afford.status === 'ready') {
-        card.etaEl.textContent = 'Ready';
+        setTooltipStatus(card.card, 'Ready', 'ready');
       } else if (afford.status === 'waiting') {
-        card.etaEl.textContent = `Ready in ${formatDuration(afford.seconds / speed)}`;
+        setTooltipStatus(card.card, `Ready in ${formatDuration(afford.seconds / speed)}`, 'waiting');
       } else if (afford.status === 'capped') {
-        card.etaEl.textContent = 'Exceeds cap';
+        setTooltipStatus(card.card, 'Exceeds cap', 'capped');
       } else {
-        card.etaEl.textContent = 'Ready in —';
+        setTooltipStatus(card.card, 'Ready in —', 'muted');
       }
-      card.etaEl.classList.toggle('is-ready', afford.status === 'ready');
-      card.etaEl.classList.toggle('is-waiting', afford.status === 'waiting');
-      card.etaEl.classList.toggle('is-capped', afford.status === 'capped');
 
       if (maxTime.status === 'maxed') {
         card.maxEtaEl.textContent = 'Max';
@@ -977,16 +961,14 @@ export function mountUI(
       }
 
       if (!unlocked) {
-        card.statusEl.textContent = formatRequirementText(card.def.requires);
+        setTooltipStatus(card.card, formatRequirementText(card.def.requires), 'muted');
       } else if (population === 0) {
-        card.statusEl.textContent = 'Build a Hut for settlers';
+        setTooltipStatus(card.card, 'Build a Hut for settlers', 'muted');
       } else if (idleSettlers > 0) {
-        card.statusEl.textContent = `${integerFormatter.format(idleSettlers)} idle available`;
+        setTooltipStatus(card.card, `${integerFormatter.format(idleSettlers)} idle available`, 'ready');
       } else {
-        card.statusEl.textContent = 'All settlers assigned';
+        setTooltipStatus(card.card, 'All settlers assigned', 'waiting');
       }
-      card.statusEl.classList.toggle('is-ready', unlocked && idleSettlers > 0);
-      card.statusEl.classList.toggle('is-waiting', unlocked && population > 0 && idleSettlers === 0);
 
       card.autoCheckbox.checked = autoEnabled;
       card.autoToggle.classList.toggle('is-auto', autoEnabled);

@@ -73,19 +73,23 @@ test('computeTooltipPosition clamps vertically when viewport is short', () => {
   });
 });
 
-test('getTooltipContent returns trimmed description, effect, and cost or null when empty', () => {
+test('getTooltipContent returns trimmed description, effect, cost, and status or null when empty', () => {
   assert.deepEqual(
     getTooltipContent({
       dataset: {
         tooltip: '  Tended soil beds.  ',
         tooltipEffect: ' +0.8 Food/s ',
         tooltipCost: ' Cost: 12 Food ',
+        tooltipStatus: ' Ready in 5s ',
+        tooltipStatusTone: ' waiting ',
       },
     }),
     {
       description: 'Tended soil beds.',
       effect: '+0.8 Food/s',
       cost: 'Cost: 12 Food',
+      status: 'Ready in 5s',
+      statusTone: 'waiting',
     },
   );
 
@@ -99,6 +103,8 @@ test('getTooltipContent returns trimmed description, effect, and cost or null wh
       description: 'Staple provisions.',
       effect: '',
       cost: '',
+      status: '',
+      statusTone: '',
     },
   );
 
@@ -112,6 +118,8 @@ test('getTooltipContent returns trimmed description, effect, and cost or null wh
       description: '',
       effect: 'Unlocks Farmer',
       cost: '',
+      status: '',
+      statusTone: '',
     },
   );
 
@@ -125,11 +133,37 @@ test('getTooltipContent returns trimmed description, effect, and cost or null wh
       description: '',
       effect: '',
       cost: 'Cost: 100 Science',
+      status: '',
+      statusTone: '',
+    },
+  );
+
+  assert.deepEqual(
+    getTooltipContent({
+      dataset: {
+        tooltipStatus: 'All settlers assigned',
+        tooltipStatusTone: 'waiting',
+      },
+    }),
+    {
+      description: '',
+      effect: '',
+      cost: '',
+      status: 'All settlers assigned',
+      statusTone: 'waiting',
     },
   );
 
   assert.equal(
-    getTooltipContent({ dataset: { tooltip: '   ', tooltipEffect: '', tooltipCost: '  ' } }),
+    getTooltipContent({
+      dataset: {
+        tooltip: '   ',
+        tooltipEffect: '',
+        tooltipCost: '  ',
+        tooltipStatus: ' ',
+        tooltipStatusTone: 'ready',
+      },
+    }),
     null,
   );
   assert.equal(getTooltipContent(null), null);
