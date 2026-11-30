@@ -1,5 +1,7 @@
 import {
+  BASE_MORALE,
   BUILDINGS,
+  EXPEDITIONS,
   JOBS,
   RECIPES,
   RESOURCES,
@@ -179,7 +181,7 @@ export function getBuildingCost(buildingId, count) {
 export function getResourceCaps(state) {
   const caps = {};
   for (const [id, def] of Object.entries(RESOURCES)) {
-    caps[id] = def.baseCap;
+    caps[id] = def.baseCap === null || def.baseCap === undefined ? Infinity : def.baseCap;
   }
 
   for (const [buildingId, def] of Object.entries(BUILDINGS)) {
@@ -187,11 +189,37 @@ export function getResourceCaps(state) {
     if (count <= 0) continue;
 
     for (const [resourceId, bonus] of Object.entries(def.storageBonus ?? {})) {
-      caps[resourceId] = roundResource((caps[resourceId] ?? 0) + count * bonus);
+      if (Number.isFinite(caps[resourceId])) {
+        caps[resourceId] = roundResource(caps[resourceId] + count * bonus);
+      }
     }
   }
 
   return caps;
+}
+
+/**
+ * Return active luxury resource definitions currently stocked in `state`.
+ */
+export function getActiveLuxuries(state) {
+  const active = [];
+  for (const [id, def] of Object.entries(RESOURCES)) {
+    if (def.luxury === true && (state.resources?.[id] ?? 0) > EPSILON) {
+      active.push(def);
+    }
+  }
+  return active;
+}
+
+/**
+ * Compute current settlement morale multiplier from base morale and stocked luxuries.
+ */
+export function getMorale(state) {
+  let morale = BASE_MORALE;
+  for (const def of getActiveLuxuries(state)) {
+    morale += def.moraleBonus ?? 0;
+  }
+  return roundResource(morale);
 }
 
 /**
@@ -219,9 +247,11 @@ export function getResourceMultipliers(state) {
  * Compute net per-second production rates for all defined resources.
  */
 export function getResourceRates(state) {
-  const production = {};
+  const buildingProd = {};
+  const jobProd = {};
   for (const id of Object.keys(RESOURCES)) {
-    production[id] = 0;
+    buildingProd[id] = 0;
+    jobProd[id] = 0;
   }
 
   for (const [buildingId, def] of Object.entries(BUILDINGS)) {
@@ -229,7 +259,7 @@ export function getResourceRates(state) {
     if (count <= 0) continue;
 
     for (const [resourceId, perSecond] of Object.entries(def.productionPerSecond ?? {})) {
-      production[resourceId] = roundResource((production[resourceId] ?? 0) + count * perSecond);
+      buildingProd[resourceId] = roundResource((buildingProd[resourceId] ?? 0) + count * perSecond);
     }
   }
 
@@ -238,19 +268,31 @@ export function getResourceRates(state) {
     if (count <= 0) continue;
 
     for (const [resourceId, perSecond] of Object.entries(def.productionPerSecond ?? {})) {
-      production[resourceId] = roundResource((production[resourceId] ?? 0) + count * perSecond);
+      jobProd[resourceId] = roundResource((jobProd[resourceId] ?? 0) + count * perSecond);
     }
   }
 
+  const morale = getMorale(state);
   const multipliers = getResourceMultipliers(state);
   const rates = {};
   for (const id of Object.keys(RESOURCES)) {
-    rates[id] = roundResource((production[id] ?? 0) * (multipliers[id] ?? 1));
+    const combined = (buildingProd[id] ?? 0) + (jobProd[id] ?? 0) * morale;
+    rates[id] = roundResource(combined * (multipliers[id] ?? 1));
   }
 
   const population = getPopulation(state);
   if (population > 0) {
     rates.food = roundResource((rates.food ?? 0) - population * SETTLER_FOOD_UPKEEP_PER_SECOND);
+
+    for (const [id, def] of Object.entries(RESOURCES)) {
+      if (
+        def.luxury === true &&
+        (def.upkeepPerSettlerPerSecond ?? 0) > 0 &&
+        (state.resources?.[id] ?? 0) > EPSILON
+      ) {
+        rates[id] = roundResource((rates[id] ?? 0) - population * def.upkeepPerSettlerPerSecond);
+      }
+    }
   }
 
   return rates;
@@ -529,6 +571,50 @@ export function canCraftRecipe(state, recipeId) {
 }
 
 /**
+ * Check whether `expeditionId` is unlocked in the given state.
+ */
+export function isExpeditionUnlocked(state, expeditionId) {
+  const expedition = EXPEDITIONS[expeditionId];
+  if (!expedition) return false;
+  return isRequirementMet(state, expedition.requires);
+}
+
+/**
+ * Check whether `expeditionId` has room under resource caps for at least one yield.
+ */
+export function hasExpeditionOutputRoom(state, expeditionId) {
+  const expedition = EXPEDITIONS[expeditionId];
+  if (!expedition) return false;
+
+  const caps = getResourceCaps(state);
+  for (const [resourceId, gain] of Object.entries(expedition.yields)) {
+    if (gain <= 0) continue;
+    const cap = caps[resourceId] ?? Infinity;
+    if (!Number.isFinite(cap)) {
+      return true;
+    }
+    const current = state.resources?.[resourceId] ?? 0;
+    if (current < cap - EPSILON) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Check whether `expeditionId` is unlocked, affordable, and has storage room for yields.
+ */
+export function canLaunchExpedition(state, expeditionId) {
+  const expedition = EXPEDITIONS[expeditionId];
+  if (!expedition) return false;
+  return (
+    isExpeditionUnlocked(state, expeditionId) &&
+    canAfford(state, expedition.cost) &&
+    hasExpeditionOutputRoom(state, expeditionId)
+  );
+}
+
+/**
  * Create a default, JSON-serializable AutoplayConfig.
  */
 export function createDefaultAutoplay() {
@@ -548,11 +634,15 @@ export function createDefaultAutoplay() {
   for (const id of Object.keys(TECHNOLOGIES)) {
     technologies[id] = false;
   }
-  return { buildings, recipes, jobs, technologies };
+  const expeditions = {};
+  for (const id of Object.keys(EXPEDITIONS)) {
+    expeditions[id] = false;
+  }
+  return { buildings, recipes, jobs, technologies, expeditions };
 }
 
 /**
- * Return true if buying one more `buildingId` would make any resource's net rate
+ * Return true if buying one more `buildingId` would make any non-luxury resource's net rate
  * negative or worsen an already-negative net rate (accounting for auto-assigned
  * Farmers when enabled and unlocked).
  */
@@ -580,6 +670,7 @@ export function wouldBuildingMakeRateNegative(state, buildingId, autoplay = null
   const afterRates = getResourceRates(afterState);
 
   for (const resourceId of Object.keys(RESOURCES)) {
+    if (RESOURCES[resourceId]?.luxury === true) continue;
     const before = beforeRates[resourceId] ?? 0;
     const after = afterRates[resourceId] ?? 0;
     if (after < -EPSILON && after < before - EPSILON) {
@@ -680,6 +771,31 @@ function tryResearchTech(next, techId, source, events) {
   return true;
 }
 
+function tryLaunchExpedition(next, expeditionId, source, events) {
+  const expedition = EXPEDITIONS[expeditionId];
+  if (!expedition || !canLaunchExpedition(next, expedition.id)) return false;
+
+  const caps = getResourceCaps(next);
+  for (const [resourceId, amount] of Object.entries(expedition.cost)) {
+    const currentAmount = next.resources[resourceId] ?? 0;
+    next.resources[resourceId] = roundResource(Math.max(0, currentAmount - amount));
+  }
+  for (const [resourceId, gain] of Object.entries(expedition.yields)) {
+    const currentAmount = next.resources[resourceId] ?? 0;
+    const cap = caps[resourceId] ?? Infinity;
+    next.resources[resourceId] = roundResource(clamp(currentAmount + gain, 0, cap));
+  }
+
+  events.push({
+    type: 'EXPEDITION_LAUNCHED',
+    expeditionId: expedition.id,
+    cost: expedition.cost,
+    yields: expedition.yields,
+    source,
+  });
+  return true;
+}
+
 function runAutoplayJobs(next, autoplay, events) {
   const enabledJobs = Object.keys(JOBS).filter(
     (jobId) => autoplay.jobs[jobId] === true && isJobUnlocked(next, jobId),
@@ -752,6 +868,8 @@ export function tick(state, actions = [], autoplay = null) {
       tryAssignJob(next, action.jobId, action.delta, 'player', events);
     } else if (action.type === 'RESEARCH_TECH') {
       tryResearchTech(next, action.techId, 'player', events);
+    } else if (action.type === 'LAUNCH_EXPEDITION') {
+      tryLaunchExpedition(next, action.expeditionId, 'player', events);
     }
   }
 
@@ -782,6 +900,14 @@ export function tick(state, actions = [], autoplay = null) {
     for (const recipeId of Object.keys(RECIPES)) {
       if (autoplay.recipes[recipeId] === true) {
         tryCraftRecipe(next, recipeId, 'autoplay', events);
+      }
+    }
+  }
+
+  if (autoplay?.expeditions && typeof autoplay.expeditions === 'object') {
+    for (const expeditionId of Object.keys(EXPEDITIONS)) {
+      if (autoplay.expeditions[expeditionId] === true) {
+        tryLaunchExpedition(next, expeditionId, 'autoplay', events);
       }
     }
   }

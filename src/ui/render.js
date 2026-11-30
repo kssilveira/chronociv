@@ -1,5 +1,7 @@
 import {
+  BASE_MORALE,
   BUILDINGS,
+  EXPEDITIONS,
   JOBS,
   RECIPES,
   RESOURCES,
@@ -9,11 +11,14 @@ import {
 import {
   canAfford,
   canCraftRecipe,
+  canLaunchExpedition,
   canResearchTech,
+  getActiveLuxuries,
   getBuildingCost,
   getBuildingMaxProgress,
   getCostProgress,
   getIdleSettlers,
+  getMorale,
   getPopulation,
   getResourceCaps,
   getResourceMultipliers,
@@ -22,9 +27,12 @@ import {
   getTimeToCapSeconds,
   getTimeToEmptySeconds,
   getTimeToMaxBuilding,
+  hasExpeditionOutputRoom,
   hasRecipeOutputRoom,
   isBuildingUnlocked,
+  isExpeditionUnlocked,
   isJobUnlocked,
+  isRequirementMet,
   isTechResearched,
   isTechUnlocked,
 } from '../engine/simulation.js';
@@ -48,15 +56,27 @@ const decimalFormatter = new Intl.NumberFormat('en-US', {
   maximumFractionDigits: 1,
 });
 
+const twoDecimalFormatter = new Intl.NumberFormat('en-US', {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+
+const preciseAmountFormatter = new Intl.NumberFormat('en-US', {
+  maximumFractionDigits: 2,
+});
+
 const rateFormatter = new Intl.NumberFormat('en-US', {
   minimumFractionDigits: 1,
   maximumFractionDigits: 2,
 });
 
-function formatAmount(value, rate) {
+function formatAmount(value, rate, decimals = 1) {
   const isWhole = Math.abs(value - Math.round(value)) < 1e-6;
   if (isWhole && rate === 0) {
     return integerFormatter.format(Math.round(value));
+  }
+  if (decimals >= 2) {
+    return twoDecimalFormatter.format(value);
   }
   return decimalFormatter.format(value);
 }
@@ -70,7 +90,7 @@ function formatResourceList(amounts) {
   return Object.entries(amounts)
     .map(([resourceId, amount]) => {
       const name = RESOURCES[resourceId]?.name ?? resourceId;
-      return `${integerFormatter.format(amount)} ${name}`;
+      return `${preciseAmountFormatter.format(amount)} ${name}`;
     })
     .join(', ');
 }
@@ -190,6 +210,8 @@ export function mountUI(
     onChangeJobQuantity,
     onResearchTech,
     onToggleAutoTech,
+    onLaunchExpedition,
+    onToggleAutoExpedition,
     onToggleHideResearched,
     onNewTimeline,
     onSelectTimeline,
@@ -343,18 +365,23 @@ export function mountUI(
   const resourceCards = new Map();
 
   for (const def of Object.values(RESOURCES)) {
+    const isUncappedDef = def.baseCap === null || def.baseCap === undefined;
     const card = el('div', 'resource-card');
     const row = el('div', 'resource-header');
     const nameGroup = el('div', 'resource-name-group');
     const nameEl = el('span', 'resource-name', def.name);
     const fullBadge = el('span', 'status-pill status-full', 'Full');
     fullBadge.hidden = true;
+    const luxuryBonusPct = Math.round((def.moraleBonus ?? 0) * 100);
+    const luxuryBadge = el('span', 'status-pill status-luxury', `+${luxuryBonusPct}% Morale`);
+    luxuryBadge.hidden = true;
     const deficitBadge = el('span', 'status-pill status-deficit', 'Deficit');
     deficitBadge.hidden = true;
-    nameGroup.append(nameEl, fullBadge, deficitBadge);
+    nameGroup.append(nameEl, fullBadge, luxuryBadge, deficitBadge);
 
     const statsEl = el('div', 'resource-stats');
-    const amountEl = el('span', 'resource-amount', `0 / ${integerFormatter.format(def.baseCap)}`);
+    const initialCapLabel = isUncappedDef ? '0' : `0 / ${integerFormatter.format(def.baseCap)}`;
+    const amountEl = el('span', 'resource-amount', initialCapLabel);
     const rateEl = el('span', 'resource-rate', '+0.0/s');
     statsEl.append(amountEl, rateEl);
 
@@ -364,14 +391,15 @@ export function mountUI(
     progressTrack.setAttribute('role', 'progressbar');
     progressTrack.setAttribute('aria-label', `${def.name} storage`);
     progressTrack.setAttribute('aria-valuemin', '0');
-    progressTrack.setAttribute('aria-valuemax', String(def.baseCap));
+    progressTrack.setAttribute('aria-valuemax', String(isUncappedDef ? 0 : def.baseCap));
     progressTrack.setAttribute('aria-valuenow', '0');
+    progressTrack.hidden = isUncappedDef;
 
     const progressFill = el('div', 'progress-fill');
     progressTrack.append(progressFill);
 
     card.dataset.tooltip = def.description;
-    setTooltipStatus(card, 'Full in —', 'muted');
+    setTooltipStatus(card, isUncappedDef ? 'Uncapped' : 'Full in —', 'muted');
     card.tabIndex = 0;
 
     card.append(row, progressTrack);
@@ -381,6 +409,7 @@ export function mountUI(
       def,
       card,
       fullBadge,
+      luxuryBadge,
       deficitBadge,
       amountEl,
       rateEl,
@@ -607,6 +636,12 @@ export function mountUI(
   const idleStatEl = el('span', 'workforce-stat', 'Idle: 0');
   workforceStats.append(popStatEl, idleStatEl);
 
+  const moraleStatEl = el('span', 'workforce-stat morale-stat', 'Morale: 100%');
+  moraleStatEl.tabIndex = 0;
+  moraleStatEl.dataset.tooltip = 'Base 100% morale. Stocked luxuries raise worker output.';
+  moraleStatEl.dataset.tooltipEffect = 'Job output ×1.00';
+  setTooltipStatus(moraleStatEl, 'No active luxuries', 'muted');
+
   const workforceQtyGroup = el('div', 'workforce-qty');
   workforceQtyGroup.setAttribute('role', 'group');
   workforceQtyGroup.setAttribute('aria-label', 'Job assignment quantity');
@@ -632,7 +667,7 @@ export function mountUI(
     workforceQtyGroup.append(btn);
   }
 
-  workforceSummary.append(workforceStats, workforceQtyGroup);
+  workforceSummary.append(workforceStats, moraleStatEl, workforceQtyGroup);
 
   const jobList = el('div', 'job-list');
   const jobCards = new Map();
@@ -727,7 +762,59 @@ export function mountUI(
   syncJobQuantityUI();
 
   workforceGroup.append(workforceLabel, workforceSummary, jobList);
-  settlementPanel.append(settlementHeading, buildingGroup, workforceGroup);
+
+  // Expeditions section
+  const expeditionGroup = el('div', 'control-group');
+  const expeditionLabel = el('h3', 'section-subtitle', 'Expeditions');
+  const expeditionList = el('div', 'expedition-list');
+  const expeditionCards = new Map();
+
+  for (const def of Object.values(EXPEDITIONS)) {
+    const card = el('div', 'expedition-card');
+    card.dataset.tooltip = def.description;
+    card.dataset.tooltipEffect = `Yields ${formatResourceList(def.yields)}`;
+    card.dataset.tooltipCost = `Cost: ${formatResourceList(def.cost)}`;
+    setTooltipStatus(card, 'Ready in —', 'muted');
+
+    const button = el('button', 'action-btn building-btn');
+    button.type = 'button';
+
+    const cardHeader = el('div', 'building-header');
+    const cardTitle = el('span', 'btn-title', def.name);
+    cardHeader.append(cardTitle);
+
+    button.append(cardHeader);
+    button.addEventListener('click', () => {
+      onLaunchExpedition?.(def.id);
+    });
+
+    const progressTrack = el('div', 'building-progress-track');
+    progressTrack.setAttribute('aria-hidden', 'true');
+    const progressFill = el('div', 'building-progress-fill');
+    progressTrack.append(progressFill);
+
+    const mainRow = el('div', 'card-main-row');
+    const { label: autoToggle, checkbox: autoCheckbox } = createAutoToggle(
+      `Auto-send ${def.name}`,
+      (checked) => onToggleAutoExpedition?.(def.id, checked),
+    );
+    mainRow.append(button, autoToggle);
+
+    card.append(mainRow, progressTrack);
+    expeditionList.append(card);
+
+    expeditionCards.set(def.id, {
+      def,
+      card,
+      button,
+      progressFill,
+      autoToggle,
+      autoCheckbox,
+    });
+  }
+
+  expeditionGroup.append(expeditionLabel, expeditionList);
+  settlementPanel.append(settlementHeading, buildingGroup, workforceGroup, expeditionGroup);
 
   main.append(resourcesPanel, settlementPanel);
   shell.append(header, timelineBar, timelineControls, main);
@@ -797,6 +884,7 @@ export function mountUI(
         ...Object.values(timeline.autoplay?.recipes ?? {}),
         ...Object.values(timeline.autoplay?.jobs ?? {}),
         ...Object.values(timeline.autoplay?.technologies ?? {}),
+        ...Object.values(timeline.autoplay?.expeditions ?? {}),
       ].some(Boolean);
       tab.autoBadge.hidden = !hasAuto;
 
@@ -852,32 +940,75 @@ export function mountUI(
     const caps = getResourceCaps(state);
     const rates = getResourceRates(state);
     const multipliers = getResourceMultipliers(state);
+    const morale = getMorale(state);
+    const activeLuxuries = getActiveLuxuries(state);
 
     for (const [resourceId, card] of resourceCards.entries()) {
       const amount = state.resources?.[resourceId] ?? 0;
-      const cap = caps[resourceId] ?? card.def.baseCap;
+      const cap = caps[resourceId] ?? Infinity;
       const rate = rates[resourceId] ?? 0;
-      const isHidden = card.def.baseCap <= 0 && cap <= 0 && amount <= 0;
+      let isHidden = false;
+      if (card.def.hiddenWhenEmpty) {
+        isHidden = amount <= 1e-6 && rate === 0;
+      } else if (card.def.requires) {
+        isHidden = !isRequirementMet(state, card.def.requires) && amount <= 1e-6 && rate === 0;
+      } else {
+        isHidden = (card.def.baseCap ?? 0) <= 0 && cap <= 0 && amount <= 1e-6;
+      }
       card.card.hidden = isHidden;
 
-      const isFull = cap > 0 && amount >= cap - 1e-6;
+      const isUncapped = !Number.isFinite(cap);
+      const isFull = !isUncapped && cap > 0 && amount >= cap - 1e-6;
       const isDeficit = rate < 0;
-      const fillPct = cap > 0 ? Math.min(100, Math.max(0, (amount / cap) * 100)) : 0;
+      const isLuxury = card.def.luxury === true;
+      const isLuxuryActive = isLuxury && amount > 1e-6;
+      const fillPct = !isUncapped && cap > 0 ? Math.min(100, Math.max(0, (amount / cap) * 100)) : 0;
+      const decimals = card.def.displayDecimals ?? 1;
 
-      card.amountEl.textContent = `${formatAmount(amount, rate)} / ${integerFormatter.format(cap)}`;
+      card.amountEl.textContent = isUncapped
+        ? formatAmount(amount, rate, decimals)
+        : `${formatAmount(amount, rate, decimals)} / ${integerFormatter.format(cap)}`;
       card.rateEl.textContent = formatRate(rate);
       card.rateEl.classList.toggle('is-positive', rate > 0);
       card.rateEl.classList.toggle('is-negative', isDeficit);
       card.fullBadge.hidden = !isFull || isDeficit;
-      card.deficitBadge.hidden = !isDeficit;
+      card.luxuryBadge.hidden = !isLuxuryActive;
+      card.deficitBadge.hidden = isLuxury || !isDeficit;
       card.card.classList.toggle('is-full', isFull && !isDeficit);
-      card.card.classList.toggle('is-deficit', isDeficit);
+      card.card.classList.toggle('is-deficit', !isLuxury && isDeficit);
 
+      card.progressTrack.hidden = isUncapped;
       card.progressFill.style.width = `${fillPct.toFixed(2)}%`;
-      card.progressTrack.setAttribute('aria-valuemax', String(cap));
-      card.progressTrack.setAttribute('aria-valuenow', String(Math.round(amount * 10) / 10));
+      card.progressTrack.setAttribute('aria-valuemax', String(isUncapped ? 0 : cap));
+      card.progressTrack.setAttribute('aria-valuenow', String(Math.round(amount * 100) / 100));
 
-      if (isDeficit) {
+      if (isUncapped) {
+        if (isLuxury) {
+          if (isDeficit) {
+            const timeToEmpty = getTimeToEmptySeconds(state, resourceId);
+            const tone = isLuxuryActive ? 'waiting' : 'deficit';
+            if (timeToEmpty === 0) {
+              setTooltipStatus(card.card, 'Depleted', 'deficit');
+            } else {
+              setTooltipStatus(card.card, `Empty in ${formatDuration(timeToEmpty / speed)}`, tone);
+            }
+          } else if (isLuxuryActive) {
+            const bonusPct = Math.round((card.def.moraleBonus ?? 0) * 100);
+            setTooltipStatus(card.card, `Active · +${bonusPct}% Morale`, 'ready');
+          } else {
+            setTooltipStatus(card.card, 'Uncapped', 'muted');
+          }
+        } else if (isDeficit) {
+          const timeToEmpty = getTimeToEmptySeconds(state, resourceId);
+          if (timeToEmpty === 0) {
+            setTooltipStatus(card.card, 'Depleted', 'deficit');
+          } else {
+            setTooltipStatus(card.card, `Empty in ${formatDuration(timeToEmpty / speed)}`, 'deficit');
+          }
+        } else {
+          setTooltipStatus(card.card, 'Uncapped', 'muted');
+        }
+      } else if (isDeficit) {
         const timeToEmpty = getTimeToEmptySeconds(state, resourceId);
         if (timeToEmpty === 0) {
           setTooltipStatus(card.card, 'Depleted', 'deficit');
@@ -1073,6 +1204,19 @@ export function mountUI(
         : `Upkeep: 0.0 ${foodName}/s`;
     setTooltipStatus(workforceStats, upkeepText, totalUpkeep > 0 ? 'deficit' : 'muted');
 
+    const moralePct = Math.round(morale * 100);
+    moraleStatEl.textContent = `Morale: ${integerFormatter.format(moralePct)}%`;
+    moraleStatEl.classList.toggle('is-boosted', morale > BASE_MORALE);
+    moraleStatEl.dataset.tooltipEffect = `Job output ×${twoDecimalFormatter.format(morale)}`;
+    if (activeLuxuries.length > 0) {
+      const luxuryBreakdown = activeLuxuries
+        .map((def) => `${def.name} +${integerFormatter.format(Math.round((def.moraleBonus ?? 0) * 100))}%`)
+        .join(' · ');
+      setTooltipStatus(moraleStatEl, luxuryBreakdown, 'ready');
+    } else {
+      setTooltipStatus(moraleStatEl, 'No active luxuries', 'muted');
+    }
+
     for (const [jobId, card] of jobCards.entries()) {
       const assigned = state.jobs?.[jobId] ?? 0;
       const unlocked = isJobUnlocked(state, jobId);
@@ -1086,7 +1230,7 @@ export function mountUI(
       const perWorkerRates = {};
       const totalRates = {};
       for (const [resourceId, perSecond] of Object.entries(card.def.productionPerSecond)) {
-        const effectivePerSecond = perSecond * (multipliers[resourceId] ?? 1);
+        const effectivePerSecond = perSecond * morale * (multipliers[resourceId] ?? 1);
         perWorkerRates[resourceId] = effectivePerSecond;
         totalRates[resourceId] = assigned * effectivePerSecond;
       }
@@ -1106,6 +1250,49 @@ export function mountUI(
         setTooltipStatus(card.card, `${integerFormatter.format(idleSettlers)} idle available`, 'ready');
       } else {
         setTooltipStatus(card.card, 'All settlers assigned', 'waiting');
+      }
+
+      card.autoCheckbox.checked = autoEnabled;
+      card.autoToggle.classList.toggle('is-auto', autoEnabled);
+      card.card.classList.toggle('is-auto', autoEnabled);
+    }
+
+    for (const [expeditionId, card] of expeditionCards.entries()) {
+      const unlocked = isExpeditionUnlocked(state, expeditionId);
+      const autoEnabled = Boolean(autoplay?.expeditions?.[expeditionId]);
+
+      card.card.classList.toggle('is-locked', !unlocked);
+
+      if (!unlocked) {
+        card.button.disabled = true;
+        card.button.classList.remove('is-affordable');
+        card.progressFill.style.width = '0%';
+        card.progressFill.classList.remove('is-ready', 'is-waiting', 'is-capped');
+        setTooltipStatus(card.card, formatRequirementText(card.def.requires), 'muted');
+      } else {
+        const hasRoom = hasExpeditionOutputRoom(state, expeditionId);
+        const launchable = canLaunchExpedition(state, expeditionId);
+        const afford = getTimeToAfford(state, card.def.cost);
+        const progress = getCostProgress(state, card.def.cost);
+
+        card.button.disabled = !launchable;
+        card.button.classList.toggle('is-affordable', launchable);
+        card.progressFill.style.width = `${(progress * 100).toFixed(2)}%`;
+        card.progressFill.classList.toggle('is-ready', launchable);
+        card.progressFill.classList.toggle('is-waiting', !launchable && afford.status === 'waiting');
+        card.progressFill.classList.toggle('is-capped', !hasRoom || afford.status === 'capped');
+
+        if (!hasRoom) {
+          setTooltipStatus(card.card, 'Storage full', 'capped');
+        } else if (afford.status === 'ready') {
+          setTooltipStatus(card.card, 'Ready', 'ready');
+        } else if (afford.status === 'waiting') {
+          setTooltipStatus(card.card, `Ready in ${formatDuration(afford.seconds / speed)}`, 'waiting');
+        } else if (afford.status === 'capped') {
+          setTooltipStatus(card.card, 'Exceeds cap', 'capped');
+        } else {
+          setTooltipStatus(card.card, 'Ready in —', 'muted');
+        }
       }
 
       card.autoCheckbox.checked = autoEnabled;

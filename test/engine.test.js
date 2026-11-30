@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  BASE_MORALE,
   BUILDINGS,
+  EXPEDITIONS,
   JOBS,
   RECIPES,
   RESOURCES,
@@ -12,15 +14,18 @@ import {
 import {
   canAfford,
   canCraftRecipe,
+  canLaunchExpedition,
   canResearchTech,
   createDefaultAutoplay,
   createInitialState,
+  getActiveLuxuries,
   getAssignedWorkers,
   getBuildingCost,
   getBuildingMaxCount,
   getBuildingMaxProgress,
   getCostProgress,
   getIdleSettlers,
+  getMorale,
   getPopulation,
   getResourceCaps,
   getResourceMultipliers,
@@ -29,8 +34,10 @@ import {
   getTimeToCapSeconds,
   getTimeToEmptySeconds,
   getTimeToMaxBuilding,
+  hasExpeditionOutputRoom,
   hasRecipeOutputRoom,
   isBuildingUnlocked,
+  isExpeditionUnlocked,
   isJobUnlocked,
   isTechResearched,
   isTechUnlocked,
@@ -43,10 +50,10 @@ test('createInitialState starts with enough food to buy the first Garden Plot an
   assert.deepEqual(state, {
     version: 1,
     tick: 0,
-    resources: { food: 12, wood: 0, science: 0 },
+    resources: { food: 12, wood: 0, science: 0, stamina: 0, furs: 0, ivory: 0, whiteStags: 0 },
     buildings: { gardenPlot: 0, hut: 0, library: 0, barn: 0 },
-    jobs: { woodcutter: 0, scholar: 0, farmer: 0 },
-    technologies: { agriculture: false },
+    jobs: { woodcutter: 0, scholar: 0, farmer: 0, hunter: 0 },
+    technologies: { agriculture: false, archery: false },
   });
 
   assert.equal(RESOURCES.food.initialAmount, 12);
@@ -104,8 +111,20 @@ test('gardenPlot generates 0.04 food/tick (0.8/sec over 20 ticks) and clamps at 
     food: BUILDINGS.gardenPlot.productionPerSecond.food,
     wood: 0,
     science: 0,
+    stamina: 0,
+    furs: 0,
+    ivory: 0,
+    whiteStags: 0,
   });
-  assert.deepEqual(getResourceCaps(state), { food: 1000, wood: 200, science: 0 });
+  assert.deepEqual(getResourceCaps(state), {
+    food: 1000,
+    wood: 200,
+    science: 0,
+    stamina: 100,
+    furs: Infinity,
+    ivory: Infinity,
+    whiteStags: Infinity,
+  });
 
   state = tick(state).state;
   assert.equal(state.resources.food, 0.04);
@@ -174,12 +193,13 @@ test('tick is deterministic and does not mutate input state', () => {
   assert.deepEqual(runA, runB);
 });
 
-test('createDefaultAutoplay defaults all buildings, recipes, jobs, and technologies to false', () => {
+test('createDefaultAutoplay defaults all buildings, recipes, jobs, technologies, and expeditions to false', () => {
   assert.deepEqual(createDefaultAutoplay(), {
     buildings: { gardenPlot: false, hut: false, library: false, barn: false },
     recipes: { refineFood: false },
-    jobs: { woodcutter: false, scholar: false, farmer: false },
-    technologies: { agriculture: false },
+    jobs: { woodcutter: false, scholar: false, farmer: false, hunter: false },
+    technologies: { agriculture: false, archery: false },
+    expeditions: { sendHunters: false },
   });
 });
 
@@ -742,6 +762,10 @@ test('Scholar requires 1 Library, produces Science boosted by Library multiplier
     food: 1,
     wood: 1,
     science: 1.2,
+    stamina: 1,
+    furs: 1,
+    ivory: 1,
+    whiteStags: 1,
   });
 
   const rates = getResourceRates(twoLibraries);
@@ -852,6 +876,7 @@ test('job autoplay assigns Farmers first to cover food deficit, round-robins rem
     woodcutter: 1,
     scholar: 1,
     farmer: 2,
+    hunter: 0,
   });
   assert.ok(getResourceRates(balanced.state).food >= 0);
 
@@ -867,6 +892,7 @@ test('job autoplay assigns Farmers first to cover food deficit, round-robins rem
     woodcutter: 2,
     scholar: 2,
     farmer: 2,
+    hunter: 0,
   });
 
   // Auto-buy Hut succeeds when Auto-assign Farmer is enabled & unlocked because the 2 new settlers cover food upkeep
@@ -947,6 +973,10 @@ test('Barn scales 50 * 1.75^n, expands Food (+2500) and Wood (+200) caps, and li
     food: 3500,
     wood: 400,
     science: 0,
+    stamina: 100,
+    furs: Infinity,
+    ivory: Infinity,
+    whiteStags: Infinity,
   });
   // Hut costs at n=6,7: 320, 640 -> wood cap 400 allows 7 huts
   assert.equal(getBuildingMaxCount(oneBarn, 'hut'), 7);
@@ -963,6 +993,10 @@ test('Barn scales 50 * 1.75^n, expands Food (+2500) and Wood (+200) caps, and li
     food: 16000,
     wood: 1400,
     science: 0,
+    stamina: 100,
+    furs: Infinity,
+    ivory: Infinity,
+    whiteStags: Infinity,
   });
   // Hut costs at n=8,9: 1280, 2560 -> wood cap 1400 allows 9 huts
   assert.equal(getBuildingMaxCount(sixBarns, 'hut'), 9);
@@ -1051,4 +1085,237 @@ test('ASSIGN_JOB supports MAX_SAFE_INTEGER deltas for assign-all and remove-all 
   const nextTick = tick(removeAll.state, [], { jobs: { woodcutter: false } });
   assert.equal(nextTick.state.jobs.woodcutter, 0);
   assert.equal(getIdleSettlers(nextTick.state), 6);
+});
+
+test('RESEARCH_TECH archery requires Library and 200 Science, unlocks Hunter and Send Hunters, and works via autoplay', () => {
+  const lockedState = {
+    ...createInitialState(),
+    resources: { ...createInitialState().resources, science: 250 },
+    buildings: { gardenPlot: 2, hut: 1, library: 0, barn: 0 },
+  };
+  assert.equal(isTechUnlocked(lockedState, 'archery'), false);
+  assert.equal(canResearchTech(lockedState, 'archery'), false);
+  assert.equal(isJobUnlocked(lockedState, 'hunter'), false);
+  assert.equal(isExpeditionUnlocked(lockedState, 'sendHunters'), false);
+
+  const rejectedLocked = tick(lockedState, [{ type: 'RESEARCH_TECH', techId: 'archery' }]);
+  assert.equal(rejectedLocked.state.technologies.archery, false);
+  assert.deepEqual(rejectedLocked.events, []);
+
+  const poorState = {
+    ...lockedState,
+    resources: { ...lockedState.resources, science: 199 },
+    buildings: { gardenPlot: 2, hut: 1, library: 1, barn: 0 },
+  };
+  assert.equal(isTechUnlocked(poorState, 'archery'), true);
+  assert.equal(canResearchTech(poorState, 'archery'), false);
+
+  const readyState = {
+    ...poorState,
+    resources: { ...poorState.resources, science: 200 },
+  };
+  assert.equal(canResearchTech(readyState, 'archery'), true);
+  const researched = tick(readyState, [{ type: 'RESEARCH_TECH', techId: 'archery' }]);
+  assert.equal(researched.state.technologies.archery, true);
+  assert.equal(researched.state.resources.science, 0);
+  assert.equal(isTechResearched(researched.state, 'archery'), true);
+  assert.equal(isJobUnlocked(researched.state, 'hunter'), true);
+  assert.equal(isExpeditionUnlocked(researched.state, 'sendHunters'), true);
+  assert.deepEqual(researched.events, [
+    {
+      type: 'TECH_RESEARCHED',
+      techId: 'archery',
+      cost: TECHNOLOGIES.archery.cost,
+      source: 'player',
+    },
+  ]);
+
+  // Autoplay researches Archery and immediately unlocks/assigns Hunter on the same tick
+  const autoRes = tick(readyState, [], {
+    technologies: { archery: true },
+    jobs: { hunter: true },
+  });
+  assert.equal(autoRes.state.technologies.archery, true);
+  assert.equal(autoRes.state.jobs.hunter, 2);
+  assert.deepEqual(
+    autoRes.events.map((e) => e.type),
+    ['TECH_RESEARCHED', 'JOB_ASSIGNED'],
+  );
+});
+
+test('Hut expands Stamina cap by +50 per Hut without changing wood-based Hut max count', () => {
+  const initial = createInitialState();
+  assert.equal(getResourceCaps(initial).stamina, 100);
+  assert.equal(getBuildingMaxCount(initial, 'hut'), 6);
+
+  const twoHuts = {
+    ...initial,
+    buildings: { ...initial.buildings, hut: 2 },
+  };
+  assert.equal(getResourceCaps(twoHuts).stamina, 200);
+  assert.equal(getBuildingMaxCount(twoHuts, 'hut'), 6);
+});
+
+test('Hunter requires Archery, produces 0.5 Stamina/s, and scales with morale', () => {
+  const preTech = {
+    ...createInitialState(),
+    resources: { ...createInitialState().resources, food: 50 },
+    buildings: { gardenPlot: 2, hut: 1, library: 0, barn: 0 },
+  };
+  assert.equal(isJobUnlocked(preTech, 'hunter'), false);
+  const rejected = tick(preTech, [{ type: 'ASSIGN_JOB', jobId: 'hunter', delta: 1 }]);
+  assert.equal(rejected.state.jobs.hunter, 0);
+
+  const postTech = {
+    ...preTech,
+    technologies: { ...preTech.technologies, archery: true },
+  };
+  assert.equal(isJobUnlocked(postTech, 'hunter'), true);
+  const assigned = tick(postTech, [{ type: 'ASSIGN_JOB', jobId: 'hunter', delta: 2 }]);
+  assert.equal(assigned.state.jobs.hunter, 2);
+  assert.equal(getResourceRates(assigned.state).stamina, 2 * JOBS.hunter.productionPerSecond.stamina);
+  // 2 hunters * 0.5/s = 1.0/s -> 0.05 per tick
+  assert.equal(assigned.state.resources.stamina, 0.05);
+
+  const boosted = {
+    ...assigned.state,
+    resources: { ...assigned.state.resources, furs: 10, ivory: 5 },
+  };
+  assert.equal(getMorale(boosted), 1.2);
+  assert.equal(getResourceRates(boosted).stamina, 1.2);
+});
+
+test('LAUNCH_EXPEDITION sendHunters spends 100 Stamina per click, grants deterministic fractional yields, and works via autoplay', () => {
+  const base = createInitialState();
+  assert.equal(isExpeditionUnlocked(base, 'sendHunters'), false);
+  assert.equal(hasExpeditionOutputRoom(base, 'sendHunters'), true);
+  assert.equal(canLaunchExpedition(base, 'sendHunters'), false);
+
+  const unlockedPoor = {
+    ...base,
+    resources: { ...base.resources, stamina: 99 },
+    technologies: { ...base.technologies, archery: true },
+  };
+  assert.equal(isExpeditionUnlocked(unlockedPoor, 'sendHunters'), true);
+  assert.equal(canLaunchExpedition(unlockedPoor, 'sendHunters'), false);
+  const rejected = tick(unlockedPoor, [{ type: 'LAUNCH_EXPEDITION', expeditionId: 'sendHunters' }]);
+  assert.equal(rejected.state.resources.stamina, 99);
+  assert.equal(rejected.state.resources.furs, 0);
+  assert.deepEqual(rejected.events, []);
+
+  // Even with 250 Stamina (with 3 Huts -> cap 250), one click spends exactly 100 Stamina
+  const richState = {
+    ...unlockedPoor,
+    buildings: { ...unlockedPoor.buildings, hut: 3 },
+    resources: { ...unlockedPoor.resources, food: 50, stamina: 250 },
+  };
+  assert.equal(canLaunchExpedition(richState, 'sendHunters'), true);
+  const hunted = tick(richState, [{ type: 'LAUNCH_EXPEDITION', expeditionId: 'sendHunters' }]);
+  assert.equal(hunted.state.resources.stamina, 150);
+  // 3 Huts (6 settlers) consume 6 * 0.02 / 20 = 0.006 furs and 6 * 0.01 / 20 = 0.003 ivory on the same tick
+  assert.equal(hunted.state.resources.furs, 29.994);
+  assert.equal(hunted.state.resources.ivory, 9.997);
+  assert.equal(hunted.state.resources.whiteStags, 0.05);
+  assert.deepEqual(hunted.events, [
+    {
+      type: 'EXPEDITION_LAUNCHED',
+      expeditionId: 'sendHunters',
+      cost: EXPEDITIONS.sendHunters.cost,
+      yields: EXPEDITIONS.sendHunters.yields,
+      source: 'player',
+    },
+  ]);
+
+  // Accumulating 20 hunts yields exactly 1.00 White Stag without caps
+  let stagState = {
+    ...unlockedPoor,
+    resources: { ...unlockedPoor.resources, stamina: 100 },
+  };
+  for (let i = 0; i < 20; i += 1) {
+    stagState = {
+      ...stagState,
+      resources: { ...stagState.resources, stamina: 100 },
+    };
+    stagState = tick(stagState, [{ type: 'LAUNCH_EXPEDITION', expeditionId: 'sendHunters' }]).state;
+  }
+  assert.equal(stagState.resources.whiteStags, 1);
+  assert.equal(stagState.resources.furs, 600);
+  assert.equal(stagState.resources.ivory, 200);
+
+  // Autoplay sends hunters when stamina >= 100
+  const autoState = {
+    ...unlockedPoor,
+    resources: { ...unlockedPoor.resources, stamina: 100 },
+  };
+  const autoRes = tick(autoState, [], { expeditions: { sendHunters: true } });
+  assert.equal(autoRes.state.resources.stamina, 0);
+  assert.equal(autoRes.state.resources.furs, 30);
+  assert.equal(autoRes.state.resources.ivory, 10);
+  assert.equal(autoRes.state.resources.whiteStags, 0.05);
+  assert.equal(autoRes.events[0].source, 'autoplay');
+});
+
+test('Morale and luxury upkeep scale job output, preserve Garden Plot and food upkeep, and decay cleanly to 0', () => {
+  const base = createInitialState();
+  assert.equal(getMorale(base), BASE_MORALE);
+  assert.deepEqual(getActiveLuxuries(base), []);
+
+  const camp = {
+    ...base,
+    resources: { ...base.resources, food: 50, furs: 10, ivory: 0 },
+    buildings: { gardenPlot: 2, hut: 1, library: 2, barn: 0 }, // 2 settlers
+    jobs: { woodcutter: 1, scholar: 1, farmer: 0, hunter: 0 },
+  };
+  assert.equal(getMorale(camp), 1.1);
+  assert.deepEqual(
+    getActiveLuxuries(camp).map((d) => d.id),
+    ['furs'],
+  );
+
+  const oneLuxuryRates = getResourceRates(camp);
+  // Garden Plot (2 * 0.8 = 1.6) unaffected by morale; upkeep (2 * 0.6 = 1.2) -> +0.4 food/s
+  assert.equal(oneLuxuryRates.food, 0.4);
+  // Woodcutter: 0.2 * 1.1 = 0.22
+  assert.equal(oneLuxuryRates.wood, 0.22);
+  // Scholar: 0.4 * 1.1 (morale) * 1.2 (2 libraries) = 0.528
+  assert.equal(oneLuxuryRates.science, 0.528);
+  // Luxury decay: Furs = -2 * 0.02 = -0.04/s; Ivory is 0 so no negative rate
+  assert.equal(oneLuxuryRates.furs, -0.04);
+  assert.equal(oneLuxuryRates.ivory, 0);
+
+  // Both luxuries active -> 1.2 morale
+  const bothLuxuries = {
+    ...camp,
+    resources: { ...camp.resources, furs: 0.002, ivory: 0.001 },
+  };
+  assert.equal(getMorale(bothLuxuries), 1.2);
+  const bothRates = getResourceRates(bothLuxuries);
+  assert.equal(bothRates.wood, 0.24);
+  assert.equal(bothRates.science, 0.576);
+  assert.equal(bothRates.furs, -0.04);
+  assert.equal(bothRates.ivory, -0.02);
+
+  // 1 tick decays furs by 0.002 and ivory by 0.001 -> both clamp cleanly at 0 and morale resets to 1.0
+  const afterDecay = tick(bothLuxuries).state;
+  assert.equal(afterDecay.resources.furs, 0);
+  assert.equal(afterDecay.resources.ivory, 0);
+  assert.equal(getMorale(afterDecay), 1);
+  assert.equal(getResourceRates(afterDecay).furs, 0);
+  assert.equal(getResourceRates(afterDecay).ivory, 0);
+});
+
+test('wouldBuildingMakeRateNegative ignores luxury decay so Auto-buy Hut still expands with stocked luxuries', () => {
+  const state = {
+    ...createInitialState(),
+    resources: { ...createInitialState().resources, food: 50, wood: 5, furs: 30, ivory: 10 },
+    buildings: { gardenPlot: 2, hut: 0, library: 0, barn: 0 },
+  };
+
+  assert.equal(wouldBuildingMakeRateNegative(state, 'hut'), false);
+  const res = tick(state, [], {
+    buildings: { hut: true },
+    jobs: { woodcutter: true },
+  });
+  assert.equal(res.state.buildings.hut, 1);
+  assert.equal(res.state.jobs.woodcutter, 2);
 });

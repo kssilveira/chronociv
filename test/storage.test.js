@@ -48,10 +48,10 @@ test('saveState writes under chronociv:state and loadSavedState round-trips exac
   const state = {
     version: 1,
     tick: 420,
-    resources: { food: 18.44, wood: 3, science: 25 },
+    resources: { food: 18.44, wood: 3, science: 25, stamina: 40, furs: 30, ivory: 10, whiteStags: 0.05 },
     buildings: { gardenPlot: 2, hut: 1, library: 1, barn: 0 },
-    jobs: { woodcutter: 1, scholar: 1, farmer: 0 },
-    technologies: { agriculture: false },
+    jobs: { woodcutter: 1, scholar: 1, farmer: 0, hunter: 0 },
+    technologies: { agriculture: false, archery: false },
   };
 
   assert.equal(saveState(state, storage), true);
@@ -90,10 +90,10 @@ test('sanitizeState clamps out-of-range resources and resets invalid counts and 
     {
       version: 1,
       tick: 0,
-      resources: { food: 1000, wood: 0, science: 0 },
+      resources: { food: 1000, wood: 0, science: 0, stamina: 0, furs: 0, ivory: 0, whiteStags: 0 },
       buildings: { gardenPlot: 0, hut: 0, library: 0, barn: 0 },
-      jobs: { woodcutter: 0, scholar: 0, farmer: 0 },
-      technologies: { agriculture: false },
+      jobs: { woodcutter: 0, scholar: 0, farmer: 0, hunter: 0 },
+      technologies: { agriculture: false, archery: false },
     },
   );
 
@@ -107,10 +107,10 @@ test('sanitizeState clamps out-of-range resources and resets invalid counts and 
     {
       version: 1,
       tick: 0,
-      resources: { food: 0, wood: 0, science: 0 },
+      resources: { food: 0, wood: 0, science: 0, stamina: 0, furs: 0, ivory: 0, whiteStags: 0 },
       buildings: { gardenPlot: 0, hut: 0, library: 0, barn: 0 },
-      jobs: { woodcutter: 0, scholar: 0, farmer: 0 },
-      technologies: { agriculture: false },
+      jobs: { woodcutter: 0, scholar: 0, farmer: 0, hunter: 0 },
+      technologies: { agriculture: false, archery: false },
     },
   );
 
@@ -125,10 +125,10 @@ test('sanitizeState clamps out-of-range resources and resets invalid counts and 
     {
       version: 1,
       tick: 10,
-      resources: { food: 12, wood: 0, science: 0 },
+      resources: { food: 12, wood: 0, science: 0, stamina: 0, furs: 0, ivory: 0, whiteStags: 0 },
       buildings: { gardenPlot: 3, hut: 0, library: 0, barn: 0 },
-      jobs: { woodcutter: 0, scholar: 0, farmer: 0 },
-      technologies: { agriculture: false },
+      jobs: { woodcutter: 0, scholar: 0, farmer: 0, hunter: 0 },
+      technologies: { agriculture: false, archery: false },
     },
   );
 
@@ -142,10 +142,10 @@ test('sanitizeState clamps out-of-range resources and resets invalid counts and 
     {
       version: 1,
       tick: 10,
-      resources: { food: 12, wood: 0, science: 0 },
+      resources: { food: 12, wood: 0, science: 0, stamina: 0, furs: 0, ivory: 0, whiteStags: 0 },
       buildings: { gardenPlot: 3, hut: 0, library: 0, barn: 0 },
-      jobs: { woodcutter: 0, scholar: 0, farmer: 0 },
-      technologies: { agriculture: false },
+      jobs: { woodcutter: 0, scholar: 0, farmer: 0, hunter: 0 },
+      technologies: { agriculture: false, archery: false },
     },
   );
 
@@ -161,10 +161,10 @@ test('sanitizeState clamps out-of-range resources and resets invalid counts and 
     {
       version: 1,
       tick: 50,
-      resources: { food: 20, wood: 10, science: 0 },
+      resources: { food: 20, wood: 10, science: 0, stamina: 0, furs: 0, ivory: 0, whiteStags: 0 },
       buildings: { gardenPlot: 2, hut: 1, library: 0, barn: 0 },
-      jobs: { woodcutter: 2, scholar: 0, farmer: 0 },
-      technologies: { agriculture: false },
+      jobs: { woodcutter: 2, scholar: 0, farmer: 0, hunter: 0 },
+      technologies: { agriculture: false, archery: false },
     },
   );
 
@@ -175,16 +175,16 @@ test('sanitizeState clamps out-of-range resources and resets invalid counts and 
       tick: 75,
       resources: { food: 20, wood: 10, science: 999 },
       buildings: { gardenPlot: 2, hut: 1, library: 1, barn: 0 },
-      jobs: { woodcutter: 2, scholar: 2, farmer: 2 },
-      technologies: { agriculture: false },
+      jobs: { woodcutter: 2, scholar: 2, farmer: 2, hunter: 2 },
+      technologies: { agriculture: false, archery: false },
     }),
     {
       version: 1,
       tick: 75,
-      resources: { food: 20, wood: 10, science: 200 },
+      resources: { food: 20, wood: 10, science: 200, stamina: 0, furs: 0, ivory: 0, whiteStags: 0 },
       buildings: { gardenPlot: 2, hut: 1, library: 1, barn: 0 },
-      jobs: { woodcutter: 2, scholar: 0, farmer: 0 },
-      technologies: { agriculture: false },
+      jobs: { woodcutter: 2, scholar: 0, farmer: 0, hunter: 0 },
+      technologies: { agriculture: false, archery: false },
     },
   );
 
@@ -200,10 +200,10 @@ test('sanitizeState clamps out-of-range resources and resets invalid counts and 
     {
       version: 1,
       tick: 80,
-      resources: { food: 20, wood: 10, science: 0 },
+      resources: { food: 20, wood: 10, science: 0, stamina: 0, furs: 0, ivory: 0, whiteStags: 0 },
       buildings: { gardenPlot: 2, hut: 1, library: 0, barn: 0 },
-      jobs: { woodcutter: 1, scholar: 0, farmer: 1 },
-      technologies: { agriculture: true },
+      jobs: { woodcutter: 1, scholar: 0, farmer: 1, hunter: 0 },
+      technologies: { agriculture: true, archery: false },
     },
   );
 
@@ -220,10 +220,10 @@ test('sanitizeState clamps out-of-range resources and resets invalid counts and 
     {
       version: 1,
       tick: 90,
-      resources: { food: 1000, wood: 200, science: 0 },
+      resources: { food: 1000, wood: 200, science: 0, stamina: 0, furs: 0, ivory: 0, whiteStags: 0 },
       buildings: { gardenPlot: 2, hut: 1, library: 0, barn: 0 },
-      jobs: { woodcutter: 1, scholar: 0, farmer: 0 },
-      technologies: { agriculture: false },
+      jobs: { woodcutter: 1, scholar: 0, farmer: 0, hunter: 0 },
+      technologies: { agriculture: false, archery: false },
     },
   );
 
@@ -240,12 +240,59 @@ test('sanitizeState clamps out-of-range resources and resets invalid counts and 
     {
       version: 1,
       tick: 95,
-      resources: { food: 3200, wood: 350, science: 0 },
+      resources: { food: 3200, wood: 350, science: 0, stamina: 0, furs: 0, ivory: 0, whiteStags: 0 },
       buildings: { gardenPlot: 2, hut: 1, library: 0, barn: 1 },
-      jobs: { woodcutter: 1, scholar: 0, farmer: 1 },
-      technologies: { agriculture: true },
+      jobs: { woodcutter: 1, scholar: 0, farmer: 1, hunter: 0 },
+      technologies: { agriculture: true, archery: false },
     },
   );
+
+  // Uncapped resources preserve arbitrarily large & fractional values, stamina clamps to 100 + 50*huts,
+  // and unlocked hunter jobs are preserved within population
+  assert.deepEqual(
+    sanitizeState({
+      version: 1,
+      tick: 120,
+      resources: {
+        food: 50,
+        wood: 20,
+        science: 100,
+        stamina: 999,
+        furs: 50000,
+        ivory: 1234.5,
+        whiteStags: 0.15,
+      },
+      buildings: { gardenPlot: 2, hut: 2, library: 1, barn: 0 },
+      jobs: { woodcutter: 1, scholar: 0, farmer: 0, hunter: 2 },
+      technologies: { agriculture: false, archery: true },
+    }),
+    {
+      version: 1,
+      tick: 120,
+      resources: {
+        food: 50,
+        wood: 20,
+        science: 100,
+        stamina: 200,
+        furs: 50000,
+        ivory: 1234.5,
+        whiteStags: 0.15,
+      },
+      buildings: { gardenPlot: 2, hut: 2, library: 1, barn: 0 },
+      jobs: { woodcutter: 1, scholar: 0, farmer: 0, hunter: 2 },
+      technologies: { agriculture: false, archery: true },
+    },
+  );
+
+  // NaN / Infinity on uncapped resources reset to 0
+  const invalidUncapped = sanitizeState({
+    version: 1,
+    tick: 10,
+    resources: { furs: Infinity, ivory: NaN, whiteStags: -2 },
+  });
+  assert.equal(invalidUncapped.resources.furs, 0);
+  assert.equal(invalidUncapped.resources.ivory, 0);
+  assert.equal(invalidUncapped.resources.whiteStags, 0);
 });
 
 test('storage helpers fail safely without throwing when underlying storage throws', () => {
@@ -275,8 +322,9 @@ test('saveAutoplayConfig writes under chronociv:autoplay and round-trips safely'
   const config = {
     buildings: { gardenPlot: true, hut: false, library: false, barn: false },
     recipes: { refineFood: true },
-    jobs: { woodcutter: false, scholar: false, farmer: false },
-    technologies: { agriculture: false },
+    jobs: { woodcutter: false, scholar: false, farmer: false, hunter: true },
+    technologies: { agriculture: false, archery: true },
+    expeditions: { sendHunters: true },
   };
 
   assert.equal(AUTOPLAY_STORAGE_KEY, 'chronociv:autoplay');
@@ -298,12 +346,16 @@ test('sanitizeAutoplayConfig and loadAutoplayConfig handle corrupt, empty, and n
   assert.equal(sanitizeAutoplayConfig(null), null);
   assert.equal(sanitizeAutoplayConfig([true]), null);
   assert.deepEqual(
-    sanitizeAutoplayConfig({ buildings: { gardenPlot: 'yes', extra: true } }),
+    sanitizeAutoplayConfig({
+      buildings: { gardenPlot: 'yes', extra: true },
+      expeditions: { sendHunters: 'yes' },
+    }),
     {
       buildings: { gardenPlot: true, hut: false, library: false, barn: false },
       recipes: { refineFood: false },
-      jobs: { woodcutter: false, scholar: false, farmer: false },
-      technologies: { agriculture: false },
+      jobs: { woodcutter: false, scholar: false, farmer: false, hunter: false },
+      technologies: { agriculture: false, archery: false },
+      expeditions: { sendHunters: true },
     },
   );
   assert.deepEqual(
@@ -311,8 +363,9 @@ test('sanitizeAutoplayConfig and loadAutoplayConfig handle corrupt, empty, and n
     {
       buildings: { gardenPlot: false, hut: false, library: false, barn: false },
       recipes: { refineFood: false },
-      jobs: { woodcutter: false, scholar: false, farmer: false },
-      technologies: { agriculture: false },
+      jobs: { woodcutter: false, scholar: false, farmer: false, hunter: false },
+      technologies: { agriculture: false, archery: false },
+      expeditions: { sendHunters: false },
     },
   );
 
@@ -345,16 +398,17 @@ test('saveTimelinesWorkspace, loadTimelinesWorkspace, and clearTimelinesWorkspac
         state: {
           version: 1,
           tick: 200,
-          resources: { food: 42.5, wood: 7, science: 0 },
+          resources: { food: 42.5, wood: 7, science: 0, stamina: 0, furs: 0, ivory: 0, whiteStags: 0 },
           buildings: { gardenPlot: 2, hut: 1, library: 0, barn: 0 },
-          jobs: { woodcutter: 2, scholar: 0, farmer: 0 },
-          technologies: { agriculture: false },
+          jobs: { woodcutter: 2, scholar: 0, farmer: 0, hunter: 0 },
+          technologies: { agriculture: false, archery: false },
         },
         autoplay: {
           buildings: { gardenPlot: true, hut: true, library: false, barn: false },
           recipes: { refineFood: true },
-          jobs: { woodcutter: true, scholar: false, farmer: false },
-          technologies: { agriculture: false },
+          jobs: { woodcutter: true, scholar: false, farmer: false, hunter: false },
+          technologies: { agriculture: false, archery: false },
+          expeditions: { sendHunters: false },
         },
         speed: 10,
       },
@@ -364,16 +418,17 @@ test('saveTimelinesWorkspace, loadTimelinesWorkspace, and clearTimelinesWorkspac
         state: {
           version: 1,
           tick: 15,
-          resources: { food: 12, wood: 0, science: 0 },
+          resources: { food: 12, wood: 0, science: 0, stamina: 0, furs: 0, ivory: 0, whiteStags: 0 },
           buildings: { gardenPlot: 0, hut: 0, library: 0, barn: 0 },
-          jobs: { woodcutter: 0, scholar: 0, farmer: 0 },
-          technologies: { agriculture: false },
+          jobs: { woodcutter: 0, scholar: 0, farmer: 0, hunter: 0 },
+          technologies: { agriculture: false, archery: false },
         },
         autoplay: {
           buildings: { gardenPlot: false, hut: false, library: false, barn: false },
           recipes: { refineFood: false },
-          jobs: { woodcutter: false, scholar: false, farmer: false },
-          technologies: { agriculture: false },
+          jobs: { woodcutter: false, scholar: false, farmer: false, hunter: false },
+          technologies: { agriculture: false, archery: false },
+          expeditions: { sendHunters: false },
         },
         speed: 100,
       },
@@ -413,16 +468,17 @@ test('loadTimelinesWorkspace migrates legacy chronociv:state and chronociv:autop
         state: {
           version: 1,
           tick: 120,
-          resources: { food: 55.2, wood: 0, science: 0 },
+          resources: { food: 55.2, wood: 0, science: 0, stamina: 0, furs: 0, ivory: 0, whiteStags: 0 },
           buildings: { gardenPlot: 3, hut: 0, library: 0, barn: 0 },
-          jobs: { woodcutter: 0, scholar: 0, farmer: 0 },
-          technologies: { agriculture: false },
+          jobs: { woodcutter: 0, scholar: 0, farmer: 0, hunter: 0 },
+          technologies: { agriculture: false, archery: false },
         },
         autoplay: {
           buildings: { gardenPlot: true, hut: false, library: false, barn: false },
           recipes: { refineFood: false },
-          jobs: { woodcutter: false, scholar: false, farmer: false },
-          technologies: { agriculture: false },
+          jobs: { woodcutter: false, scholar: false, farmer: false, hunter: false },
+          technologies: { agriculture: false, archery: false },
+          expeditions: { sendHunters: false },
         },
         speed: 1,
       },
@@ -493,16 +549,17 @@ test('sanitizeTimelinesWorkspace rejects corrupt payloads, deduplicates IDs, and
         state: {
           version: 1,
           tick: 10,
-          resources: { food: 25, wood: 0, science: 0 },
+          resources: { food: 25, wood: 0, science: 0, stamina: 0, furs: 0, ivory: 0, whiteStags: 0 },
           buildings: { gardenPlot: 1, hut: 0, library: 0, barn: 0 },
-          jobs: { woodcutter: 0, scholar: 0, farmer: 0 },
-          technologies: { agriculture: false },
+          jobs: { woodcutter: 0, scholar: 0, farmer: 0, hunter: 0 },
+          technologies: { agriculture: false, archery: false },
         },
         autoplay: {
           buildings: { gardenPlot: true, hut: false, library: false, barn: false },
           recipes: { refineFood: false },
-          jobs: { woodcutter: false, scholar: false, farmer: false },
-          technologies: { agriculture: false },
+          jobs: { woodcutter: false, scholar: false, farmer: false, hunter: false },
+          technologies: { agriculture: false, archery: false },
+          expeditions: { sendHunters: false },
         },
         speed: 1,
       },
@@ -512,16 +569,17 @@ test('sanitizeTimelinesWorkspace rejects corrupt payloads, deduplicates IDs, and
         state: {
           version: 1,
           tick: 0,
-          resources: { food: 12, wood: 0, science: 0 },
+          resources: { food: 12, wood: 0, science: 0, stamina: 0, furs: 0, ivory: 0, whiteStags: 0 },
           buildings: { gardenPlot: 0, hut: 0, library: 0, barn: 0 },
-          jobs: { woodcutter: 0, scholar: 0, farmer: 0 },
-          technologies: { agriculture: false },
+          jobs: { woodcutter: 0, scholar: 0, farmer: 0, hunter: 0 },
+          technologies: { agriculture: false, archery: false },
         },
         autoplay: {
           buildings: { gardenPlot: false, hut: false, library: false, barn: false },
           recipes: { refineFood: false },
-          jobs: { woodcutter: false, scholar: false, farmer: false },
-          technologies: { agriculture: false },
+          jobs: { woodcutter: false, scholar: false, farmer: false, hunter: false },
+          technologies: { agriculture: false, archery: false },
+          expeditions: { sendHunters: false },
         },
         speed: 1,
       },

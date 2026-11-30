@@ -426,7 +426,8 @@ body {
 .building-list,
 .recipe-list,
 .tech-list,
-.job-list {
+.job-list,
+.expedition-list {
   display: flex;
   flex-direction: column;
   gap: 0.75rem;
@@ -500,6 +501,12 @@ body {
   border: 1px solid rgba(217, 107, 107, 0.42);
 }
 
+.status-luxury {
+  color: var(--accent-sage);
+  background: var(--accent-sage-dim);
+  border: 1px solid rgba(111, 185, 143, 0.38);
+}
+
 .status-pill[hidden] {
   display: none;
 }
@@ -539,6 +546,10 @@ body {
   background: #14171c;
   overflow: hidden;
   border: 1px solid var(--border-subtle);
+}
+
+.progress-track[hidden] {
+  display: none;
 }
 
 .progress-fill {
@@ -630,7 +641,8 @@ body {
 .building-card,
 .recipe-card,
 .tech-card,
-.job-card {
+.job-card,
+.expedition-card {
   display: flex;
   flex-direction: column;
   border: 1px solid var(--border-subtle);
@@ -643,20 +655,23 @@ body {
 .building-card.is-auto,
 .recipe-card.is-auto,
 .tech-card.is-auto,
-.job-card.is-auto {
+.job-card.is-auto,
+.expedition-card.is-auto {
   border-color: rgba(111, 185, 143, 0.55);
 }
 
 .building-card .building-btn,
 .recipe-card .building-btn,
-.tech-card .building-btn {
+.tech-card .building-btn,
+.expedition-card .building-btn {
   border: none;
   border-radius: 0;
 }
 
 .building-card .building-btn:disabled,
 .recipe-card .building-btn:disabled,
-.tech-card .building-btn:disabled {
+.tech-card .building-btn:disabled,
+.expedition-card .building-btn:disabled {
   pointer-events: none;
 }
 
@@ -681,7 +696,8 @@ body {
 
 .building-card.is-locked,
 .tech-card.is-locked,
-.job-card.is-locked {
+.job-card.is-locked,
+.expedition-card.is-locked {
   opacity: 0.78;
 }
 
@@ -748,6 +764,19 @@ body {
 }
 
 .workforce-stat.has-idle {
+  color: var(--accent-sage);
+}
+
+.morale-stat {
+  border-radius: 4px;
+}
+
+.morale-stat:focus-visible {
+  outline: 2px solid var(--accent-amber);
+  outline-offset: 2px;
+}
+
+.morale-stat.is-boosted {
   color: var(--accent-sage);
 }
 

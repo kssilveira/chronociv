@@ -1,4 +1,11 @@
-import { BUILDINGS, JOBS, RECIPES, RESOURCES, TECHNOLOGIES } from '../engine/definitions.js';
+import {
+  BUILDINGS,
+  EXPEDITIONS,
+  JOBS,
+  RECIPES,
+  RESOURCES,
+  TECHNOLOGIES,
+} from '../engine/definitions.js';
 import {
   createDefaultAutoplay,
   createInitialState,
@@ -175,7 +182,12 @@ export function sanitizeAutoplayConfig(raw) {
     technologies[id] = Boolean(raw.technologies?.[id] ?? base.technologies[id]);
   }
 
-  return { buildings, recipes, jobs, technologies };
+  const expeditions = {};
+  for (const id of Object.keys(EXPEDITIONS)) {
+    expeditions[id] = Boolean(raw.expeditions?.[id] ?? base.expeditions[id]);
+  }
+
+  return { buildings, recipes, jobs, technologies, expeditions };
 }
 
 /**

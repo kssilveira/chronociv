@@ -290,6 +290,7 @@ test('switching tabs redraws and hides Science resource card when new timeline h
 test('main.css explicitly hides .resource-card[hidden] with display: none', async () => {
   const css = await readFile(new URL('../src/styles/main.css', import.meta.url), 'utf8');
   assert.match(css, /\.resource-card\[hidden\]\s*\{[^}]*display:\s*none\s*;/);
+  assert.match(css, /\.progress-track\[hidden\]\s*\{[^}]*display:\s*none\s*;/);
   assert.match(css, /\.building-max-progress-track\[hidden\]\s*\{[^}]*display:\s*none\s*;/);
 });
 
@@ -514,4 +515,202 @@ test('workforce moves upkeep to tooltip, toggles 1/5/All quantity, and disables 
     { kind: 'assign', jobId: 'woodcutter', delta: -1 },
   ]);
   assert.deepEqual(quantityChanges, ['all', 1]);
+});
+
+test('Stamina, Furs, Ivory, White Stags, Send Hunters, and Morale render, update, and reset cleanly across timelines', (t) => {
+  const prevDocument = globalThis.document;
+  const prevWindow = globalThis.window;
+  const { root, documentStub, windowStub } = createDomStub();
+
+  globalThis.document = documentStub;
+  globalThis.window = windowStub;
+  t.after(() => {
+    globalThis.document = prevDocument;
+    globalThis.window = prevWindow;
+  });
+
+  const launches = [];
+  const autoExpeditions = [];
+  const ui = mountUI(root, {
+    onLaunchExpedition(expeditionId) {
+      launches.push(expeditionId);
+    },
+    onToggleAutoExpedition(expeditionId, enabled) {
+      autoExpeditions.push({ expeditionId, enabled });
+    },
+  });
+
+  const freshState = createInitialState();
+
+  const huntingState = createInitialState();
+  huntingState.technologies.archery = true;
+  huntingState.buildings.hut = 1; // 2 settlers, Stamina cap = 150
+  huntingState.jobs.woodcutter = 1;
+  huntingState.jobs.hunter = 1;
+  huntingState.resources.stamina = 100;
+  huntingState.resources.furs = 30;
+  huntingState.resources.ivory = 10;
+  huntingState.resources.whiteStags = 0.05;
+
+  const oneLuxuryState = createInitialState();
+  oneLuxuryState.technologies.archery = true;
+  oneLuxuryState.buildings.hut = 1;
+  oneLuxuryState.resources.furs = 5;
+
+  const timelines = [
+    {
+      id: 'timeline-1',
+      name: 'Timeline 1',
+      state: freshState,
+      autoplay: createDefaultAutoplay(),
+      speed: 1,
+    },
+    {
+      id: 'timeline-2',
+      name: 'Timeline 2',
+      state: huntingState,
+      autoplay: createDefaultAutoplay(),
+      speed: 1,
+    },
+    {
+      id: 'timeline-3',
+      name: 'Timeline 3',
+      state: oneLuxuryState,
+      autoplay: createDefaultAutoplay(),
+      speed: 1,
+    },
+  ];
+
+  const findResourceCard = (label) =>
+    findAll(root, (el) => el.classList?.contains('resource-card')).find((card) =>
+      findOne(card, (el) => el.classList?.contains('resource-name') && el.textContent === label),
+    );
+
+  const staminaCard = findResourceCard('Stamina');
+  const fursCard = findResourceCard('Furs');
+  const ivoryCard = findResourceCard('Ivory');
+  const stagsCard = findResourceCard('White Stags');
+  assert.ok(staminaCard && fursCard && ivoryCard && stagsCard);
+
+  const sendHuntersCard = findAll(root, (el) => el.classList?.contains('expedition-card')).find((card) =>
+    findOne(card, (el) => el.classList?.contains('btn-title') && el.textContent === 'Send Hunters'),
+  );
+  assert.ok(sendHuntersCard, 'Send Hunters expedition card should be mounted');
+  const sendHuntersBtn = findOne(sendHuntersCard, (el) => el.classList?.contains('building-btn'));
+  const sendHuntersAuto = findOne(sendHuntersCard, (el) => el.classList?.contains('auto-buy-checkbox'));
+  assert.equal(sendHuntersCard.dataset.tooltipEffect, 'Yields 30 Furs, 10 Ivory, 0.05 White Stags');
+  assert.equal(sendHuntersCard.dataset.tooltipCost, 'Cost: 100 Stamina');
+
+  const moraleStat = findOne(root, (el) => el.classList?.contains('morale-stat'));
+  assert.ok(moraleStat, 'Morale stat should be mounted');
+
+  const woodcutterCard = findAll(root, (el) => el.classList?.contains('job-card')).find((card) =>
+    findOne(card, (el) => el.classList?.contains('btn-title') && el.textContent === 'Woodcutter'),
+  );
+  assert.ok(woodcutterCard);
+
+  // Timeline 1: Archery locked, no hunting resources, 100% morale
+  ui.update({ version: 1, activeTimelineId: 'timeline-1', nextNumber: 4, timelines });
+
+  assert.equal(staminaCard.hidden, true);
+  assert.equal(fursCard.hidden, true);
+  assert.equal(ivoryCard.hidden, true);
+  assert.equal(stagsCard.hidden, true);
+  assert.equal(sendHuntersCard.classList.contains('is-locked'), true);
+  assert.equal(sendHuntersBtn.disabled, true);
+  assert.equal(sendHuntersCard.dataset.tooltipStatus, 'Requires Archery');
+  assert.equal(moraleStat.textContent, 'Morale: 100%');
+  assert.equal(moraleStat.classList.contains('is-boosted'), false);
+  assert.equal(moraleStat.dataset.tooltipStatus, 'No active luxuries');
+
+  // Timeline 3: 1 luxury active -> 110% morale
+  ui.update({ version: 1, activeTimelineId: 'timeline-3', nextNumber: 4, timelines });
+  assert.equal(moraleStat.textContent, 'Morale: 110%');
+  assert.equal(moraleStat.classList.contains('is-boosted'), true);
+  assert.equal(moraleStat.dataset.tooltipStatus, 'Furs +10%');
+
+  // Timeline 2: Archery unlocked, 100/150 Stamina, both luxuries stocked, 0.05 White Stags
+  ui.update({ version: 1, activeTimelineId: 'timeline-2', nextNumber: 4, timelines });
+
+  assert.equal(staminaCard.hidden, false);
+  assert.equal(
+    findOne(staminaCard, (el) => el.classList?.contains('resource-amount')).textContent,
+    '100.0 / 150',
+  );
+  assert.equal(
+    findOne(staminaCard, (el) => el.classList?.contains('progress-track')).hidden,
+    false,
+  );
+
+  assert.equal(fursCard.hidden, false);
+  assert.equal(
+    findOne(fursCard, (el) => el.classList?.contains('resource-amount')).textContent,
+    '30.0',
+  );
+  assert.equal(
+    findOne(fursCard, (el) => el.classList?.contains('progress-track')).hidden,
+    true,
+  );
+  assert.equal(
+    findOne(fursCard, (el) => el.classList?.contains('status-luxury')).hidden,
+    false,
+  );
+  assert.equal(
+    findOne(fursCard, (el) => el.classList?.contains('status-deficit')).hidden,
+    true,
+  );
+  assert.equal(fursCard.classList.contains('is-deficit'), false);
+
+  assert.equal(ivoryCard.hidden, false);
+  assert.equal(
+    findOne(ivoryCard, (el) => el.classList?.contains('resource-amount')).textContent,
+    '10.0',
+  );
+  assert.equal(
+    findOne(ivoryCard, (el) => el.classList?.contains('status-luxury')).hidden,
+    false,
+  );
+
+  assert.equal(stagsCard.hidden, false);
+  assert.equal(
+    findOne(stagsCard, (el) => el.classList?.contains('resource-amount')).textContent,
+    '0.05',
+  );
+  assert.equal(
+    findOne(stagsCard, (el) => el.classList?.contains('progress-track')).hidden,
+    true,
+  );
+
+  assert.equal(moraleStat.textContent, 'Morale: 120%');
+  assert.equal(moraleStat.dataset.tooltipEffect, 'Job output ×1.20');
+  assert.equal(moraleStat.dataset.tooltipStatus, 'Furs +10% · Ivory +10%');
+  assert.equal(
+    woodcutterCard.dataset.tooltipEffect,
+    '+0.24 Wood/s each · Total: +0.24 Wood/s',
+  );
+
+  assert.equal(sendHuntersCard.classList.contains('is-locked'), false);
+  assert.equal(sendHuntersBtn.disabled, false);
+  assert.equal(sendHuntersBtn.classList.contains('is-affordable'), true);
+  assert.equal(sendHuntersCard.dataset.tooltipStatus, 'Ready');
+
+  sendHuntersBtn.click();
+  assert.deepEqual(launches, ['sendHunters']);
+
+  sendHuntersAuto.checked = true;
+  for (const fn of sendHuntersAuto.listeners.get('change') ?? []) {
+    fn({ target: sendHuntersAuto });
+  }
+  assert.deepEqual(autoExpeditions, [{ expeditionId: 'sendHunters', enabled: true }]);
+
+  // Switch back to fresh Timeline 1: hunting resources hide and Send Hunters relocks
+  ui.update({ version: 1, activeTimelineId: 'timeline-1', nextNumber: 4, timelines });
+
+  assert.equal(staminaCard.hidden, true);
+  assert.equal(fursCard.hidden, true);
+  assert.equal(ivoryCard.hidden, true);
+  assert.equal(stagsCard.hidden, true);
+  assert.equal(sendHuntersCard.classList.contains('is-locked'), true);
+  assert.equal(sendHuntersBtn.disabled, true);
+  assert.equal(moraleStat.textContent, 'Morale: 100%');
 });

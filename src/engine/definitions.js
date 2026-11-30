@@ -6,6 +6,7 @@
 export const TICKS_PER_SECOND = 20;
 export const TICK_DURATION_MS = 1000 / TICKS_PER_SECOND;
 export const SETTLER_FOOD_UPKEEP_PER_SECOND = 0.6;
+export const BASE_MORALE = 1;
 
 function deepFreeze(obj) {
   for (const value of Object.values(obj)) {
@@ -38,6 +39,47 @@ export const RESOURCES = deepFreeze({
     baseCap: 0,
     initialAmount: 0,
   },
+  stamina: {
+    id: 'stamina',
+    name: 'Stamina',
+    description: 'Field readiness built by hunters and spent to send hunting expeditions.',
+    baseCap: 100,
+    initialAmount: 0,
+    requires: {
+      technologies: ['archery'],
+    },
+  },
+  furs: {
+    id: 'furs',
+    name: 'Furs',
+    description: 'Warm pelts brought back by hunters. Boosts settlement morale while in stock.',
+    baseCap: null,
+    initialAmount: 0,
+    luxury: true,
+    moraleBonus: 0.1,
+    upkeepPerSettlerPerSecond: 0.02,
+    hiddenWhenEmpty: true,
+  },
+  ivory: {
+    id: 'ivory',
+    name: 'Ivory',
+    description: 'Carved tusks and horn gathered on hunts. Boosts settlement morale while in stock.',
+    baseCap: null,
+    initialAmount: 0,
+    luxury: true,
+    moraleBonus: 0.1,
+    upkeepPerSettlerPerSecond: 0.01,
+    hiddenWhenEmpty: true,
+  },
+  whiteStags: {
+    id: 'whiteStags',
+    name: 'White Stags',
+    description: 'Rare white stags tracked on distant hunts. Accumulates fractionally toward whole stags for future pastures.',
+    baseCap: null,
+    initialAmount: 0,
+    displayDecimals: 2,
+    hiddenWhenEmpty: true,
+  },
 });
 
 export const BUILDINGS = deepFreeze({
@@ -62,6 +104,9 @@ export const BUILDINGS = deepFreeze({
     },
     costRatio: 2,
     housing: 2,
+    storageBonus: {
+      stamina: 50,
+    },
   },
   library: {
     id: 'library',
@@ -143,6 +188,17 @@ export const JOBS = deepFreeze({
       food: 1.5,
     },
   },
+  hunter: {
+    id: 'hunter',
+    name: 'Hunter',
+    description: 'Tracks game across the wilds, building stamina for hunting expeditions.',
+    requires: {
+      technologies: ['archery'],
+    },
+    productionPerSecond: {
+      stamina: 0.5,
+    },
+  },
 });
 
 export const TECHNOLOGIES = deepFreeze({
@@ -158,6 +214,39 @@ export const TECHNOLOGIES = deepFreeze({
       buildings: {
         library: 1,
       },
+    },
+  },
+  archery: {
+    id: 'archery',
+    name: 'Archery',
+    description: 'Bowcraft and tracking techniques that unlock the Hunter job and hunting expeditions.',
+    effectLabel: 'Unlocks Hunter, Send Hunters',
+    cost: {
+      science: 200,
+    },
+    requires: {
+      buildings: {
+        library: 1,
+      },
+    },
+  },
+});
+
+export const EXPEDITIONS = deepFreeze({
+  sendHunters: {
+    id: 'sendHunters',
+    name: 'Send Hunters',
+    description: 'Dispatch a hunting party into the wilds to bring back furs, ivory, and rare sightings of white stags.',
+    requires: {
+      technologies: ['archery'],
+    },
+    cost: {
+      stamina: 100,
+    },
+    yields: {
+      furs: 30,
+      ivory: 10,
+      whiteStags: 0.05,
     },
   },
 });

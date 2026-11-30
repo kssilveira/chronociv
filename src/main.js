@@ -77,6 +77,12 @@ const ui = mountUI(root, {
   onToggleAutoTech(techId, enabled) {
     updateAutoplayFlag('technologies', techId, enabled);
   },
+  onLaunchExpedition(expeditionId) {
+    loop.dispatch({ type: 'LAUNCH_EXPEDITION', expeditionId });
+  },
+  onToggleAutoExpedition(expeditionId, enabled) {
+    updateAutoplayFlag('expeditions', expeditionId, enabled);
+  },
   onToggleHideResearched(enabled) {
     uiPreferences = {
       ...uiPreferences,
