@@ -186,8 +186,7 @@ export function getBuildingMaxCount(state, buildingId) {
 }
 
 /**
- * Compute total time remaining to reach the cap-limited maximum count of `buildingId`
- * and fill all finite-cap resources involved in its cost or production.
+ * Compute total time remaining to reach the cap-limited maximum count of `buildingId`.
  * Returns { status: 'waiting' | 'maxed' | 'stalled' | 'unbounded', seconds: number | null, maxCount: number | null }.
  */
 export function getTimeToMaxBuilding(state, buildingId) {
@@ -238,23 +237,6 @@ export function getTimeToMaxBuilding(state, buildingId) {
     simState.buildings[buildingId] = owned + 1;
   }
 
-  const finalCaps = getResourceCaps(simState);
-  const trackedResources = new Set([
-    ...Object.keys(building.baseCost),
-    ...Object.keys(building.productionPerSecond),
-  ]);
-
-  let fillSeconds = 0;
-  for (const resourceId of trackedResources) {
-    if (!Number.isFinite(finalCaps[resourceId])) continue;
-    const timeToCap = getTimeToCapSeconds(simState, resourceId);
-    if (timeToCap === null) {
-      return { status: 'stalled', seconds: null, maxCount };
-    }
-    fillSeconds = Math.max(fillSeconds, timeToCap);
-  }
-
-  totalSeconds += fillSeconds;
   if (totalSeconds <= EPSILON) {
     return { status: 'maxed', seconds: 0, maxCount };
   }

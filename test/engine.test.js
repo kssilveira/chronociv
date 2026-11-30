@@ -296,7 +296,7 @@ test('getBuildingMaxCount returns the cap-limited building count and throws for 
   assert.throws(() => getBuildingMaxCount(initial, 'unknownBuilding'), /Unknown building/);
 });
 
-test('getTimeToMaxBuilding estimates total time to max plots and full food cap and matches autoplay simulation', () => {
+test('getTimeToMaxBuilding estimates total time to max plots and matches autoplay simulation', () => {
   const initial = createInitialState();
   const snapshot = structuredClone(initial);
 
@@ -308,7 +308,7 @@ test('getTimeToMaxBuilding estimates total time to max plots and full food cap a
 
   let sim = initial;
   const autoplay = { buildings: { gardenPlot: true } };
-  while (sim.buildings.gardenPlot < 32 || sim.resources.food < 1000) {
+  while (sim.buildings.gardenPlot < 32) {
     sim = tick(sim, [], autoplay).state;
   }
 
@@ -316,7 +316,7 @@ test('getTimeToMaxBuilding estimates total time to max plots and full food cap a
   assert.ok(Math.abs(estimate.seconds - simulatedSeconds) < 1);
 });
 
-test('getTimeToMaxBuilding handles stalled, surplus, filling-at-max, maxed, and unknown cases', () => {
+test('getTimeToMaxBuilding handles stalled, surplus, maxed-without-full-cap, maxed, and unknown cases', () => {
   const initial = createInitialState();
 
   const stalledState = {
@@ -346,14 +346,14 @@ test('getTimeToMaxBuilding handles stalled, surplus, filling-at-max, maxed, and 
   assert.equal(surplusEstimate.maxCount, 32);
   assert.ok(surplusEstimate.seconds < baseEstimate.seconds);
 
-  const fillingAtMaxState = {
+  const maxedWithoutFullFoodState = {
     ...initial,
     resources: { food: 200 },
     buildings: { gardenPlot: 32 },
   };
-  assert.deepEqual(getTimeToMaxBuilding(fillingAtMaxState, 'gardenPlot'), {
-    status: 'waiting',
-    seconds: 31.25,
+  assert.deepEqual(getTimeToMaxBuilding(maxedWithoutFullFoodState, 'gardenPlot'), {
+    status: 'maxed',
+    seconds: 0,
     maxCount: 32,
   });
 
