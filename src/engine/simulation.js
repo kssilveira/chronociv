@@ -154,6 +154,114 @@ export function getTimeToAfford(state, cost) {
 }
 
 /**
+ * Compute the maximum number of units of `buildingId` purchasable under current resource caps,
+ * or null if the building cost is not bounded by any finite resource cap.
+ */
+export function getBuildingMaxCount(state, buildingId) {
+  const building = BUILDINGS[buildingId];
+  if (!building) {
+    throw new Error(`Unknown building: ${buildingId}`);
+  }
+
+  const caps = getResourceCaps(state);
+  const hasBoundedCost = Object.entries(building.baseCost).some(
+    ([resourceId, baseAmount]) => baseAmount > 0 && Number.isFinite(caps[resourceId]),
+  );
+  if (!hasBoundedCost) {
+    return null;
+  }
+
+  for (let count = 0; ; count += 1) {
+    const cost = getBuildingCost(buildingId, count);
+    for (const [resourceId, required] of Object.entries(cost)) {
+      const cap = caps[resourceId];
+      if (Number.isFinite(cap) && required > cap + EPSILON) {
+        return count;
+      }
+    }
+    if (building.costRatio <= 1) {
+      return null;
+    }
+  }
+}
+
+/**
+ * Compute total time remaining to reach the cap-limited maximum count of `buildingId`
+ * and fill all finite-cap resources involved in its cost or production.
+ * Returns { status: 'waiting' | 'maxed' | 'stalled' | 'unbounded', seconds: number | null, maxCount: number | null }.
+ */
+export function getTimeToMaxBuilding(state, buildingId) {
+  const building = BUILDINGS[buildingId];
+  if (!building) {
+    throw new Error(`Unknown building: ${buildingId}`);
+  }
+
+  const maxCount = getBuildingMaxCount(state, buildingId);
+  if (maxCount === null) {
+    return { status: 'unbounded', seconds: null, maxCount: null };
+  }
+
+  const simState = {
+    version: state.version,
+    tick: state.tick,
+    resources: { ...state.resources },
+    buildings: { ...state.buildings },
+  };
+  let totalSeconds = 0;
+
+  while ((simState.buildings[buildingId] ?? 0) < maxCount) {
+    const owned = simState.buildings[buildingId] ?? 0;
+    const cost = getBuildingCost(buildingId, owned);
+    const afford = getTimeToAfford(simState, cost);
+
+    if (afford.status === 'capped') {
+      break;
+    }
+    if (afford.status === 'stalled') {
+      return { status: 'stalled', seconds: null, maxCount };
+    }
+    if (afford.status === 'waiting' && afford.seconds > 0) {
+      const caps = getResourceCaps(simState);
+      const rates = getResourceRates(simState);
+      for (const [resourceId, rate] of Object.entries(rates)) {
+        const before = simState.resources[resourceId] ?? 0;
+        const cap = caps[resourceId] ?? Infinity;
+        simState.resources[resourceId] = clamp(before + rate * afford.seconds, 0, cap);
+      }
+      totalSeconds += afford.seconds;
+    }
+
+    for (const [resourceId, amount] of Object.entries(cost)) {
+      const before = simState.resources[resourceId] ?? 0;
+      simState.resources[resourceId] = Math.max(0, before - amount);
+    }
+    simState.buildings[buildingId] = owned + 1;
+  }
+
+  const finalCaps = getResourceCaps(simState);
+  const trackedResources = new Set([
+    ...Object.keys(building.baseCost),
+    ...Object.keys(building.productionPerSecond),
+  ]);
+
+  let fillSeconds = 0;
+  for (const resourceId of trackedResources) {
+    if (!Number.isFinite(finalCaps[resourceId])) continue;
+    const timeToCap = getTimeToCapSeconds(simState, resourceId);
+    if (timeToCap === null) {
+      return { status: 'stalled', seconds: null, maxCount };
+    }
+    fillSeconds = Math.max(fillSeconds, timeToCap);
+  }
+
+  totalSeconds += fillSeconds;
+  if (totalSeconds <= EPSILON) {
+    return { status: 'maxed', seconds: 0, maxCount };
+  }
+  return { status: 'waiting', seconds: totalSeconds, maxCount };
+}
+
+/**
  * Compute normalized bottleneck affordability progress in [0, 1] for `cost`.
  */
 export function getCostProgress(state, cost) {

@@ -7,6 +7,7 @@ import {
   getResourceRates,
   getTimeToAfford,
   getTimeToCapSeconds,
+  getTimeToMaxBuilding,
 } from '../engine/simulation.js';
 import { formatDuration } from './format.js';
 
@@ -145,7 +146,10 @@ export function mountUI(root, { onBuyBuilding, onToggleAutoBuy }) {
   });
 
   const buildingControls = el('div', 'building-controls');
+  const buildingEtas = el('div', 'building-etas');
   const buildingEta = el('span', 'building-eta', 'Ready');
+  const buildingMaxEta = el('span', 'building-max-eta', 'Max in —');
+  buildingEtas.append(buildingEta, buildingMaxEta);
   const autoBuyToggle = el('label', 'auto-buy-toggle');
   const autoBuyCheckbox = document.createElement('input');
   autoBuyCheckbox.type = 'checkbox';
@@ -161,7 +165,7 @@ export function mountUI(root, { onBuyBuilding, onToggleAutoBuy }) {
   });
 
   autoBuyToggle.append(autoBuyCheckbox, toggleSwitch, toggleText);
-  buildingControls.append(buildingEta, autoBuyToggle);
+  buildingControls.append(buildingEtas, autoBuyToggle);
 
   const buildingProgressTrack = el('div', 'building-progress-track');
   buildingProgressTrack.setAttribute('aria-hidden', 'true');
@@ -236,6 +240,17 @@ export function mountUI(root, { onBuyBuilding, onToggleAutoBuy }) {
     buildingEta.classList.toggle('is-ready', afford.status === 'ready');
     buildingEta.classList.toggle('is-waiting', afford.status === 'waiting');
     buildingEta.classList.toggle('is-capped', afford.status === 'capped');
+
+    const maxTime = getTimeToMaxBuilding(state, gardenDef.id);
+    if (maxTime.status === 'maxed') {
+      buildingMaxEta.textContent = 'Max';
+    } else if (maxTime.status === 'waiting') {
+      buildingMaxEta.textContent = `Max in ${formatDuration(maxTime.seconds)}`;
+    } else {
+      buildingMaxEta.textContent = 'Max in —';
+    }
+    buildingMaxEta.classList.toggle('is-maxed', maxTime.status === 'maxed');
+    buildingMaxEta.classList.toggle('is-waiting', maxTime.status === 'waiting');
 
     autoBuyCheckbox.checked = autoEnabled;
     autoBuyToggle.classList.toggle('is-auto', autoEnabled);

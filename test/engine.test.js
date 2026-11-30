@@ -6,11 +6,13 @@ import {
   createDefaultAutoplay,
   createInitialState,
   getBuildingCost,
+  getBuildingMaxCount,
   getCostProgress,
   getResourceCaps,
   getResourceRates,
   getTimeToAfford,
   getTimeToCapSeconds,
+  getTimeToMaxBuilding,
   tick,
 } from '../src/engine/simulation.js';
 
@@ -286,4 +288,85 @@ test('getCostProgress computes normalized bottleneck progress across resources',
   };
   const highCost = getBuildingCost('gardenPlot', 32);
   assert.equal(getCostProgress(cappedState, highCost), 1000 / highCost.food);
+});
+
+test('getBuildingMaxCount returns the cap-limited building count and throws for unknown buildings', () => {
+  const initial = createInitialState();
+  assert.equal(getBuildingMaxCount(initial, 'gardenPlot'), 32);
+  assert.throws(() => getBuildingMaxCount(initial, 'unknownBuilding'), /Unknown building/);
+});
+
+test('getTimeToMaxBuilding estimates total time to max plots and full food cap and matches autoplay simulation', () => {
+  const initial = createInitialState();
+  const snapshot = structuredClone(initial);
+
+  const estimate = getTimeToMaxBuilding(initial, 'gardenPlot');
+  assert.deepEqual(initial, snapshot);
+  assert.equal(estimate.status, 'waiting');
+  assert.equal(estimate.maxCount, 32);
+  assert.ok(typeof estimate.seconds === 'number' && Number.isFinite(estimate.seconds));
+
+  let sim = initial;
+  const autoplay = { buildings: { gardenPlot: true } };
+  while (sim.buildings.gardenPlot < 32 || sim.resources.food < 1000) {
+    sim = tick(sim, [], autoplay).state;
+  }
+
+  const simulatedSeconds = sim.tick / TICKS_PER_SECOND;
+  assert.ok(Math.abs(estimate.seconds - simulatedSeconds) < 1);
+});
+
+test('getTimeToMaxBuilding handles stalled, surplus, filling-at-max, maxed, and unknown cases', () => {
+  const initial = createInitialState();
+
+  const stalledState = {
+    ...initial,
+    resources: { food: 5 },
+    buildings: { gardenPlot: 0 },
+  };
+  assert.deepEqual(getTimeToMaxBuilding(stalledState, 'gardenPlot'), {
+    status: 'stalled',
+    seconds: null,
+    maxCount: 32,
+  });
+
+  const zeroFoodOnePlot = {
+    ...initial,
+    resources: { food: 0 },
+    buildings: { gardenPlot: 1 },
+  };
+  const surplusState = {
+    ...initial,
+    resources: { food: 50 },
+    buildings: { gardenPlot: 1 },
+  };
+  const baseEstimate = getTimeToMaxBuilding(zeroFoodOnePlot, 'gardenPlot');
+  const surplusEstimate = getTimeToMaxBuilding(surplusState, 'gardenPlot');
+  assert.equal(surplusEstimate.status, 'waiting');
+  assert.equal(surplusEstimate.maxCount, 32);
+  assert.ok(surplusEstimate.seconds < baseEstimate.seconds);
+
+  const fillingAtMaxState = {
+    ...initial,
+    resources: { food: 200 },
+    buildings: { gardenPlot: 32 },
+  };
+  assert.deepEqual(getTimeToMaxBuilding(fillingAtMaxState, 'gardenPlot'), {
+    status: 'waiting',
+    seconds: 31.25,
+    maxCount: 32,
+  });
+
+  const maxedState = {
+    ...initial,
+    resources: { food: 1000 },
+    buildings: { gardenPlot: 32 },
+  };
+  assert.deepEqual(getTimeToMaxBuilding(maxedState, 'gardenPlot'), {
+    status: 'maxed',
+    seconds: 0,
+    maxCount: 32,
+  });
+
+  assert.throws(() => getTimeToMaxBuilding(initial, 'unknownBuilding'), /Unknown building/);
 });

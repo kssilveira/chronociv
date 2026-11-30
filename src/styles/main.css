@@ -390,6 +390,14 @@ body {
   background: rgba(20, 22, 25, 0.45);
 }
 
+.building-etas {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  min-width: 0;
+  line-height: 1.3;
+}
+
 .building-eta {
   font-size: 0.78rem;
   font-variant-numeric: tabular-nums;
@@ -406,6 +414,21 @@ body {
 }
 
 .building-eta.is-capped {
+  color: var(--accent-amber);
+  font-weight: 600;
+}
+
+.building-max-eta {
+  font-size: 0.74rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+}
+
+.building-max-eta.is-waiting {
+  color: var(--text-secondary);
+}
+
+.building-max-eta.is-maxed {
   color: var(--accent-amber);
   font-weight: 600;
 }
