@@ -39,10 +39,10 @@ export function computeTooltipPosition({
 }
 
 const TOOLTIP_SELECTOR =
-  '[data-tooltip], [data-tooltip-effect], [data-tooltip-cost], [data-tooltip-status]';
+  '[data-tooltip], [data-tooltip-effect], [data-tooltip-cost], [data-tooltip-status], [data-tooltip-max]';
 
 /**
- * Extract trimmed description, effect, cost, and status fields from a tooltip target element.
+ * Extract trimmed description, effect, cost, status, and max-status fields from a tooltip target element.
  */
 export function getTooltipContent(target) {
   const description = target?.dataset?.tooltip?.trim() ?? '';
@@ -50,10 +50,12 @@ export function getTooltipContent(target) {
   const cost = target?.dataset?.tooltipCost?.trim() ?? '';
   const status = target?.dataset?.tooltipStatus?.trim() ?? '';
   const statusTone = target?.dataset?.tooltipStatusTone?.trim() ?? '';
-  if (!description && !effect && !cost && !status) {
+  const maxStatus = target?.dataset?.tooltipMax?.trim() ?? '';
+  const maxStatusTone = target?.dataset?.tooltipMaxTone?.trim() ?? '';
+  if (!description && !effect && !cost && !status && !maxStatus) {
     return null;
   }
-  return { description, effect, cost, status, statusTone };
+  return { description, effect, cost, status, statusTone, maxStatus, maxStatusTone };
 }
 
 function isFocusVisible(element) {
@@ -94,7 +96,11 @@ export function createTooltipController(container, { id = 'chronociv-tooltip' } 
   statusEl.className = 'ui-tooltip-status';
   statusEl.hidden = true;
 
-  metaEl.append(effectEl, costEl, statusEl);
+  const maxStatusEl = document.createElement('div');
+  maxStatusEl.className = 'ui-tooltip-status';
+  maxStatusEl.hidden = true;
+
+  metaEl.append(effectEl, costEl, statusEl, maxStatusEl);
   tooltipEl.append(descEl, metaEl);
   container.append(tooltipEl);
 
@@ -104,6 +110,8 @@ export function createTooltipController(container, { id = 'chronociv-tooltip' } 
   let lastCost = '';
   let lastStatus = '';
   let lastStatusTone = '';
+  let lastMaxStatus = '';
+  let lastMaxStatusTone = '';
 
   function clearDescribedBy(target) {
     if (target && target.getAttribute('aria-describedby') === id) {
@@ -119,8 +127,20 @@ export function createTooltipController(container, { id = 'chronociv-tooltip' } 
     lastCost = '';
     lastStatus = '';
     lastStatusTone = '';
+    lastMaxStatus = '';
+    lastMaxStatusTone = '';
     tooltipEl.classList.remove('is-visible');
     tooltipEl.setAttribute('aria-hidden', 'true');
+  }
+
+  function applyStatusField(el, text, tone) {
+    el.textContent = text;
+    el.hidden = !text;
+    if (tone) {
+      el.dataset.tone = tone;
+    } else {
+      delete el.dataset.tone;
+    }
   }
 
   function show(target) {
@@ -140,20 +160,17 @@ export function createTooltipController(container, { id = 'chronociv-tooltip' } 
     lastCost = content.cost;
     lastStatus = content.status;
     lastStatusTone = content.statusTone;
+    lastMaxStatus = content.maxStatus;
+    lastMaxStatusTone = content.maxStatusTone;
     descEl.textContent = content.description;
     descEl.hidden = !content.description;
     effectEl.textContent = content.effect;
     effectEl.hidden = !content.effect;
     costEl.textContent = content.cost;
     costEl.hidden = !content.cost;
-    statusEl.textContent = content.status;
-    statusEl.hidden = !content.status;
-    if (content.statusTone) {
-      statusEl.dataset.tone = content.statusTone;
-    } else {
-      delete statusEl.dataset.tone;
-    }
-    metaEl.hidden = !content.effect && !content.cost && !content.status;
+    applyStatusField(statusEl, content.status, content.statusTone);
+    applyStatusField(maxStatusEl, content.maxStatus, content.maxStatusTone);
+    metaEl.hidden = !content.effect && !content.cost && !content.status && !content.maxStatus;
     tooltipEl.setAttribute('aria-hidden', 'false');
 
     const targetRect = target.getBoundingClientRect();
@@ -193,7 +210,9 @@ export function createTooltipController(container, { id = 'chronociv-tooltip' } 
       content.effect !== lastEffect ||
       content.cost !== lastCost ||
       content.status !== lastStatus ||
-      content.statusTone !== lastStatusTone
+      content.statusTone !== lastStatusTone ||
+      content.maxStatus !== lastMaxStatus ||
+      content.maxStatusTone !== lastMaxStatusTone
     ) {
       show(activeTarget);
     }

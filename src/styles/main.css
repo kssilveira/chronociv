@@ -806,21 +806,6 @@ body {
   margin-left: auto;
 }
 
-.building-max-eta {
-  font-size: 0.74rem;
-  font-variant-numeric: tabular-nums;
-  color: var(--text-muted);
-}
-
-.building-max-eta.is-waiting {
-  color: var(--text-secondary);
-}
-
-.building-max-eta.is-maxed {
-  color: var(--accent-amber);
-  font-weight: 600;
-}
-
 .auto-buy-toggle {
   position: relative;
   display: inline-flex;

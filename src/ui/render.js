@@ -124,17 +124,25 @@ function el(tag, className, text) {
   return node;
 }
 
-function setTooltipStatus(target, text, tone = '') {
-  if (target.dataset.tooltipStatus !== text) {
-    target.dataset.tooltipStatus = text;
+function setTooltipField(target, textKey, toneKey, text, tone = '') {
+  if (target.dataset[textKey] !== text) {
+    target.dataset[textKey] = text;
   }
-  if ((target.dataset.tooltipStatusTone ?? '') !== tone) {
+  if ((target.dataset[toneKey] ?? '') !== tone) {
     if (tone) {
-      target.dataset.tooltipStatusTone = tone;
+      target.dataset[toneKey] = tone;
     } else {
-      delete target.dataset.tooltipStatusTone;
+      delete target.dataset[toneKey];
     }
   }
+}
+
+function setTooltipStatus(target, text, tone = '') {
+  setTooltipField(target, 'tooltipStatus', 'tooltipStatusTone', text, tone);
+}
+
+function setTooltipMaxStatus(target, text, tone = '') {
+  setTooltipField(target, 'tooltipMax', 'tooltipMaxTone', text, tone);
 }
 
 function createAutoToggle(labelText, ariaLabel, onChange) {
@@ -493,6 +501,7 @@ export function mountUI(
     card.dataset.tooltipEffect = formatBuildingEffect(def);
     card.dataset.tooltipCost = `Cost: ${formatResourceList(def.baseCost)}`;
     setTooltipStatus(card, 'Ready', 'ready');
+    setTooltipMaxStatus(card, 'Max in —', 'muted');
 
     const button = el('button', 'action-btn building-btn');
     button.type = 'button';
@@ -508,14 +517,13 @@ export function mountUI(
     });
 
     const controlsEl = el('div', 'building-controls');
-    const maxEtaEl = el('span', 'building-max-eta', 'Max in —');
 
     const { label: autoToggle, checkbox: autoCheckbox } = createAutoToggle(
       'Auto-buy',
       `Auto-buy ${def.name}`,
       (checked) => onToggleAutoBuy?.(def.id, checked),
     );
-    controlsEl.append(maxEtaEl, autoToggle);
+    controlsEl.append(autoToggle);
 
     const progressTrack = el('div', 'building-progress-track');
     progressTrack.setAttribute('aria-hidden', 'true');
@@ -540,7 +548,6 @@ export function mountUI(
       button,
       countEl,
       progressFill,
-      maxEtaEl,
       maxProgressTrack,
       maxProgressFill,
       autoToggle,
@@ -896,14 +903,12 @@ export function mountUI(
       }
 
       if (maxTime.status === 'maxed') {
-        card.maxEtaEl.textContent = 'Max';
+        setTooltipMaxStatus(card.card, 'Max', 'full');
       } else if (maxTime.status === 'waiting') {
-        card.maxEtaEl.textContent = `Max in ${formatDuration(maxTime.seconds / speed)}`;
+        setTooltipMaxStatus(card.card, `Max in ${formatDuration(maxTime.seconds / speed)}`, 'waiting');
       } else {
-        card.maxEtaEl.textContent = 'Max in —';
+        setTooltipMaxStatus(card.card, 'Max in —', 'muted');
       }
-      card.maxEtaEl.classList.toggle('is-maxed', maxTime.status === 'maxed');
-      card.maxEtaEl.classList.toggle('is-waiting', maxTime.status === 'waiting');
 
       if (maxProgress === null || maxTime.maxCount === null) {
         card.maxProgressTrack.hidden = true;

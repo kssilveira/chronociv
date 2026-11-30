@@ -73,7 +73,7 @@ test('computeTooltipPosition clamps vertically when viewport is short', () => {
   });
 });
 
-test('getTooltipContent returns trimmed description, effect, cost, and status or null when empty', () => {
+test('getTooltipContent returns trimmed description, effect, cost, status, and maxStatus or null when empty', () => {
   assert.deepEqual(
     getTooltipContent({
       dataset: {
@@ -82,6 +82,8 @@ test('getTooltipContent returns trimmed description, effect, cost, and status or
         tooltipCost: ' Cost: 12 Food ',
         tooltipStatus: ' Ready in 5s ',
         tooltipStatusTone: ' waiting ',
+        tooltipMax: ' Max in 2m 10s ',
+        tooltipMaxTone: ' waiting ',
       },
     }),
     {
@@ -90,6 +92,8 @@ test('getTooltipContent returns trimmed description, effect, cost, and status or
       cost: 'Cost: 12 Food',
       status: 'Ready in 5s',
       statusTone: 'waiting',
+      maxStatus: 'Max in 2m 10s',
+      maxStatusTone: 'waiting',
     },
   );
 
@@ -105,6 +109,8 @@ test('getTooltipContent returns trimmed description, effect, cost, and status or
       cost: '',
       status: '',
       statusTone: '',
+      maxStatus: '',
+      maxStatusTone: '',
     },
   );
 
@@ -120,6 +126,8 @@ test('getTooltipContent returns trimmed description, effect, cost, and status or
       cost: '',
       status: '',
       statusTone: '',
+      maxStatus: '',
+      maxStatusTone: '',
     },
   );
 
@@ -135,6 +143,8 @@ test('getTooltipContent returns trimmed description, effect, cost, and status or
       cost: 'Cost: 100 Science',
       status: '',
       statusTone: '',
+      maxStatus: '',
+      maxStatusTone: '',
     },
   );
 
@@ -151,6 +161,26 @@ test('getTooltipContent returns trimmed description, effect, cost, and status or
       cost: '',
       status: 'All settlers assigned',
       statusTone: 'waiting',
+      maxStatus: '',
+      maxStatusTone: '',
+    },
+  );
+
+  assert.deepEqual(
+    getTooltipContent({
+      dataset: {
+        tooltipMax: 'Max',
+        tooltipMaxTone: 'full',
+      },
+    }),
+    {
+      description: '',
+      effect: '',
+      cost: '',
+      status: '',
+      statusTone: '',
+      maxStatus: 'Max',
+      maxStatusTone: 'full',
     },
   );
 
@@ -162,6 +192,8 @@ test('getTooltipContent returns trimmed description, effect, cost, and status or
         tooltipCost: '  ',
         tooltipStatus: ' ',
         tooltipStatusTone: 'ready',
+        tooltipMax: '',
+        tooltipMaxTone: 'full',
       },
     }),
     null,
