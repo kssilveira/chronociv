@@ -956,3 +956,51 @@ test('timeline tabs render compact 2-item summaries, full hover tooltips, and no
   assert.match(css, /\.timeline-tab-deficit\[hidden\][^{]*\{[^}]*display:\s*none\s*;/);
   assert.match(css, /\.ui-tooltip-desc\s*\{[^}]*white-space:\s*pre-line\s*;/);
 });
+
+test('researched tech cards omit the Researched badge while keeping researched state and tooltip', async (t) => {
+  const prevDocument = globalThis.document;
+  const prevWindow = globalThis.window;
+  const { root, documentStub, windowStub } = createDomStub();
+
+  globalThis.document = documentStub;
+  globalThis.window = windowStub;
+  t.after(() => {
+    globalThis.document = prevDocument;
+    globalThis.window = prevWindow;
+  });
+
+  const ui = mountUI(root, {});
+  const state = createInitialState();
+  state.technologies.agriculture = true;
+
+  ui.update({
+    version: 1,
+    activeTimelineId: 'timeline-1',
+    nextNumber: 2,
+    timelines: [
+      {
+        id: 'timeline-1',
+        name: 'Timeline 1',
+        state,
+        autoplay: createDefaultAutoplay(),
+        speed: 1,
+      },
+    ],
+  });
+
+  const techCards = findAll(root, (el) => el.classList?.contains('tech-card'));
+  const agricultureCard = techCards.find((card) =>
+    findOne(card, (el) => el.classList?.contains('btn-title') && el.textContent === 'Agriculture'),
+  );
+  assert.ok(agricultureCard, 'Agriculture tech card should be mounted');
+
+  assert.equal(findOne(agricultureCard, (el) => el.classList?.contains('tech-status-badge')), null);
+  const header = findOne(agricultureCard, (el) => el.classList?.contains('building-header'));
+  assert.equal(header.children.length, 1);
+  assert.equal(header.children[0].textContent, 'Agriculture');
+  assert.equal(agricultureCard.classList.contains('is-researched'), true);
+  assert.equal(agricultureCard.dataset.tooltipStatus, 'Researched');
+
+  const css = await readFile(new URL('../src/styles/main.css', import.meta.url), 'utf8');
+  assert.equal(css.includes('.tech-status-badge'), false);
+});

@@ -548,9 +548,7 @@ export function mountUI(
 
     const cardHeader = el('div', 'building-header');
     const cardTitle = el('span', 'btn-title', def.name);
-    const statusBadge = el('span', 'tech-status-badge', 'Researched');
-    statusBadge.hidden = true;
-    cardHeader.append(cardTitle, statusBadge);
+    cardHeader.append(cardTitle);
 
     button.append(cardHeader);
     button.addEventListener('click', () => {
@@ -576,7 +574,6 @@ export function mountUI(
       def,
       card,
       button,
-      statusBadge,
       progressFill,
       autoToggle,
       autoCheckbox,
@@ -1177,7 +1174,6 @@ export function mountUI(
       const autoEnabled = Boolean(autoplay?.technologies?.[techId]);
 
       card.researched = researched;
-      card.statusBadge.hidden = !researched;
       card.card.classList.toggle('is-researched', researched);
       card.card.classList.toggle('is-locked', !researched && !unlocked);
 
