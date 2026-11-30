@@ -145,8 +145,9 @@ function setTooltipMaxStatus(target, text, tone = '') {
   setTooltipField(target, 'tooltipMax', 'tooltipMaxTone', text, tone);
 }
 
-function createAutoToggle(labelText, ariaLabel, onChange) {
+function createAutoToggle(ariaLabel, onChange) {
   const label = el('label', 'auto-buy-toggle');
+  label.title = ariaLabel;
   const checkbox = document.createElement('input');
   checkbox.type = 'checkbox';
   checkbox.className = 'auto-buy-checkbox';
@@ -154,13 +155,12 @@ function createAutoToggle(labelText, ariaLabel, onChange) {
 
   const toggleSwitch = el('span', 'toggle-switch');
   toggleSwitch.setAttribute('aria-hidden', 'true');
-  const toggleText = el('span', 'toggle-text', labelText);
 
   checkbox.addEventListener('change', () => {
     onChange?.(checkbox.checked);
   });
 
-  label.append(checkbox, toggleSwitch, toggleText);
+  label.append(checkbox, toggleSwitch);
   return { label, checkbox };
 }
 
@@ -404,15 +404,14 @@ export function mountUI(
     const progressFill = el('div', 'building-progress-fill');
     progressTrack.append(progressFill);
 
-    const controlsEl = el('div', 'building-controls');
+    const mainRow = el('div', 'card-main-row');
     const { label: autoToggle, checkbox: autoCheckbox } = createAutoToggle(
-      'Auto-refine',
       `Auto-refine ${def.name}`,
       (checked) => onToggleAutoRecipe?.(def.id, checked),
     );
-    controlsEl.append(autoToggle);
+    mainRow.append(button, autoToggle);
 
-    card.append(button, progressTrack, controlsEl);
+    card.append(mainRow, progressTrack);
     recipeList.append(card);
 
     recipeCards.set(def.id, {
@@ -458,15 +457,14 @@ export function mountUI(
     const progressFill = el('div', 'building-progress-fill');
     progressTrack.append(progressFill);
 
-    const controlsEl = el('div', 'building-controls');
+    const mainRow = el('div', 'card-main-row');
     const { label: autoToggle, checkbox: autoCheckbox } = createAutoToggle(
-      'Auto-research',
       `Auto-research ${def.name}`,
       (checked) => onToggleAutoTech?.(def.id, checked),
     );
-    controlsEl.append(autoToggle);
+    mainRow.append(button, autoToggle);
 
-    card.append(button, progressTrack, controlsEl);
+    card.append(mainRow, progressTrack);
     techList.append(card);
 
     techCards.set(def.id, {
@@ -516,14 +514,13 @@ export function mountUI(
       onBuyBuilding?.(def.id);
     });
 
-    const controlsEl = el('div', 'building-controls');
+    const mainRow = el('div', 'card-main-row');
 
     const { label: autoToggle, checkbox: autoCheckbox } = createAutoToggle(
-      'Auto-buy',
       `Auto-buy ${def.name}`,
       (checked) => onToggleAutoBuy?.(def.id, checked),
     );
-    controlsEl.append(autoToggle);
+    mainRow.append(button, autoToggle);
 
     const progressTrack = el('div', 'building-progress-track');
     progressTrack.setAttribute('aria-hidden', 'true');
@@ -539,7 +536,7 @@ export function mountUI(
     const maxProgressFill = el('div', 'building-max-progress-fill');
     maxProgressTrack.append(maxProgressFill);
 
-    card.append(button, progressTrack, controlsEl, maxProgressTrack);
+    card.append(mainRow, progressTrack, maxProgressTrack);
     buildingList.append(card);
 
     buildingCards.set(def.id, {
@@ -598,20 +595,19 @@ export function mountUI(
       onAssignJob?.(def.id, 1);
     });
 
-    stepper.append(minusBtn, plusBtn);
-    jobHeader.append(jobTitleGroup, stepper);
-
-    mainEl.append(jobHeader);
-
-    const controlsEl = el('div', 'building-controls');
+    const jobActions = el('div', 'job-actions');
     const { label: autoToggle, checkbox: autoCheckbox } = createAutoToggle(
-      'Auto-assign',
       `Auto-assign ${def.name}`,
       (checked) => onToggleAutoJob?.(def.id, checked),
     );
-    controlsEl.append(autoToggle);
 
-    card.append(mainEl, controlsEl);
+    stepper.append(minusBtn, plusBtn);
+    jobActions.append(stepper, autoToggle);
+    jobHeader.append(jobTitleGroup, jobActions);
+
+    mainEl.append(jobHeader);
+
+    card.append(mainEl);
     jobList.append(card);
 
     jobCards.set(def.id, {

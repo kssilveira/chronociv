@@ -623,9 +623,18 @@ body {
   pointer-events: none;
 }
 
-.building-card:has(> .building-btn:disabled),
-.recipe-card:has(> .building-btn:disabled),
-.tech-card:has(> .building-btn:disabled) {
+.card-main-row {
+  display: flex;
+  align-items: stretch;
+}
+
+.card-main-row > .building-btn {
+  flex: 1;
+  min-width: 0;
+  width: auto;
+}
+
+.card-main-row:has(> .building-btn:disabled) {
   cursor: not-allowed;
 }
 
@@ -706,6 +715,13 @@ body {
   display: flex;
   align-items: center;
   gap: 0.55rem;
+}
+
+.job-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.65rem;
+  flex-shrink: 0;
 }
 
 .job-stepper {
@@ -791,30 +807,20 @@ body {
   background: var(--accent-amber);
 }
 
-.building-controls {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem;
-  padding: 0.5rem 0.9rem;
-  border-top: 1px solid var(--border-subtle);
-  background: rgba(20, 22, 25, 0.45);
-  cursor: default;
-}
-
-.building-controls .auto-buy-toggle {
-  margin-left: auto;
+.card-main-row > .auto-buy-toggle {
+  flex-shrink: 0;
+  padding: 0 0.85rem;
+  border-left: 1px solid var(--border-subtle);
+  background: rgba(20, 22, 25, 0.35);
 }
 
 .auto-buy-toggle {
   position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 0.55rem;
+  justify-content: center;
   cursor: pointer;
   user-select: none;
-  font-size: 0.8rem;
-  font-weight: 600;
   color: var(--text-secondary);
   transition: color 120ms ease;
 }
