@@ -443,6 +443,10 @@ body {
   transition: border-color 140ms ease;
 }
 
+.resource-card[hidden] {
+  display: none;
+}
+
 .resource-card.is-full {
   border-color: rgba(212, 162, 89, 0.55);
 }

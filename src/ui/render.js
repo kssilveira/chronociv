@@ -781,9 +781,6 @@ export function mountUI(
       const rate = rates[resourceId] ?? 0;
       const isHidden = card.def.baseCap <= 0 && cap <= 0 && amount <= 0;
       card.card.hidden = isHidden;
-      if (isHidden) {
-        continue;
-      }
 
       const isFull = cap > 0 && amount >= cap - 1e-6;
       const isDeficit = rate < 0;
