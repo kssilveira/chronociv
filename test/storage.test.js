@@ -1,10 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  AUTOPLAY_STORAGE_KEY,
   STORAGE_KEY,
+  clearAutoplayConfig,
   clearSavedState,
+  loadAutoplayConfig,
   loadSavedState,
+  sanitizeAutoplayConfig,
   sanitizeState,
+  saveAutoplayConfig,
   saveState,
 } from '../src/runtime/storage.js';
 
@@ -141,4 +146,51 @@ test('storage helpers fail safely without throwing when underlying storage throw
   assert.equal(saveState({ version: 1 }, null), false);
   assert.equal(loadSavedState(null), null);
   assert.equal(clearSavedState(null), false);
+});
+
+test('saveAutoplayConfig writes under chronociv:autoplay and round-trips safely', () => {
+  const storage = createMemoryStorage();
+  const config = { buildings: { gardenPlot: true } };
+
+  assert.equal(AUTOPLAY_STORAGE_KEY, 'chronociv:autoplay');
+  assert.equal(saveAutoplayConfig(config, storage), true);
+  assert.ok(storage.raw.has(AUTOPLAY_STORAGE_KEY));
+  assert.deepEqual(loadAutoplayConfig(storage), config);
+
+  assert.equal(clearAutoplayConfig(storage), true);
+  assert.equal(loadAutoplayConfig(storage), null);
+});
+
+test('sanitizeAutoplayConfig and loadAutoplayConfig handle corrupt, empty, and non-boolean inputs', () => {
+  const storage = createMemoryStorage();
+  assert.equal(loadAutoplayConfig(storage), null);
+
+  storage.setItem(AUTOPLAY_STORAGE_KEY, '{corrupt');
+  assert.equal(loadAutoplayConfig(storage), null);
+
+  assert.equal(sanitizeAutoplayConfig(null), null);
+  assert.equal(sanitizeAutoplayConfig([true]), null);
+  assert.deepEqual(
+    sanitizeAutoplayConfig({ buildings: { gardenPlot: 'yes', extra: true } }),
+    { buildings: { gardenPlot: true } },
+  );
+  assert.deepEqual(
+    sanitizeAutoplayConfig({ buildings: { gardenPlot: 0 } }),
+    { buildings: { gardenPlot: false } },
+  );
+
+  const brokenStorage = {
+    getItem() {
+      throw new Error('SecurityError');
+    },
+    setItem() {
+      throw new Error('QuotaExceededError');
+    },
+    removeItem() {
+      throw new Error('SecurityError');
+    },
+  };
+  assert.equal(saveAutoplayConfig({ buildings: { gardenPlot: true } }, brokenStorage), false);
+  assert.equal(loadAutoplayConfig(brokenStorage), null);
+  assert.equal(clearAutoplayConfig(brokenStorage), false);
 });

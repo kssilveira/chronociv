@@ -318,6 +318,103 @@ body {
   font-weight: 600;
 }
 
+.building-card {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  overflow: hidden;
+  transition: border-color 140ms ease;
+}
+
+.building-card.is-auto {
+  border-color: rgba(111, 185, 143, 0.55);
+}
+
+.building-card .building-btn {
+  border: none;
+  border-radius: 0;
+}
+
+.building-controls {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 0.5rem 0.9rem;
+  border-top: 1px solid var(--border-subtle);
+  background: rgba(20, 22, 25, 0.45);
+}
+
+.auto-buy-toggle {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.55rem;
+  cursor: pointer;
+  user-select: none;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+  transition: color 120ms ease;
+}
+
+.auto-buy-toggle.is-auto {
+  color: var(--accent-sage);
+}
+
+.auto-buy-checkbox {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  border: 0;
+}
+
+.toggle-switch {
+  position: relative;
+  width: 34px;
+  height: 19px;
+  border-radius: 999px;
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-strong);
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease;
+}
+
+.toggle-switch::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: var(--text-secondary);
+  transition:
+    transform 140ms ease,
+    background-color 140ms ease;
+}
+
+.auto-buy-checkbox:checked + .toggle-switch {
+  background: var(--accent-sage-dim);
+  border-color: var(--accent-sage);
+}
+
+.auto-buy-checkbox:checked + .toggle-switch::after {
+  transform: translateX(15px);
+  background: var(--accent-sage);
+}
+
+.auto-buy-checkbox:focus-visible + .toggle-switch {
+  outline: 2px solid var(--accent-amber);
+  outline-offset: 2px;
+}
+
 @media (max-width: 720px) {
   .app-shell {
     padding: 1rem 0.9rem 2rem;

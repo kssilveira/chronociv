@@ -1,7 +1,12 @@
 import { BUILDINGS, RESOURCES } from '../engine/definitions.js';
-import { createInitialState, getResourceCaps } from '../engine/simulation.js';
+import {
+  createDefaultAutoplay,
+  createInitialState,
+  getResourceCaps,
+} from '../engine/simulation.js';
 
 export const STORAGE_KEY = 'chronociv:state';
+export const AUTOPLAY_STORAGE_KEY = 'chronociv:autoplay';
 
 const RESOURCE_PRECISION = 1e6;
 
@@ -14,6 +19,43 @@ function getDefaultStorage() {
     return globalThis.localStorage ?? null;
   } catch {
     return null;
+  }
+}
+
+function readJson(storage, key) {
+  if (!storage || typeof storage.getItem !== 'function') {
+    return null;
+  }
+  try {
+    const serialized = storage.getItem(key);
+    if (!serialized) return null;
+    return JSON.parse(serialized);
+  } catch {
+    return null;
+  }
+}
+
+function writeJson(storage, key, value) {
+  if (!storage || typeof storage.setItem !== 'function') {
+    return false;
+  }
+  try {
+    storage.setItem(key, JSON.stringify(value));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function removeKey(storage, key) {
+  if (!storage || typeof storage.removeItem !== 'function') {
+    return false;
+  }
+  try {
+    storage.removeItem(key);
+    return true;
+  } catch {
+    return false;
   }
 }
 
@@ -57,51 +99,60 @@ export function sanitizeState(raw) {
 }
 
 /**
- * Load and sanitize the persisted GameState from storage, or return null.
+ * Validate and normalize a parsed autoplay config, or return null if invalid.
  */
-export function loadSavedState(storage = getDefaultStorage()) {
-  if (!storage || typeof storage.getItem !== 'function') {
+export function sanitizeAutoplayConfig(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     return null;
   }
 
-  try {
-    const serialized = storage.getItem(STORAGE_KEY);
-    if (!serialized) return null;
-    const parsed = JSON.parse(serialized);
-    return sanitizeState(parsed);
-  } catch {
-    return null;
+  const base = createDefaultAutoplay();
+  const buildings = {};
+  for (const id of Object.keys(BUILDINGS)) {
+    buildings[id] = Boolean(raw.buildings?.[id] ?? base.buildings[id]);
   }
+
+  return { buildings };
+}
+
+/**
+ * Load and sanitize the persisted GameState from storage, or return null.
+ */
+export function loadSavedState(storage = getDefaultStorage()) {
+  return sanitizeState(readJson(storage, STORAGE_KEY));
 }
 
 /**
  * Persist the current GameState to storage. Returns true on success.
  */
 export function saveState(state, storage = getDefaultStorage()) {
-  if (!storage || typeof storage.setItem !== 'function') {
-    return false;
-  }
-
-  try {
-    storage.setItem(STORAGE_KEY, JSON.stringify(state));
-    return true;
-  } catch {
-    return false;
-  }
+  return writeJson(storage, STORAGE_KEY, state);
 }
 
 /**
  * Remove any persisted GameState from storage.
  */
 export function clearSavedState(storage = getDefaultStorage()) {
-  if (!storage || typeof storage.removeItem !== 'function') {
-    return false;
-  }
+  return removeKey(storage, STORAGE_KEY);
+}
 
-  try {
-    storage.removeItem(STORAGE_KEY);
-    return true;
-  } catch {
-    return false;
-  }
+/**
+ * Load and sanitize the persisted AutoplayConfig from storage, or return null.
+ */
+export function loadAutoplayConfig(storage = getDefaultStorage()) {
+  return sanitizeAutoplayConfig(readJson(storage, AUTOPLAY_STORAGE_KEY));
+}
+
+/**
+ * Persist the AutoplayConfig to storage. Returns true on success.
+ */
+export function saveAutoplayConfig(config, storage = getDefaultStorage()) {
+  return writeJson(storage, AUTOPLAY_STORAGE_KEY, config);
+}
+
+/**
+ * Remove any persisted AutoplayConfig from storage.
+ */
+export function clearAutoplayConfig(storage = getDefaultStorage()) {
+  return removeKey(storage, AUTOPLAY_STORAGE_KEY);
 }

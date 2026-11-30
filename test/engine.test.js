@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { BUILDINGS, RESOURCES, TICKS_PER_SECOND } from '../src/engine/definitions.js';
 import {
   canAfford,
+  createDefaultAutoplay,
   createInitialState,
   getBuildingCost,
   getResourceCaps,
@@ -52,6 +53,7 @@ test('BUY_BUILDING succeeds from initial state and is rejected when unaffordable
       buildingId: 'gardenPlot',
       count: 1,
       cost: { food: 12 },
+      source: 'player',
     },
   ]);
 
@@ -115,6 +117,7 @@ test('350 ticks of 1 Garden Plot yields 14.0 food and permits buying the 2nd Gar
       buildingId: 'gardenPlot',
       count: 2,
       cost: { food: 14 },
+      source: 'player',
     },
   ]);
 });
@@ -134,4 +137,55 @@ test('tick is deterministic and does not mutate input state', () => {
 
   assert.deepEqual(input, snapshot);
   assert.deepEqual(runA, runB);
+});
+
+test('createDefaultAutoplay defaults gardenPlot auto-buy to false', () => {
+  assert.deepEqual(createDefaultAutoplay(), {
+    buildings: { gardenPlot: false },
+  });
+});
+
+test('autoplay automatically buys Garden Plot when enabled and affordable, and does nothing when disabled', () => {
+  const initial = createInitialState();
+
+  // Disabled / omitted autoplay does not auto-buy
+  const disabledResult = tick(initial, [], createDefaultAutoplay());
+  assert.equal(disabledResult.state.buildings.gardenPlot, 0);
+  assert.equal(disabledResult.state.resources.food, 12);
+  assert.deepEqual(disabledResult.events, []);
+
+  // Enabled autoplay buys the 1st Garden Plot immediately on tick 1
+  const autoplay = { buildings: { gardenPlot: true } };
+  let state = initial;
+  const firstTick = tick(state, [], autoplay);
+  assert.equal(firstTick.state.buildings.gardenPlot, 1);
+  assert.equal(firstTick.state.resources.food, 0.04);
+  assert.deepEqual(firstTick.events, [
+    {
+      type: 'BUILDING_PURCHASED',
+      buildingId: 'gardenPlot',
+      count: 1,
+      cost: { food: 12 },
+      source: 'autoplay',
+    },
+  ]);
+
+  // Over 360 total ticks with autoplay enabled, it buys both 1st (12) and 2nd (14) Garden Plot
+  state = firstTick.state;
+  const autoEvents = [...firstTick.events];
+  for (let i = 1; i < 360; i += 1) {
+    const res = tick(state, [], autoplay);
+    state = res.state;
+    autoEvents.push(...res.events);
+  }
+
+  assert.equal(state.buildings.gardenPlot, 2);
+  assert.equal(autoEvents.length, 2);
+  assert.deepEqual(autoEvents[1], {
+    type: 'BUILDING_PURCHASED',
+    buildingId: 'gardenPlot',
+    count: 2,
+    cost: { food: 14 },
+    source: 'autoplay',
+  });
 });

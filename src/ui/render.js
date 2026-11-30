@@ -48,7 +48,7 @@ function el(tag, className, text) {
  * Mount the ChronoCiv UI once into `root` and return an `update(state)` handle
  * that mutates existing DOM nodes in place.
  */
-export function mountUI(root, { onBuyBuilding }) {
+export function mountUI(root, { onBuyBuilding, onToggleAutoBuy }) {
   const foodDef = RESOURCES.food;
   const gardenDef = BUILDINGS.gardenPlot;
 
@@ -110,6 +110,8 @@ export function mountUI(root, { onBuyBuilding }) {
   // Buildings section
   const buildingGroup = el('div', 'control-group');
   const buildingLabel = el('h3', 'section-subtitle', 'Structures');
+  const buildingCard = el('div', 'building-card');
+
   const gardenButton = el('button', 'action-btn building-btn');
   gardenButton.type = 'button';
 
@@ -134,14 +136,33 @@ export function mountUI(root, { onBuyBuilding }) {
     onBuyBuilding?.(gardenDef.id);
   });
 
-  buildingGroup.append(buildingLabel, gardenButton);
+  const buildingControls = el('div', 'building-controls');
+  const autoBuyToggle = el('label', 'auto-buy-toggle');
+  const autoBuyCheckbox = document.createElement('input');
+  autoBuyCheckbox.type = 'checkbox';
+  autoBuyCheckbox.className = 'auto-buy-checkbox';
+  autoBuyCheckbox.setAttribute('aria-label', `Auto-buy ${gardenDef.name}`);
+
+  const toggleSwitch = el('span', 'toggle-switch');
+  toggleSwitch.setAttribute('aria-hidden', 'true');
+  const toggleText = el('span', 'toggle-text', 'Auto-buy');
+
+  autoBuyCheckbox.addEventListener('change', () => {
+    onToggleAutoBuy?.(gardenDef.id, autoBuyCheckbox.checked);
+  });
+
+  autoBuyToggle.append(autoBuyCheckbox, toggleSwitch, toggleText);
+  buildingControls.append(autoBuyToggle);
+
+  buildingCard.append(gardenButton, buildingControls);
+  buildingGroup.append(buildingLabel, buildingCard);
   settlementPanel.append(settlementHeading, buildingGroup);
 
   main.append(resourcesPanel, settlementPanel);
   shell.append(header, main);
   root.replaceChildren(shell);
 
-  function update(state) {
+  function update(state, autoplay = null) {
     const caps = getResourceCaps(state);
     const rates = getResourceRates(state);
 
@@ -164,11 +185,15 @@ export function mountUI(root, { onBuyBuilding }) {
     const ownedGardenPlots = state.buildings[gardenDef.id] ?? 0;
     const nextCost = getBuildingCost(gardenDef.id, ownedGardenPlots);
     const affordable = canAfford(state, nextCost);
+    const autoEnabled = Boolean(autoplay?.buildings?.[gardenDef.id]);
 
     gardenCount.textContent = integerFormatter.format(ownedGardenPlots);
     gardenCost.textContent = `Cost: ${formatCost(nextCost)}`;
     gardenButton.disabled = !affordable;
     gardenButton.classList.toggle('is-affordable', affordable);
+    autoBuyCheckbox.checked = autoEnabled;
+    autoBuyToggle.classList.toggle('is-auto', autoEnabled);
+    buildingCard.classList.toggle('is-auto', autoEnabled);
   }
 
   return { update };

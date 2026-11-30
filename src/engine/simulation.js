@@ -99,9 +99,46 @@ export function canAfford(state, cost) {
 }
 
 /**
- * Advance the simulation by one fixed tick, applying queued player actions first.
+ * Create a default, JSON-serializable AutoplayConfig.
  */
-export function tick(state, actions = []) {
+export function createDefaultAutoplay() {
+  const buildings = {};
+  for (const id of Object.keys(BUILDINGS)) {
+    buildings[id] = false;
+  }
+  return { buildings };
+}
+
+function tryBuyBuilding(next, buildingId, source, events) {
+  const building = BUILDINGS[buildingId];
+  if (!building) return false;
+
+  const currentCount = next.buildings[building.id] ?? 0;
+  const cost = getBuildingCost(building.id, currentCount);
+  if (!canAfford(next, cost)) return false;
+
+  for (const [resourceId, amount] of Object.entries(cost)) {
+    const currentAmount = next.resources[resourceId] ?? 0;
+    next.resources[resourceId] = roundResource(Math.max(0, currentAmount - amount));
+  }
+
+  const newCount = currentCount + 1;
+  next.buildings[building.id] = newCount;
+  events.push({
+    type: 'BUILDING_PURCHASED',
+    buildingId: building.id,
+    count: newCount,
+    cost,
+    source,
+  });
+  return true;
+}
+
+/**
+ * Advance the simulation by one fixed tick, applying queued player actions
+ * followed by enabled autoplay rules.
+ */
+export function tick(state, actions = [], autoplay = null) {
   const next = {
     version: state.version,
     tick: state.tick,
@@ -115,26 +152,15 @@ export function tick(state, actions = []) {
     if (!action || typeof action !== 'object') continue;
 
     if (action.type === 'BUY_BUILDING') {
-      const building = BUILDINGS[action.buildingId];
-      if (!building) continue;
+      tryBuyBuilding(next, action.buildingId, 'player', events);
+    }
+  }
 
-      const currentCount = next.buildings[building.id] ?? 0;
-      const cost = getBuildingCost(building.id, currentCount);
-      if (!canAfford(next, cost)) continue;
-
-      for (const [resourceId, amount] of Object.entries(cost)) {
-        const currentAmount = next.resources[resourceId] ?? 0;
-        next.resources[resourceId] = roundResource(Math.max(0, currentAmount - amount));
+  if (autoplay?.buildings && typeof autoplay.buildings === 'object') {
+    for (const buildingId of Object.keys(BUILDINGS)) {
+      if (autoplay.buildings[buildingId] === true) {
+        tryBuyBuilding(next, buildingId, 'autoplay', events);
       }
-
-      const newCount = currentCount + 1;
-      next.buildings[building.id] = newCount;
-      events.push({
-        type: 'BUILDING_PURCHASED',
-        buildingId: building.id,
-        count: newCount,
-        cost,
-      });
     }
   }
 
