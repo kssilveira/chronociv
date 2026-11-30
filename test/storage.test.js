@@ -4,18 +4,24 @@ import {
   AUTOPLAY_STORAGE_KEY,
   STORAGE_KEY,
   TIMELINES_STORAGE_KEY,
+  UI_PREFS_STORAGE_KEY,
   clearAutoplayConfig,
   clearSavedState,
   clearTimelinesWorkspace,
+  clearUiPreferences,
+  createDefaultUiPreferences,
   loadAutoplayConfig,
   loadSavedState,
   loadTimelinesWorkspace,
+  loadUiPreferences,
   sanitizeAutoplayConfig,
   sanitizeState,
   sanitizeTimelinesWorkspace,
+  sanitizeUiPreferences,
   saveAutoplayConfig,
   saveState,
   saveTimelinesWorkspace,
+  saveUiPreferences,
 } from '../src/runtime/storage.js';
 
 function createMemoryStorage() {
@@ -478,4 +484,55 @@ test('sanitizeTimelinesWorkspace rejects corrupt payloads, deduplicates IDs, and
       },
     ],
   });
+});
+
+test('saveUiPreferences writes under chronociv:ui and round-trips safely', () => {
+  const storage = createMemoryStorage();
+  assert.equal(UI_PREFS_STORAGE_KEY, 'chronociv:ui');
+  assert.deepEqual(createDefaultUiPreferences(), { hideResearched: false });
+
+  assert.equal(saveUiPreferences({ hideResearched: true }, storage), true);
+  assert.ok(storage.raw.has(UI_PREFS_STORAGE_KEY));
+  assert.deepEqual(loadUiPreferences(storage), { hideResearched: true });
+
+  assert.equal(saveUiPreferences({ hideResearched: false }, storage), true);
+  assert.deepEqual(loadUiPreferences(storage), { hideResearched: false });
+
+  assert.equal(clearUiPreferences(storage), true);
+  assert.equal(loadUiPreferences(storage), null);
+});
+
+test('sanitizeUiPreferences and loadUiPreferences normalize invalid inputs and fail safely on storage errors', () => {
+  const storage = createMemoryStorage();
+  assert.equal(loadUiPreferences(storage), null);
+
+  storage.setItem(UI_PREFS_STORAGE_KEY, '{corrupt');
+  assert.equal(loadUiPreferences(storage), null);
+
+  assert.equal(sanitizeUiPreferences(null), null);
+  assert.equal(sanitizeUiPreferences([]), null);
+  assert.deepEqual(sanitizeUiPreferences({}), { hideResearched: false });
+  assert.deepEqual(sanitizeUiPreferences({ hideResearched: 'true' }), { hideResearched: false });
+  assert.deepEqual(sanitizeUiPreferences({ hideResearched: 1 }), { hideResearched: false });
+  assert.deepEqual(sanitizeUiPreferences({ hideResearched: true, extra: 'ignored' }), {
+    hideResearched: true,
+  });
+
+  const brokenStorage = {
+    getItem() {
+      throw new Error('SecurityError');
+    },
+    setItem() {
+      throw new Error('QuotaExceededError');
+    },
+    removeItem() {
+      throw new Error('SecurityError');
+    },
+  };
+  assert.equal(saveUiPreferences({ hideResearched: true }, brokenStorage), false);
+  assert.equal(loadUiPreferences(brokenStorage), null);
+  assert.equal(clearUiPreferences(brokenStorage), false);
+  assert.equal(saveUiPreferences({ hideResearched: true }, null), false);
+  assert.equal(loadUiPreferences(null), null);
+  assert.equal(clearUiPreferences(null), false);
 });

@@ -171,6 +171,7 @@ function createAutoToggle(ariaLabel, onChange) {
 export function mountUI(
   root,
   {
+    initialHideResearched = false,
     onBuyBuilding,
     onToggleAutoBuy,
     onCraftRecipe,
@@ -179,12 +180,14 @@ export function mountUI(
     onToggleAutoJob,
     onResearchTech,
     onToggleAutoTech,
+    onToggleHideResearched,
     onNewTimeline,
     onSelectTimeline,
     onDeleteTimeline,
     onSetTimelineSpeed,
   },
 ) {
+  let hideResearched = Boolean(initialHideResearched);
   const shell = el('div', 'app-shell');
 
   // Header
@@ -428,9 +431,25 @@ export function mountUI(
 
   // Research subsection
   const researchGroup = el('div', 'control-group');
+  const researchHeader = el('div', 'section-header');
   const researchLabel = el('h3', 'section-subtitle', 'Research');
+
+  const hideResearchedToggle = el('label', 'section-toggle');
+  const hideResearchedLabel = el('span', 'section-toggle-label', 'Hide researched');
+  const hideResearchedCheckbox = document.createElement('input');
+  hideResearchedCheckbox.type = 'checkbox';
+  hideResearchedCheckbox.className = 'auto-buy-checkbox';
+  hideResearchedCheckbox.checked = hideResearched;
+  const hideResearchedSwitch = el('span', 'toggle-switch');
+  hideResearchedSwitch.setAttribute('aria-hidden', 'true');
+  hideResearchedToggle.classList.toggle('is-active', hideResearched);
+  hideResearchedToggle.append(hideResearchedLabel, hideResearchedCheckbox, hideResearchedSwitch);
+  researchHeader.append(researchLabel, hideResearchedToggle);
+
   const techList = el('div', 'tech-list');
   const techCards = new Map();
+  const techEmptyState = el('p', 'tech-empty-state', 'All technologies researched');
+  techEmptyState.hidden = true;
 
   for (const def of Object.values(TECHNOLOGIES)) {
     const card = el('div', 'tech-card');
@@ -475,10 +494,18 @@ export function mountUI(
       progressFill,
       autoToggle,
       autoCheckbox,
+      researched: false,
     });
   }
 
-  researchGroup.append(researchLabel, techList);
+  hideResearchedCheckbox.addEventListener('change', () => {
+    hideResearched = hideResearchedCheckbox.checked;
+    hideResearchedToggle.classList.toggle('is-active', hideResearched);
+    syncTechVisibility();
+    onToggleHideResearched?.(hideResearched);
+  });
+
+  researchGroup.append(researchHeader, techList, techEmptyState);
   resourcesPanel.append(resourcesHeading, resourceList, refiningGroup, researchGroup);
 
   // Settlement panel (structures + workforce)
@@ -628,6 +655,23 @@ export function mountUI(
   shell.append(header, timelineBar, timelineControls, main);
   const tooltip = createTooltipController(shell);
   root.replaceChildren(shell);
+
+  function syncTechVisibility() {
+    let researchedCount = 0;
+    let visibleCount = 0;
+    for (const card of techCards.values()) {
+      if (card.researched) {
+        researchedCount += 1;
+      }
+      const isHidden = hideResearched && card.researched;
+      card.card.hidden = isHidden;
+      if (!isHidden) {
+        visibleCount += 1;
+      }
+    }
+    techEmptyState.hidden = !(hideResearched && researchedCount > 0 && visibleCount === 0);
+    tooltip.sync();
+  }
 
   function updateTimelineTabs(snapshot) {
     const timelines = snapshot.timelines ?? [];
@@ -818,6 +862,7 @@ export function mountUI(
       const researchable = canResearchTech(state, techId);
       const autoEnabled = Boolean(autoplay?.technologies?.[techId]);
 
+      card.researched = researched;
       card.statusBadge.hidden = !researched;
       card.card.classList.toggle('is-researched', researched);
       card.card.classList.toggle('is-locked', !researched && !unlocked);
@@ -861,6 +906,8 @@ export function mountUI(
       card.autoToggle.classList.toggle('is-auto', autoEnabled);
       card.card.classList.toggle('is-auto', autoEnabled);
     }
+
+    syncTechVisibility();
 
     for (const [buildingId, card] of buildingCards.entries()) {
       const owned = state.buildings?.[buildingId] ?? 0;

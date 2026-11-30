@@ -11,6 +11,7 @@ import { DEFAULT_TIMELINE_SPEED, sanitizeTimelineSpeed } from './manager.js';
 export const STORAGE_KEY = 'chronociv:state';
 export const AUTOPLAY_STORAGE_KEY = 'chronociv:autoplay';
 export const TIMELINES_STORAGE_KEY = 'chronociv:timelines';
+export const UI_PREFS_STORAGE_KEY = 'chronociv:ui';
 
 const RESOURCE_PRECISION = 1e6;
 
@@ -319,4 +320,44 @@ export function saveTimelinesWorkspace(workspace, storage = getDefaultStorage())
  */
 export function clearTimelinesWorkspace(storage = getDefaultStorage()) {
   return removeKey(storage, TIMELINES_STORAGE_KEY);
+}
+
+/**
+ * Create the default persisted UI preferences.
+ */
+export function createDefaultUiPreferences() {
+  return { hideResearched: false };
+}
+
+/**
+ * Validate and normalize parsed UI preferences, or return null if invalid.
+ */
+export function sanitizeUiPreferences(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return null;
+  }
+  return {
+    hideResearched: raw.hideResearched === true,
+  };
+}
+
+/**
+ * Load and sanitize persisted UI preferences from storage, or return null.
+ */
+export function loadUiPreferences(storage = getDefaultStorage()) {
+  return sanitizeUiPreferences(readJson(storage, UI_PREFS_STORAGE_KEY));
+}
+
+/**
+ * Persist UI preferences to storage. Returns true on success.
+ */
+export function saveUiPreferences(prefs, storage = getDefaultStorage()) {
+  return writeJson(storage, UI_PREFS_STORAGE_KEY, prefs);
+}
+
+/**
+ * Remove any persisted UI preferences from storage.
+ */
+export function clearUiPreferences(storage = getDefaultStorage()) {
+  return removeKey(storage, UI_PREFS_STORAGE_KEY);
 }

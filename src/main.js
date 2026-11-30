@@ -1,7 +1,13 @@
 import { TICKS_PER_SECOND } from './engine/definitions.js';
 import { createGameLoop } from './runtime/loop.js';
 import { createInitialWorkspace, createTimelineManager } from './runtime/manager.js';
-import { loadTimelinesWorkspace, saveTimelinesWorkspace } from './runtime/storage.js';
+import {
+  createDefaultUiPreferences,
+  loadTimelinesWorkspace,
+  loadUiPreferences,
+  saveTimelinesWorkspace,
+  saveUiPreferences,
+} from './runtime/storage.js';
 import { mountUI } from './ui/render.js';
 
 const root = document.getElementById('app');
@@ -10,6 +16,7 @@ if (!root) {
 }
 
 const initialWorkspace = loadTimelinesWorkspace() ?? createInitialWorkspace();
+let uiPreferences = loadUiPreferences() ?? createDefaultUiPreferences();
 const manager = createTimelineManager(initialWorkspace);
 let ticksSinceLastSave = 0;
 let loop;
@@ -34,6 +41,7 @@ function updateAutoplayFlag(section, key, enabled) {
 }
 
 const ui = mountUI(root, {
+  initialHideResearched: uiPreferences.hideResearched,
   onBuyBuilding(buildingId) {
     loop.dispatch({ type: 'BUY_BUILDING', buildingId });
   },
@@ -57,6 +65,13 @@ const ui = mountUI(root, {
   },
   onToggleAutoTech(techId, enabled) {
     updateAutoplayFlag('technologies', techId, enabled);
+  },
+  onToggleHideResearched(enabled) {
+    uiPreferences = {
+      ...uiPreferences,
+      hideResearched: Boolean(enabled),
+    };
+    saveUiPreferences(uiPreferences);
   },
   onNewTimeline() {
     loop.createTimeline();
