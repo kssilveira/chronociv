@@ -453,6 +453,27 @@ body {
   color: var(--accent-amber);
 }
 
+.timeline-controls-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.75rem 1.1rem;
+}
+
+.global-auto-toggle.is-partial {
+  color: var(--accent-amber);
+}
+
+.global-auto-toggle.is-partial .toggle-switch {
+  background: var(--accent-amber-dim);
+  border-color: var(--accent-amber);
+}
+
+.global-auto-toggle.is-partial .toggle-switch::after {
+  transform: translateX(7.5px);
+  background: var(--accent-amber);
+}
+
 .speed-control {
   display: inline-flex;
   align-items: center;
@@ -1275,9 +1296,14 @@ body {
     padding: 0.65rem 0.85rem;
   }
 
-  .speed-control {
+  .timeline-controls-actions {
     width: 100%;
     justify-content: space-between;
+  }
+
+  .speed-control {
+    width: auto;
+    justify-content: flex-end;
   }
 
   .workspace {

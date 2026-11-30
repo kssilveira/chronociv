@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { TICK_DURATION_MS, TICKS_PER_SECOND } from '../src/engine/definitions.js';
+import { createDefaultAutoplay } from '../src/engine/simulation.js';
 import { createGameLoop } from '../src/runtime/loop.js';
 import { createInitialWorkspace, createTimelineManager } from '../src/runtime/manager.js';
 import { createWorkerMessageHandler } from '../src/runtime/worker.js';
@@ -697,4 +698,79 @@ test('worker message handler and worker client forward initialOfflineMs and offl
   assert.equal(fallbackSnapshots[0].meta.offlineReport.elapsedMs, 120_000);
   assert.equal(fallbackClient.getSnapshot().timelines[0].state.tick, 120 * TICKS_PER_SECOND);
   fallbackClient.stop();
+});
+
+test('setAllAutoplay updates loop, worker message handler, worker client, and fallback loop', () => {
+  const scheduler = createFakeScheduler(0);
+  const loopSnapshots = [];
+
+  const loop = createGameLoop({
+    now: scheduler.now,
+    setTimer: scheduler.setTimer,
+    clearTimer: scheduler.clearTimer,
+    onSnapshot(snapshot, events, meta) {
+      loopSnapshots.push({ snapshot, events, meta });
+    },
+  });
+
+  loop.start();
+  assert.equal(loop.setAllAutoplay(true), true);
+  assert.equal(loopSnapshots.length, 2);
+  assert.equal(loopSnapshots[1].meta.immediate, true);
+  assert.deepEqual(loopSnapshots[1].snapshot.timelines[0].autoplay, createDefaultAutoplay(true));
+  assert.equal(loop.setAllAutoplay(false), true);
+  assert.deepEqual(loopSnapshots[2].snapshot.timelines[0].autoplay, createDefaultAutoplay(false));
+  assert.equal(loop.setAllAutoplay(true, 'missing-timeline'), false);
+  loop.stop();
+
+  // Worker message handler handles SET_ALL_AUTOPLAY
+  const posted = [];
+  const handler = createWorkerMessageHandler({
+    postMessage(msg) {
+      posted.push(msg);
+    },
+    loopOptions: {
+      now: scheduler.now,
+      setTimer: scheduler.setTimer,
+      clearTimer: scheduler.clearTimer,
+    },
+  });
+  handler.handleMessage({
+    type: 'INIT',
+    workspace: createInitialWorkspace(),
+    backgrounded: false,
+  });
+  handler.handleMessage({
+    type: 'SET_ALL_AUTOPLAY',
+    enabled: true,
+    timelineId: 'timeline-1',
+  });
+  assert.deepEqual(posted.at(-1).snapshot.timelines[0].autoplay, createDefaultAutoplay(true));
+  handler.handleMessage({ type: 'STOP' });
+
+  // Worker client posts SET_ALL_AUTOPLAY in worker mode and delegates in fallback mode
+  const mockWorker = createMockWorker();
+  const client = createWorkerGameLoop({
+    createWorker: () => mockWorker,
+    fallbackLoopFactory: (opts) =>
+      createGameLoop({
+        ...opts,
+        now: scheduler.now,
+        setTimer: scheduler.setTimer,
+        clearTimer: scheduler.clearTimer,
+      }),
+  });
+  client.start();
+  assert.equal(client.setAllAutoplay(1, 'timeline-1'), true);
+  assert.deepEqual(mockWorker.getPostedMessages().at(-1), {
+    type: 'SET_ALL_AUTOPLAY',
+    enabled: true,
+    timelineId: 'timeline-1',
+  });
+
+  mockWorker.emitError({ preventDefault() {} });
+  assert.equal(client.isUsingWorker(), false);
+  assert.equal(client.setAllAutoplay(true, 'timeline-1'), true);
+  assert.deepEqual(client.getSnapshot().timelines[0].autoplay, createDefaultAutoplay(true));
+  client.stop();
 });

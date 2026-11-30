@@ -624,28 +624,62 @@ export function canLaunchExpedition(state, expeditionId) {
 /**
  * Create a default, JSON-serializable AutoplayConfig.
  */
-export function createDefaultAutoplay() {
+export function createDefaultAutoplay(defaultEnabled = false) {
+  const value = Boolean(defaultEnabled);
   const buildings = {};
   for (const id of Object.keys(BUILDINGS)) {
-    buildings[id] = false;
+    buildings[id] = value;
   }
   const recipes = {};
   for (const id of Object.keys(RECIPES)) {
-    recipes[id] = false;
+    recipes[id] = value;
   }
   const jobs = {};
   for (const id of Object.keys(JOBS)) {
-    jobs[id] = false;
+    jobs[id] = value;
   }
   const technologies = {};
   for (const id of Object.keys(TECHNOLOGIES)) {
-    technologies[id] = false;
+    technologies[id] = value;
   }
   const expeditions = {};
   for (const id of Object.keys(EXPEDITIONS)) {
-    expeditions[id] = false;
+    expeditions[id] = value;
   }
   return { buildings, recipes, jobs, technologies, expeditions };
+}
+
+/**
+ * Summarize enabled autoplay flags across all buildings, recipes, jobs,
+ * technologies, and expeditions.
+ */
+export function getAutoplaySummary(autoplay) {
+  const sections = [
+    [BUILDINGS, autoplay?.buildings],
+    [RECIPES, autoplay?.recipes],
+    [JOBS, autoplay?.jobs],
+    [TECHNOLOGIES, autoplay?.technologies],
+    [EXPEDITIONS, autoplay?.expeditions],
+  ];
+
+  let total = 0;
+  let enabled = 0;
+  for (const [defs, flags] of sections) {
+    for (const id of Object.keys(defs)) {
+      total += 1;
+      if (flags?.[id] === true) {
+        enabled += 1;
+      }
+    }
+  }
+
+  return {
+    total,
+    enabled,
+    anyEnabled: enabled > 0,
+    allEnabled: total > 0 && enabled === total,
+    partial: enabled > 0 && enabled < total,
+  };
 }
 
 /**

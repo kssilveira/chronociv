@@ -180,6 +180,15 @@ export function createTimelineManager(initialWorkspace = createInitialWorkspace(
     return true;
   }
 
+  function setAllAutoplay(enabled, timelineId = activeTimelineId) {
+    const timeline = findTimeline(timelineId);
+    if (!timeline) {
+      return false;
+    }
+    timeline.autoplay = createDefaultAutoplay(Boolean(enabled));
+    return true;
+  }
+
   function setTimelineSpeed(speed, timelineId = activeTimelineId) {
     if (!isValidTimelineSpeed(speed)) {
       return false;
@@ -288,6 +297,7 @@ export function createTimelineManager(initialWorkspace = createInitialWorkspace(
     dispatch,
     setAutoplay,
     setAutoplayFlag,
+    setAllAutoplay,
     setTimelineSpeed,
     stepTick,
     fastForward,

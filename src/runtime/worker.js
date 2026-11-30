@@ -52,6 +52,9 @@ export function createWorkerMessageHandler({
       case 'SET_AUTOPLAY_FLAG':
         loop?.setAutoplayFlag(message.section, message.key, message.enabled, message.timelineId);
         break;
+      case 'SET_ALL_AUTOPLAY':
+        loop?.setAllAutoplay(message.enabled, message.timelineId);
+        break;
       case 'SET_SPEED':
         loop?.setTimelineSpeed(message.speed, message.timelineId);
         break;

@@ -243,6 +243,14 @@ export function createGameLoop({
     return updated;
   }
 
+  function setAllAutoplay(enabled, timelineId) {
+    const updated = manager.setAllAutoplay(enabled, timelineId);
+    if (updated && running) {
+      flushSnapshot(manager.getSnapshot(), [], 0, true);
+    }
+    return updated;
+  }
+
   function setTimelineSpeed(speed, timelineId) {
     const updated = manager.setTimelineSpeed(speed, timelineId);
     if (updated && running) {
@@ -285,6 +293,7 @@ export function createGameLoop({
     getActiveTimeline,
     setAutoplay,
     setAutoplayFlag,
+    setAllAutoplay,
     setTimelineSpeed,
     createTimeline,
     selectTimeline,

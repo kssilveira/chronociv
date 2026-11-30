@@ -62,6 +62,7 @@ function createDomStub() {
       this.hidden = false;
       this.disabled = false;
       this.checked = false;
+      this.indeterminate = false;
       this.textContent = '';
       this.listeners = new Map();
     }
@@ -1003,4 +1004,87 @@ test('researched tech cards omit the Researched badge while keeping researched s
 
   const css = await readFile(new URL('../src/styles/main.css', import.meta.url), 'utf8');
   assert.equal(css.includes('.tech-status-badge'), false);
+});
+
+test('Auto all toggle reflects off, partial, and all-on states per timeline and emits onToggleAllAuto', (t) => {
+  const prevDocument = globalThis.document;
+  const prevWindow = globalThis.window;
+  const { root, documentStub, windowStub } = createDomStub();
+
+  globalThis.document = documentStub;
+  globalThis.window = windowStub;
+  t.after(() => {
+    globalThis.document = prevDocument;
+    globalThis.window = prevWindow;
+  });
+
+  const toggleCalls = [];
+  const ui = mountUI(root, {
+    onToggleAllAuto(enabled) {
+      toggleCalls.push(enabled);
+    },
+  });
+
+  const allOff = createDefaultAutoplay(false);
+  const partial = createDefaultAutoplay(false);
+  partial.buildings.gardenPlot = true;
+  const allOn = createDefaultAutoplay(true);
+
+  const timelines = [
+    { id: 't1', name: 'Off', state: createInitialState(), autoplay: allOff, speed: 1 },
+    { id: 't2', name: 'Partial', state: createInitialState(), autoplay: partial, speed: 1 },
+    { id: 't3', name: 'AllOn', state: createInitialState(), autoplay: allOn, speed: 1 },
+  ];
+
+  const allAutoToggle = findOne(root, (el) => el.classList?.contains('global-auto-toggle'));
+  assert.ok(allAutoToggle, 'Global auto toggle should be mounted');
+  const allAutoCheckbox = findOne(allAutoToggle, (el) => el.type === 'checkbox');
+  assert.ok(allAutoCheckbox, 'Global auto checkbox should be mounted');
+  assert.equal(allAutoCheckbox.getAttribute('aria-label'), 'Auto all');
+
+  // All off
+  ui.update({ version: 1, activeTimelineId: 't1', nextNumber: 4, timelines });
+  assert.equal(allAutoCheckbox.checked, false);
+  assert.equal(allAutoCheckbox.indeterminate, false);
+  assert.equal(allAutoToggle.classList.contains('is-active'), false);
+  assert.equal(allAutoToggle.classList.contains('is-partial'), false);
+  assert.equal(allAutoToggle.dataset.tooltipStatusTone, 'muted');
+  assert.match(allAutoToggle.dataset.tooltipStatus, /^0\/\d+ enabled · Click to enable all$/);
+
+  allAutoCheckbox.checked = true;
+  for (const fn of allAutoCheckbox.listeners.get('change') ?? []) {
+    fn({ target: allAutoCheckbox });
+  }
+  assert.deepEqual(toggleCalls, [true]);
+
+  // Partial
+  ui.update({ version: 1, activeTimelineId: 't2', nextNumber: 4, timelines });
+  assert.equal(allAutoCheckbox.checked, false);
+  assert.equal(allAutoCheckbox.indeterminate, true);
+  assert.equal(allAutoToggle.classList.contains('is-active'), false);
+  assert.equal(allAutoToggle.classList.contains('is-partial'), true);
+  assert.equal(allAutoToggle.dataset.tooltipStatusTone, 'capped');
+  assert.match(allAutoToggle.dataset.tooltipStatus, /^1\/\d+ enabled · Click to enable all$/);
+
+  // Clicking from indeterminate enables all (checkbox.checked becomes true)
+  allAutoCheckbox.checked = true;
+  for (const fn of allAutoCheckbox.listeners.get('change') ?? []) {
+    fn({ target: allAutoCheckbox });
+  }
+  assert.deepEqual(toggleCalls, [true, true]);
+
+  // All on
+  ui.update({ version: 1, activeTimelineId: 't3', nextNumber: 4, timelines });
+  assert.equal(allAutoCheckbox.checked, true);
+  assert.equal(allAutoCheckbox.indeterminate, false);
+  assert.equal(allAutoToggle.classList.contains('is-active'), true);
+  assert.equal(allAutoToggle.classList.contains('is-partial'), false);
+  assert.equal(allAutoToggle.dataset.tooltipStatusTone, 'ready');
+  assert.match(allAutoToggle.dataset.tooltipStatus, /^All \d+ enabled · Click to disable all$/);
+
+  allAutoCheckbox.checked = false;
+  for (const fn of allAutoCheckbox.listeners.get('change') ?? []) {
+    fn({ target: allAutoCheckbox });
+  }
+  assert.deepEqual(toggleCalls, [true, true, false]);
 });

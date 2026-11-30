@@ -81,6 +81,9 @@ const ui = mountUI(root, {
   onToggleAutoExpedition(expeditionId, enabled) {
     updateAutoplayFlag('expeditions', expeditionId, enabled);
   },
+  onToggleAllAuto(enabled) {
+    loop.setAllAutoplay(enabled);
+  },
   onToggleHideResearched(enabled) {
     uiPreferences = {
       ...uiPreferences,

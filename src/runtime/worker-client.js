@@ -181,6 +181,21 @@ export function createWorkerGameLoop({
     return false;
   }
 
+  function setAllAutoplay(enabled, timelineId) {
+    if (fallbackLoop) {
+      return fallbackLoop.setAllAutoplay(enabled, timelineId);
+    }
+    if (worker) {
+      worker.postMessage({
+        type: 'SET_ALL_AUTOPLAY',
+        enabled: Boolean(enabled),
+        timelineId,
+      });
+      return true;
+    }
+    return false;
+  }
+
   function setTimelineSpeed(speed, timelineId) {
     if (fallbackLoop) {
       return fallbackLoop.setTimelineSpeed(speed, timelineId);
@@ -256,6 +271,7 @@ export function createWorkerGameLoop({
     getActiveTimeline,
     setAutoplay,
     setAutoplayFlag,
+    setAllAutoplay,
     setTimelineSpeed,
     createTimeline,
     selectTimeline,

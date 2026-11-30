@@ -14,6 +14,7 @@ import {
   canLaunchExpedition,
   canResearchTech,
   getActiveLuxuries,
+  getAutoplaySummary,
   getBuildingCost,
   getBuildingMaxProgress,
   getCostProgress,
@@ -222,6 +223,7 @@ export function mountUI(
     onToggleAutoTech,
     onLaunchExpedition,
     onToggleAutoExpedition,
+    onToggleAllAuto,
     onToggleHideResearched,
     onNewTimeline,
     onSelectTimeline,
@@ -372,10 +374,26 @@ export function mountUI(
     };
   }
 
-  // Per-timeline speed controls bar
+  // Per-timeline speed and bulk autoplay controls bar
   const timelineControls = el('section', 'timeline-controls');
   timelineControls.setAttribute('aria-label', 'Timeline controls');
   const activeTimelineLabel = el('span', 'timeline-controls-name', 'Timeline 1');
+  const timelineControlsActions = el('div', 'timeline-controls-actions');
+
+  const allAutoToggle = el('label', 'section-toggle global-auto-toggle');
+  allAutoToggle.dataset.tooltip = 'Enable or disable all automation for this timeline';
+  setTooltipStatus(allAutoToggle, '0/0 enabled · Click to enable all', 'muted');
+  const allAutoLabel = el('span', 'section-toggle-label', 'Auto all');
+  const allAutoCheckbox = document.createElement('input');
+  allAutoCheckbox.type = 'checkbox';
+  allAutoCheckbox.className = 'auto-buy-checkbox';
+  allAutoCheckbox.setAttribute('aria-label', 'Auto all');
+  const allAutoSwitch = el('span', 'toggle-switch');
+  allAutoSwitch.setAttribute('aria-hidden', 'true');
+  allAutoCheckbox.addEventListener('change', () => {
+    onToggleAllAuto?.(allAutoCheckbox.checked);
+  });
+  allAutoToggle.append(allAutoLabel, allAutoCheckbox, allAutoSwitch);
 
   const speedControl = el('div', 'speed-control');
   const speedLabel = el('span', 'speed-label', 'Speed');
@@ -396,7 +414,8 @@ export function mountUI(
     speedButtonsGroup.append(btn);
   }
   speedControl.append(speedLabel, speedButtonsGroup);
-  timelineControls.append(activeTimelineLabel, speedControl);
+  timelineControlsActions.append(allAutoToggle, speedControl);
+  timelineControls.append(activeTimelineLabel, timelineControlsActions);
 
   // Main two-column grid
   const main = el('main', 'workspace');
@@ -919,13 +938,7 @@ export function mountUI(
       tab.speedBadge.hidden = speed <= 1;
       tab.speedBadge.textContent = `${speed}×`;
 
-      const hasAuto = [
-        ...Object.values(timeline.autoplay?.buildings ?? {}),
-        ...Object.values(timeline.autoplay?.recipes ?? {}),
-        ...Object.values(timeline.autoplay?.jobs ?? {}),
-        ...Object.values(timeline.autoplay?.technologies ?? {}),
-        ...Object.values(timeline.autoplay?.expeditions ?? {}),
-      ].some(Boolean);
+      const hasAuto = getAutoplaySummary(timeline.autoplay).anyEnabled;
       tab.autoBadge.hidden = !hasAuto;
 
       const timelineCaps = getResourceCaps(timeline.state);
@@ -1052,6 +1065,31 @@ export function mountUI(
       const isSelected = option === speed;
       btn.classList.toggle('is-active', isSelected);
       btn.setAttribute('aria-pressed', isSelected ? 'true' : 'false');
+    }
+
+    const autoSummary = getAutoplaySummary(autoplay);
+    allAutoCheckbox.checked = autoSummary.allEnabled;
+    allAutoCheckbox.indeterminate = autoSummary.partial;
+    allAutoToggle.classList.toggle('is-active', autoSummary.allEnabled);
+    allAutoToggle.classList.toggle('is-partial', autoSummary.partial);
+    if (autoSummary.allEnabled) {
+      setTooltipStatus(
+        allAutoToggle,
+        `All ${autoSummary.total} enabled · Click to disable all`,
+        'ready',
+      );
+    } else if (autoSummary.partial) {
+      setTooltipStatus(
+        allAutoToggle,
+        `${autoSummary.enabled}/${autoSummary.total} enabled · Click to enable all`,
+        'capped',
+      );
+    } else {
+      setTooltipStatus(
+        allAutoToggle,
+        `0/${autoSummary.total} enabled · Click to enable all`,
+        'muted',
+      );
     }
 
     const caps = getResourceCaps(state);

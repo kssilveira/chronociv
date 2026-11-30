@@ -368,3 +368,24 @@ test('fastForward advances all timelines using each timeline speed and autoplay 
   assert.equal(manager.fastForward(-100), null);
   assert.equal(manager.fastForward(10), null);
 });
+
+test('setAllAutoplay enables or disables all autoplay flags for active or specified timeline only', () => {
+  const manager = createTimelineManager();
+  manager.createTimeline(); // timeline-2 (active)
+
+  // Enable all on active timeline-2
+  assert.equal(manager.setAllAutoplay(true), true);
+  let snapshot = manager.getSnapshot();
+  assert.deepEqual(snapshot.timelines[0].autoplay, createDefaultAutoplay(false));
+  assert.deepEqual(snapshot.timelines[1].autoplay, createDefaultAutoplay(true));
+
+  // Enable all on explicit timeline-1 and disable all on timeline-2
+  assert.equal(manager.setAllAutoplay(true, 'timeline-1'), true);
+  assert.equal(manager.setAllAutoplay(false, 'timeline-2'), true);
+  snapshot = manager.getSnapshot();
+  assert.deepEqual(snapshot.timelines[0].autoplay, createDefaultAutoplay(true));
+  assert.deepEqual(snapshot.timelines[1].autoplay, createDefaultAutoplay(false));
+
+  // Reject unknown timeline IDs
+  assert.equal(manager.setAllAutoplay(true, 'missing-timeline'), false);
+});

@@ -21,6 +21,7 @@ import {
   createInitialState,
   fastForward,
   getActiveLuxuries,
+  getAutoplaySummary,
   getAssignedWorkers,
   getBuildingCost,
   getBuildingMaxCount,
@@ -1676,4 +1677,55 @@ test('wouldBuildingMakeRateNegative accounts for rebalancing existing enabled wo
     wouldBuildingMakeRateNegative(state, 'hut', { jobs: { woodcutter: true, farmer: false } }),
     true,
   );
+});
+
+test('createDefaultAutoplay supports defaultEnabled boolean and getAutoplaySummary summarizes all sections', () => {
+  const allOff = createDefaultAutoplay();
+  const explicitOff = createDefaultAutoplay(false);
+  const allOn = createDefaultAutoplay(true);
+
+  assert.deepEqual(explicitOff, allOff);
+  const expectedTotal =
+    Object.keys(BUILDINGS).length +
+    Object.keys(RECIPES).length +
+    Object.keys(JOBS).length +
+    Object.keys(TECHNOLOGIES).length +
+    Object.keys(EXPEDITIONS).length;
+
+  for (const section of [allOn.buildings, allOn.recipes, allOn.jobs, allOn.technologies, allOn.expeditions]) {
+    assert.ok(Object.values(section).every((v) => v === true));
+  }
+
+  assert.deepEqual(getAutoplaySummary(null), {
+    total: expectedTotal,
+    enabled: 0,
+    anyEnabled: false,
+    allEnabled: false,
+    partial: false,
+  });
+
+  assert.deepEqual(getAutoplaySummary(allOff), {
+    total: expectedTotal,
+    enabled: 0,
+    anyEnabled: false,
+    allEnabled: false,
+    partial: false,
+  });
+
+  assert.deepEqual(getAutoplaySummary(allOn), {
+    total: expectedTotal,
+    enabled: expectedTotal,
+    anyEnabled: true,
+    allEnabled: true,
+    partial: false,
+  });
+
+  // Partial config missing other sections should report partial, never allEnabled
+  assert.deepEqual(getAutoplaySummary({ buildings: { gardenPlot: true, hut: false } }), {
+    total: expectedTotal,
+    enabled: 1,
+    anyEnabled: true,
+    allEnabled: false,
+    partial: true,
+  });
 });
