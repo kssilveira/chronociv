@@ -4,22 +4,28 @@ import {
   RECIPES,
   RESOURCES,
   SETTLER_FOOD_UPKEEP_PER_SECOND,
+  TECHNOLOGIES,
 } from '../engine/definitions.js';
 import {
   canAfford,
   canCraftRecipe,
+  canResearchTech,
   getBuildingCost,
   getBuildingMaxProgress,
   getCostProgress,
   getIdleSettlers,
   getPopulation,
   getResourceCaps,
+  getResourceMultipliers,
   getResourceRates,
   getTimeToAfford,
   getTimeToCapSeconds,
   getTimeToEmptySeconds,
   getTimeToMaxBuilding,
   hasRecipeOutputRoom,
+  isJobUnlocked,
+  isTechResearched,
+  isTechUnlocked,
 } from '../engine/simulation.js';
 import { DEFAULT_TIMELINE_SPEED, TIMELINE_SPEED_OPTIONS } from '../runtime/manager.js';
 import { formatDuration } from './format.js';
@@ -33,6 +39,11 @@ const decimalFormatter = new Intl.NumberFormat('en-US', {
   maximumFractionDigits: 1,
 });
 
+const rateFormatter = new Intl.NumberFormat('en-US', {
+  minimumFractionDigits: 1,
+  maximumFractionDigits: 2,
+});
+
 function formatAmount(value, rate) {
   const isWhole = Math.abs(value - Math.round(value)) < 1e-6;
   if (isWhole && rate === 0) {
@@ -43,7 +54,7 @@ function formatAmount(value, rate) {
 
 function formatRate(rate) {
   const sign = rate >= 0 ? '+' : '';
-  return `${sign}${decimalFormatter.format(rate)}/s`;
+  return `${sign}${rateFormatter.format(rate)}/s`;
 }
 
 function formatResourceList(amounts) {
@@ -60,7 +71,7 @@ function formatRateMap(rates) {
     .map(([resourceId, perSecond]) => {
       const name = RESOURCES[resourceId]?.name ?? resourceId;
       const sign = perSecond >= 0 ? '+' : '';
-      return `${sign}${decimalFormatter.format(perSecond)} ${name}/s`;
+      return `${sign}${rateFormatter.format(perSecond)} ${name}/s`;
     })
     .join(', ');
 }
@@ -71,6 +82,18 @@ function formatBuildingEffect(def) {
     const prod = formatRateMap(def.productionPerSecond);
     if (prod) parts.push(prod);
   }
+  if (def.storageBonus) {
+    for (const [resourceId, bonus] of Object.entries(def.storageBonus)) {
+      const name = RESOURCES[resourceId]?.name ?? resourceId;
+      parts.push(`+${integerFormatter.format(bonus)} Max ${name}`);
+    }
+  }
+  if (def.productionMultiplier) {
+    for (const [resourceId, bonus] of Object.entries(def.productionMultiplier)) {
+      const name = RESOURCES[resourceId]?.name ?? resourceId;
+      parts.push(`+${integerFormatter.format(Math.round(bonus * 100))}% ${name}`);
+    }
+  }
   if (def.housing) {
     const label = def.housing === 1 ? 'Settler' : 'Settlers';
     const upkeep = def.housing * SETTLER_FOOD_UPKEEP_PER_SECOND;
@@ -78,6 +101,19 @@ function formatBuildingEffect(def) {
     parts.push(`+${integerFormatter.format(def.housing)} ${label} (-${decimalFormatter.format(upkeep)} ${foodName}/s)`);
   }
   return parts.join(' · ');
+}
+
+function formatRequirementText(requires) {
+  const parts = [];
+  for (const [buildingId, minCount] of Object.entries(requires?.buildings ?? {})) {
+    const name = BUILDINGS[buildingId]?.name ?? buildingId;
+    parts.push(`${integerFormatter.format(minCount)} ${name}`);
+  }
+  for (const techId of requires?.technologies ?? []) {
+    const name = TECHNOLOGIES[techId]?.name ?? techId;
+    parts.push(name);
+  }
+  return parts.length > 0 ? `Requires ${parts.join(', ')}` : '';
 }
 
 function el(tag, className, text) {
@@ -119,6 +155,8 @@ export function mountUI(
     onToggleAutoRecipe,
     onAssignJob,
     onToggleAutoJob,
+    onResearchTech,
+    onToggleAutoTech,
     onNewTimeline,
     onSelectTimeline,
     onDeleteTimeline,
@@ -375,7 +413,67 @@ export function mountUI(
   }
 
   refiningGroup.append(refiningLabel, recipeList);
-  resourcesPanel.append(resourcesHeading, resourceList, refiningGroup);
+
+  // Research subsection
+  const researchGroup = el('div', 'control-group');
+  const researchLabel = el('h3', 'section-subtitle', 'Research');
+  const techList = el('div', 'tech-list');
+  const techCards = new Map();
+
+  for (const def of Object.values(TECHNOLOGIES)) {
+    const card = el('div', 'tech-card');
+    const button = el('button', 'action-btn building-btn');
+    button.type = 'button';
+
+    const cardHeader = el('div', 'building-header');
+    const cardTitle = el('span', 'btn-title', def.name);
+    const statusBadge = el('span', 'tech-status-badge', 'Researched');
+    statusBadge.hidden = true;
+    cardHeader.append(cardTitle, statusBadge);
+
+    const descEl = el('p', 'building-desc', def.description);
+
+    const footerEl = el('div', 'building-footer');
+    const effectEl = el('span', 'building-output', def.effectLabel);
+    const costEl = el('span', 'building-cost', `Cost: ${formatResourceList(def.cost)}`);
+    footerEl.append(effectEl, costEl);
+
+    button.append(cardHeader, descEl, footerEl);
+    button.addEventListener('click', () => {
+      onResearchTech?.(def.id);
+    });
+
+    const progressTrack = el('div', 'building-progress-track');
+    progressTrack.setAttribute('aria-hidden', 'true');
+    const progressFill = el('div', 'building-progress-fill');
+    progressTrack.append(progressFill);
+
+    const controlsEl = el('div', 'building-controls');
+    const etaEl = el('span', 'building-eta', 'Ready in —');
+    const { label: autoToggle, checkbox: autoCheckbox } = createAutoToggle(
+      'Auto-research',
+      `Auto-research ${def.name}`,
+      (checked) => onToggleAutoTech?.(def.id, checked),
+    );
+    controlsEl.append(etaEl, autoToggle);
+
+    card.append(button, progressTrack, controlsEl);
+    techList.append(card);
+
+    techCards.set(def.id, {
+      def,
+      card,
+      button,
+      statusBadge,
+      progressFill,
+      etaEl,
+      autoToggle,
+      autoCheckbox,
+    });
+  }
+
+  researchGroup.append(researchLabel, techList);
+  resourcesPanel.append(resourcesHeading, resourceList, refiningGroup, researchGroup);
 
   // Settlement panel (structures + workforce)
   const settlementPanel = el('section', 'panel settlement-panel');
@@ -504,8 +602,12 @@ export function mountUI(
     const descEl = el('p', 'building-desc', def.description);
 
     const footerEl = el('div', 'building-footer');
+    const zeroRates = {};
+    for (const resourceId of Object.keys(def.productionPerSecond)) {
+      zeroRates[resourceId] = 0;
+    }
     const perWorkerEl = el('span', 'job-per-worker', `${formatRateMap(def.productionPerSecond)} each`);
-    const totalOutputEl = el('span', 'building-output', '+0.0 Wood/s');
+    const totalOutputEl = el('span', 'building-output', formatRateMap(zeroRates));
     footerEl.append(perWorkerEl, totalOutputEl);
 
     mainEl.append(jobHeader, descEl, footerEl);
@@ -528,6 +630,7 @@ export function mountUI(
       countEl: jobCount,
       minusBtn,
       plusBtn,
+      perWorkerEl,
       totalOutputEl,
       statusEl,
       autoToggle,
@@ -587,18 +690,25 @@ export function mountUI(
         ...Object.values(timeline.autoplay?.buildings ?? {}),
         ...Object.values(timeline.autoplay?.recipes ?? {}),
         ...Object.values(timeline.autoplay?.jobs ?? {}),
+        ...Object.values(timeline.autoplay?.technologies ?? {}),
       ].some(Boolean);
       tab.autoBadge.hidden = !hasAuto;
 
       const timelineFood = timeline.state.resources?.food ?? 0;
       const timelineWood = timeline.state.resources?.wood ?? 0;
+      const timelineScience = timeline.state.resources?.science ?? 0;
       const timelineRates = getResourceRates(timeline.state);
       const timelineFoodRate = timelineRates.food ?? 0;
       const timelineWoodRate = timelineRates.wood ?? 0;
+      const timelineScienceRate = timelineRates.science ?? 0;
       const population = getPopulation(timeline.state);
 
-      if (timelineWood > 0 || timelineWoodRate > 0 || population > 0) {
-        tab.metaEl.textContent = `${formatAmount(timelineFood, timelineFoodRate)} Food (${formatRate(timelineFoodRate)}) · ${formatAmount(timelineWood, timelineWoodRate)} Wood · ${integerFormatter.format(population)} Pop`;
+      if (timelineWood > 0 || timelineWoodRate > 0 || population > 0 || timelineScience > 0 || timelineScienceRate > 0) {
+        const scienceSegment =
+          timelineScience > 0 || timelineScienceRate > 0
+            ? ` · ${formatAmount(timelineScience, timelineScienceRate)} Sci`
+            : '';
+        tab.metaEl.textContent = `${formatAmount(timelineFood, timelineFoodRate)} Food (${formatRate(timelineFoodRate)}) · ${formatAmount(timelineWood, timelineWoodRate)} Wood · ${integerFormatter.format(population)} Pop${scienceSegment}`;
       } else {
         const plots = timeline.state.buildings?.gardenPlot ?? 0;
         const plotLabel = plots === 1 ? 'Plot' : 'Plots';
@@ -635,12 +745,19 @@ export function mountUI(
 
     const caps = getResourceCaps(state);
     const rates = getResourceRates(state);
+    const multipliers = getResourceMultipliers(state);
 
     for (const [resourceId, card] of resourceCards.entries()) {
       const amount = state.resources?.[resourceId] ?? 0;
       const cap = caps[resourceId] ?? card.def.baseCap;
       const rate = rates[resourceId] ?? 0;
-      const isFull = amount >= cap - 1e-6;
+      const isHidden = card.def.baseCap <= 0 && cap <= 0 && amount <= 0;
+      card.card.hidden = isHidden;
+      if (isHidden) {
+        continue;
+      }
+
+      const isFull = cap > 0 && amount >= cap - 1e-6;
       const isDeficit = rate < 0;
       const fillPct = cap > 0 ? Math.min(100, Math.max(0, (amount / cap) * 100)) : 0;
 
@@ -714,6 +831,63 @@ export function mountUI(
       card.etaEl.classList.toggle('is-ready', hasRoom && afford.status === 'ready');
       card.etaEl.classList.toggle('is-waiting', hasRoom && afford.status === 'waiting');
       card.etaEl.classList.toggle('is-capped', !hasRoom || afford.status === 'capped');
+
+      card.autoCheckbox.checked = autoEnabled;
+      card.autoToggle.classList.toggle('is-auto', autoEnabled);
+      card.card.classList.toggle('is-auto', autoEnabled);
+    }
+
+    for (const [techId, card] of techCards.entries()) {
+      const researched = isTechResearched(state, techId);
+      const unlocked = isTechUnlocked(state, techId);
+      const researchable = canResearchTech(state, techId);
+      const autoEnabled = Boolean(autoplay?.technologies?.[techId]);
+
+      card.statusBadge.hidden = !researched;
+      card.card.classList.toggle('is-researched', researched);
+      card.card.classList.toggle('is-locked', !researched && !unlocked);
+
+      if (researched) {
+        card.button.disabled = true;
+        card.button.classList.remove('is-affordable');
+        card.progressFill.style.width = '100%';
+        card.progressFill.classList.add('is-ready');
+        card.progressFill.classList.remove('is-waiting', 'is-capped');
+        card.etaEl.textContent = 'Researched';
+        card.etaEl.classList.add('is-ready');
+        card.etaEl.classList.remove('is-waiting', 'is-capped');
+      } else if (!unlocked) {
+        card.button.disabled = true;
+        card.button.classList.remove('is-affordable');
+        card.progressFill.style.width = '0%';
+        card.progressFill.classList.remove('is-ready', 'is-waiting', 'is-capped');
+        card.etaEl.textContent = formatRequirementText(card.def.requires);
+        card.etaEl.classList.remove('is-ready', 'is-waiting', 'is-capped');
+      } else {
+        const afford = getTimeToAfford(state, card.def.cost);
+        const progress = getCostProgress(state, card.def.cost);
+
+        card.button.disabled = !researchable;
+        card.button.classList.toggle('is-affordable', researchable);
+        card.progressFill.style.width = `${(progress * 100).toFixed(2)}%`;
+        card.progressFill.classList.toggle('is-ready', researchable);
+        card.progressFill.classList.toggle('is-waiting', !researchable && afford.status === 'waiting');
+        card.progressFill.classList.toggle('is-capped', afford.status === 'capped');
+
+        if (afford.status === 'ready') {
+          card.etaEl.textContent = 'Ready';
+        } else if (afford.status === 'waiting') {
+          card.etaEl.textContent = `Ready in ${formatDuration(afford.seconds / speed)}`;
+        } else if (afford.status === 'capped') {
+          card.etaEl.textContent = 'Exceeds cap';
+        } else {
+          card.etaEl.textContent = 'Ready in —';
+        }
+
+        card.etaEl.classList.toggle('is-ready', afford.status === 'ready');
+        card.etaEl.classList.toggle('is-waiting', afford.status === 'waiting');
+        card.etaEl.classList.toggle('is-capped', afford.status === 'capped');
+      }
 
       card.autoCheckbox.checked = autoEnabled;
       card.autoToggle.classList.toggle('is-auto', autoEnabled);
@@ -798,27 +972,35 @@ export function mountUI(
 
     for (const [jobId, card] of jobCards.entries()) {
       const assigned = state.jobs?.[jobId] ?? 0;
+      const unlocked = isJobUnlocked(state, jobId);
       const autoEnabled = Boolean(autoplay?.jobs?.[jobId]);
 
+      card.card.classList.toggle('is-locked', !unlocked);
       card.countEl.textContent = integerFormatter.format(assigned);
-      card.minusBtn.disabled = assigned <= 0;
-      card.plusBtn.disabled = idleSettlers <= 0;
+      card.minusBtn.disabled = !unlocked || assigned <= 0;
+      card.plusBtn.disabled = !unlocked || idleSettlers <= 0;
 
+      const perWorkerRates = {};
       const totalRates = {};
       for (const [resourceId, perSecond] of Object.entries(card.def.productionPerSecond)) {
-        totalRates[resourceId] = assigned * perSecond;
+        const effectivePerSecond = perSecond * (multipliers[resourceId] ?? 1);
+        perWorkerRates[resourceId] = effectivePerSecond;
+        totalRates[resourceId] = assigned * effectivePerSecond;
       }
+      card.perWorkerEl.textContent = `${formatRateMap(perWorkerRates)} each`;
       card.totalOutputEl.textContent = formatRateMap(totalRates);
 
-      if (population === 0) {
+      if (!unlocked) {
+        card.statusEl.textContent = formatRequirementText(card.def.requires);
+      } else if (population === 0) {
         card.statusEl.textContent = 'Build a Hut for settlers';
       } else if (idleSettlers > 0) {
         card.statusEl.textContent = `${integerFormatter.format(idleSettlers)} idle available`;
       } else {
         card.statusEl.textContent = 'All settlers assigned';
       }
-      card.statusEl.classList.toggle('is-ready', idleSettlers > 0);
-      card.statusEl.classList.toggle('is-waiting', population > 0 && idleSettlers === 0);
+      card.statusEl.classList.toggle('is-ready', unlocked && idleSettlers > 0);
+      card.statusEl.classList.toggle('is-waiting', unlocked && population > 0 && idleSettlers === 0);
 
       card.autoCheckbox.checked = autoEnabled;
       card.autoToggle.classList.toggle('is-auto', autoEnabled);

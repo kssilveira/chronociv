@@ -4,6 +4,7 @@ import {
   RECIPES,
   RESOURCES,
   SETTLER_FOOD_UPKEEP_PER_SECOND,
+  TECHNOLOGIES,
   TICKS_PER_SECOND,
 } from './definitions.js';
 
@@ -37,13 +38,78 @@ export function createInitialState() {
     jobs[id] = 0;
   }
 
+  const technologies = {};
+  for (const id of Object.keys(TECHNOLOGIES)) {
+    technologies[id] = false;
+  }
+
   return {
     version: 1,
     tick: 0,
     resources,
     buildings,
     jobs,
+    technologies,
   };
+}
+
+/**
+ * Check whether all building and technology requirements in `requires` are met.
+ */
+export function isRequirementMet(state, requires) {
+  if (!requires) {
+    return true;
+  }
+
+  for (const [buildingId, minCount] of Object.entries(requires.buildings ?? {})) {
+    if ((state.buildings?.[buildingId] ?? 0) < minCount) {
+      return false;
+    }
+  }
+
+  for (const techId of requires.technologies ?? []) {
+    if (state.technologies?.[techId] !== true) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+/**
+ * Check whether `jobId` is unlocked in the given state.
+ */
+export function isJobUnlocked(state, jobId) {
+  const job = JOBS[jobId];
+  if (!job) return false;
+  return isRequirementMet(state, job.requires);
+}
+
+/**
+ * Check whether `techId` has already been researched.
+ */
+export function isTechResearched(state, techId) {
+  const tech = TECHNOLOGIES[techId];
+  if (!tech) return false;
+  return state.technologies?.[techId] === true;
+}
+
+/**
+ * Check whether `techId` has met its unlock prerequisites.
+ */
+export function isTechUnlocked(state, techId) {
+  const tech = TECHNOLOGIES[techId];
+  if (!tech) return false;
+  return isRequirementMet(state, tech.requires);
+}
+
+/**
+ * Check whether `techId` is unlocked, not yet researched, and affordable.
+ */
+export function canResearchTech(state, techId) {
+  const tech = TECHNOLOGIES[techId];
+  if (!tech) return false;
+  return !isTechResearched(state, techId) && isTechUnlocked(state, techId) && canAfford(state, tech.cost);
 }
 
 /**
@@ -101,21 +167,52 @@ export function getBuildingCost(buildingId, count) {
 /**
  * Compute storage caps for all defined resources.
  */
-export function getResourceCaps(_state) {
+export function getResourceCaps(state) {
   const caps = {};
   for (const [id, def] of Object.entries(RESOURCES)) {
     caps[id] = def.baseCap;
   }
+
+  for (const [buildingId, def] of Object.entries(BUILDINGS)) {
+    const count = state.buildings?.[buildingId] ?? 0;
+    if (count <= 0) continue;
+
+    for (const [resourceId, bonus] of Object.entries(def.storageBonus ?? {})) {
+      caps[resourceId] = roundResource((caps[resourceId] ?? 0) + count * bonus);
+    }
+  }
+
   return caps;
+}
+
+/**
+ * Compute additive production multipliers for all defined resources.
+ */
+export function getResourceMultipliers(state) {
+  const multipliers = {};
+  for (const id of Object.keys(RESOURCES)) {
+    multipliers[id] = 1;
+  }
+
+  for (const [buildingId, def] of Object.entries(BUILDINGS)) {
+    const count = state.buildings?.[buildingId] ?? 0;
+    if (count <= 0) continue;
+
+    for (const [resourceId, bonus] of Object.entries(def.productionMultiplier ?? {})) {
+      multipliers[resourceId] = roundResource((multipliers[resourceId] ?? 1) + count * bonus);
+    }
+  }
+
+  return multipliers;
 }
 
 /**
  * Compute net per-second production rates for all defined resources.
  */
 export function getResourceRates(state) {
-  const rates = {};
+  const production = {};
   for (const id of Object.keys(RESOURCES)) {
-    rates[id] = 0;
+    production[id] = 0;
   }
 
   for (const [buildingId, def] of Object.entries(BUILDINGS)) {
@@ -123,7 +220,7 @@ export function getResourceRates(state) {
     if (count <= 0) continue;
 
     for (const [resourceId, perSecond] of Object.entries(def.productionPerSecond ?? {})) {
-      rates[resourceId] = roundResource((rates[resourceId] ?? 0) + count * perSecond);
+      production[resourceId] = roundResource((production[resourceId] ?? 0) + count * perSecond);
     }
   }
 
@@ -132,8 +229,14 @@ export function getResourceRates(state) {
     if (count <= 0) continue;
 
     for (const [resourceId, perSecond] of Object.entries(def.productionPerSecond ?? {})) {
-      rates[resourceId] = roundResource((rates[resourceId] ?? 0) + count * perSecond);
+      production[resourceId] = roundResource((production[resourceId] ?? 0) + count * perSecond);
     }
+  }
+
+  const multipliers = getResourceMultipliers(state);
+  const rates = {};
+  for (const id of Object.keys(RESOURCES)) {
+    rates[id] = roundResource((production[id] ?? 0) * (multipliers[id] ?? 1));
   }
 
   const population = getPopulation(state);
@@ -146,14 +249,14 @@ export function getResourceRates(state) {
 
 /**
  * Compute seconds remaining until a resource reaches its storage cap,
- * returning 0 if full or null if the resource has no finite cap or positive rate.
+ * returning 0 if full or null if the resource has no finite positive cap or positive rate.
  */
 export function getTimeToCapSeconds(state, resourceId) {
   const amount = state.resources?.[resourceId] ?? 0;
   const cap = getResourceCaps(state)[resourceId];
   const rate = getResourceRates(state)[resourceId] ?? 0;
 
-  if (!Number.isFinite(cap)) {
+  if (!Number.isFinite(cap) || cap <= 0) {
     return null;
   }
 
@@ -283,6 +386,7 @@ export function getTimeToMaxBuilding(state, buildingId) {
     resources: { ...state.resources },
     buildings: { ...state.buildings },
     jobs: { ...state.jobs },
+    technologies: { ...state.technologies },
   };
   let totalSeconds = 0;
 
@@ -415,14 +519,19 @@ export function createDefaultAutoplay() {
   for (const id of Object.keys(JOBS)) {
     jobs[id] = false;
   }
-  return { buildings, recipes, jobs };
+  const technologies = {};
+  for (const id of Object.keys(TECHNOLOGIES)) {
+    technologies[id] = false;
+  }
+  return { buildings, recipes, jobs, technologies };
 }
 
 /**
  * Return true if buying one more `buildingId` would make any resource's net rate
- * negative or worsen an already-negative net rate.
+ * negative or worsen an already-negative net rate (accounting for auto-assigned
+ * Farmers when enabled and unlocked).
  */
-export function wouldBuildingMakeRateNegative(state, buildingId) {
+export function wouldBuildingMakeRateNegative(state, buildingId, autoplay = null) {
   const building = BUILDINGS[buildingId];
   if (!building) return false;
 
@@ -433,7 +542,16 @@ export function wouldBuildingMakeRateNegative(state, buildingId) {
       ...state.buildings,
       [building.id]: (state.buildings?.[building.id] ?? 0) + 1,
     },
+    jobs: { ...state.jobs },
+    technologies: { ...state.technologies },
   };
+
+  if (autoplay?.jobs?.farmer === true && isJobUnlocked(afterState, 'farmer')) {
+    while ((getResourceRates(afterState).food ?? 0) < -EPSILON && getIdleSettlers(afterState) > 0) {
+      afterState.jobs.farmer = (afterState.jobs.farmer ?? 0) + 1;
+    }
+  }
+
   const afterRates = getResourceRates(afterState);
 
   for (const resourceId of Object.keys(RESOURCES)) {
@@ -499,6 +617,7 @@ function tryCraftRecipe(next, recipeId, source, events) {
 function tryAssignJob(next, jobId, delta, source, events) {
   const job = JOBS[jobId];
   if (!job || !Number.isInteger(delta) || delta === 0) return false;
+  if (delta > 0 && !isJobUnlocked(next, job.id)) return false;
 
   const currentAssigned = next.jobs[job.id] ?? 0;
   const actual =
@@ -517,6 +636,71 @@ function tryAssignJob(next, jobId, delta, source, events) {
   return true;
 }
 
+function tryResearchTech(next, techId, source, events) {
+  const tech = TECHNOLOGIES[techId];
+  if (!tech || !canResearchTech(next, tech.id)) return false;
+
+  for (const [resourceId, amount] of Object.entries(tech.cost)) {
+    const currentAmount = next.resources[resourceId] ?? 0;
+    next.resources[resourceId] = roundResource(Math.max(0, currentAmount - amount));
+  }
+
+  next.technologies[tech.id] = true;
+  events.push({
+    type: 'TECH_RESEARCHED',
+    techId: tech.id,
+    cost: tech.cost,
+    source,
+  });
+  return true;
+}
+
+function runAutoplayJobs(next, autoplay, events) {
+  const enabledJobs = Object.keys(JOBS).filter(
+    (jobId) => autoplay.jobs[jobId] === true && isJobUnlocked(next, jobId),
+  );
+  if (enabledJobs.length === 0 || getIdleSettlers(next) <= 0) {
+    return;
+  }
+
+  const deltas = {};
+  const farmerEnabled = enabledJobs.includes('farmer');
+
+  while (getIdleSettlers(next) > 0) {
+    let chosenJobId = null;
+
+    if (farmerEnabled && (getResourceRates(next).food ?? 0) < -EPSILON) {
+      chosenJobId = 'farmer';
+    } else {
+      let minAssigned = Infinity;
+      for (const jobId of enabledJobs) {
+        const assigned = next.jobs[jobId] ?? 0;
+        if (assigned < minAssigned) {
+          minAssigned = assigned;
+          chosenJobId = jobId;
+        }
+      }
+    }
+
+    if (!chosenJobId) break;
+    next.jobs[chosenJobId] = (next.jobs[chosenJobId] ?? 0) + 1;
+    deltas[chosenJobId] = (deltas[chosenJobId] ?? 0) + 1;
+  }
+
+  for (const jobId of enabledJobs) {
+    const delta = deltas[jobId] ?? 0;
+    if (delta > 0) {
+      events.push({
+        type: 'JOB_ASSIGNED',
+        jobId,
+        delta,
+        assigned: next.jobs[jobId],
+        source: 'autoplay',
+      });
+    }
+  }
+}
+
 /**
  * Advance the simulation by one fixed tick, applying queued player actions
  * followed by enabled autoplay rules.
@@ -528,9 +712,9 @@ export function tick(state, actions = [], autoplay = null) {
     resources: { ...state.resources },
     buildings: { ...state.buildings },
     jobs: { ...state.jobs },
+    technologies: { ...state.technologies },
   };
   const events = [];
-  const caps = getResourceCaps(next);
 
   for (const action of actions) {
     if (!action || typeof action !== 'object') continue;
@@ -541,6 +725,16 @@ export function tick(state, actions = [], autoplay = null) {
       tryCraftRecipe(next, action.recipeId, 'player', events);
     } else if (action.type === 'ASSIGN_JOB') {
       tryAssignJob(next, action.jobId, action.delta, 'player', events);
+    } else if (action.type === 'RESEARCH_TECH') {
+      tryResearchTech(next, action.techId, 'player', events);
+    }
+  }
+
+  if (autoplay?.technologies && typeof autoplay.technologies === 'object') {
+    for (const techId of Object.keys(TECHNOLOGIES)) {
+      if (autoplay.technologies[techId] === true) {
+        tryResearchTech(next, techId, 'autoplay', events);
+      }
     }
   }
 
@@ -548,7 +742,7 @@ export function tick(state, actions = [], autoplay = null) {
     for (const buildingId of Object.keys(BUILDINGS)) {
       if (
         autoplay.buildings[buildingId] === true &&
-        !wouldBuildingMakeRateNegative(next, buildingId)
+        !wouldBuildingMakeRateNegative(next, buildingId, autoplay)
       ) {
         tryBuyBuilding(next, buildingId, 'autoplay', events);
       }
@@ -556,14 +750,7 @@ export function tick(state, actions = [], autoplay = null) {
   }
 
   if (autoplay?.jobs && typeof autoplay.jobs === 'object') {
-    for (const jobId of Object.keys(JOBS)) {
-      if (autoplay.jobs[jobId] === true) {
-        const idle = getIdleSettlers(next);
-        if (idle > 0) {
-          tryAssignJob(next, jobId, idle, 'autoplay', events);
-        }
-      }
-    }
+    runAutoplayJobs(next, autoplay, events);
   }
 
   if (autoplay?.recipes && typeof autoplay.recipes === 'object') {
@@ -574,6 +761,7 @@ export function tick(state, actions = [], autoplay = null) {
     }
   }
 
+  const caps = getResourceCaps(next);
   const rates = getResourceRates(next);
   for (const [resourceId, perSecond] of Object.entries(rates)) {
     const before = next.resources[resourceId] ?? 0;

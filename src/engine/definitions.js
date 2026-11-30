@@ -31,6 +31,13 @@ export const RESOURCES = deepFreeze({
     baseCap: 200,
     initialAmount: 0,
   },
+  science: {
+    id: 'science',
+    name: 'Science',
+    description: 'Recorded observations and methods used to unlock new technologies.',
+    baseCap: 0,
+    initialAmount: 0,
+  },
 });
 
 export const BUILDINGS = deepFreeze({
@@ -56,6 +63,21 @@ export const BUILDINGS = deepFreeze({
     costRatio: 2,
     housing: 2,
   },
+  library: {
+    id: 'library',
+    name: 'Library',
+    description: 'Stores accumulated knowledge and improves scholarly output.',
+    baseCost: {
+      wood: 25,
+    },
+    costRatio: 1.15,
+    storageBonus: {
+      science: 200,
+    },
+    productionMultiplier: {
+      science: 0.1,
+    },
+  },
 });
 
 export const RECIPES = deepFreeze({
@@ -79,6 +101,47 @@ export const JOBS = deepFreeze({
     description: 'Fells timber from nearby groves for a steady supply of wood.',
     productionPerSecond: {
       wood: 0.2,
+    },
+  },
+  scholar: {
+    id: 'scholar',
+    name: 'Scholar',
+    description: 'Studies records and experiments to generate science.',
+    requires: {
+      buildings: {
+        library: 1,
+      },
+    },
+    productionPerSecond: {
+      science: 0.4,
+    },
+  },
+  farmer: {
+    id: 'farmer',
+    name: 'Farmer',
+    description: 'Cultivates fields to produce reliable food surpluses for the settlement.',
+    requires: {
+      technologies: ['agriculture'],
+    },
+    productionPerSecond: {
+      food: 1.5,
+    },
+  },
+});
+
+export const TECHNOLOGIES = deepFreeze({
+  agriculture: {
+    id: 'agriculture',
+    name: 'Agriculture',
+    description: 'Systematic planting and irrigation techniques that unlock the Farmer job.',
+    effectLabel: 'Unlocks Farmer',
+    cost: {
+      science: 100,
+    },
+    requires: {
+      buildings: {
+        library: 1,
+      },
     },
   },
 });

@@ -392,6 +392,7 @@ body {
 .resource-list,
 .building-list,
 .recipe-list,
+.tech-list,
 .job-list {
   display: flex;
   flex-direction: column;
@@ -645,6 +646,7 @@ body {
 
 .building-card,
 .recipe-card,
+.tech-card,
 .job-card {
   display: flex;
   flex-direction: column;
@@ -657,14 +659,41 @@ body {
 
 .building-card.is-auto,
 .recipe-card.is-auto,
+.tech-card.is-auto,
 .job-card.is-auto {
   border-color: rgba(111, 185, 143, 0.55);
 }
 
 .building-card .building-btn,
-.recipe-card .building-btn {
+.recipe-card .building-btn,
+.tech-card .building-btn {
   border: none;
   border-radius: 0;
+}
+
+.tech-card.is-researched {
+  border-color: rgba(111, 185, 143, 0.45);
+}
+
+.tech-card.is-locked,
+.job-card.is-locked {
+  opacity: 0.78;
+}
+
+.tech-status-badge {
+  font-size: 0.74rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--accent-sage);
+  background: var(--accent-sage-dim);
+  border: 1px solid rgba(111, 185, 143, 0.38);
+  padding: 0.1rem 0.5rem;
+  border-radius: 999px;
+}
+
+.tech-status-badge[hidden] {
+  display: none;
 }
 
 .recipe-output-badge {

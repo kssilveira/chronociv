@@ -52,6 +52,12 @@ const ui = mountUI(root, {
   onToggleAutoJob(jobId, enabled) {
     updateAutoplayFlag('jobs', jobId, enabled);
   },
+  onResearchTech(techId) {
+    loop.dispatch({ type: 'RESEARCH_TECH', techId });
+  },
+  onToggleAutoTech(techId, enabled) {
+    updateAutoplayFlag('technologies', techId, enabled);
+  },
   onNewTimeline() {
     loop.createTimeline();
     persistWorkspace();

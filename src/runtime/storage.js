@@ -1,9 +1,10 @@
-import { BUILDINGS, JOBS, RECIPES, RESOURCES } from '../engine/definitions.js';
+import { BUILDINGS, JOBS, RECIPES, RESOURCES, TECHNOLOGIES } from '../engine/definitions.js';
 import {
   createDefaultAutoplay,
   createInitialState,
   getPopulation,
   getResourceCaps,
+  isJobUnlocked,
 } from '../engine/simulation.js';
 import { DEFAULT_TIMELINE_SPEED, sanitizeTimelineSpeed } from './manager.js';
 
@@ -80,7 +81,13 @@ export function sanitizeState(raw) {
     buildings[id] = Number.isInteger(count) && count >= 0 ? count : 0;
   }
 
-  const caps = getResourceCaps({ ...base, buildings });
+  const technologies = {};
+  for (const id of Object.keys(TECHNOLOGIES)) {
+    technologies[id] = raw.technologies?.[id] === true;
+  }
+
+  const unlockedContext = { ...base, buildings, technologies };
+  const caps = getResourceCaps(unlockedContext);
   const resources = {};
   for (const id of Object.keys(RESOURCES)) {
     const value = raw.resources?.[id];
@@ -93,9 +100,13 @@ export function sanitizeState(raw) {
     }
   }
 
-  let remainingPopulation = getPopulation({ ...base, buildings });
+  let remainingPopulation = getPopulation(unlockedContext);
   const jobs = {};
   for (const id of Object.keys(JOBS)) {
+    if (!isJobUnlocked(unlockedContext, id)) {
+      jobs[id] = 0;
+      continue;
+    }
     const count = raw.jobs?.[id];
     const valid = Number.isInteger(count) && count >= 0 ? count : 0;
     const clamped = Math.min(valid, remainingPopulation);
@@ -109,6 +120,7 @@ export function sanitizeState(raw) {
     resources,
     buildings,
     jobs,
+    technologies,
   };
 }
 
@@ -136,7 +148,12 @@ export function sanitizeAutoplayConfig(raw) {
     jobs[id] = Boolean(raw.jobs?.[id] ?? base.jobs[id]);
   }
 
-  return { buildings, recipes, jobs };
+  const technologies = {};
+  for (const id of Object.keys(TECHNOLOGIES)) {
+    technologies[id] = Boolean(raw.technologies?.[id] ?? base.technologies[id]);
+  }
+
+  return { buildings, recipes, jobs, technologies };
 }
 
 /**
