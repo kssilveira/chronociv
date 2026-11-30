@@ -66,10 +66,44 @@ function isFocusVisible(element) {
   }
 }
 
+function isInteractiveElement(startNode, boundary) {
+  let node = startNode;
+  while (node && node !== boundary) {
+    const tagName = node.tagName?.toUpperCase?.() ?? '';
+    if (
+      (tagName === 'BUTTON' ||
+        tagName === 'INPUT' ||
+        tagName === 'SELECT' ||
+        tagName === 'TEXTAREA') &&
+      !node.disabled
+    ) {
+      return true;
+    }
+    if (tagName === 'A' && node.hasAttribute?.('href')) {
+      return true;
+    }
+    if (tagName === 'LABEL') {
+      return true;
+    }
+    node = node.parentNode;
+  }
+  return false;
+}
+
 /**
  * Mount a shared floating tooltip controller inside `container` for tooltip targets.
  */
-export function createTooltipController(container, { id = 'chronociv-tooltip' } = {}) {
+export function createTooltipController(
+  container,
+  {
+    id = 'chronociv-tooltip',
+    longPressMs = 400,
+    moveThresholdPx = 10,
+    clickSuppressWindowMs = 400,
+    setTimer = (fn, ms) => globalThis.setTimeout(fn, ms),
+    clearTimer = (timerId) => globalThis.clearTimeout(timerId),
+  } = {},
+) {
   const tooltipEl = document.createElement('div');
   tooltipEl.id = id;
   tooltipEl.className = 'ui-tooltip';
@@ -105,6 +139,10 @@ export function createTooltipController(container, { id = 'chronociv-tooltip' } 
   container.append(tooltipEl);
 
   let activeTarget = null;
+  let touchOpen = false;
+  let suppressNextClick = false;
+  let suppressClickTimerId = null;
+  let touchGesture = null;
   let lastDescription = '';
   let lastEffect = '';
   let lastCost = '';
@@ -113,6 +151,27 @@ export function createTooltipController(container, { id = 'chronociv-tooltip' } 
   let lastMaxStatus = '';
   let lastMaxStatusTone = '';
 
+  function clearLongPressTimer(gesture = touchGesture) {
+    if (gesture && gesture.timerId !== null) {
+      clearTimer(gesture.timerId);
+      gesture.timerId = null;
+    }
+  }
+
+  function clearClickSuppression() {
+    if (suppressClickTimerId !== null) {
+      clearTimer(suppressClickTimerId);
+      suppressClickTimerId = null;
+    }
+    suppressNextClick = false;
+  }
+
+  function armClickSuppression() {
+    clearClickSuppression();
+    suppressNextClick = true;
+    suppressClickTimerId = setTimer(clearClickSuppression, clickSuppressWindowMs);
+  }
+
   function clearDescribedBy(target) {
     if (target && target.getAttribute('aria-describedby') === id) {
       target.removeAttribute('aria-describedby');
@@ -120,6 +179,8 @@ export function createTooltipController(container, { id = 'chronociv-tooltip' } 
   }
 
   function hide() {
+    touchOpen = false;
+    clearLongPressTimer();
     clearDescribedBy(activeTarget);
     activeTarget = null;
     lastDescription = '';
@@ -225,6 +286,7 @@ export function createTooltipController(container, { id = 'chronociv-tooltip' } 
     const target = event.target?.closest?.(TOOLTIP_SELECTOR);
     if (target) {
       if (target !== activeTarget) {
+        touchOpen = false;
         show(target);
       }
     } else if (activeTarget) {
@@ -233,7 +295,7 @@ export function createTooltipController(container, { id = 'chronociv-tooltip' } 
   });
 
   container.addEventListener('pointerout', (event) => {
-    if (!activeTarget) {
+    if (event.pointerType === 'touch' || !activeTarget) {
       return;
     }
     const nextTarget = event.relatedTarget?.closest?.(TOOLTIP_SELECTOR);
@@ -242,13 +304,17 @@ export function createTooltipController(container, { id = 'chronociv-tooltip' } 
     }
   });
 
-  container.addEventListener('pointerleave', () => {
+  container.addEventListener('pointerleave', (event) => {
+    if (event.pointerType === 'touch') {
+      return;
+    }
     hide();
   });
 
   container.addEventListener('focusin', (event) => {
     const target = event.target?.closest?.(TOOLTIP_SELECTOR);
     if (target && isFocusVisible(event.target)) {
+      touchOpen = false;
       show(target);
     }
   });
@@ -256,6 +322,133 @@ export function createTooltipController(container, { id = 'chronociv-tooltip' } 
   container.addEventListener('focusout', (event) => {
     if (activeTarget && !activeTarget.contains(event.relatedTarget)) {
       hide();
+    }
+  });
+
+  document.addEventListener('pointerdown', (event) => {
+    if (event.pointerType !== 'touch') {
+      return;
+    }
+    if (touchGesture !== null) {
+      clearLongPressTimer(touchGesture);
+      touchGesture.cancelled = true;
+      return;
+    }
+
+    const insideContainer = Boolean(event.target && container.contains?.(event.target));
+    const target = insideContainer ? (event.target?.closest?.(TOOLTIP_SELECTOR) ?? null) : null;
+    const wasActiveTarget = Boolean(touchOpen && target && target === activeTarget);
+
+    if (touchOpen && !wasActiveTarget) {
+      hide();
+    }
+    if (!insideContainer) {
+      return;
+    }
+
+    const interactive = isInteractiveElement(event.target, container);
+    const gesture = {
+      pointerId: event.pointerId,
+      startX: event.clientX ?? 0,
+      startY: event.clientY ?? 0,
+      target,
+      interactive,
+      wasActiveTarget,
+      longPressed: false,
+      moved: false,
+      cancelled: false,
+      timerId: null,
+    };
+    touchGesture = gesture;
+
+    if (target && getTooltipContent(target)) {
+      gesture.timerId = setTimer(() => {
+        if (touchGesture !== gesture || gesture.moved || gesture.cancelled) {
+          return;
+        }
+        gesture.timerId = null;
+        gesture.longPressed = true;
+        show(target);
+        if (activeTarget === target) {
+          touchOpen = true;
+        }
+      }, longPressMs);
+    }
+  });
+
+  document.addEventListener('pointermove', (event) => {
+    if (
+      event.pointerType !== 'touch' ||
+      !touchGesture ||
+      event.pointerId !== touchGesture.pointerId
+    ) {
+      return;
+    }
+    const dx = (event.clientX ?? 0) - touchGesture.startX;
+    const dy = (event.clientY ?? 0) - touchGesture.startY;
+    if (Math.hypot(dx, dy) > moveThresholdPx) {
+      touchGesture.moved = true;
+      clearLongPressTimer(touchGesture);
+    }
+  });
+
+  document.addEventListener('pointerup', (event) => {
+    if (
+      event.pointerType !== 'touch' ||
+      !touchGesture ||
+      event.pointerId !== touchGesture.pointerId
+    ) {
+      return;
+    }
+    const gesture = touchGesture;
+    clearLongPressTimer(gesture);
+    touchGesture = null;
+
+    if (gesture.longPressed) {
+      armClickSuppression();
+    } else if (!gesture.moved && !gesture.cancelled) {
+      if (gesture.interactive) {
+        if (gesture.wasActiveTarget) {
+          hide();
+        }
+      } else if (gesture.wasActiveTarget) {
+        hide();
+      } else if (gesture.target && getTooltipContent(gesture.target)) {
+        show(gesture.target);
+        if (activeTarget === gesture.target) {
+          touchOpen = true;
+        }
+      }
+    }
+  });
+
+  document.addEventListener('pointercancel', (event) => {
+    if (
+      event.pointerType !== 'touch' ||
+      !touchGesture ||
+      event.pointerId !== touchGesture.pointerId
+    ) {
+      return;
+    }
+    clearLongPressTimer(touchGesture);
+    touchGesture = null;
+  });
+
+  container.addEventListener(
+    'click',
+    (event) => {
+      if (suppressNextClick) {
+        event.preventDefault();
+        event.stopPropagation();
+        clearClickSuppression();
+      }
+    },
+    { capture: true },
+  );
+
+  container.addEventListener('contextmenu', (event) => {
+    if ((touchGesture && touchGesture.target) || suppressNextClick) {
+      event.preventDefault();
     }
   });
 

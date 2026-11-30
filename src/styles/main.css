@@ -1449,3 +1449,15 @@ body {
     grid-template-columns: 1fr;
   }
 }
+
+@media (hover: none), (pointer: coarse) {
+  [data-tooltip],
+  [data-tooltip-effect],
+  [data-tooltip-cost],
+  [data-tooltip-status],
+  [data-tooltip-max] {
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+}
