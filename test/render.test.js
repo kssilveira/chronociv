@@ -1587,6 +1587,7 @@ test('all 10 sections collapse per timeline, support Expand/Collapse all, and st
     'structures',
     'workforce',
     'expeditions',
+    'activityLog',
   ];
 
   const getSection = (id) => {
@@ -1610,7 +1611,7 @@ test('all 10 sections collapse per timeline, support Expand/Collapse all, and st
   );
   assert.ok(hideCheckbox);
 
-  // 1. Mounts all 10 sections expanded on t1
+  // 1. Mounts all sections expanded on t1
   ui.update({ version: 1, activeTimelineId: 't1', nextNumber: 3, timelines });
   assert.equal(collapseAllBtn.textContent, 'Collapse all');
   assert.equal(collapseAllBtn.getAttribute('aria-pressed'), 'false');
@@ -1659,10 +1660,10 @@ test('all 10 sections collapse per timeline, support Expand/Collapse all, and st
   for (const fn of hideCheckbox.listeners.get('change') ?? []) {
     fn({ target: hideCheckbox });
   }
-  // Currently visible uncollapsed top-level sections on t2: timelineControls, resourcesPanel, settlementPanel
+  // Currently visible uncollapsed top-level sections on t2: timelineControls, resourcesPanel, settlementPanel, activityLog
   // Plus visible uncollapsed subsections under resourcesPanel: resources, refining (research already collapsed)
   // Plus visible uncollapsed subsections under settlementPanel: structures, workforce (expeditions is root.hidden)
-  for (const id of ['resources', 'refining', 'structures', 'workforce', 'timelineControls']) {
+  for (const id of ['resources', 'refining', 'structures', 'workforce', 'timelineControls', 'activityLog']) {
     getSection(id).button.click();
   }
   // Collapsing parent panels hides remaining visible top-level sections while expeditions is hidden by filter
@@ -1938,4 +1939,110 @@ test('timeline clock and tab clock readouts track game date, elapsed time, and s
   assert.equal(clockEl.dataset.tooltipStatusTone, 'active');
   assert.equal(tabClocks[0].textContent, 'Y1 · Sum 3 · 3m 05s');
   assert.equal(tabClocks[1].textContent, 'Y1 · Sum 1 · 3m 00s');
+});
+
+test('activity log panel records coalesced per-timeline events, filters All/Auto/Manual, clears, and prunes deleted timelines', async (t) => {
+  const prevDocument = globalThis.document;
+  const prevWindow = globalThis.window;
+  const { root, documentStub, windowStub } = createDomStub();
+
+  globalThis.document = documentStub;
+  globalThis.window = windowStub;
+  t.after(() => {
+    globalThis.document = prevDocument;
+    globalThis.window = prevWindow;
+  });
+
+  const s1 = createInitialState();
+  s1.tick = 40; // Y1 · Spr 2
+  const s2 = createInitialState();
+  s2.tick = 3600; // Y1 · Sum 1
+
+  const timelines = [
+    { id: 't1', name: 'T1', state: s1, autoplay: createDefaultAutoplay(), speed: 1 },
+    { id: 't2', name: 'T2', state: s2, autoplay: createDefaultAutoplay(), speed: 10 },
+  ];
+
+  const ui = mountUI(root, {});
+  const activityList = findOne(root, (el) => el.classList?.contains('activity-list'));
+  const activityEmpty = findOne(root, (el) => el.classList?.contains('activity-empty'));
+  const clearBtn = findOne(root, (el) => el.classList?.contains('activity-clear-btn'));
+  const filterBtns = findAll(root, (el) => el.classList?.contains('activity-filter-btn'));
+  const [allBtn, autoBtn, manualBtn] = filterBtns;
+
+  const getItemsText = () =>
+    activityList.children.map((li) => ({
+      time: findOne(li, (el) => el.classList?.contains('activity-time')).textContent,
+      source: findOne(li, (el) => el.classList?.contains('activity-source')).textContent,
+      text: findOne(li, (el) => el.classList?.contains('activity-text')).textContent,
+    }));
+
+  // 1. Initial empty state
+  ui.update({ version: 1, activeTimelineId: 't1', nextNumber: 3, timelines });
+  assert.equal(activityList.hidden, true);
+  assert.equal(activityEmpty.hidden, false);
+  assert.equal(clearBtn.disabled, true);
+
+  // 2. Record mixed player + autoplay events across t1 and t2 (even while backgrounded via recordEvents)
+  const snapshot1 = { version: 1, activeTimelineId: 't1', nextNumber: 3, timelines };
+  ui.recordEvents(
+    [
+      { type: 'BUILDING_PURCHASED', buildingId: 'gardenPlot', count: 1, source: 'player', timelineId: 't1' },
+      { type: 'RECIPE_CRAFTED', recipeId: 'refineFood', source: 'autoplay', timelineId: 't1' },
+      { type: 'RECIPE_CRAFTED', recipeId: 'refineFood', source: 'autoplay', timelineId: 't1' },
+      { type: 'TECH_RESEARCHED', techId: 'agriculture', source: 'autoplay', timelineId: 't2' },
+    ],
+    snapshot1,
+  );
+  ui.update(snapshot1);
+
+  assert.equal(activityList.hidden, false);
+  assert.equal(activityEmpty.hidden, true);
+  assert.equal(clearBtn.disabled, false);
+  assert.deepEqual(getItemsText(), [
+    { time: 'Y1 · Spr 2', source: 'Auto', text: 'Refine Food ×2' },
+    { time: 'Y1 · Spr 2', source: 'Manual', text: 'Built Garden Plot (#1)' },
+  ]);
+
+  // 3. Filter Auto / Manual / All
+  autoBtn.click();
+  assert.equal(autoBtn.classList.contains('is-active'), true);
+  assert.equal(autoBtn.getAttribute('aria-pressed'), 'true');
+  assert.deepEqual(getItemsText(), [
+    { time: 'Y1 · Spr 2', source: 'Auto', text: 'Refine Food ×2' },
+  ]);
+
+  manualBtn.click();
+  assert.deepEqual(getItemsText(), [
+    { time: 'Y1 · Spr 2', source: 'Manual', text: 'Built Garden Plot (#1)' },
+  ]);
+
+  allBtn.click();
+  assert.equal(getItemsText().length, 2);
+
+  // 4. Switching to t2 isolates logs cleanly
+  ui.update({ version: 1, activeTimelineId: 't2', nextNumber: 3, timelines });
+  assert.deepEqual(getItemsText(), [
+    { time: 'Y1 · Sum 1', source: 'Auto', text: 'Researched Agriculture' },
+  ]);
+
+  // 5. Clear t2 without affecting t1
+  clearBtn.click();
+  assert.equal(activityList.hidden, true);
+  assert.equal(activityEmpty.hidden, false);
+  assert.equal(clearBtn.disabled, true);
+
+  ui.update({ version: 1, activeTimelineId: 't1', nextNumber: 3, timelines });
+  assert.equal(activityList.hidden, false);
+  assert.equal(getItemsText().length, 2);
+
+  // 6. Deleting t1 prunes its log even if a timeline with the same ID appears later
+  ui.update({ version: 1, activeTimelineId: 't2', nextNumber: 3, timelines: [timelines[1]] });
+  ui.update({ version: 1, activeTimelineId: 't1', nextNumber: 3, timelines });
+  assert.equal(activityList.hidden, true);
+  assert.equal(activityEmpty.hidden, false);
+
+  // 7. Verify CSS rules hide .activity-list[hidden] and .activity-empty[hidden]
+  const css = await readFile(new URL('../src/styles/main.css', import.meta.url), 'utf8');
+  assert.match(css, /\.activity-list\[hidden\][\s\S]*\.activity-empty\[hidden\]\s*\{[^}]*display:\s*none\s*;/);
 });

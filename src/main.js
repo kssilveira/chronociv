@@ -161,6 +161,9 @@ loop = createWorkerGameLoop({
         ui.showOfflineSummary(offlineReport);
       }
     }
+    if (events.length > 0) {
+      ui.recordEvents(events, snapshot);
+    }
     if (document.visibilityState === 'hidden') {
       uiDirty = true;
     } else {

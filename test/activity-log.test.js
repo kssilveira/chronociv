@@ -1,0 +1,188 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  ACTIVITY_FILTER_OPTIONS,
+  MAX_ACTIVITY_LOG_ENTRIES,
+  appendActivityEvents,
+  filterActivityEntries,
+  formatActivityEntry,
+  getEventTargetId,
+} from '../src/ui/activity-log.js';
+
+test('getEventTargetId resolves entity IDs for all supported event types and ignores unknown events', () => {
+  assert.equal(getEventTargetId({ type: 'BUILDING_PURCHASED', buildingId: 'gardenPlot' }), 'gardenPlot');
+  assert.equal(getEventTargetId({ type: 'TECH_RESEARCHED', techId: 'agriculture' }), 'agriculture');
+  assert.equal(getEventTargetId({ type: 'JOB_ASSIGNED', jobId: 'woodcutter' }), 'woodcutter');
+  assert.equal(getEventTargetId({ type: 'RECIPE_CRAFTED', recipeId: 'refineFood' }), 'refineFood');
+  assert.equal(getEventTargetId({ type: 'EXPEDITION_LAUNCHED', expeditionId: 'sendHunters' }), 'sendHunters');
+  assert.equal(getEventTargetId({ type: 'UNKNOWN' }), null);
+  assert.equal(getEventTargetId(null), null);
+});
+
+test('appendActivityEvents formats all 5 event types with compact game dates and newest-first order', () => {
+  const logs = new Map();
+  const snapshot = {
+    activeTimelineId: 'timeline-1',
+    timelines: [{ id: 'timeline-1', state: { tick: 40 } }],
+  };
+
+  const changed = appendActivityEvents(
+    logs,
+    [
+      { type: 'BUILDING_PURCHASED', buildingId: 'gardenPlot', count: 1, source: 'player', timelineId: 'timeline-1' },
+      { type: 'RECIPE_CRAFTED', recipeId: 'refineFood', source: 'autoplay', timelineId: 'timeline-1' },
+      { type: 'JOB_ASSIGNED', jobId: 'woodcutter', delta: 2, assigned: 2, source: 'player', timelineId: 'timeline-1' },
+      { type: 'JOB_ASSIGNED', jobId: 'woodcutter', delta: -1, assigned: 1, source: 'player', timelineId: 'timeline-1' },
+      { type: 'TECH_RESEARCHED', techId: 'agriculture', source: 'autoplay', timelineId: 'timeline-1' },
+      { type: 'EXPEDITION_LAUNCHED', expeditionId: 'sendHunters', source: 'autoplay', timelineId: 'timeline-1' },
+    ],
+    snapshot,
+  );
+
+  assert.deepEqual([...changed], ['timeline-1']);
+  const entries = logs.get('timeline-1');
+  assert.equal(entries.length, 6);
+
+  const formatted = entries.map(formatActivityEntry);
+  assert.deepEqual(formatted[0], {
+    dateText: 'Y1 · Spr 2',
+    sourceLabel: 'Auto',
+    source: 'autoplay',
+    message: 'Send Hunters',
+  });
+  assert.deepEqual(formatted[1], {
+    dateText: 'Y1 · Spr 2',
+    sourceLabel: 'Auto',
+    source: 'autoplay',
+    message: 'Researched Agriculture',
+  });
+  assert.deepEqual(formatted[2], {
+    dateText: 'Y1 · Spr 2',
+    sourceLabel: 'Manual',
+    source: 'player',
+    message: 'Woodcutter −1 (1)',
+  });
+  assert.deepEqual(formatted[3], {
+    dateText: 'Y1 · Spr 2',
+    sourceLabel: 'Manual',
+    source: 'player',
+    message: 'Woodcutter +2 (2)',
+  });
+  assert.deepEqual(formatted[4], {
+    dateText: 'Y1 · Spr 2',
+    sourceLabel: 'Auto',
+    source: 'autoplay',
+    message: 'Refine Food',
+  });
+  assert.deepEqual(formatted[5], {
+    dateText: 'Y1 · Spr 2',
+    sourceLabel: 'Manual',
+    source: 'player',
+    message: 'Built Garden Plot (#1)',
+  });
+});
+
+test('appendActivityEvents coalesces consecutive matching events and respects non-coalescing boundaries', () => {
+  const logs = new Map();
+
+  // Consecutive autoplay Refine Food coalesces into ×3
+  appendActivityEvents(
+    logs,
+    [
+      { type: 'RECIPE_CRAFTED', recipeId: 'refineFood', source: 'autoplay', timelineId: 't1' },
+      { type: 'RECIPE_CRAFTED', recipeId: 'refineFood', source: 'autoplay', timelineId: 't1' },
+    ],
+    { timelines: [{ id: 't1', state: { tick: 100 } }] },
+  );
+  appendActivityEvents(
+    logs,
+    [{ type: 'RECIPE_CRAFTED', recipeId: 'refineFood', source: 'autoplay', timelineId: 't1' }],
+    { timelines: [{ id: 't1', state: { tick: 120 } }] },
+  );
+
+  assert.equal(logs.get('t1').length, 1);
+  assert.equal(formatActivityEntry(logs.get('t1')[0]).message, 'Refine Food ×3');
+  assert.equal(formatActivityEntry(logs.get('t1')[0]).dateText, 'Y1 · Spr 4');
+
+  // Different source does NOT coalesce
+  appendActivityEvents(
+    logs,
+    [{ type: 'RECIPE_CRAFTED', recipeId: 'refineFood', source: 'player', timelineId: 't1' }],
+    { timelines: [{ id: 't1', state: { tick: 125 } }] },
+  );
+  assert.equal(logs.get('t1').length, 2);
+
+  // Consecutive BUILDING_PURCHASED coalesces with latest count
+  appendActivityEvents(
+    logs,
+    [
+      { type: 'BUILDING_PURCHASED', buildingId: 'gardenPlot', count: 1, source: 'autoplay', timelineId: 't1' },
+      { type: 'BUILDING_PURCHASED', buildingId: 'gardenPlot', count: 2, source: 'autoplay', timelineId: 't1' },
+    ],
+    { timelines: [{ id: 't1', state: { tick: 140 } }] },
+  );
+  assert.equal(formatActivityEntry(logs.get('t1')[0]).message, 'Built Garden Plot ×2 (#2)');
+
+  // Same-sign JOB_ASSIGNED coalesces while opposite-sign splits
+  appendActivityEvents(
+    logs,
+    [
+      { type: 'JOB_ASSIGNED', jobId: 'woodcutter', delta: 1, assigned: 1, source: 'player', timelineId: 't1' },
+      { type: 'JOB_ASSIGNED', jobId: 'woodcutter', delta: 2, assigned: 3, source: 'player', timelineId: 't1' },
+      { type: 'JOB_ASSIGNED', jobId: 'woodcutter', delta: -1, assigned: 2, source: 'player', timelineId: 't1' },
+    ],
+    { timelines: [{ id: 't1', state: { tick: 160 } }] },
+  );
+  assert.equal(formatActivityEntry(logs.get('t1')[0]).message, 'Woodcutter −1 (2)');
+  assert.equal(formatActivityEntry(logs.get('t1')[1]).message, 'Woodcutter +3 (3)');
+
+  // Interleaved event breaks coalescing for subsequent identical events
+  appendActivityEvents(
+    logs,
+    [{ type: 'RECIPE_CRAFTED', recipeId: 'refineFood', source: 'autoplay', timelineId: 't1' }],
+    { timelines: [{ id: 't1', state: { tick: 180 } }] },
+  );
+  assert.equal(formatActivityEntry(logs.get('t1')[0]).message, 'Refine Food');
+});
+
+test('appendActivityEvents caps logs at MAX_ACTIVITY_LOG_ENTRIES, isolates timelines, and filters by source', () => {
+  assert.deepEqual(ACTIVITY_FILTER_OPTIONS, ['all', 'autoplay', 'player']);
+
+  const logs = new Map();
+  const events = [];
+  for (let i = 1; i <= MAX_ACTIVITY_LOG_ENTRIES + 5; i += 1) {
+    // Alternate building IDs so entries do not coalesce
+    const buildingId = i % 2 === 0 ? 'gardenPlot' : 'hut';
+    events.push({
+      type: 'BUILDING_PURCHASED',
+      buildingId,
+      count: i,
+      source: i % 3 === 0 ? 'autoplay' : 'player',
+      timelineId: 't1',
+    });
+  }
+  events.push({
+    type: 'TECH_RESEARCHED',
+    techId: 'archery',
+    source: 'autoplay',
+    timelineId: 't2',
+  });
+
+  const changed = appendActivityEvents(logs, events, {
+    timelines: [
+      { id: 't1', state: { tick: 200 } },
+      { id: 't2', state: { tick: 3600 } },
+    ],
+  });
+
+  assert.deepEqual([...changed].sort(), ['t1', 't2']);
+  assert.equal(logs.get('t1').length, MAX_ACTIVITY_LOG_ENTRIES);
+  assert.equal(logs.get('t1')[0].count, MAX_ACTIVITY_LOG_ENTRIES + 5);
+  assert.equal(logs.get('t2').length, 1);
+  assert.equal(formatActivityEntry(logs.get('t2')[0]).dateText, 'Y1 · Sum 1');
+
+  const t1Entries = logs.get('t1');
+  assert.equal(filterActivityEntries(t1Entries, 'all').length, MAX_ACTIVITY_LOG_ENTRIES);
+  assert.ok(filterActivityEntries(t1Entries, 'autoplay').every((e) => e.source === 'autoplay'));
+  assert.ok(filterActivityEntries(t1Entries, 'player').every((e) => e.source === 'player'));
+});

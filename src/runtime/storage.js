@@ -37,6 +37,7 @@ export const COLLAPSIBLE_SECTION_IDS = Object.freeze([
   'structures',
   'workforce',
   'expeditions',
+  'activityLog',
 ]);
 
 /**

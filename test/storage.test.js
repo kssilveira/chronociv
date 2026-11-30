@@ -629,6 +629,7 @@ test('saveUiPreferences writes under chronociv:ui and round-trips safely', () =>
     'structures',
     'workforce',
     'expeditions',
+    'activityLog',
   ]);
   assert.deepEqual(createDefaultUiPreferences(), {
     hideLockedOrMaxByTimeline: {},

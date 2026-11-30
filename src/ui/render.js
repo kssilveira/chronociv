@@ -55,6 +55,12 @@ import {
   sanitizeHideLockedOrMaxByTimeline,
   sanitizeJobQuantity,
 } from '../runtime/storage.js';
+import {
+  ACTIVITY_FILTER_OPTIONS,
+  appendActivityEvents,
+  filterActivityEntries,
+  formatActivityEntry,
+} from './activity-log.js';
 import { formatCompact, formatDuration, formatElapsed, formatGameDate } from './format.js';
 import { createTooltipController } from './tooltip.js';
 
@@ -265,11 +271,17 @@ export function mountUI(
     initialCollapsedSectionsByTimeline,
   );
   const collapsibleSections = new Map();
+  const activityLogsByTimeline = new Map();
+  const activityLogVersionByTimeline = new Map();
   let activeTimelineId = null;
   let activeTimelineName = 'Timeline 1';
   let renamingTimelineId = null;
   let renamingOriginalName = '';
   let pendingRenameTimelineId = null;
+  let activityFilter = 'all';
+  let renderedActivityTimelineId = null;
+  let renderedActivityVersion = -1;
+  let renderedActivityFilter = null;
   let jobQuantity = sanitizeJobQuantity(initialJobQuantity);
 
   function isHideLockedOrMaxEnabled(timelineId = activeTimelineId) {
@@ -1349,10 +1361,159 @@ export function mountUI(
   settlementPanel.append(settlementHeading, settlementPanelBody);
 
   main.append(resourcesPanel, settlementPanel);
-  shell.append(header, offlineBanner, timelineSection, timelineControls, main);
+
+  // Activity Log panel
+  const activitySection = el('section', 'panel activity-panel');
+  activitySection.setAttribute('aria-labelledby', 'activity-heading');
+  const { heading: activityHeading, button: activityCollapseBtn } = createCollapsibleHeader({
+    id: 'activityLog',
+    headingTag: 'h2',
+    headingClass: 'panel-heading',
+    headingId: 'activity-heading',
+    titleClass: 'panel-title',
+    titleText: 'Activity Log',
+    toggleClass: 'panel-collapse-toggle',
+  });
+  const activityBody = el('div', 'panel-body activity-body');
+  registerCollapsibleSection({
+    id: 'activityLog',
+    root: activitySection,
+    button: activityCollapseBtn,
+    body: activityBody,
+  });
+
+  const activityToolbar = el('div', 'activity-toolbar');
+  const activityFiltersGroup = el('div', 'activity-filters');
+  activityFiltersGroup.setAttribute('role', 'group');
+  activityFiltersGroup.setAttribute('aria-label', 'Filter activity log');
+
+  const ACTIVITY_FILTER_LABELS = {
+    all: 'All',
+    autoplay: 'Auto',
+    player: 'Manual',
+  };
+  const activityFilterButtons = new Map();
+  for (const option of ACTIVITY_FILTER_OPTIONS) {
+    const btn = el('button', 'activity-filter-btn', ACTIVITY_FILTER_LABELS[option] ?? option);
+    btn.type = 'button';
+    btn.setAttribute('aria-pressed', option === activityFilter ? 'true' : 'false');
+    if (option === activityFilter) {
+      btn.classList.add('is-active');
+    }
+    btn.addEventListener('click', () => {
+      if (activityFilter === option) return;
+      activityFilter = option;
+      renderActivityLog(true);
+    });
+    activityFilterButtons.set(option, btn);
+    activityFiltersGroup.append(btn);
+  }
+
+  const activityClearBtn = el('button', 'activity-clear-btn', 'Clear');
+  activityClearBtn.type = 'button';
+  activityClearBtn.setAttribute('aria-label', 'Clear activity log');
+  activityClearBtn.disabled = true;
+  activityClearBtn.addEventListener('click', () => {
+    if (!activeTimelineId) return;
+    activityLogsByTimeline.delete(activeTimelineId);
+    activityLogVersionByTimeline.set(
+      activeTimelineId,
+      (activityLogVersionByTimeline.get(activeTimelineId) ?? 0) + 1,
+    );
+    renderActivityLog(true);
+  });
+
+  activityToolbar.append(activityFiltersGroup, activityClearBtn);
+
+  const activityList = el('ul', 'activity-list');
+  activityList.setAttribute('role', 'log');
+  activityList.setAttribute('aria-live', 'off');
+  activityList.setAttribute('aria-label', 'Recent timeline events');
+  activityList.hidden = true;
+
+  const activityEmpty = el(
+    'p',
+    'activity-empty',
+    'No activity yet — take an action or enable Auto to see events here.',
+  );
+
+  activityBody.append(activityToolbar, activityList, activityEmpty);
+  activitySection.append(activityHeading, activityBody);
+
+  shell.append(header, offlineBanner, timelineSection, timelineControls, main, activitySection);
   const tooltip = createTooltipController(shell);
   root.replaceChildren(shell);
   syncCollapseUI();
+
+  function recordEvents(events, snapshot) {
+    if (!Array.isArray(events) || events.length === 0) {
+      return;
+    }
+    const changedIds = appendActivityEvents(activityLogsByTimeline, events, snapshot);
+    for (const id of changedIds) {
+      activityLogVersionByTimeline.set(id, (activityLogVersionByTimeline.get(id) ?? 0) + 1);
+    }
+  }
+
+  function renderActivityLog(force = false) {
+    const currentVersion = activityLogVersionByTimeline.get(activeTimelineId) ?? 0;
+    if (
+      !force &&
+      renderedActivityTimelineId === activeTimelineId &&
+      renderedActivityVersion === currentVersion &&
+      renderedActivityFilter === activityFilter
+    ) {
+      return;
+    }
+
+    renderedActivityTimelineId = activeTimelineId;
+    renderedActivityVersion = currentVersion;
+    renderedActivityFilter = activityFilter;
+
+    for (const [option, btn] of activityFilterButtons.entries()) {
+      const isSelected = option === activityFilter;
+      btn.classList.toggle('is-active', isSelected);
+      btn.setAttribute('aria-pressed', isSelected ? 'true' : 'false');
+    }
+
+    const allEntries = activityLogsByTimeline.get(activeTimelineId) ?? [];
+    activityClearBtn.disabled = allEntries.length === 0;
+
+    const visibleEntries = filterActivityEntries(allEntries, activityFilter);
+    if (visibleEntries.length === 0) {
+      activityList.replaceChildren();
+      activityList.hidden = true;
+      activityEmpty.hidden = false;
+      if (activityFilter === 'autoplay') {
+        activityEmpty.textContent = 'No autoplay activity yet.';
+      } else if (activityFilter === 'player') {
+        activityEmpty.textContent = 'No manual activity yet.';
+      } else {
+        activityEmpty.textContent =
+          'No activity yet — take an action or enable Auto to see events here.';
+      }
+      return;
+    }
+
+    const items = [];
+    for (const entry of visibleEntries) {
+      const formatted = formatActivityEntry(entry);
+      const item = el('li', 'activity-item');
+      const timeEl = el('span', 'activity-time', formatted.dateText);
+      const sourceEl = el(
+        'span',
+        `activity-source is-${formatted.source}`,
+        formatted.sourceLabel,
+      );
+      const textEl = el('span', 'activity-text', formatted.message);
+      item.append(timeEl, sourceEl, textEl);
+      items.push(item);
+    }
+
+    activityList.replaceChildren(...items);
+    activityList.hidden = false;
+    activityEmpty.hidden = true;
+  }
 
   function syncCardGroupVisibility(groupEl, cardsMap, filterEnabled) {
     let visibleCount = 0;
@@ -1547,11 +1708,16 @@ export function mountUI(
         timelineTabs.delete(id);
         delete hideLockedOrMaxByTimeline[id];
         delete collapsedSectionsByTimeline[id];
+        activityLogsByTimeline.delete(id);
+        activityLogVersionByTimeline.delete(id);
       }
     }
   }
 
-  function update(snapshot) {
+  function update(snapshot, events = []) {
+    if (Array.isArray(events) && events.length > 0) {
+      recordEvents(events, snapshot);
+    }
     updateTimelineTabs(snapshot);
 
     const timelines = snapshot.timelines ?? [];
@@ -1998,6 +2164,7 @@ export function mountUI(
     }
 
     syncVisibility();
+    renderActivityLog();
   }
 
   function formatSignedDelta(delta, def) {
@@ -2105,5 +2272,5 @@ export function mountUI(
     offlineBanner.hidden = false;
   }
 
-  return { update, showOfflineSummary, hideOfflineSummary };
+  return { update, recordEvents, showOfflineSummary, hideOfflineSummary };
 }
