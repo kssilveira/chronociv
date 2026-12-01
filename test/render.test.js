@@ -881,7 +881,7 @@ test('timeline tabs render compact 2-item summaries, full hover tooltips, and no
   scienceState.resources.wood = 40;
   scienceState.resources.science = 1500;
 
-  // 5. 1/3 Techs researched + food deficit
+  // 5. 1/4 Techs researched + food deficit
   const oneTechDeficitState = createInitialState();
   oneTechDeficitState.buildings.hut = 2; // 4 settlers -> -2.4 Food/s upkeep
   oneTechDeficitState.buildings.library = 1;
@@ -890,7 +890,7 @@ test('timeline tabs render compact 2-item summaries, full hover tooltips, and no
   oneTechDeficitState.resources.wood = 50;
   oneTechDeficitState.resources.science = 20;
 
-  // 6. 3/3 Techs researched + luxury decay only (no non-luxury deficit)
+  // 6. 4/4 Techs researched + luxury decay only (no non-luxury deficit)
   const allTechsLuxuryDecayState = createInitialState();
   allTechsLuxuryDecayState.buildings.gardenPlot = 5; // +4.0 Food/s > 2.4 Food/s upkeep
   allTechsLuxuryDecayState.buildings.hut = 2; // 4 settlers
@@ -898,6 +898,7 @@ test('timeline tabs render compact 2-item summaries, full hover tooltips, and no
   allTechsLuxuryDecayState.technologies.agriculture = true;
   allTechsLuxuryDecayState.technologies.archery = true;
   allTechsLuxuryDecayState.technologies.mining = true;
+  allTechsLuxuryDecayState.technologies.metalWorking = true;
   allTechsLuxuryDecayState.resources.food = 600;
   allTechsLuxuryDecayState.resources.wood = 80;
   allTechsLuxuryDecayState.resources.furs = 25; // decays at -0.08/s, luxury only!
@@ -930,33 +931,33 @@ test('timeline tabs render compact 2-item summaries, full hover tooltips, and no
   assert.equal(t2.metaEl.textContent, '250 Food · 5 Wood');
   assert.equal(t3.metaEl.textContent, '2 Pop · 18 Wood');
   assert.equal(t4.metaEl.textContent, '2 Pop · 1.5K Sci');
-  assert.equal(t5.metaEl.textContent, '4 Pop · 1/3 Techs');
-  assert.equal(t6.metaEl.textContent, '4 Pop · 3/3 Techs');
+  assert.equal(t5.metaEl.textContent, '4 Pop · 1/4 Techs');
+  assert.equal(t6.metaEl.textContent, '4 Pop · 4/4 Techs');
 
   // Tooltip datasets live on selectBtn (never tab root)
   assert.equal(t1.tab.dataset.tooltip, undefined);
   assert.equal(t1.selectBtn.dataset.tooltip, 'Food: 12');
   assert.equal(t1.selectBtn.dataset.tooltipEffect, '0 Garden Plots');
-  assert.equal(t1.selectBtn.dataset.tooltipStatus, 'Techs: 0/3');
+  assert.equal(t1.selectBtn.dataset.tooltipStatus, 'Techs: 0/4');
   assert.equal(t1.selectBtn.dataset.tooltipStatusTone, 'muted');
   assert.equal(t1.selectBtn.dataset.tooltipMax, '');
 
-  assert.equal(t4.selectBtn.dataset.tooltipStatus, 'Techs: 0/3');
+  assert.equal(t4.selectBtn.dataset.tooltipStatus, 'Techs: 0/4');
   assert.match(t4.selectBtn.dataset.tooltip, /Science: 1\.5K \(\+0\.72\/s\)/);
   assert.equal(t4.selectBtn.dataset.tooltipEffect, '2 Settlers (1 idle) · Morale 100%');
 
   // Non-luxury Food deficit triggers badge, .is-deficit, and tooltipMax alert
   assert.equal(t5.deficitBadge.hidden, false);
   assert.equal(t5.tab.classList.contains('is-deficit'), true);
-  assert.equal(t5.selectBtn.dataset.tooltipStatus, 'Techs: 1/3');
+  assert.equal(t5.selectBtn.dataset.tooltipStatus, 'Techs: 1/4');
   assert.equal(t5.selectBtn.dataset.tooltipStatusTone, 'active');
   assert.equal(t5.selectBtn.dataset.tooltipMax, 'Deficit: Food (-2.4/s)');
   assert.equal(t5.selectBtn.dataset.tooltipMaxTone, 'deficit');
 
-  // Luxury-only decay (Furs) does NOT trigger deficit badge or .is-deficit, and 3/3 techs has ready tone
+  // Luxury-only decay (Furs) does NOT trigger deficit badge or .is-deficit, and 4/4 techs has ready tone
   assert.equal(t6.deficitBadge.hidden, true);
   assert.equal(t6.tab.classList.contains('is-deficit'), false);
-  assert.equal(t6.selectBtn.dataset.tooltipStatus, 'Techs: 3/3');
+  assert.equal(t6.selectBtn.dataset.tooltipStatus, 'Techs: 4/4');
   assert.equal(t6.selectBtn.dataset.tooltipStatusTone, 'ready');
   assert.equal(t6.selectBtn.dataset.tooltipEffect, '4 Settlers (4 idle) · Morale 110%');
   assert.equal(t6.selectBtn.dataset.tooltipMax, '');
@@ -1168,16 +1169,19 @@ test('Hide locked/max timeline toggle replaces Hide researched, filters per time
   midState.resources.wood = 200; // Full wood -> Refine Food has no room!
 
   // t3: omitted from initialHideLockedOrMaxByTimeline -> defaults to ON (true);
-  // all buildings maxed (including Barn 6), all techs researched, wood full -> Refining, Research, Structures all empty
+  // all buildings maxed (including Barn 6 and Smelter 16), all techs researched, wood full;
+  // toggleable Smelter with owned > 0 stays visible for on/off control while non-toggleable maxed buildings hide
   const maxedState = createInitialState();
   maxedState.technologies.agriculture = true;
   maxedState.technologies.archery = true;
   maxedState.technologies.mining = true;
+  maxedState.technologies.metalWorking = true;
   maxedState.buildings.barn = 6; // maxed at 1400 wood cap (7th costs 1437)
   maxedState.buildings.gardenPlot = 52; // maxed at 16000 food cap (53rd costs 17245)
   maxedState.buildings.hut = 9; // maxed at 1400 wood cap (10th costs 2560)
   maxedState.buildings.library = 29; // maxed at 1400 wood cap (30th costs 1438)
   maxedState.buildings.mine = 19; // maxed at 1400 wood cap (20th costs 1424)
+  maxedState.buildings.smelter = 16; // maxed at 1750 minerals cap (17th costs 1872)
   maxedState.resources.wood = 1400; // Full wood -> Refine Food has no room
 
   const timelines = [
@@ -1214,6 +1218,7 @@ test('Hide locked/max timeline toggle replaces Hide researched, filters per time
   const archeryCard = findCardByTitle(researchGroup, 'Archery');
   const gardenPlotCard = findCardByTitle(structuresGroup, 'Garden Plot');
   const barnCard = findCardByTitle(structuresGroup, 'Barn');
+  const smelterCard = findCardByTitle(structuresGroup, 'Smelter');
   const woodcutterCard = findCardByTitle(workforceGroup, 'Woodcutter');
   const farmerCard = findCardByTitle(workforceGroup, 'Farmer');
   const hunterCard = findCardByTitle(workforceGroup, 'Hunter');
@@ -1307,7 +1312,8 @@ test('Hide locked/max timeline toggle replaces Hide researched, filters per time
   assert.equal(woodResourceCard.hidden, true);
   assert.equal(gardenPlotCard.hidden, true);
   assert.equal(barnCard.hidden, true);
-  assert.equal(structuresGroup.hidden, true);
+  assert.equal(smelterCard.hidden, false); // toggleable owned building remains visible when maxed
+  assert.equal(structuresGroup.hidden, false);
   assert.equal(refiningGroup.hidden, true);
   assert.equal(researchGroup.hidden, true);
   assert.equal(expeditionsGroup.hidden, false);
@@ -1341,9 +1347,17 @@ test('Hide locked/max timeline toggle replaces Hide researched, filters per time
     { timelineId: 't3', enabled: true },
   ]);
   assert.equal(woodResourceCard.hidden, true);
-  assert.equal(structuresGroup.hidden, true);
+  assert.equal(structuresGroup.hidden, false);
   assert.equal(refiningGroup.hidden, true);
   assert.equal(researchGroup.hidden, true);
+
+  // When Smelter is locked (owned 0) and all other buildings are maxed, Structures group hides
+  maxedState.buildings.smelter = 0;
+  maxedState.technologies.metalWorking = false;
+  ui.update({ version: 1, activeTimelineId: 't3', nextNumber: 4, timelines });
+  assert.equal(smelterCard.hidden, true);
+  assert.equal(structuresGroup.hidden, true);
+  assert.equal(researchGroup.hidden, false);
 
   // Switching back to t2 keeps t2 ON while t3 was toggled back ON
   ui.update({ version: 1, activeTimelineId: 't2', nextNumber: 4, timelines });
@@ -2125,4 +2139,126 @@ test('Mining, Mine, Miner, Minerals, and locked-resource building effect filteri
 
   assert.equal(minerCard.classList.contains('is-locked'), false);
   assert.equal(minerCard.dataset.tooltipEffect, '+0.6 Minerals/s each · Total: +0.6 Minerals/s');
+});
+
+test('Metal Working, Smelter active controls, two Auto toggles, Paused badge, and Iron visibility render accurately', async (t) => {
+  const prevDocument = globalThis.document;
+  const prevWindow = globalThis.window;
+  const { root, documentStub, windowStub } = createDomStub();
+
+  globalThis.document = documentStub;
+  globalThis.window = windowStub;
+  t.after(() => {
+    globalThis.document = prevDocument;
+    globalThis.window = prevWindow;
+  });
+
+  const activeStepCalls = [];
+  const autoActiveCalls = [];
+  const autoBuyCalls = [];
+
+  const ui = mountUI(root, {
+    initialHideLockedOrMaxByTimeline: { t1: false },
+    onToggleAutoBuy(buildingId, enabled) {
+      autoBuyCalls.push({ buildingId, enabled });
+    },
+    onSetBuildingActive(buildingId, delta) {
+      activeStepCalls.push({ buildingId, delta });
+    },
+    onToggleAutoActiveBuilding(buildingId, enabled) {
+      autoActiveCalls.push({ buildingId, enabled });
+    },
+  });
+
+  const findCard = (cardClass, titleClass, name) =>
+    findAll(root, (el) => el.classList?.contains(cardClass)).find((card) =>
+      findOne(card, (el) => el.classList?.contains(titleClass) && el.textContent === name),
+    );
+
+  const state = createInitialState();
+  state.buildings.hut = 1;
+  state.buildings.library = 4;
+  state.buildings.barn = 1;
+  state.buildings.mine = 1;
+  state.technologies.agriculture = true;
+  state.technologies.mining = true;
+
+  const autoplay = createDefaultAutoplay(false);
+  const timelines = [{ id: 't1', name: 'Smelting', state, autoplay, speed: 1 }];
+  ui.update({ version: 1, activeTimelineId: 't1', nextNumber: 2, timelines });
+
+  const ironCard = findCard('resource-card', 'resource-name', 'Iron');
+  const barnCard = findCard('building-card', 'btn-title', 'Barn');
+  const smelterCard = findCard('building-card', 'btn-title', 'Smelter');
+  const metalTechCard = findCard('tech-card', 'btn-title', 'Metal Working');
+  assert.ok(ironCard && barnCard && smelterCard && metalTechCard);
+
+  const activeRow = findOne(smelterCard, (el) => el.classList?.contains('building-active-row'));
+  const activeCountEl = findOne(smelterCard, (el) => el.classList?.contains('building-active-count'));
+  const pausedBadge = findOne(smelterCard, (el) => el.classList?.contains('status-paused'));
+  const offBtn = findOne(smelterCard, (el) => el.getAttribute?.('aria-label') === 'Turn off all Smelters');
+  const minusBtn = findOne(smelterCard, (el) => el.getAttribute?.('aria-label') === 'Turn off Smelter');
+  const plusBtn = findOne(smelterCard, (el) => el.getAttribute?.('aria-label') === 'Turn on Smelter');
+  const allBtn = findOne(smelterCard, (el) => el.getAttribute?.('aria-label') === 'Turn on all Smelters');
+  const autoBuyCheckbox = findOne(smelterCard, (el) => el.getAttribute?.('aria-label') === 'Auto-buy Smelter');
+  const autoRunCheckbox = findOne(smelterCard, (el) => el.getAttribute?.('aria-label') === 'Auto-run Smelter');
+  assert.ok(activeRow && activeCountEl && pausedBadge && offBtn && minusBtn && plusBtn && allBtn && autoBuyCheckbox && autoRunCheckbox);
+
+  // Before Metal Working: Iron hidden, Barn hides +50 Max Iron, Smelter locked & active row hidden
+  assert.equal(ironCard.hidden, true);
+  assert.equal(barnCard.dataset.tooltipEffect, '+2,500 Max Food · +200 Max Wood · +250 Max Minerals');
+  assert.equal(metalTechCard.classList.contains('is-locked'), false);
+  assert.equal(smelterCard.classList.contains('is-locked'), true);
+  assert.equal(activeRow.hidden, true);
+
+  // Research Metal Working (0 Smelters owned): Iron visible, Barn shows +50 Max Iron, Smelter unlocked, active row still hidden
+  state.technologies.metalWorking = true;
+  ui.update({ version: 1, activeTimelineId: 't1', nextNumber: 2, timelines });
+  assert.equal(ironCard.hidden, false);
+  assert.equal(barnCard.dataset.tooltipEffect, '+2,500 Max Food · +200 Max Wood · +250 Max Minerals · +50 Max Iron');
+  assert.equal(smelterCard.classList.contains('is-locked'), false);
+  assert.equal(smelterCard.dataset.tooltipEffect, '-0.1 Wood/s, -0.2 Minerals/s → +0.05 Iron/s');
+  assert.equal(activeRow.hidden, true);
+
+  // Build 3 Smelters, 2 active, Auto-run enabled, Iron has room
+  state.buildings.smelter = 3;
+  state.activeBuildings.smelter = 2;
+  autoplay.activeBuildings.smelter = true;
+  ui.update({ version: 1, activeTimelineId: 't1', nextNumber: 2, timelines });
+
+  assert.equal(activeRow.hidden, false);
+  assert.equal(activeCountEl.textContent, '2 / 3');
+  assert.equal(pausedBadge.hidden, true);
+  assert.equal(smelterCard.classList.contains('is-paused'), false);
+  assert.equal(smelterCard.classList.contains('is-auto'), true);
+  assert.equal(autoBuyCheckbox.checked, false);
+  assert.equal(autoRunCheckbox.checked, true);
+  assert.equal(offBtn.disabled, false);
+  assert.equal(minusBtn.disabled, false);
+  assert.equal(plusBtn.disabled, false);
+  assert.equal(allBtn.disabled, false);
+  assert.match(smelterCard.dataset.tooltipEffect, /Active \(2\/3\): -0\.2 Wood\/s, -0\.4 Minerals\/s → \+0\.1 Iron\/s/);
+
+  // Clicking manual + disables Auto-run (not Auto-buy) and emits +1
+  plusBtn.click();
+  assert.deepEqual(autoActiveCalls, [{ buildingId: 'smelter', enabled: false }]);
+  assert.deepEqual(activeStepCalls, [{ buildingId: 'smelter', delta: 1 }]);
+  assert.deepEqual(autoBuyCalls, []);
+
+  // Fill Iron to Barn-expanded cap (100): Paused badge shows and tooltip notes paused
+  state.resources.iron = 100;
+  ui.update({ version: 1, activeTimelineId: 't1', nextNumber: 2, timelines });
+  assert.equal(pausedBadge.hidden, false);
+  assert.equal(smelterCard.classList.contains('is-paused'), true);
+  assert.match(smelterCard.dataset.tooltipEffect, /Paused \(Iron full\)/);
+
+  // Opening Iron room clears Paused badge
+  state.resources.iron = 90;
+  ui.update({ version: 1, activeTimelineId: 't1', nextNumber: 2, timelines });
+  assert.equal(pausedBadge.hidden, true);
+  assert.equal(smelterCard.classList.contains('is-paused'), false);
+
+  // CSS rule hides .building-active-row[hidden]
+  const css = await readFile(new URL('../src/styles/main.css', import.meta.url), 'utf8');
+  assert.match(css, /\.building-active-row\[hidden\]\s*\{[^}]*display:\s*none\s*;/);
 });

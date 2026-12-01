@@ -133,6 +133,14 @@ export function sanitizeState(raw) {
     }
   }
 
+  const activeBuildings = {};
+  for (const [id, def] of Object.entries(BUILDINGS)) {
+    if (def.toggleable !== true) continue;
+    const count = raw.activeBuildings?.[id];
+    const valid = Number.isInteger(count) && count >= 0 ? count : 0;
+    activeBuildings[id] = Math.min(valid, buildings[id]);
+  }
+
   const caps = getResourceCaps(unlockedContext);
   const resources = {};
   for (const id of Object.keys(RESOURCES)) {
@@ -165,6 +173,7 @@ export function sanitizeState(raw) {
     tick,
     resources,
     buildings,
+    activeBuildings,
     jobs,
     technologies,
   };
@@ -180,8 +189,12 @@ export function sanitizeAutoplayConfig(raw) {
 
   const base = createDefaultAutoplay();
   const buildings = {};
-  for (const id of Object.keys(BUILDINGS)) {
+  const activeBuildings = {};
+  for (const [id, def] of Object.entries(BUILDINGS)) {
     buildings[id] = Boolean(raw.buildings?.[id] ?? base.buildings[id]);
+    if (def.toggleable === true) {
+      activeBuildings[id] = Boolean(raw.activeBuildings?.[id] ?? base.activeBuildings[id]);
+    }
   }
 
   const recipes = {};
@@ -204,7 +217,7 @@ export function sanitizeAutoplayConfig(raw) {
     expeditions[id] = Boolean(raw.expeditions?.[id] ?? base.expeditions[id]);
   }
 
-  return { buildings, recipes, jobs, technologies, expeditions };
+  return { buildings, activeBuildings, recipes, jobs, technologies, expeditions };
 }
 
 /**

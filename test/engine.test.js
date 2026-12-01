@@ -16,6 +16,7 @@ import {
   canCraftRecipe,
   canLaunchExpedition,
   canResearchTech,
+  computeAutoplayActiveBuildingTargets,
   computeAutoplayJobTargets,
   createDefaultAutoplay,
   createInitialState,
@@ -29,6 +30,7 @@ import {
   getCostProgress,
   getGameClock,
   getIdleSettlers,
+  getMaxSustainableActiveBuildings,
   getMorale,
   getPopulation,
   getResourceCaps,
@@ -38,6 +40,7 @@ import {
   getTimeToCapSeconds,
   getTimeToEmptySeconds,
   getTimeToMaxBuilding,
+  hasBuildingOutputRoom,
   hasExpeditionOutputRoom,
   hasRecipeOutputRoom,
   isBuildingUnlocked,
@@ -46,6 +49,7 @@ import {
   isRecipeUnlocked,
   isTechResearched,
   isTechUnlocked,
+  isToggleableBuilding,
   tick,
   wouldBuildingMakeRateNegative,
 } from '../src/engine/simulation.js';
@@ -59,15 +63,17 @@ test('createInitialState starts with enough food to buy the first Garden Plot an
       food: 12,
       wood: 0,
       minerals: 0,
+      iron: 0,
       science: 0,
       stamina: 0,
       furs: 0,
       ivory: 0,
       whiteStags: 0,
     },
-    buildings: { gardenPlot: 0, hut: 0, library: 0, barn: 0, mine: 0 },
+    buildings: { gardenPlot: 0, hut: 0, library: 0, barn: 0, mine: 0, smelter: 0 },
+    activeBuildings: { smelter: 0 },
     jobs: { woodcutter: 0, scholar: 0, farmer: 0, hunter: 0, miner: 0 },
-    technologies: { agriculture: false, archery: false, mining: false },
+    technologies: { agriculture: false, archery: false, mining: false, metalWorking: false },
   });
 
   assert.equal(RESOURCES.food.initialAmount, 12);
@@ -125,6 +131,7 @@ test('gardenPlot generates 0.04 food/tick (0.8/sec over 20 ticks) and clamps at 
     food: BUILDINGS.gardenPlot.productionPerSecond.food,
     wood: 0,
     minerals: 0,
+    iron: 0,
     science: 0,
     stamina: 0,
     furs: 0,
@@ -135,6 +142,7 @@ test('gardenPlot generates 0.04 food/tick (0.8/sec over 20 ticks) and clamps at 
     food: 1000,
     wood: 200,
     minerals: 250,
+    iron: 50,
     science: 0,
     stamina: 100,
     furs: Infinity,
@@ -209,12 +217,13 @@ test('tick is deterministic and does not mutate input state', () => {
   assert.deepEqual(runA, runB);
 });
 
-test('createDefaultAutoplay defaults all buildings, recipes, jobs, technologies, and expeditions to false', () => {
+test('createDefaultAutoplay defaults all buildings, activeBuildings, recipes, jobs, technologies, and expeditions to false', () => {
   assert.deepEqual(createDefaultAutoplay(), {
-    buildings: { gardenPlot: false, hut: false, library: false, barn: false, mine: false },
+    buildings: { gardenPlot: false, hut: false, library: false, barn: false, mine: false, smelter: false },
+    activeBuildings: { smelter: false },
     recipes: { refineFood: false },
     jobs: { woodcutter: false, scholar: false, farmer: false, hunter: false, miner: false },
-    technologies: { agriculture: false, archery: false, mining: false },
+    technologies: { agriculture: false, archery: false, mining: false, metalWorking: false },
     expeditions: { sendHunters: false },
   });
 });
@@ -842,6 +851,7 @@ test('Scholar requires 1 Library, produces Science boosted by Library multiplier
     food: 1,
     wood: 1,
     minerals: 1,
+    iron: 1,
     science: 1.2,
     stamina: 1,
     furs: 1,
@@ -1056,6 +1066,7 @@ test('Barn scales 50 * 1.75^n, expands Food (+2500) and Wood (+200) caps, and li
     food: 3500,
     wood: 400,
     minerals: 500,
+    iron: 100,
     science: 0,
     stamina: 100,
     furs: Infinity,
@@ -1077,6 +1088,7 @@ test('Barn scales 50 * 1.75^n, expands Food (+2500) and Wood (+200) caps, and li
     food: 16000,
     wood: 1400,
     minerals: 1750,
+    iron: 350,
     science: 0,
     stamina: 100,
     furs: Infinity,
@@ -1576,6 +1588,9 @@ test('fastForward simulates 365 days at 100x speed with all autoplay enabled qui
   assert.equal(ff.state.technologies.mining, true);
   assert.ok(ff.state.buildings.mine >= 1);
   assert.ok(ff.state.resources.minerals > 0);
+  assert.equal(ff.state.technologies.metalWorking, true);
+  assert.ok(ff.state.buildings.smelter >= 1);
+  assert.ok(ff.state.resources.iron > 0);
   assert.ok(ff.summary.expeditions.sendHunters > 1_000_000);
   assert.ok(Number.isFinite(ff.state.resources.whiteStags) && ff.state.resources.whiteStags > 50_000);
   assert.ok(Number.isFinite(ff.state.resources.furs) && ff.state.resources.furs >= 0);
@@ -1774,12 +1789,20 @@ test('createDefaultAutoplay supports defaultEnabled boolean and getAutoplaySumma
   assert.deepEqual(explicitOff, allOff);
   const expectedTotal =
     Object.keys(BUILDINGS).length +
+    Object.values(BUILDINGS).filter((def) => def.toggleable === true).length +
     Object.keys(RECIPES).length +
     Object.keys(JOBS).length +
     Object.keys(TECHNOLOGIES).length +
     Object.keys(EXPEDITIONS).length;
 
-  for (const section of [allOn.buildings, allOn.recipes, allOn.jobs, allOn.technologies, allOn.expeditions]) {
+  for (const section of [
+    allOn.buildings,
+    allOn.activeBuildings,
+    allOn.recipes,
+    allOn.jobs,
+    allOn.technologies,
+    allOn.expeditions,
+  ]) {
     assert.ok(Object.values(section).every((v) => v === true));
   }
 
@@ -1893,6 +1916,7 @@ test('simulation read helpers match bit-for-bit with and without precomputed der
       food: 450,
       wood: 120,
       minerals: 50,
+      iron: 10,
       science: 150,
       stamina: 80,
       furs: 15,
@@ -1905,6 +1929,10 @@ test('simulation read helpers match bit-for-bit with and without precomputed der
       library: 2,
       barn: 1,
       mine: 1,
+      smelter: 1,
+    },
+    activeBuildings: {
+      smelter: 1,
     },
     jobs: {
       woodcutter: 1,
@@ -1917,6 +1945,7 @@ test('simulation read helpers match bit-for-bit with and without precomputed der
       agriculture: true,
       archery: true,
       mining: true,
+      metalWorking: true,
     },
   };
 
@@ -2099,6 +2128,376 @@ test('autoplay and fastForward match tick-by-tick through Mining research, Mine 
     assert.ok(
       Math.abs((ff.state.resources[r] ?? 0) - (ref.resources[r] ?? 0)) <= 1e-3,
       `resource ${r} mismatch: ff=${ff.state.resources[r]} vs ref=${ref.resources[r]}`,
+    );
+  }
+});
+
+test('Metal Working requires Mining + 800 Science, unlocks Smelter and Iron, and Barn adds +50 Iron cap', () => {
+  const withoutMining = {
+    ...createInitialState(),
+    resources: { food: 100, wood: 100, minerals: 300, science: 900 },
+    buildings: { gardenPlot: 2, hut: 1, library: 5, barn: 1, mine: 1, smelter: 0 },
+    technologies: { agriculture: true, archery: false, mining: false, metalWorking: false },
+  };
+  assert.equal(isTechUnlocked(withoutMining, 'metalWorking'), false);
+  assert.equal(canResearchTech(withoutMining, 'metalWorking'), false);
+  assert.equal(isBuildingUnlocked(withoutMining, 'smelter'), false);
+
+  const blocked = tick(withoutMining, [{ type: 'RESEARCH_TECH', techId: 'metalWorking' }]);
+  assert.equal(blocked.state.technologies.metalWorking, false);
+  assert.deepEqual(blocked.events, []);
+
+  const withMiningPoor = {
+    ...withoutMining,
+    resources: { ...withoutMining.resources, science: 799 },
+    technologies: { ...withoutMining.technologies, mining: true },
+  };
+  assert.equal(isTechUnlocked(withMiningPoor, 'metalWorking'), true);
+  assert.equal(canResearchTech(withMiningPoor, 'metalWorking'), false);
+
+  const withMiningReady = {
+    ...withMiningPoor,
+    resources: { ...withMiningPoor.resources, science: 800 },
+  };
+  assert.equal(canResearchTech(withMiningReady, 'metalWorking'), true);
+  const researched = tick(withMiningReady, [{ type: 'RESEARCH_TECH', techId: 'metalWorking' }]);
+  assert.equal(researched.state.technologies.metalWorking, true);
+  assert.equal(researched.state.resources.science, 0);
+  assert.equal(isBuildingUnlocked(researched.state, 'smelter'), true);
+  assert.equal(getResourceCaps(researched.state).iron, 100);
+  assert.equal(isToggleableBuilding('smelter'), true);
+  assert.equal(isToggleableBuilding('mine'), false);
+  assert.deepEqual(researched.events, [
+    {
+      type: 'TECH_RESEARCHED',
+      techId: 'metalWorking',
+      cost: TECHNOLOGIES.metalWorking.cost,
+      source: 'player',
+    },
+  ]);
+
+  assert.deepEqual(
+    [0, 1, 2].map((n) => getBuildingCost('smelter', n).minerals),
+    [200, Math.ceil(200 * 1.15), Math.ceil(200 * Math.pow(1.15, 2))],
+  );
+
+  // Buying a Smelter starts with activeBuildings.smelter = 0
+  const bought = tick(researched.state, [{ type: 'BUY_BUILDING', buildingId: 'smelter' }]);
+  assert.equal(bought.state.buildings.smelter, 1);
+  assert.equal(bought.state.activeBuildings.smelter, 0);
+  assert.equal(bought.state.resources.minerals, 100);
+});
+
+test('SET_BUILDING_ACTIVE toggles Smelters within 0..owned and converts Wood + Minerals into Iron', () => {
+  const base = {
+    ...createInitialState(),
+    resources: { food: 100, wood: 50, minerals: 50, iron: 0 },
+    buildings: { gardenPlot: 2, hut: 1, library: 0, barn: 0, mine: 0, smelter: 2 },
+    activeBuildings: { smelter: 0 },
+    technologies: { agriculture: true, archery: false, mining: true, metalWorking: true },
+  };
+
+  // Clamps high delta to owned (2) and negative delta to 0
+  const turnedOn = tick(base, [{ type: 'SET_BUILDING_ACTIVE', buildingId: 'smelter', delta: 99 }]);
+  assert.equal(turnedOn.state.activeBuildings.smelter, 2);
+  assert.deepEqual(turnedOn.events, [
+    {
+      type: 'BUILDING_TOGGLED',
+      buildingId: 'smelter',
+      delta: 2,
+      active: 2,
+      owned: 2,
+      source: 'player',
+    },
+  ]);
+  // 2 active smelters: -0.2 wood/s (-0.01/tick), -0.4 minerals/s (-0.02/tick), +0.1 iron/s (+0.005/tick)
+  assert.equal(turnedOn.state.resources.wood, 49.99);
+  assert.equal(turnedOn.state.resources.minerals, 49.98);
+  assert.equal(turnedOn.state.resources.iron, 0.005);
+
+  const rates = getResourceRates(turnedOn.state);
+  assert.equal(rates.wood, -0.2);
+  assert.equal(rates.minerals, -0.4);
+  assert.equal(rates.iron, 0.1);
+
+  const turnedOffOne = tick(turnedOn.state, [{ type: 'SET_BUILDING_ACTIVE', buildingId: 'smelter', delta: -1 }]);
+  assert.equal(turnedOffOne.state.activeBuildings.smelter, 1);
+  assert.deepEqual(turnedOffOne.events, [
+    {
+      type: 'BUILDING_TOGGLED',
+      buildingId: 'smelter',
+      delta: -1,
+      active: 1,
+      owned: 2,
+      source: 'player',
+    },
+  ]);
+
+  // Rejects non-toggleable buildings and zero-change deltas
+  const ignored = tick(turnedOffOne.state, [
+    { type: 'SET_BUILDING_ACTIVE', buildingId: 'mine', delta: 1 },
+    { type: 'SET_BUILDING_ACTIVE', buildingId: 'smelter', delta: 0 },
+  ]);
+  assert.deepEqual(ignored.events, []);
+});
+
+test('Smelter pauses at Iron storage cap without turning off and resumes when cap expands', () => {
+  const fullIron = {
+    ...createInitialState(),
+    resources: { food: 100, wood: 50, minerals: 50, iron: 50 },
+    buildings: { gardenPlot: 2, hut: 1, library: 0, barn: 0, mine: 0, smelter: 2 },
+    activeBuildings: { smelter: 2 },
+    technologies: { agriculture: true, archery: false, mining: true, metalWorking: true },
+  };
+
+  assert.equal(hasBuildingOutputRoom(fullIron, 'smelter'), false);
+  const pausedRates = getResourceRates(fullIron);
+  assert.equal(pausedRates.wood, 0);
+  assert.equal(pausedRates.minerals, 0);
+  assert.equal(pausedRates.iron, 0);
+
+  const afterPausedTick = tick(fullIron);
+  // Stays ON (2/2 active), emits no starved toggle, wastes zero Wood/Minerals
+  assert.equal(afterPausedTick.state.activeBuildings.smelter, 2);
+  assert.equal(afterPausedTick.state.resources.wood, 50);
+  assert.equal(afterPausedTick.state.resources.minerals, 50);
+  assert.equal(afterPausedTick.state.resources.iron, 50);
+  assert.deepEqual(afterPausedTick.events, []);
+
+  // Even at 0 Wood + 0 Minerals, a paused Smelter does NOT starve while Iron is full
+  const pausedEmptyInputs = {
+    ...fullIron,
+    resources: { food: 100, wood: 0, minerals: 0, iron: 50 },
+  };
+  const stillOn = tick(pausedEmptyInputs);
+  assert.equal(stillOn.state.activeBuildings.smelter, 2);
+  assert.deepEqual(stillOn.events, []);
+
+  // Expanding Iron cap via Barn immediately resumes smelting without re-toggling
+  const withBarn = {
+    ...fullIron,
+    buildings: { ...fullIron.buildings, barn: 1 },
+  };
+  assert.equal(hasBuildingOutputRoom(withBarn, 'smelter'), true);
+  const resumed = tick(withBarn);
+  assert.equal(resumed.state.activeBuildings.smelter, 2);
+  assert.equal(resumed.state.resources.wood, 49.99);
+  assert.equal(resumed.state.resources.minerals, 49.98);
+  assert.equal(resumed.state.resources.iron, 50.005);
+});
+
+test('manual Smelter starvation permanently shuts off only excess units and drops to 0 with no inflow', () => {
+  // 1 Hut (2 settlers): 1 Woodcutter (+0.2/s -> supports 2 smelters), 1 Miner (+0.5/s -> supports 2 smelters)
+  // Actually set 1 Woodcutter at 0.2/s -> wait: let's have 1 Woodcutter (+0.2/s? No, 1 woodcutter = 0.2/s = 2 smelters).
+  // Wait: with 2 smelters active out of 3, if Woodcutter=0 and Miner=0 -> 0 inflow, drops to 0.
+  // With 1 Woodcutter (0.2/s = 2 smelters) and 1 Miner (0.5/s = 2 smelters) and 3 Smelters active:
+  // 1 Woodcutter + 1 Miner supports 2 Smelters; 3rd Smelter drains stockpile to 0 and ONLY 1 excess shuts off (3 -> 2)!
+  // Let's also check 1 Miner + 1 Woodcutter? Wait: let's set 1 Woodcutter (0.2/s -> 2 smelters) and 0 Miners? No, 0.2/s vs 0.1/s:
+  // With 1 Hut (2 settlers), 1 Woodcutter (+0.2 wood/s) & 1 Miner (+0.5 minerals/s), 1.0 morale:
+  // Wood sustainable = floor(0.2 / 0.1) = 2; Minerals sustainable = floor(0.5 / 0.2) = 2.
+  const partialStarve = {
+    ...createInitialState(),
+    resources: { food: 100, wood: 0.05, minerals: 50, iron: 0 },
+    buildings: { gardenPlot: 2, hut: 1, library: 0, barn: 0, mine: 1, smelter: 3 },
+    activeBuildings: { smelter: 3 },
+    jobs: { woodcutter: 1, scholar: 0, farmer: 0, hunter: 0, miner: 1 },
+    technologies: { agriculture: true, archery: false, mining: true, metalWorking: true },
+  };
+  assert.equal(getMaxSustainableActiveBuildings(partialStarve, 'smelter'), 2);
+
+  // 3 active consume 0.3 wood/s vs +0.2/s inflow => net -0.1 wood/s (-0.005/tick).
+  // Starting at 0.05 wood, 10 ticks drain wood to 0; tick 11 starves and shuts off ONLY 1 excess unit (3 -> 2).
+  let state = partialStarve;
+  const events = [];
+  for (let i = 0; i < 11; i += 1) {
+    const res = tick(state);
+    state = res.state;
+    events.push(...res.events);
+  }
+
+  assert.equal(state.activeBuildings.smelter, 2);
+  assert.equal(events.length, 1);
+  assert.deepEqual(events[0], {
+    type: 'BUILDING_TOGGLED',
+    buildingId: 'smelter',
+    delta: -1,
+    active: 2,
+    owned: 3,
+    reason: 'starved',
+    source: 'player',
+  });
+
+  // Adding wood back does NOT turn the shut-off 3rd unit back on; the 2 sustainable units keep running
+  const refilled = tick({
+    ...state,
+    resources: { ...state.resources, wood: 10 },
+  });
+  assert.equal(refilled.state.activeBuildings.smelter, 2);
+  assert.equal(refilled.state.resources.iron > state.resources.iron, true);
+
+  // With 0 wood inflow and 0 wood in stock, all active smelters shut off permanently to 0
+  const zeroInflow = {
+    ...createInitialState(),
+    resources: { food: 100, wood: 0, minerals: 20, iron: 0 },
+    buildings: { gardenPlot: 2, hut: 0, library: 0, barn: 0, mine: 0, smelter: 2 },
+    activeBuildings: { smelter: 2 },
+    technologies: { agriculture: true, archery: false, mining: true, metalWorking: true },
+  };
+  const shutAll = tick(zeroInflow);
+  assert.equal(shutAll.state.activeBuildings.smelter, 0);
+  assert.deepEqual(shutAll.events, [
+    {
+      type: 'BUILDING_TOGGLED',
+      buildingId: 'smelter',
+      delta: -2,
+      active: 0,
+      owned: 2,
+      reason: 'starved',
+      source: 'player',
+    },
+  ]);
+  const afterRefillZero = tick({ ...shutAll.state, resources: { ...shutAll.state.resources, wood: 20 } });
+  assert.equal(afterRefillZero.state.activeBuildings.smelter, 0);
+});
+
+test('autoplay.activeBuildings scales Smelters to sustainable rate and does not toggle while Iron is full', () => {
+  // 2 Woodcutters (+0.4 wood/s -> 4 smelters) + 1 Miner with 1 Mine (+0.6 minerals/s -> 3 smelters) => sustainable = 3
+  const state = {
+    ...createInitialState(),
+    resources: { food: 200, wood: 50, minerals: 50, iron: 0 },
+    buildings: { gardenPlot: 4, hut: 2, library: 0, barn: 0, mine: 1, smelter: 4 },
+    activeBuildings: { smelter: 0 },
+    jobs: { woodcutter: 2, scholar: 0, farmer: 0, hunter: 0, miner: 1 },
+    technologies: { agriculture: true, archery: false, mining: true, metalWorking: true },
+  };
+  const autoplay = {
+    ...createDefaultAutoplay(false),
+    activeBuildings: { smelter: true },
+  };
+
+  assert.deepEqual(computeAutoplayActiveBuildingTargets(state, autoplay), { smelter: 3 });
+  const r1 = tick(state, [], autoplay);
+  assert.equal(r1.state.activeBuildings.smelter, 3);
+  assert.deepEqual(r1.events, [
+    {
+      type: 'BUILDING_TOGGLED',
+      buildingId: 'smelter',
+      delta: 3,
+      active: 3,
+      owned: 4,
+      source: 'autoplay',
+    },
+  ]);
+
+  // Removing Woodcutters drops sustainable Smelters to 0
+  const noWoodcutter = {
+    ...r1.state,
+    jobs: { ...r1.state.jobs, woodcutter: 0 },
+  };
+  const r2 = tick(noWoodcutter, [], autoplay);
+  assert.equal(r2.state.activeBuildings.smelter, 0);
+  assert.deepEqual(r2.events, [
+    {
+      type: 'BUILDING_TOGGLED',
+      buildingId: 'smelter',
+      delta: -3,
+      active: 0,
+      owned: 4,
+      source: 'autoplay',
+    },
+  ]);
+
+  // When Iron is full, autoplay does NOT toggle activeBuildings off/on
+  const fullIron = {
+    ...r1.state,
+    resources: { ...r1.state.resources, iron: 50 },
+  };
+  assert.deepEqual(computeAutoplayActiveBuildingTargets(fullIron, autoplay), { smelter: 3 });
+  const rFull = tick(fullIron, [], autoplay);
+  assert.equal(rFull.state.activeBuildings.smelter, 3);
+  assert.deepEqual(rFull.events, []);
+});
+
+test('fastForward matches tick-by-tick simulation across manual starvation, Iron cap pause, and Metal Working autoplay', () => {
+  // (a) Manual starvation across excess-unit shutoff
+  const manualStarveStart = {
+    ...createInitialState(),
+    resources: { food: 200, wood: 2.5, minerals: 100, iron: 0 },
+    buildings: { gardenPlot: 4, hut: 1, library: 0, barn: 0, mine: 1, smelter: 3 },
+    activeBuildings: { smelter: 3 },
+    jobs: { woodcutter: 1, scholar: 0, farmer: 0, hunter: 0, miner: 1 },
+    technologies: { agriculture: true, archery: false, mining: true, metalWorking: true },
+  };
+  let refStarve = manualStarveStart;
+  for (let i = 0; i < 1_000; i += 1) {
+    refStarve = tick(refStarve).state;
+  }
+  const ffStarve = fastForward(manualStarveStart, 1_000);
+  assert.deepEqual(ffStarve.state.activeBuildings, refStarve.activeBuildings);
+  assert.equal(ffStarve.state.activeBuildings.smelter, 2);
+  for (const r of Object.keys(RESOURCES)) {
+    assert.ok(
+      Math.abs((ffStarve.state.resources[r] ?? 0) - (refStarve.resources[r] ?? 0)) <= 1e-3,
+      `manual starve ${r}: ff=${ffStarve.state.resources[r]} vs ref=${refStarve.resources[r]}`,
+    );
+  }
+
+  // (b) Manual Smelter hitting Iron storage cap without wasting Wood/Minerals
+  const capPauseStart = {
+    ...createInitialState(),
+    resources: { food: 200, wood: 20, minerals: 40, iron: 45 },
+    buildings: { gardenPlot: 2, hut: 0, library: 0, barn: 0, mine: 0, smelter: 2 },
+    activeBuildings: { smelter: 2 },
+    technologies: { agriculture: true, archery: false, mining: true, metalWorking: true },
+  };
+  let refCap = capPauseStart;
+  for (let i = 0; i < 2_000; i += 1) {
+    refCap = tick(refCap).state;
+  }
+  const ffCap = fastForward(capPauseStart, 2_000);
+  assert.deepEqual(ffCap.state.activeBuildings, refCap.activeBuildings);
+  assert.equal(ffCap.state.activeBuildings.smelter, 2);
+  assert.equal(ffCap.state.resources.iron, 50);
+  for (const r of Object.keys(RESOURCES)) {
+    assert.ok(
+      Math.abs((ffCap.state.resources[r] ?? 0) - (refCap.resources[r] ?? 0)) <= 1e-3,
+      `cap pause ${r}: ff=${ffCap.state.resources[r]} vs ref=${refCap.resources[r]}`,
+    );
+  }
+
+  // (c) Full autoplay through Metal Working research, Smelter building, and activeBuildings management
+  const autoStart = {
+    ...createInitialState(),
+    resources: { food: 400, wood: 200, minerals: 300, science: 800, iron: 0 },
+    buildings: { gardenPlot: 8, hut: 3, library: 4, barn: 1, mine: 2, smelter: 0 },
+    activeBuildings: { smelter: 0 },
+    jobs: { woodcutter: 2, scholar: 1, farmer: 1, hunter: 0, miner: 2 },
+    technologies: { agriculture: true, archery: false, mining: true, metalWorking: false },
+  };
+  const autoplay = {
+    ...createDefaultAutoplay(false),
+    buildings: { smelter: true },
+    activeBuildings: { smelter: true },
+    jobs: { woodcutter: true, scholar: true, farmer: true, miner: true },
+    technologies: { metalWorking: true },
+  };
+  let refAuto = autoStart;
+  for (let i = 0; i < 5_000; i += 1) {
+    refAuto = tick(refAuto, [], autoplay).state;
+  }
+  const ffAuto = fastForward(autoStart, 5_000, autoplay);
+  assert.equal(ffAuto.state.tick, refAuto.tick);
+  assert.deepEqual(ffAuto.state.technologies, refAuto.technologies);
+  assert.deepEqual(ffAuto.state.buildings, refAuto.buildings);
+  assert.deepEqual(ffAuto.state.activeBuildings, refAuto.activeBuildings);
+  assert.deepEqual(ffAuto.state.jobs, refAuto.jobs);
+  assert.equal(ffAuto.state.technologies.metalWorking, true);
+  assert.ok(ffAuto.state.buildings.smelter >= 1);
+  assert.ok(ffAuto.state.resources.iron > 0);
+  for (const r of Object.keys(RESOURCES)) {
+    assert.ok(
+      Math.abs((ffAuto.state.resources[r] ?? 0) - (refAuto.resources[r] ?? 0)) <= 1e-3,
+      `auto metalWorking ${r}: ff=${ffAuto.state.resources[r]} vs ref=${refAuto.resources[r]}`,
     );
   }
 });

@@ -20,6 +20,11 @@ const LARGE_RESOURCE_THRESHOLD = 1e9;
 const EPSILON = 1e-9;
 const MAX_FAST_FORWARD_ITERATIONS = 50_000;
 
+const TOGGLEABLE_BUILDINGS = Object.fromEntries(
+  Object.entries(BUILDINGS).filter(([, def]) => def.toggleable === true),
+);
+const TOGGLEABLE_BUILDING_IDS = Object.keys(TOGGLEABLE_BUILDINGS);
+
 function roundResource(value) {
   if (!Number.isFinite(value)) return value;
   if (Math.abs(value) >= LARGE_RESOURCE_THRESHOLD) {
@@ -42,8 +47,12 @@ export function createInitialState() {
   }
 
   const buildings = {};
-  for (const id of Object.keys(BUILDINGS)) {
+  const activeBuildings = {};
+  for (const [id, def] of Object.entries(BUILDINGS)) {
     buildings[id] = 0;
+    if (def.toggleable === true) {
+      activeBuildings[id] = 0;
+    }
   }
 
   const jobs = {};
@@ -61,6 +70,7 @@ export function createInitialState() {
     tick: 0,
     resources,
     buildings,
+    activeBuildings,
     jobs,
     technologies,
   };
@@ -310,9 +320,40 @@ export function getResourceMultipliers(state) {
 }
 
 /**
- * Compute net per-second production rates for all defined resources.
+ * Return true if `buildingId` supports toggling active units on/off.
  */
-export function getResourceRates(state, derived = null) {
+export function isToggleableBuilding(buildingId) {
+  return BUILDINGS[buildingId]?.toggleable === true;
+}
+
+/**
+ * Check whether `buildingId` has room under resource caps (or negative base rate)
+ * for at least one of its positive outputs.
+ */
+export function hasBuildingOutputRoom(state, buildingId, derived = null) {
+  const building = BUILDINGS[buildingId];
+  if (!building?.productionPerSecond) return false;
+
+  const caps = derived?.caps ?? getResourceCaps(state);
+  const baseRates = derived?.baseRates ?? null;
+  for (const [resourceId, gain] of Object.entries(building.productionPerSecond)) {
+    if (gain <= 0) continue;
+    const cap = caps[resourceId] ?? Infinity;
+    if (!Number.isFinite(cap)) {
+      return true;
+    }
+    const current = state.resources?.[resourceId] ?? 0;
+    if (current < cap - EPSILON) {
+      return true;
+    }
+    if (baseRates && (baseRates[resourceId] ?? 0) < -EPSILON) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function getBaseResourceRates(state, derived = null) {
   const buildingProd = {};
   const jobProd = {};
   for (const id of Object.keys(RESOURCES)) {
@@ -321,6 +362,7 @@ export function getResourceRates(state, derived = null) {
   }
 
   for (const [buildingId, def] of Object.entries(BUILDINGS)) {
+    if (def.toggleable === true) continue;
     const count = state.buildings?.[buildingId] ?? 0;
     if (count <= 0) continue;
 
@@ -359,6 +401,84 @@ export function getResourceRates(state, derived = null) {
         rates[id] = roundResource((rates[id] ?? 0) - population * def.upkeepPerSettlerPerSecond);
       }
     }
+  }
+
+  return rates;
+}
+
+/**
+ * Compute the maximum number of active units of `buildingId` sustainable
+ * solely from pre-converter net input production rates.
+ */
+export function getMaxSustainableActiveBuildings(state, buildingId, baseRates = null) {
+  const building = BUILDINGS[buildingId];
+  if (!building || building.toggleable !== true) return 0;
+
+  const owned = Math.max(0, state.buildings?.[buildingId] ?? 0);
+  if (owned <= 0) return 0;
+
+  const rates = baseRates ?? getBaseResourceRates(state);
+  let maxUnits = owned;
+  for (const [resourceId, perUnit] of Object.entries(building.consumptionPerSecond ?? {})) {
+    if (perUnit <= 0) continue;
+    const availRate = rates[resourceId] ?? 0;
+    if (availRate < -EPSILON) {
+      return 0;
+    }
+    maxUnits = Math.min(maxUnits, Math.floor((availRate + EPSILON) / perUnit));
+  }
+  return Math.max(0, maxUnits);
+}
+
+function isConverterStarving(state, def, active, rates) {
+  for (const [resourceId, perUnit] of Object.entries(def.consumptionPerSecond ?? {})) {
+    if (perUnit <= 0) continue;
+    const netPerTick = ((rates[resourceId] ?? 0) - active * perUnit) / TICKS_PER_SECOND;
+    if ((state.resources?.[resourceId] ?? 0) + netPerTick < -EPSILON) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function applyConverterRates(rates, def, units, multipliers) {
+  for (const [resourceId, perUnit] of Object.entries(def.consumptionPerSecond ?? {})) {
+    if (perUnit <= 0) continue;
+    rates[resourceId] = roundResource((rates[resourceId] ?? 0) - units * perUnit);
+  }
+  for (const [resourceId, perSecond] of Object.entries(def.productionPerSecond ?? {})) {
+    if (perSecond <= 0) continue;
+    rates[resourceId] = roundResource(
+      (rates[resourceId] ?? 0) + units * perSecond * (multipliers[resourceId] ?? 1),
+    );
+  }
+}
+
+/**
+ * Compute net per-second production rates for all defined resources.
+ */
+export function getResourceRates(state, derived = null) {
+  const rates = getBaseResourceRates(state, derived);
+  if (TOGGLEABLE_BUILDING_IDS.length === 0) {
+    return rates;
+  }
+
+  const caps = derived?.caps ?? getResourceCaps(state);
+  const multipliers = derived?.multipliers ?? getResourceMultipliers(state);
+
+  for (const buildingId of TOGGLEABLE_BUILDING_IDS) {
+    const def = BUILDINGS[buildingId];
+    const owned = Math.max(0, state.buildings?.[buildingId] ?? 0);
+    const active = clamp(state.activeBuildings?.[buildingId] ?? 0, 0, owned);
+    if (active <= 0) continue;
+    if (!hasBuildingOutputRoom(state, buildingId, { caps, baseRates: rates })) continue;
+
+    const effectiveActive = isConverterStarving(state, def, active, rates)
+      ? Math.min(active, getMaxSustainableActiveBuildings(state, buildingId, rates))
+      : active;
+    if (effectiveActive <= 0) continue;
+
+    applyConverterRates(rates, def, effectiveActive, multipliers);
   }
 
   return rates;
@@ -522,6 +642,7 @@ export function getTimeToMaxBuilding(state, buildingId, derived = null) {
     tick: state.tick,
     resources: { ...state.resources },
     buildings: { ...state.buildings },
+    activeBuildings: { ...state.activeBuildings },
     jobs: { ...state.jobs },
     technologies: { ...state.technologies },
   };
@@ -710,8 +831,12 @@ export function canLaunchExpedition(state, expeditionId) {
 export function createDefaultAutoplay(defaultEnabled = false) {
   const value = Boolean(defaultEnabled);
   const buildings = {};
-  for (const id of Object.keys(BUILDINGS)) {
+  const activeBuildings = {};
+  for (const [id, def] of Object.entries(BUILDINGS)) {
     buildings[id] = value;
+    if (def.toggleable === true) {
+      activeBuildings[id] = value;
+    }
   }
   const recipes = {};
   for (const id of Object.keys(RECIPES)) {
@@ -729,16 +854,17 @@ export function createDefaultAutoplay(defaultEnabled = false) {
   for (const id of Object.keys(EXPEDITIONS)) {
     expeditions[id] = value;
   }
-  return { buildings, recipes, jobs, technologies, expeditions };
+  return { buildings, activeBuildings, recipes, jobs, technologies, expeditions };
 }
 
 /**
- * Summarize enabled autoplay flags across all buildings, recipes, jobs,
- * technologies, and expeditions.
+ * Summarize enabled autoplay flags across all buildings, active buildings,
+ * recipes, jobs, technologies, and expeditions.
  */
 export function getAutoplaySummary(autoplay) {
   const sections = [
     [BUILDINGS, autoplay?.buildings],
+    [TOGGLEABLE_BUILDINGS, autoplay?.activeBuildings],
     [RECIPES, autoplay?.recipes],
     [JOBS, autoplay?.jobs],
     [TECHNOLOGIES, autoplay?.technologies],
@@ -781,6 +907,7 @@ export function wouldBuildingMakeRateNegative(state, buildingId, autoplay = null
       ...state.buildings,
       [building.id]: (state.buildings?.[building.id] ?? 0) + 1,
     },
+    activeBuildings: { ...state.activeBuildings },
     jobs: { ...state.jobs },
     technologies: { ...state.technologies },
   };
@@ -788,6 +915,10 @@ export function wouldBuildingMakeRateNegative(state, buildingId, autoplay = null
   const targetJobs = computeAutoplayJobTargets(afterState, autoplay);
   if (targetJobs) {
     afterState.jobs = targetJobs;
+  }
+  const targetActive = computeAutoplayActiveBuildingTargets(afterState, autoplay);
+  if (targetActive) {
+    afterState.activeBuildings = targetActive;
   }
 
   const afterRates = getResourceRates(afterState);
@@ -823,6 +954,32 @@ function tryBuyBuilding(next, buildingId, source, events) {
     buildingId: building.id,
     count: newCount,
     cost,
+    source,
+  });
+  return true;
+}
+
+function trySetBuildingActive(next, buildingId, delta, source, events) {
+  const building = BUILDINGS[buildingId];
+  if (!building || building.toggleable !== true || !Number.isInteger(delta) || delta === 0) {
+    return false;
+  }
+
+  const owned = Math.max(0, next.buildings?.[building.id] ?? 0);
+  const current = clamp(next.activeBuildings?.[building.id] ?? 0, 0, owned);
+  const target = clamp(current + delta, 0, owned);
+  const actualDelta = target - current;
+  if (actualDelta === 0) {
+    return false;
+  }
+
+  next.activeBuildings[building.id] = target;
+  events.push({
+    type: 'BUILDING_TOGGLED',
+    buildingId: building.id,
+    delta: actualDelta,
+    active: target,
+    owned,
     source,
   });
   return true;
@@ -1044,6 +1201,150 @@ function runAutoplayJobs(next, autoplay, events) {
 }
 
 /**
+ * Compute target active counts for toggleable buildings enabled in `autoplay.activeBuildings`,
+ * preserving current active counts while output storage is full.
+ */
+export function computeAutoplayActiveBuildingTargets(state, autoplay) {
+  if (!autoplay?.activeBuildings || typeof autoplay.activeBuildings !== 'object') {
+    return null;
+  }
+
+  const hasEnabled = TOGGLEABLE_BUILDING_IDS.some(
+    (id) => autoplay.activeBuildings[id] === true && isBuildingUnlocked(state, id),
+  );
+  if (!hasEnabled) {
+    return null;
+  }
+
+  const caps = getResourceCaps(state);
+  const multipliers = getResourceMultipliers(state);
+  const runningRates = getBaseResourceRates(state, { multipliers });
+  const targets = {};
+
+  for (const id of TOGGLEABLE_BUILDING_IDS) {
+    const def = BUILDINGS[id];
+    const owned = Math.max(0, state.buildings?.[id] ?? 0);
+    const current = clamp(state.activeBuildings?.[id] ?? 0, 0, owned);
+    let nextActive = current;
+
+    if (autoplay.activeBuildings[id] === true && isBuildingUnlocked(state, id)) {
+      if (hasBuildingOutputRoom(state, id, { caps, baseRates: runningRates })) {
+        nextActive = getMaxSustainableActiveBuildings(state, id, runningRates);
+      }
+    }
+
+    targets[id] = nextActive;
+    if (nextActive > 0 && hasBuildingOutputRoom(state, id, { caps, baseRates: runningRates })) {
+      const effectiveActive = isConverterStarving(state, def, nextActive, runningRates)
+        ? Math.min(nextActive, getMaxSustainableActiveBuildings(state, id, runningRates))
+        : nextActive;
+      if (effectiveActive > 0) {
+        applyConverterRates(runningRates, def, effectiveActive, multipliers);
+      }
+    }
+  }
+
+  return targets;
+}
+
+function needsAutoplayActiveBuildingRebalance(state, autoplay) {
+  const targets = computeAutoplayActiveBuildingTargets(state, autoplay);
+  if (!targets) return false;
+
+  for (const id of TOGGLEABLE_BUILDING_IDS) {
+    const owned = Math.max(0, state.buildings?.[id] ?? 0);
+    const current = clamp(state.activeBuildings?.[id] ?? 0, 0, owned);
+    if (current !== (targets[id] ?? 0)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function runAutoplayActiveBuildings(next, autoplay, events) {
+  const targets = computeAutoplayActiveBuildingTargets(next, autoplay);
+  if (!targets) {
+    return;
+  }
+
+  for (const id of TOGGLEABLE_BUILDING_IDS) {
+    const owned = Math.max(0, next.buildings?.[id] ?? 0);
+    const before = clamp(next.activeBuildings?.[id] ?? 0, 0, owned);
+    const after = targets[id] ?? 0;
+    const delta = after - before;
+    if (delta !== 0) {
+      next.activeBuildings[id] = after;
+      events.push({
+        type: 'BUILDING_TOGGLED',
+        buildingId: id,
+        delta,
+        active: after,
+        owned,
+        source: 'autoplay',
+      });
+    }
+  }
+}
+
+function hasStarvingActiveBuilding(state) {
+  if (TOGGLEABLE_BUILDING_IDS.length === 0) return false;
+
+  const caps = getResourceCaps(state);
+  const multipliers = getResourceMultipliers(state);
+  const runningRates = getBaseResourceRates(state, { multipliers });
+
+  for (const id of TOGGLEABLE_BUILDING_IDS) {
+    const def = BUILDINGS[id];
+    const owned = Math.max(0, state.buildings?.[id] ?? 0);
+    const active = clamp(state.activeBuildings?.[id] ?? 0, 0, owned);
+    if (active <= 0) continue;
+    if (!hasBuildingOutputRoom(state, id, { caps, baseRates: runningRates })) continue;
+
+    if (isConverterStarving(state, def, active, runningRates)) {
+      return true;
+    }
+    applyConverterRates(runningRates, def, active, multipliers);
+  }
+
+  return false;
+}
+
+function resolveStarvingBuildings(next, events) {
+  if (TOGGLEABLE_BUILDING_IDS.length === 0) return;
+
+  const caps = getResourceCaps(next);
+  const multipliers = getResourceMultipliers(next);
+  const runningRates = getBaseResourceRates(next, { multipliers });
+
+  for (const id of TOGGLEABLE_BUILDING_IDS) {
+    const def = BUILDINGS[id];
+    const owned = Math.max(0, next.buildings?.[id] ?? 0);
+    const active = clamp(next.activeBuildings?.[id] ?? 0, 0, owned);
+    if (active <= 0) continue;
+    if (!hasBuildingOutputRoom(next, id, { caps, baseRates: runningRates })) continue;
+
+    let nextActive = active;
+    if (isConverterStarving(next, def, active, runningRates)) {
+      nextActive = Math.min(active, getMaxSustainableActiveBuildings(next, id, runningRates));
+      next.activeBuildings[id] = nextActive;
+      events.push({
+        type: 'BUILDING_TOGGLED',
+        buildingId: id,
+        delta: nextActive - active,
+        active: nextActive,
+        owned,
+        reason: 'starved',
+        source: 'player',
+      });
+    }
+
+    if (nextActive > 0) {
+      applyConverterRates(runningRates, def, nextActive, multipliers);
+    }
+  }
+}
+
+/**
  * Advance the simulation by one fixed tick, applying queued player actions
  * followed by enabled autoplay rules.
  */
@@ -1053,6 +1354,7 @@ export function tick(state, actions = [], autoplay = null) {
     tick: state.tick,
     resources: { ...state.resources },
     buildings: { ...state.buildings },
+    activeBuildings: { ...state.activeBuildings },
     jobs: { ...state.jobs },
     technologies: { ...state.technologies },
   };
@@ -1063,6 +1365,8 @@ export function tick(state, actions = [], autoplay = null) {
 
     if (action.type === 'BUY_BUILDING') {
       tryBuyBuilding(next, action.buildingId, 'player', events);
+    } else if (action.type === 'SET_BUILDING_ACTIVE') {
+      trySetBuildingActive(next, action.buildingId, action.delta, 'player', events);
     } else if (action.type === 'CRAFT_RECIPE') {
       tryCraftRecipe(next, action.recipeId, 'player', events);
     } else if (action.type === 'ASSIGN_JOB') {
@@ -1097,6 +1401,10 @@ export function tick(state, actions = [], autoplay = null) {
     runAutoplayJobs(next, autoplay, events);
   }
 
+  if (autoplay?.activeBuildings && typeof autoplay.activeBuildings === 'object') {
+    runAutoplayActiveBuildings(next, autoplay, events);
+  }
+
   if (autoplay?.recipes && typeof autoplay.recipes === 'object') {
     for (const recipeId of Object.keys(RECIPES)) {
       if (autoplay.recipes[recipeId] === true) {
@@ -1113,8 +1421,10 @@ export function tick(state, actions = [], autoplay = null) {
     }
   }
 
+  resolveStarvingBuildings(next, events);
+
   const caps = getResourceCaps(next);
-  const rates = getResourceRates(next);
+  const rates = getResourceRates(next, { caps });
   for (const [resourceId, perSecond] of Object.entries(rates)) {
     const before = next.resources[resourceId] ?? 0;
     const cap = caps[resourceId] ?? Infinity;
@@ -1132,6 +1442,7 @@ function cloneState(state) {
     tick: state.tick,
     resources: { ...state.resources },
     buildings: { ...state.buildings },
+    activeBuildings: { ...state.activeBuildings },
     jobs: { ...state.jobs },
     technologies: { ...state.technologies },
   };
@@ -1200,6 +1511,10 @@ function getTicksUntilCostAffordable(state, cost, caps, rates) {
 }
 
 function hasImmediateAutoplayAction(state, autoplay) {
+  if (hasStarvingActiveBuilding(state)) {
+    return true;
+  }
+
   if (!autoplay || typeof autoplay !== 'object') {
     return false;
   }
@@ -1231,6 +1546,10 @@ function hasImmediateAutoplayAction(state, autoplay) {
     return true;
   }
 
+  if (needsAutoplayActiveBuildingRebalance(state, autoplay)) {
+    return true;
+  }
+
   if (autoplay.recipes && typeof autoplay.recipes === 'object') {
     for (const recipeId of Object.keys(RECIPES)) {
       if (autoplay.recipes[recipeId] === true && canCraftRecipe(state, recipeId)) {
@@ -1252,7 +1571,9 @@ function hasImmediateAutoplayAction(state, autoplay) {
 
 function getTicksUntilNextEvent(state, autoplay) {
   const caps = getResourceCaps(state);
-  const rates = getResourceRates(state);
+  const multipliers = getResourceMultipliers(state);
+  const baseRates = getBaseResourceRates(state, { multipliers });
+  const rates = getResourceRates(state, { caps, multipliers });
   let minTicks = Infinity;
 
   for (const [id, def] of Object.entries(RESOURCES)) {
@@ -1264,6 +1585,52 @@ function getTicksUntilNextEvent(state, autoplay) {
       const ticks = Math.max(1, Math.ceil((amount - EPSILON) / drainPerTick));
       if (ticks < minTicks) {
         minTicks = ticks;
+      }
+    }
+  }
+
+  for (const id of TOGGLEABLE_BUILDING_IDS) {
+    const def = BUILDINGS[id];
+    const owned = Math.max(0, state.buildings?.[id] ?? 0);
+    const active = clamp(state.activeBuildings?.[id] ?? 0, 0, owned);
+    if (active <= 0) continue;
+    if (!hasBuildingOutputRoom(state, id, { caps, baseRates })) continue;
+
+    for (const [resId, perUnit] of Object.entries(def.consumptionPerSecond ?? {})) {
+      if (perUnit <= 0) continue;
+      const rate = rates[resId] ?? 0;
+      if (rate < -EPSILON) {
+        const drainPerTick = -rate / TICKS_PER_SECOND;
+        const amount = state.resources?.[resId] ?? 0;
+        const ticks = Math.max(1, Math.floor((amount + EPSILON) / drainPerTick));
+        if (ticks < minTicks) {
+          minTicks = ticks;
+        }
+      }
+    }
+
+    const outputEntries = Object.entries(def.productionPerSecond ?? {}).filter(([, gain]) => gain > 0);
+    if (outputEntries.length > 0 && outputEntries.every(([resId]) => Number.isFinite(caps[resId]))) {
+      let maxFillTicks = 0;
+      let anyRoom = false;
+      for (const [resId] of outputEntries) {
+        const cap = caps[resId];
+        const amount = state.resources?.[resId] ?? 0;
+        if (amount >= cap - EPSILON) continue;
+        anyRoom = true;
+        const rate = rates[resId] ?? 0;
+        if (rate <= EPSILON) {
+          maxFillTicks = Infinity;
+          break;
+        }
+        const perTick = rate / TICKS_PER_SECOND;
+        const fillTicks = Math.max(1, Math.ceil((cap - amount - EPSILON) / perTick));
+        if (fillTicks > maxFillTicks) {
+          maxFillTicks = fillTicks;
+        }
+      }
+      if (anyRoom && Number.isFinite(maxFillTicks) && maxFillTicks > 0 && maxFillTicks < minTicks) {
+        minTicks = maxFillTicks;
       }
     }
   }
@@ -1519,6 +1886,39 @@ function tryCaseOneJump(state, autoplay, cp, remainingTicks, summary) {
     }
   }
 
+  for (const id of TOGGLEABLE_BUILDING_IDS) {
+    const def = BUILDINGS[id];
+    const owned = Math.max(0, state.buildings?.[id] ?? 0);
+    const active = clamp(state.activeBuildings?.[id] ?? 0, 0, owned);
+    if (active <= 0) continue;
+    if (!hasBuildingOutputRoom(state, id, { caps })) continue;
+
+    for (const [resId, perUnit] of Object.entries(def.consumptionPerSecond ?? {})) {
+      if (perUnit <= 0) continue;
+      const effRate = effPerTick[resId] ?? 0;
+      if (effRate < -EPSILON) {
+        const amount = state.resources?.[resId] ?? 0;
+        const drainPerTick = -(rates[resId] ?? 0) / TICKS_PER_SECOND;
+        const threshold = 2 * periodTicks * Math.max(0, drainPerTick);
+        const avail = amount - threshold;
+        if (avail <= 0) return 0;
+        maxSafeTicks = Math.min(maxSafeTicks, Math.floor(avail / -effRate) - periodTicks);
+      }
+    }
+
+    for (const [resId, gain] of Object.entries(def.productionPerSecond ?? {})) {
+      if (gain <= 0) continue;
+      const cap = caps[resId] ?? Infinity;
+      if (!Number.isFinite(cap)) continue;
+      const effRate = effPerTick[resId] ?? 0;
+      if (effRate > EPSILON) {
+        const room = cap - (state.resources[resId] ?? 0);
+        if (room <= 0) return 0;
+        maxSafeTicks = Math.min(maxSafeTicks, Math.floor(room / effRate) - periodTicks);
+      }
+    }
+  }
+
   const T = Math.floor(maxSafeTicks);
   if (T < periodTicks * 2) {
     return 0;
@@ -1667,6 +2067,7 @@ export function fastForward(state, totalTicks, autoplay = null) {
       for (const event of result.events) {
         if (
           event.type === 'BUILDING_PURCHASED' ||
+          event.type === 'BUILDING_TOGGLED' ||
           event.type === 'TECH_RESEARCHED' ||
           event.type === 'JOB_ASSIGNED'
         ) {

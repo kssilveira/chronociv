@@ -24,6 +24,7 @@ export function getEventTargetId(event) {
   }
   switch (event.type) {
     case 'BUILDING_PURCHASED':
+    case 'BUILDING_TOGGLED':
       return typeof event.buildingId === 'string' ? event.buildingId : null;
     case 'TECH_RESEARCHED':
       return typeof event.techId === 'string' ? event.techId : null;
@@ -50,6 +51,12 @@ function canCoalesceEntry(latest, event, source, targetId) {
   }
   if (event.type === 'JOB_ASSIGNED') {
     return Math.sign(latest.delta ?? 0) === Math.sign(event.delta ?? 0);
+  }
+  if (event.type === 'BUILDING_TOGGLED') {
+    return (
+      (latest.reason ?? null) === (event.reason ?? null) &&
+      Math.sign(latest.delta ?? 0) === Math.sign(event.delta ?? 0)
+    );
   }
   return true;
 }
@@ -109,6 +116,10 @@ export function appendActivityEvents(
       } else if (event.type === 'JOB_ASSIGNED') {
         latest.delta = (latest.delta ?? 0) + (event.delta ?? 0);
         latest.assigned = event.assigned;
+      } else if (event.type === 'BUILDING_TOGGLED') {
+        latest.delta = (latest.delta ?? 0) + (event.delta ?? 0);
+        latest.active = event.active;
+        latest.owned = event.owned;
       }
     } else {
       entries.unshift({
@@ -120,6 +131,9 @@ export function appendActivityEvents(
         count: event.count ?? null,
         delta: event.delta ?? null,
         assigned: event.assigned ?? null,
+        active: event.active ?? null,
+        owned: event.owned ?? null,
+        reason: event.reason ?? null,
       });
       if (entries.length > maxEntries) {
         entries.length = maxEntries;
@@ -163,6 +177,19 @@ export function formatActivityEntry(entry) {
         repeatCount > 1
           ? `Built ${name} ×${integerFormatter.format(repeatCount)} (#${countText})`
           : `Built ${name} (#${countText})`;
+      break;
+    }
+    case 'BUILDING_TOGGLED': {
+      const name = BUILDINGS[entry.targetId]?.name ?? entry.targetId;
+      const delta = entry.delta ?? 0;
+      const sign = delta >= 0 ? '+' : '−';
+      const activeText = integerFormatter.format(entry.active ?? 0);
+      const ownedText = integerFormatter.format(entry.owned ?? 0);
+      if (entry.reason === 'starved') {
+        message = `${name} starved ${sign}${integerFormatter.format(Math.abs(delta))} (${activeText}/${ownedText} on)`;
+      } else {
+        message = `${name} ${sign}${integerFormatter.format(Math.abs(delta))} (${activeText}/${ownedText} on)`;
+      }
       break;
     }
     case 'TECH_RESEARCHED': {

@@ -11,6 +11,7 @@ import {
 
 test('getEventTargetId resolves entity IDs for all supported event types and ignores unknown events', () => {
   assert.equal(getEventTargetId({ type: 'BUILDING_PURCHASED', buildingId: 'gardenPlot' }), 'gardenPlot');
+  assert.equal(getEventTargetId({ type: 'BUILDING_TOGGLED', buildingId: 'smelter' }), 'smelter');
   assert.equal(getEventTargetId({ type: 'TECH_RESEARCHED', techId: 'agriculture' }), 'agriculture');
   assert.equal(getEventTargetId({ type: 'JOB_ASSIGNED', jobId: 'woodcutter' }), 'woodcutter');
   assert.equal(getEventTargetId({ type: 'RECIPE_CRAFTED', recipeId: 'refineFood' }), 'refineFood');
@@ -185,4 +186,29 @@ test('appendActivityEvents caps logs at MAX_ACTIVITY_LOG_ENTRIES, isolates timel
   assert.equal(filterActivityEntries(t1Entries, 'all').length, MAX_ACTIVITY_LOG_ENTRIES);
   assert.ok(filterActivityEntries(t1Entries, 'autoplay').every((e) => e.source === 'autoplay'));
   assert.ok(filterActivityEntries(t1Entries, 'player').every((e) => e.source === 'player'));
+});
+
+test('appendActivityEvents formats and coalesces BUILDING_TOGGLED across normal and starved events', () => {
+  const logs = new Map();
+  const snapshot = { timelines: [{ id: 't1', state: { tick: 200 } }] };
+
+  appendActivityEvents(
+    logs,
+    [
+      { type: 'BUILDING_TOGGLED', buildingId: 'smelter', delta: 1, active: 1, owned: 3, source: 'player', timelineId: 't1' },
+      { type: 'BUILDING_TOGGLED', buildingId: 'smelter', delta: 2, active: 3, owned: 3, source: 'player', timelineId: 't1' },
+      { type: 'BUILDING_TOGGLED', buildingId: 'smelter', delta: -1, active: 2, owned: 3, reason: 'starved', source: 'player', timelineId: 't1' },
+      { type: 'BUILDING_TOGGLED', buildingId: 'smelter', delta: -1, active: 1, owned: 3, source: 'autoplay', timelineId: 't1' },
+    ],
+    snapshot,
+  );
+
+  const formatted = logs.get('t1').map(formatActivityEntry);
+  assert.equal(formatted.length, 3);
+  assert.equal(formatted[0].sourceLabel, 'Auto');
+  assert.equal(formatted[0].message, 'Smelter −1 (1/3 on)');
+  assert.equal(formatted[1].sourceLabel, 'Manual');
+  assert.equal(formatted[1].message, 'Smelter starved −1 (2/3 on)');
+  assert.equal(formatted[2].sourceLabel, 'Manual');
+  assert.equal(formatted[2].message, 'Smelter +3 (3/3 on)');
 });

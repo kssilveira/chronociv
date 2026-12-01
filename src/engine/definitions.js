@@ -59,6 +59,16 @@ export const RESOURCES = deepFreeze({
       technologies: ['mining'],
     },
   },
+  iron: {
+    id: 'iron',
+    name: 'Iron',
+    description: 'Smelted metal ingots forged from timber fuel and mineral ore for advanced tools and structures.',
+    baseCap: 50,
+    initialAmount: 0,
+    requires: {
+      technologies: ['metalWorking'],
+    },
+  },
   science: {
     id: 'science',
     name: 'Science',
@@ -173,6 +183,7 @@ export const BUILDINGS = deepFreeze({
       food: 2500,
       wood: 200,
       minerals: 250,
+      iron: 50,
     },
     requires: {
       technologies: ['agriculture'],
@@ -191,6 +202,26 @@ export const BUILDINGS = deepFreeze({
     },
     requires: {
       technologies: ['mining'],
+    },
+  },
+  smelter: {
+    id: 'smelter',
+    name: 'Smelter',
+    description: 'A stone furnace that burns wood and mineral ore to produce iron ingots.',
+    baseCost: {
+      minerals: 200,
+    },
+    costRatio: 1.15,
+    toggleable: true,
+    consumptionPerSecond: {
+      wood: 0.1,
+      minerals: 0.2,
+    },
+    productionPerSecond: {
+      iron: 0.05,
+    },
+    requires: {
+      technologies: ['metalWorking'],
     },
   },
 });
@@ -317,6 +348,18 @@ export const TECHNOLOGIES = deepFreeze({
     },
     requires: {
       technologies: ['agriculture'],
+    },
+  },
+  metalWorking: {
+    id: 'metalWorking',
+    name: 'Metal Working',
+    description: 'Furnace masonry and ore-smelting techniques that unlock the Smelter and Iron production.',
+    effectLabel: 'Unlocks Smelter, Iron',
+    cost: {
+      science: 800,
+    },
+    requires: {
+      technologies: ['mining'],
     },
   },
 });

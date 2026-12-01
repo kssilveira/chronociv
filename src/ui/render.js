@@ -28,6 +28,7 @@ import {
   getTimeToCapSeconds,
   getTimeToEmptySeconds,
   getTimeToMaxBuilding,
+  hasBuildingOutputRoom,
   hasExpeditionOutputRoom,
   hasRecipeOutputRoom,
   isBuildingUnlocked,
@@ -133,9 +134,31 @@ function isEffectResourceVisible(state, resourceId, rates = null) {
   );
 }
 
-function formatBuildingEffect(def, state = null, rates = null) {
+function formatBuildingEffect(def, state = null, rates = null, caps = null) {
   const parts = [];
-  if (def.productionPerSecond) {
+  if (def.consumptionPerSecond) {
+    const visibleConsumption = {};
+    for (const [resourceId, perSecond] of Object.entries(def.consumptionPerSecond)) {
+      if (perSecond > 0 && isEffectResourceVisible(state, resourceId, rates)) {
+        visibleConsumption[resourceId] = -perSecond;
+      }
+    }
+    const visibleProd = {};
+    for (const [resourceId, perSecond] of Object.entries(def.productionPerSecond ?? {})) {
+      if (isEffectResourceVisible(state, resourceId, rates)) {
+        visibleProd[resourceId] = perSecond;
+      }
+    }
+    const consStr = formatRateMap(visibleConsumption);
+    const prodStr = formatRateMap(visibleProd);
+    if (consStr && prodStr) {
+      parts.push(`${consStr} → ${prodStr}`);
+    } else if (consStr) {
+      parts.push(consStr);
+    } else if (prodStr) {
+      parts.push(prodStr);
+    }
+  } else if (def.productionPerSecond) {
     const visibleRates = {};
     for (const [resourceId, perSecond] of Object.entries(def.productionPerSecond)) {
       if (isEffectResourceVisible(state, resourceId, rates)) {
@@ -164,6 +187,37 @@ function formatBuildingEffect(def, state = null, rates = null) {
     const upkeep = def.housing * SETTLER_FOOD_UPKEEP_PER_SECOND;
     const foodName = RESOURCES.food?.name ?? 'Food';
     parts.push(`+${integerFormatter.format(def.housing)} ${label} (-${decimalFormatter.format(upkeep)} ${foodName}/s)`);
+  }
+  if (def.toggleable && state) {
+    const owned = Math.max(0, state.buildings?.[def.id] ?? 0);
+    const active = Math.min(owned, state.activeBuildings?.[def.id] ?? 0);
+    if (owned > 0 && active > 0) {
+      if (!hasBuildingOutputRoom(state, def.id, caps ? { caps } : null)) {
+        const outputNames = Object.keys(def.productionPerSecond ?? {})
+          .map((resId) => RESOURCES[resId]?.name ?? resId)
+          .join(', ');
+        parts.push(outputNames ? `Paused (${outputNames} full)` : 'Paused (storage full)');
+      } else {
+        const activeCons = {};
+        for (const [resourceId, perSecond] of Object.entries(def.consumptionPerSecond ?? {})) {
+          if (perSecond > 0 && isEffectResourceVisible(state, resourceId, rates)) {
+            activeCons[resourceId] = -active * perSecond;
+          }
+        }
+        const activeProd = {};
+        for (const [resourceId, perSecond] of Object.entries(def.productionPerSecond ?? {})) {
+          if (isEffectResourceVisible(state, resourceId, rates)) {
+            activeProd[resourceId] = active * perSecond;
+          }
+        }
+        const consStr = formatRateMap(activeCons);
+        const prodStr = formatRateMap(activeProd);
+        const totalStr = consStr && prodStr ? `${consStr} → ${prodStr}` : consStr || prodStr;
+        if (totalStr) {
+          parts.push(`Active (${integerFormatter.format(active)}/${integerFormatter.format(owned)}): ${totalStr}`);
+        }
+      }
+    }
   }
   return parts.join(' · ');
 }
@@ -262,6 +316,8 @@ export function mountUI(
     initialJobQuantity = DEFAULT_JOB_QUANTITY,
     onBuyBuilding,
     onToggleAutoBuy,
+    onSetBuildingActive,
+    onToggleAutoActiveBuilding,
     onCraftRecipe,
     onToggleAutoRecipe,
     onAssignJob,
@@ -1108,6 +1164,69 @@ export function mountUI(
     );
     mainRow.append(button, autoToggle);
 
+    let activeRow = null;
+    let activeCountEl = null;
+    let pausedBadge = null;
+    let offBtn = null;
+    let minusBtn = null;
+    let plusBtn = null;
+    let allBtn = null;
+    let autoActiveToggle = null;
+    let autoActiveCheckbox = null;
+
+    if (def.toggleable === true) {
+      activeRow = el('div', 'building-active-row');
+      activeRow.hidden = true;
+
+      const activeControls = el('div', 'building-active-controls');
+      const activeInfo = el('div', 'building-active-info');
+      const activeLabel = el('span', 'building-active-label', 'Active');
+      activeCountEl = el('span', 'building-active-count', '0 / 0');
+      pausedBadge = el('span', 'status-pill status-paused', 'Paused');
+      pausedBadge.hidden = true;
+      activeInfo.append(activeLabel, activeCountEl, pausedBadge);
+
+      const activeStepper = el('div', 'job-stepper building-active-stepper');
+      offBtn = el('button', 'building-active-btn', 'Off');
+      offBtn.type = 'button';
+      offBtn.setAttribute('aria-label', `Turn off all ${def.name}s`);
+
+      minusBtn = el('button', 'job-step-btn', '−');
+      minusBtn.type = 'button';
+      minusBtn.setAttribute('aria-label', `Turn off ${def.name}`);
+
+      plusBtn = el('button', 'job-step-btn', '+');
+      plusBtn.type = 'button';
+      plusBtn.setAttribute('aria-label', `Turn on ${def.name}`);
+
+      allBtn = el('button', 'building-active-btn', 'All');
+      allBtn.type = 'button';
+      allBtn.setAttribute('aria-label', `Turn on all ${def.name}s`);
+
+      const autoRunControls = createAutoToggle(
+        `Auto-run ${def.name}`,
+        (checked) => onToggleAutoActiveBuilding?.(def.id, checked),
+      );
+      autoActiveToggle = autoRunControls.label;
+      autoActiveCheckbox = autoRunControls.checkbox;
+
+      const handleActiveStep = (delta) => {
+        if (autoActiveCheckbox.checked) {
+          onToggleAutoActiveBuilding?.(def.id, false);
+        }
+        onSetBuildingActive?.(def.id, delta);
+      };
+
+      offBtn.addEventListener('click', () => handleActiveStep(-JOB_QUANTITY_ALL_DELTA));
+      minusBtn.addEventListener('click', () => handleActiveStep(-1));
+      plusBtn.addEventListener('click', () => handleActiveStep(1));
+      allBtn.addEventListener('click', () => handleActiveStep(JOB_QUANTITY_ALL_DELTA));
+
+      activeStepper.append(offBtn, minusBtn, plusBtn, allBtn);
+      activeControls.append(activeInfo, activeStepper);
+      activeRow.append(activeControls, autoActiveToggle);
+    }
+
     const progressTrack = el('div', 'building-progress-track');
     progressTrack.setAttribute('aria-hidden', 'true');
     const progressFill = el('div', 'building-progress-fill');
@@ -1122,7 +1241,11 @@ export function mountUI(
     const maxProgressFill = el('div', 'building-max-progress-fill');
     maxProgressTrack.append(maxProgressFill);
 
-    card.append(mainRow, progressTrack, maxProgressTrack);
+    if (activeRow) {
+      card.append(mainRow, activeRow, progressTrack, maxProgressTrack);
+    } else {
+      card.append(mainRow, progressTrack, maxProgressTrack);
+    }
     buildingList.append(card);
 
     buildingCards.set(def.id, {
@@ -1135,6 +1258,15 @@ export function mountUI(
       maxProgressFill,
       autoToggle,
       autoCheckbox,
+      activeRow,
+      activeCountEl,
+      pausedBadge,
+      offBtn,
+      minusBtn,
+      plusBtn,
+      allBtn,
+      autoActiveToggle,
+      autoActiveCheckbox,
       hideWhenFiltered: false,
     });
   }
@@ -1621,6 +1753,7 @@ export function mountUI(
       const population = getPopulation(timeline.state);
       const idleSettlers = getIdleSettlers(timeline.state);
       const timelineRates = getResourceRates(timeline.state, {
+        caps: timelineCaps,
         morale: timelineMorale,
         multipliers: timelineMultipliers,
         population,
@@ -2013,9 +2146,12 @@ export function mountUI(
       const unlocked = isBuildingUnlocked(state, buildingId);
       const nextCost = getBuildingCost(buildingId, owned);
       const autoEnabled = Boolean(autoplay?.buildings?.[buildingId]);
+      const autoActiveEnabled = card.def.toggleable
+        ? Boolean(autoplay?.activeBuildings?.[buildingId])
+        : false;
 
       card.card.classList.toggle('is-locked', !unlocked);
-      const effectText = formatBuildingEffect(card.def, state, rates);
+      const effectText = formatBuildingEffect(card.def, state, rates, caps);
       if (card.card.dataset.tooltipEffect !== effectText) {
         card.card.dataset.tooltipEffect = effectText;
       }
@@ -2034,6 +2170,11 @@ export function mountUI(
         setTooltipStatus(card.card, formatRequirementText(card.def.requires), 'muted');
         setTooltipMaxStatus(card.card, '', '');
         card.maxProgressTrack.hidden = true;
+        if (card.activeRow) {
+          card.activeRow.hidden = true;
+          card.pausedBadge.hidden = true;
+          card.card.classList.remove('is-paused');
+        }
       } else {
         const affordable = canAfford(state, nextCost);
         const afford = getTimeToAfford(state, nextCost, frameDerived);
@@ -2045,7 +2186,7 @@ export function mountUI(
           nextProgress: progress,
         });
 
-        card.hideWhenFiltered = maxTime.status === 'maxed';
+        card.hideWhenFiltered = maxTime.status === 'maxed' && !(card.def.toggleable && owned > 0);
 
         card.countEl.textContent =
           maxTime.maxCount !== null
@@ -2087,11 +2228,34 @@ export function mountUI(
           card.maxProgressTrack.setAttribute('aria-valuemax', String(maxTime.maxCount));
           card.maxProgressTrack.setAttribute('aria-valuenow', String(owned));
         }
+
+        if (card.activeRow) {
+          if (owned <= 0) {
+            card.activeRow.hidden = true;
+            card.pausedBadge.hidden = true;
+            card.card.classList.remove('is-paused');
+          } else {
+            const active = Math.min(owned, state.activeBuildings?.[buildingId] ?? 0);
+            const isPaused = active > 0 && !hasBuildingOutputRoom(state, buildingId, frameDerived);
+            card.activeRow.hidden = false;
+            card.activeCountEl.textContent = `${integerFormatter.format(active)} / ${integerFormatter.format(owned)}`;
+            card.pausedBadge.hidden = !isPaused;
+            card.card.classList.toggle('is-paused', isPaused);
+            card.offBtn.disabled = active <= 0;
+            card.minusBtn.disabled = active <= 0;
+            card.plusBtn.disabled = active >= owned;
+            card.allBtn.disabled = active >= owned;
+          }
+        }
       }
 
       card.autoCheckbox.checked = autoEnabled;
       card.autoToggle.classList.toggle('is-auto', autoEnabled);
-      card.card.classList.toggle('is-auto', autoEnabled);
+      if (card.autoActiveCheckbox) {
+        card.autoActiveCheckbox.checked = autoActiveEnabled;
+        card.autoActiveToggle.classList.toggle('is-auto', autoActiveEnabled);
+      }
+      card.card.classList.toggle('is-auto', autoEnabled || autoActiveEnabled);
     }
 
     const totalUpkeep = population * SETTLER_FOOD_UPKEEP_PER_SECOND;

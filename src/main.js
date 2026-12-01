@@ -49,6 +49,15 @@ const ui = mountUI(root, {
   onToggleAutoBuy(buildingId, enabled) {
     updateAutoplayFlag('buildings', buildingId, enabled);
   },
+  onSetBuildingActive(buildingId, delta) {
+    if (loop.getActiveTimeline().autoplay?.activeBuildings?.[buildingId] === true) {
+      updateAutoplayFlag('activeBuildings', buildingId, false);
+    }
+    loop.dispatch({ type: 'SET_BUILDING_ACTIVE', buildingId, delta });
+  },
+  onToggleAutoActiveBuilding(buildingId, enabled) {
+    updateAutoplayFlag('activeBuildings', buildingId, enabled);
+  },
   onCraftRecipe(recipeId) {
     loop.dispatch({ type: 'CRAFT_RECIPE', recipeId });
   },
