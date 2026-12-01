@@ -1921,7 +1921,7 @@ test('timeline clock and tab clock readouts track game date, elapsed time, and s
   const clockElapsedEl = findOne(root, (el) => el.classList?.contains('timeline-clock-elapsed'));
   const tabClocks = findAll(root, (el) => el.classList?.contains('timeline-tab-clock'));
 
-  assert.equal(clockDateEl.textContent, 'Year 1 · Spring 1');
+  assert.equal(clockDateEl.textContent, 'Y1 · Spr 1');
   assert.equal(clockElapsedEl.textContent, '0s');
   assert.equal(clockEl.dataset.tooltipEffect, 'Year 1 · Spring, Day 1 (Day 1/360)');
   assert.equal(clockEl.dataset.tooltipStatus, 'Elapsed: 0s · Speed: 1×');
@@ -1935,7 +1935,7 @@ test('timeline clock and tab clock readouts track game date, elapsed time, and s
   s1.tick = 3700;
   ui.update({ version: 1, activeTimelineId: 't2', nextNumber: 3, timelines });
 
-  assert.equal(clockDateEl.textContent, 'Year 1 · Summer 1');
+  assert.equal(clockDateEl.textContent, 'Y1 · Sum 1');
   assert.equal(clockElapsedEl.textContent, '3m 00s');
   assert.equal(clockEl.dataset.tooltipEffect, 'Year 1 · Summer, Day 1 (Day 91/360)');
   assert.equal(clockEl.dataset.tooltipStatus, 'Elapsed: 3m 00s · Speed: 100×');

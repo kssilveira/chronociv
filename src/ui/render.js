@@ -700,7 +700,7 @@ export function mountUI(
   timelineClock.tabIndex = 0;
   timelineClock.dataset.tooltip =
     'In-game calendar and elapsed simulation time for this timeline.';
-  const timelineClockDate = el('span', 'timeline-clock-date', 'Year 1 · Spring 1');
+  const timelineClockDate = el('span', 'timeline-clock-date', 'Y1 · Spr 1');
   const timelineClockSep = el('span', 'timeline-clock-sep', '·');
   timelineClockSep.setAttribute('aria-hidden', 'true');
   const timelineClockElapsed = el('span', 'timeline-clock-elapsed', '0s');
@@ -1773,7 +1773,7 @@ export function mountUI(
     timelineRenameBtn.setAttribute('aria-label', `Rename ${activeTimeline.name}`);
 
     const activeClock = getGameClock(state);
-    const clockDateText = formatGameDate(activeClock);
+    const clockDateText = formatGameDate(activeClock, { compact: true });
     if (timelineClockDate.textContent !== clockDateText) {
       timelineClockDate.textContent = clockDateText;
     }
