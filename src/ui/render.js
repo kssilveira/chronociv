@@ -122,20 +122,39 @@ function formatRateMap(rates) {
     .join(', ');
 }
 
-function formatBuildingEffect(def) {
+function isEffectResourceVisible(state, resourceId, rates = null) {
+  if (!state) return true;
+  const resDef = RESOURCES[resourceId];
+  if (!resDef?.requires) return true;
+  return (
+    isRequirementMet(state, resDef.requires) ||
+    (state.resources?.[resourceId] ?? 0) > 1e-6 ||
+    (rates?.[resourceId] ?? 0) !== 0
+  );
+}
+
+function formatBuildingEffect(def, state = null, rates = null) {
   const parts = [];
   if (def.productionPerSecond) {
-    const prod = formatRateMap(def.productionPerSecond);
+    const visibleRates = {};
+    for (const [resourceId, perSecond] of Object.entries(def.productionPerSecond)) {
+      if (isEffectResourceVisible(state, resourceId, rates)) {
+        visibleRates[resourceId] = perSecond;
+      }
+    }
+    const prod = formatRateMap(visibleRates);
     if (prod) parts.push(prod);
   }
   if (def.storageBonus) {
     for (const [resourceId, bonus] of Object.entries(def.storageBonus)) {
+      if (!isEffectResourceVisible(state, resourceId, rates)) continue;
       const name = RESOURCES[resourceId]?.name ?? resourceId;
       parts.push(`+${integerFormatter.format(bonus)} Max ${name}`);
     }
   }
   if (def.productionMultiplier) {
     for (const [resourceId, bonus] of Object.entries(def.productionMultiplier)) {
+      if (!isEffectResourceVisible(state, resourceId, rates)) continue;
       const name = RESOURCES[resourceId]?.name ?? resourceId;
       parts.push(`+${integerFormatter.format(Math.round(bonus * 100))}% ${name}`);
     }
@@ -1996,6 +2015,10 @@ export function mountUI(
       const autoEnabled = Boolean(autoplay?.buildings?.[buildingId]);
 
       card.card.classList.toggle('is-locked', !unlocked);
+      const effectText = formatBuildingEffect(card.def, state, rates);
+      if (card.card.dataset.tooltipEffect !== effectText) {
+        card.card.dataset.tooltipEffect = effectText;
+      }
       const costText = `Cost: ${formatResourceList(nextCost)}`;
       if (card.card.dataset.tooltipCost !== costText) {
         card.card.dataset.tooltipCost = costText;

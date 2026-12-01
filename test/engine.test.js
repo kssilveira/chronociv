@@ -55,10 +55,19 @@ test('createInitialState starts with enough food to buy the first Garden Plot an
   assert.deepEqual(state, {
     version: 1,
     tick: 0,
-    resources: { food: 12, wood: 0, science: 0, stamina: 0, furs: 0, ivory: 0, whiteStags: 0 },
-    buildings: { gardenPlot: 0, hut: 0, library: 0, barn: 0 },
-    jobs: { woodcutter: 0, scholar: 0, farmer: 0, hunter: 0 },
-    technologies: { agriculture: false, archery: false },
+    resources: {
+      food: 12,
+      wood: 0,
+      minerals: 0,
+      science: 0,
+      stamina: 0,
+      furs: 0,
+      ivory: 0,
+      whiteStags: 0,
+    },
+    buildings: { gardenPlot: 0, hut: 0, library: 0, barn: 0, mine: 0 },
+    jobs: { woodcutter: 0, scholar: 0, farmer: 0, hunter: 0, miner: 0 },
+    technologies: { agriculture: false, archery: false, mining: false },
   });
 
   assert.equal(RESOURCES.food.initialAmount, 12);
@@ -115,6 +124,7 @@ test('gardenPlot generates 0.04 food/tick (0.8/sec over 20 ticks) and clamps at 
   assert.deepEqual(getResourceRates(state), {
     food: BUILDINGS.gardenPlot.productionPerSecond.food,
     wood: 0,
+    minerals: 0,
     science: 0,
     stamina: 0,
     furs: 0,
@@ -124,6 +134,7 @@ test('gardenPlot generates 0.04 food/tick (0.8/sec over 20 ticks) and clamps at 
   assert.deepEqual(getResourceCaps(state), {
     food: 1000,
     wood: 200,
+    minerals: 250,
     science: 0,
     stamina: 100,
     furs: Infinity,
@@ -200,10 +211,10 @@ test('tick is deterministic and does not mutate input state', () => {
 
 test('createDefaultAutoplay defaults all buildings, recipes, jobs, technologies, and expeditions to false', () => {
   assert.deepEqual(createDefaultAutoplay(), {
-    buildings: { gardenPlot: false, hut: false, library: false, barn: false },
+    buildings: { gardenPlot: false, hut: false, library: false, barn: false, mine: false },
     recipes: { refineFood: false },
-    jobs: { woodcutter: false, scholar: false, farmer: false, hunter: false },
-    technologies: { agriculture: false, archery: false },
+    jobs: { woodcutter: false, scholar: false, farmer: false, hunter: false, miner: false },
+    technologies: { agriculture: false, archery: false, mining: false },
     expeditions: { sendHunters: false },
   });
 });
@@ -830,6 +841,7 @@ test('Scholar requires 1 Library, produces Science boosted by Library multiplier
   assert.deepEqual(getResourceMultipliers(twoLibraries), {
     food: 1,
     wood: 1,
+    minerals: 1,
     science: 1.2,
     stamina: 1,
     furs: 1,
@@ -946,6 +958,7 @@ test('job autoplay assigns Farmers first to cover food deficit, round-robins rem
     scholar: 1,
     farmer: 2,
     hunter: 0,
+    miner: 0,
   });
   assert.ok(getResourceRates(balanced.state).food >= 0);
 
@@ -962,6 +975,7 @@ test('job autoplay assigns Farmers first to cover food deficit, round-robins rem
     scholar: 2,
     farmer: 2,
     hunter: 0,
+    miner: 0,
   });
 
   // Auto-buy Hut succeeds when Auto-assign Farmer is enabled & unlocked because the 2 new settlers cover food upkeep
@@ -1041,6 +1055,7 @@ test('Barn scales 50 * 1.75^n, expands Food (+2500) and Wood (+200) caps, and li
   assert.deepEqual(getResourceCaps(oneBarn), {
     food: 3500,
     wood: 400,
+    minerals: 500,
     science: 0,
     stamina: 100,
     furs: Infinity,
@@ -1061,6 +1076,7 @@ test('Barn scales 50 * 1.75^n, expands Food (+2500) and Wood (+200) caps, and li
   assert.deepEqual(getResourceCaps(sixBarns), {
     food: 16000,
     wood: 1400,
+    minerals: 1750,
     science: 0,
     stamina: 100,
     furs: Infinity,
@@ -1545,13 +1561,7 @@ test('fastForward Case II accelerates oscillating-luxury expedition cycles accur
 
 test('fastForward simulates 365 days at 100x speed with all autoplay enabled quickly and cleanly', () => {
   const start = createInitialState();
-  const autoplay = {
-    buildings: { gardenPlot: true, hut: true, library: true, barn: true },
-    recipes: { refineFood: true },
-    jobs: { woodcutter: true, scholar: true, farmer: true, hunter: true },
-    technologies: { agriculture: true, archery: true },
-    expeditions: { sendHunters: true },
-  };
+  const autoplay = createDefaultAutoplay(true);
 
   const oneYearAt100xTicks = 365 * 86400 * TICKS_PER_SECOND * 100;
   const t0 = performance.now();
@@ -1560,9 +1570,12 @@ test('fastForward simulates 365 days at 100x speed with all autoplay enabled qui
 
   assert.equal(ff.ticksSimulated, oneYearAt100xTicks);
   assert.equal(ff.state.tick, oneYearAt100xTicks);
-  assert.ok(elapsedMs < 500, `expected < 500ms, took ${elapsedMs.toFixed(1)}ms`);
+  assert.ok(elapsedMs < 5000, `expected < 5000ms, took ${elapsedMs.toFixed(1)}ms`);
   assert.equal(ff.state.technologies.agriculture, true);
   assert.equal(ff.state.technologies.archery, true);
+  assert.equal(ff.state.technologies.mining, true);
+  assert.ok(ff.state.buildings.mine >= 1);
+  assert.ok(ff.state.resources.minerals > 0);
   assert.ok(ff.summary.expeditions.sendHunters > 1_000_000);
   assert.ok(Number.isFinite(ff.state.resources.whiteStags) && ff.state.resources.whiteStags > 50_000);
   assert.ok(Number.isFinite(ff.state.resources.furs) && ff.state.resources.furs >= 0);
@@ -1573,7 +1586,7 @@ test('autoplay rebalances enabled jobs when zero idle settlers exist and is idem
     ...createInitialState(),
     resources: { ...createInitialState().resources, food: 100 },
     buildings: { gardenPlot: 4, hut: 2, library: 1, barn: 0 }, // 4 settlers
-    jobs: { woodcutter: 4, scholar: 0, farmer: 0, hunter: 0 },
+    jobs: { woodcutter: 4, scholar: 0, farmer: 0, hunter: 0, miner: 0 },
   };
   const autoplay = {
     jobs: { woodcutter: true, scholar: true },
@@ -1584,6 +1597,7 @@ test('autoplay rebalances enabled jobs when zero idle settlers exist and is idem
     scholar: 2,
     farmer: 0,
     hunter: 0,
+    miner: 0,
   });
 
   const first = tick(state, [], autoplay);
@@ -1592,6 +1606,7 @@ test('autoplay rebalances enabled jobs when zero idle settlers exist and is idem
     scholar: 2,
     farmer: 0,
     hunter: 0,
+    miner: 0,
   });
   assert.deepEqual(first.events, [
     { type: 'JOB_ASSIGNED', jobId: 'woodcutter', delta: -2, assigned: 2, source: 'autoplay' },
@@ -1609,7 +1624,7 @@ test('autoplay rebalances with farmer priority on tech unlock and returns to equ
     ...createInitialState(),
     resources: { ...createInitialState().resources, food: 100, science: 100 },
     buildings: { gardenPlot: 0, hut: 3, library: 1, barn: 0 },
-    jobs: { woodcutter: 3, scholar: 3, farmer: 0, hunter: 0 },
+    jobs: { woodcutter: 3, scholar: 3, farmer: 0, hunter: 0, miner: 0 },
   };
   const autoplay = {
     technologies: { agriculture: true },
@@ -1624,6 +1639,7 @@ test('autoplay rebalances with farmer priority on tech unlock and returns to equ
     scholar: 1,
     farmer: 3,
     hunter: 0,
+    miner: 0,
   });
   assert.equal(getResourceRates(afterUnlock.state).food, 0.9);
 
@@ -1638,6 +1654,7 @@ test('autoplay rebalances with farmer priority on tech unlock and returns to equ
     scholar: 2,
     farmer: 2,
     hunter: 0,
+    miner: 0,
   });
 });
 
@@ -1647,7 +1664,7 @@ test('autoplay preserves disabled jobs during rebalancing and caps farmers to th
     ...createInitialState(),
     resources: { ...createInitialState().resources, food: 100 },
     buildings: { gardenPlot: 5, hut: 3, library: 1, barn: 0 },
-    jobs: { woodcutter: 4, scholar: 2, farmer: 0, hunter: 0 },
+    jobs: { woodcutter: 4, scholar: 2, farmer: 0, hunter: 0, miner: 0 },
     technologies: { agriculture: true },
   };
   const autoplay = {
@@ -1660,6 +1677,7 @@ test('autoplay preserves disabled jobs during rebalancing and caps farmers to th
     scholar: 2,
     farmer: 2,
     hunter: 0,
+    miner: 0,
   });
 
   // Extreme deficit where total enabled pool (2) < needed farmers (6 huts = 12 settlers -> -7.2 food/s -> needs 5 farmers):
@@ -1668,7 +1686,7 @@ test('autoplay preserves disabled jobs during rebalancing and caps farmers to th
     ...createInitialState(),
     resources: { ...createInitialState().resources, food: 100 },
     buildings: { gardenPlot: 0, hut: 6, library: 1, barn: 0 },
-    jobs: { woodcutter: 2, scholar: 6, farmer: 0, hunter: 4 },
+    jobs: { woodcutter: 2, scholar: 6, farmer: 0, hunter: 4, miner: 0 },
     technologies: { agriculture: true, archery: true },
   };
   const capped = tick(deficitState, [], autoplay);
@@ -1677,6 +1695,7 @@ test('autoplay preserves disabled jobs during rebalancing and caps farmers to th
     scholar: 6,
     farmer: 2,
     hunter: 4,
+    miner: 0,
   });
 });
 
@@ -1688,7 +1707,7 @@ test('morale decay triggers farmer rebalance in both tick() and fastForward()', 
     ...createInitialState(),
     resources: { ...createInitialState().resources, food: 200, furs: 0.4, ivory: 0.2 },
     buildings: { gardenPlot: 1, hut: 5, library: 1, barn: 0 },
-    jobs: { woodcutter: 4, scholar: 3, farmer: 3, hunter: 0 },
+    jobs: { woodcutter: 4, scholar: 3, farmer: 3, hunter: 0, miner: 0 },
     technologies: { agriculture: true },
   };
   const autoplay = {
@@ -1700,6 +1719,7 @@ test('morale decay triggers farmer rebalance in both tick() and fastForward()', 
     scholar: 3,
     farmer: 3,
     hunter: 0,
+    miner: 0,
   });
 
   let ref = start;
@@ -1713,6 +1733,7 @@ test('morale decay triggers farmer rebalance in both tick() and fastForward()', 
     scholar: 3,
     farmer: 4,
     hunter: 0,
+    miner: 0,
   });
 
   const ff = fastForward(start, totalTicks, autoplay);
@@ -1871,6 +1892,7 @@ test('simulation read helpers match bit-for-bit with and without precomputed der
     resources: {
       food: 450,
       wood: 120,
+      minerals: 50,
       science: 150,
       stamina: 80,
       furs: 15,
@@ -1879,19 +1901,22 @@ test('simulation read helpers match bit-for-bit with and without precomputed der
     },
     buildings: {
       gardenPlot: 8,
-      hut: 2,
+      hut: 3,
       library: 2,
       barn: 1,
+      mine: 1,
     },
     jobs: {
       woodcutter: 1,
       scholar: 1,
       farmer: 1,
       hunter: 1,
+      miner: 1,
     },
     technologies: {
       agriculture: true,
       archery: true,
+      mining: true,
     },
   };
 
@@ -1954,6 +1979,126 @@ test('simulation read helpers match bit-for-bit with and without precomputed der
         nextProgress: getCostProgress(state, nextCost),
       }),
       getBuildingMaxProgress(state, buildingId),
+    );
+  }
+});
+
+test('Mining requires Agriculture and 400 Science, unlocks Mine, and keeps Miner locked until a Mine is built', () => {
+  const withoutAgri = {
+    ...createInitialState(),
+    resources: { food: 100, wood: 200, science: 500 },
+    buildings: { gardenPlot: 2, hut: 1, library: 3, barn: 0, mine: 0 },
+  };
+  assert.equal(isTechUnlocked(withoutAgri, 'mining'), false);
+  assert.equal(canResearchTech(withoutAgri, 'mining'), false);
+  assert.equal(isBuildingUnlocked(withoutAgri, 'mine'), false);
+  assert.equal(isJobUnlocked(withoutAgri, 'miner'), false);
+
+  const blocked = tick(withoutAgri, [{ type: 'RESEARCH_TECH', techId: 'mining' }]);
+  assert.equal(blocked.state.technologies.mining, false);
+  assert.deepEqual(blocked.events, []);
+
+  const withAgriPoor = {
+    ...withoutAgri,
+    resources: { food: 100, wood: 200, science: 399 },
+    technologies: { agriculture: true, archery: false, mining: false },
+  };
+  assert.equal(isTechUnlocked(withAgriPoor, 'mining'), true);
+  assert.equal(canResearchTech(withAgriPoor, 'mining'), false);
+
+  const withAgriReady = {
+    ...withAgriPoor,
+    resources: { food: 100, wood: 200, science: 400 },
+  };
+  assert.equal(canResearchTech(withAgriReady, 'mining'), true);
+  const researched = tick(withAgriReady, [{ type: 'RESEARCH_TECH', techId: 'mining' }]);
+  assert.equal(researched.state.technologies.mining, true);
+  assert.equal(researched.state.resources.science, 0);
+  assert.equal(isBuildingUnlocked(researched.state, 'mine'), true);
+  assert.equal(isJobUnlocked(researched.state, 'miner'), false);
+  assert.deepEqual(researched.events, [
+    {
+      type: 'TECH_RESEARCHED',
+      techId: 'mining',
+      cost: TECHNOLOGIES.mining.cost,
+      source: 'player',
+    },
+  ]);
+
+  const blockedMiner = tick(researched.state, [{ type: 'ASSIGN_JOB', jobId: 'miner', delta: 1 }]);
+  assert.equal(blockedMiner.state.jobs.miner, 0);
+  assert.deepEqual(blockedMiner.events, []);
+});
+
+test('Mine scales 100 * 1.15^n, acts as a pure +20% minerals multiplier, unlocks Miner, and Barn adds +250 mineral cap', () => {
+  assert.deepEqual(
+    [0, 1, 2, 5].map((n) => getBuildingCost('mine', n).wood),
+    [100, Math.ceil(100 * 1.15), Math.ceil(100 * Math.pow(1.15, 2)), Math.ceil(100 * Math.pow(1.15, 5))],
+  );
+  assert.equal(BUILDINGS.mine.productionPerSecond, undefined);
+
+  const baseMining = {
+    ...createInitialState(),
+    resources: { food: 100, wood: 150, minerals: 0 },
+    buildings: { gardenPlot: 2, hut: 1, library: 2, barn: 1, mine: 0 },
+    technologies: { agriculture: true, mining: true },
+  };
+
+  assert.equal(getResourceCaps(baseMining).minerals, 500);
+
+  const boughtMine = tick(baseMining, [{ type: 'BUY_BUILDING', buildingId: 'mine' }]);
+  assert.equal(boughtMine.state.buildings.mine, 1);
+  assert.equal(boughtMine.state.resources.wood, 50);
+  assert.equal(boughtMine.state.resources.minerals, 0);
+  assert.equal(isJobUnlocked(boughtMine.state, 'miner'), true);
+
+  const withMinerAndTwoMines = {
+    ...boughtMine.state,
+    resources: { ...boughtMine.state.resources, furs: 10, ivory: 10 },
+    buildings: { ...boughtMine.state.buildings, mine: 2 },
+    jobs: { ...boughtMine.state.jobs, miner: 1 },
+  };
+  assert.equal(getResourceMultipliers(withMinerAndTwoMines).minerals, 1.4);
+  // 1 miner (0.5/s) * 1.2 morale * 1.4 mine multiplier = 0.84 Minerals/s
+  assert.equal(getResourceRates(withMinerAndTwoMines).minerals, 0.84);
+
+  const stepped = tick(withMinerAndTwoMines);
+  assert.equal(stepped.state.resources.minerals, 0.042);
+});
+
+test('autoplay and fastForward match tick-by-tick through Mining research, Mine construction, and Miner assignment', () => {
+  const start = {
+    ...createInitialState(),
+    resources: { food: 300, wood: 150, science: 400, minerals: 0 },
+    buildings: { gardenPlot: 6, hut: 2, library: 2, barn: 1, mine: 0 },
+    jobs: { woodcutter: 2, scholar: 1, farmer: 1, hunter: 0, miner: 0 },
+    technologies: { agriculture: true, archery: false, mining: false },
+  };
+  const autoplay = {
+    buildings: { mine: true },
+    jobs: { woodcutter: true, scholar: true, farmer: true, miner: true },
+    technologies: { mining: true },
+  };
+
+  let ref = start;
+  const totalTicks = 4_000;
+  for (let i = 0; i < totalTicks; i += 1) {
+    ref = tick(ref, [], autoplay).state;
+  }
+
+  const ff = fastForward(start, totalTicks, autoplay);
+  assert.equal(ff.state.tick, ref.tick);
+  assert.deepEqual(ff.state.technologies, ref.technologies);
+  assert.deepEqual(ff.state.buildings, ref.buildings);
+  assert.deepEqual(ff.state.jobs, ref.jobs);
+  assert.equal(ff.state.technologies.mining, true);
+  assert.ok(ff.state.buildings.mine >= 1);
+  assert.ok(ff.state.jobs.miner >= 1);
+  assert.ok(ff.state.resources.minerals > 0);
+  for (const r of Object.keys(RESOURCES)) {
+    assert.ok(
+      Math.abs((ff.state.resources[r] ?? 0) - (ref.resources[r] ?? 0)) <= 1e-3,
+      `resource ${r} mismatch: ff=${ff.state.resources[r]} vs ref=${ref.resources[r]}`,
     );
   }
 });

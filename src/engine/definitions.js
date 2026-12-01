@@ -49,6 +49,16 @@ export const RESOURCES = deepFreeze({
       ],
     },
   },
+  minerals: {
+    id: 'minerals',
+    name: 'Minerals',
+    description: 'Quarried stone and rough ore extracted from hillsides for durable construction and smithing.',
+    baseCap: 250,
+    initialAmount: 0,
+    requires: {
+      technologies: ['mining'],
+    },
+  },
   science: {
     id: 'science',
     name: 'Science',
@@ -154,7 +164,7 @@ export const BUILDINGS = deepFreeze({
   barn: {
     id: 'barn',
     name: 'Barn',
-    description: 'A timber storehouse that expands settlement storage for food and wood.',
+    description: 'A timber storehouse that expands settlement storage capacity for core resources.',
     baseCost: {
       wood: 50,
     },
@@ -162,9 +172,25 @@ export const BUILDINGS = deepFreeze({
     storageBonus: {
       food: 2500,
       wood: 200,
+      minerals: 250,
     },
     requires: {
       technologies: ['agriculture'],
+    },
+  },
+  mine: {
+    id: 'mine',
+    name: 'Mine',
+    description: 'Timber-braced shafts sunk into rocky ground to boost mineral extraction.',
+    baseCost: {
+      wood: 100,
+    },
+    costRatio: 1.15,
+    productionMultiplier: {
+      minerals: 0.2,
+    },
+    requires: {
+      technologies: ['mining'],
     },
   },
 });
@@ -237,6 +263,19 @@ export const JOBS = deepFreeze({
       stamina: 0.5,
     },
   },
+  miner: {
+    id: 'miner',
+    name: 'Miner',
+    description: 'Excavates stone and mineral veins from active mine shafts.',
+    requires: {
+      buildings: {
+        mine: 1,
+      },
+    },
+    productionPerSecond: {
+      minerals: 0.5,
+    },
+  },
 });
 
 export const TECHNOLOGIES = deepFreeze({
@@ -266,6 +305,18 @@ export const TECHNOLOGIES = deepFreeze({
       buildings: {
         library: 1,
       },
+    },
+  },
+  mining: {
+    id: 'mining',
+    name: 'Mining',
+    description: 'Shaft timbering and rock-breaking methods that open mineral veins and unlock the Mine.',
+    effectLabel: 'Unlocks Mine, Minerals',
+    cost: {
+      science: 400,
+    },
+    requires: {
+      technologies: ['agriculture'],
     },
   },
 });
