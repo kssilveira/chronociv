@@ -923,6 +923,7 @@ body {
   align-items: center;
   justify-content: space-between;
   gap: 0.75rem;
+  transition: opacity 120ms ease;
 }
 
 .resource-name-group {
@@ -991,6 +992,7 @@ body {
   background: #14171c;
   overflow: hidden;
   border: 1px solid var(--border-subtle);
+  transition: opacity 120ms ease;
 }
 
 .progress-track[hidden] {
@@ -1157,6 +1159,11 @@ body {
 .job-card.is-locked,
 .expedition-card.is-locked {
   opacity: 0.78;
+}
+
+.resource-card.is-locked .resource-header,
+.resource-card.is-locked .progress-track {
+  opacity: 0.52;
 }
 
 .building-card[hidden],

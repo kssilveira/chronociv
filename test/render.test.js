@@ -3377,4 +3377,8 @@ test('workforce job cards align with .card-main-row Auto-toggle layout and locke
     css,
     /\.job-card\.is-locked\s+\.job-title-group,\s*\.job-header:not\(:has\(\.job-step-btn:not\(:disabled\)\)\)\s+\.job-title-group\s*\{[^}]*opacity:\s*0\.52\s*;/,
   );
+  assert.match(
+    css,
+    /\.resource-card\.is-locked\s+\.resource-header,\s*\.resource-card\.is-locked\s+\.progress-track\s*\{[^}]*opacity:\s*0\.52\s*;/,
+  );
 });
