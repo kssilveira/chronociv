@@ -73,10 +73,10 @@ test('createInitialState starts with enough food to buy the first Garden Plot an
       ivory: 0,
       whiteStags: 0,
     },
-    buildings: { gardenPlot: 0, hut: 0, library: 0, barn: 0, pasture: 0, stagPasture: 0, mine: 0, smelter: 0 },
+    buildings: { gardenPlot: 0, hut: 0, library: 0, barn: 0, pasture: 0, stagPasture: 0, mine: 0, smelter: 0, academy: 0 },
     activeBuildings: { smelter: 0 },
     jobs: { woodcutter: 0, scholar: 0, farmer: 0, hunter: 0, miner: 0 },
-    technologies: { agriculture: false, archery: false, animalHusbandry: false, mining: false, metalWorking: false },
+    technologies: { agriculture: false, archery: false, animalHusbandry: false, mining: false, metalWorking: false, mathematics: false },
   });
 
   assert.equal(RESOURCES.food.initialAmount, 12);
@@ -222,11 +222,11 @@ test('tick is deterministic and does not mutate input state', () => {
 
 test('createDefaultAutoplay defaults all buildings, activeBuildings, recipes, jobs, technologies, and expeditions to false', () => {
   assert.deepEqual(createDefaultAutoplay(), {
-    buildings: { gardenPlot: false, hut: false, library: false, barn: false, pasture: false, stagPasture: false, mine: false, smelter: false },
+    buildings: { gardenPlot: false, hut: false, library: false, barn: false, pasture: false, stagPasture: false, mine: false, smelter: false, academy: false },
     activeBuildings: { smelter: false },
     recipes: { refineFood: false },
     jobs: { woodcutter: false, scholar: false, farmer: false, hunter: false, miner: false },
-    technologies: { agriculture: false, archery: false, animalHusbandry: false, mining: false, metalWorking: false },
+    technologies: { agriculture: false, archery: false, animalHusbandry: false, mining: false, metalWorking: false, mathematics: false },
     expeditions: { sendHunters: false },
   });
 });
@@ -1597,6 +1597,8 @@ test('fastForward simulates 365 days at 100x speed with all autoplay enabled qui
   assert.equal(ff.state.technologies.metalWorking, true);
   assert.ok(ff.state.buildings.smelter >= 1);
   assert.ok(ff.state.resources.iron > 0);
+  assert.equal(ff.state.technologies.mathematics, true);
+  assert.ok(ff.state.buildings.academy >= 1);
   assert.ok(ff.summary.expeditions.sendHunters > 1_000_000);
   assert.ok(Number.isFinite(ff.state.resources.whiteStags) && ff.state.resources.whiteStags >= 0);
   assert.ok(Number.isFinite(ff.state.resources.furs) && ff.state.resources.furs >= 0);
@@ -1938,6 +1940,7 @@ test('simulation read helpers match bit-for-bit with and without precomputed der
       stagPasture: 1,
       mine: 1,
       smelter: 1,
+      academy: 0,
     },
     activeBuildings: {
       smelter: 1,
@@ -1955,6 +1958,7 @@ test('simulation read helpers match bit-for-bit with and without precomputed der
       animalHusbandry: true,
       mining: true,
       metalWorking: true,
+      mathematics: false,
     },
   };
 
@@ -2732,6 +2736,201 @@ test('fastForward matches tick-by-tick simulation with Animal Husbandry, Pasture
     assert.ok(
       Math.abs((ff.state.resources[r] ?? 0) - (ref.resources[r] ?? 0)) <= 1e-3,
       `auto animalHusbandry ${r}: ff=${ff.state.resources[r]} vs ref=${ref.resources[r]}`,
+    );
+  }
+});
+
+test('Mathematics technology requires Mining, costs 1000 science, and unlocks Academy', () => {
+  const withoutMining = {
+    ...createInitialState(),
+    resources: { ...createInitialState().resources, science: 2000 },
+    buildings: { ...createInitialState().buildings, library: 5 },
+    technologies: { ...createInitialState().technologies, agriculture: true, mining: false },
+  };
+  assert.equal(isTechUnlocked(withoutMining, 'mathematics'), false);
+  assert.equal(canResearchTech(withoutMining, 'mathematics'), false);
+  assert.equal(isBuildingUnlocked(withoutMining, 'academy'), false);
+
+  const blocked = tick(withoutMining, [{ type: 'RESEARCH_TECH', techId: 'mathematics' }]);
+  assert.equal(blocked.state.technologies.mathematics, false);
+  assert.equal(blocked.events.length, 0);
+
+  const withMiningPoor = {
+    ...withoutMining,
+    resources: { ...withoutMining.resources, science: 999 },
+    technologies: { ...withoutMining.technologies, mining: true },
+  };
+  assert.equal(isTechUnlocked(withMiningPoor, 'mathematics'), true);
+  assert.equal(canResearchTech(withMiningPoor, 'mathematics'), false);
+
+  const withMiningReady = {
+    ...withMiningPoor,
+    resources: { ...withMiningPoor.resources, science: 1000 },
+  };
+  assert.equal(canResearchTech(withMiningReady, 'mathematics'), true);
+  const researched = tick(withMiningReady, [{ type: 'RESEARCH_TECH', techId: 'mathematics' }]);
+  assert.equal(researched.state.technologies.mathematics, true);
+  assert.equal(researched.state.resources.science, 0);
+  assert.equal(isBuildingUnlocked(researched.state, 'academy'), true);
+  assert.deepEqual(researched.events, [
+    {
+      type: 'TECH_RESEARCHED',
+      techId: 'mathematics',
+      cost: TECHNOLOGIES.mathematics.cost,
+      source: 'player',
+    },
+  ]);
+});
+
+test('Academy adds science cap and multiplier stacking with Library, and scales costs exponentially', () => {
+  const lockedState = {
+    ...createInitialState(),
+    resources: { ...createInitialState().resources, wood: 200, minerals: 200, science: 200 },
+    buildings: { ...createInitialState().buildings, library: 1 },
+  };
+  assert.equal(isBuildingUnlocked(lockedState, 'academy'), false);
+  const blockedBuy = tick(lockedState, [{ type: 'BUY_BUILDING', buildingId: 'academy' }]);
+  assert.equal(blockedBuy.state.buildings.academy, 0);
+
+  const unlockedState = {
+    ...lockedState,
+    buildings: { ...lockedState.buildings, hut: 1, library: 1 },
+    jobs: { ...lockedState.jobs, scholar: 1 },
+    technologies: { ...lockedState.technologies, mining: true, mathematics: true },
+  };
+  assert.equal(isBuildingUnlocked(unlockedState, 'academy'), true);
+  assert.deepEqual(getBuildingCost('academy', 0), { wood: 50, minerals: 70, science: 100 });
+  assert.deepEqual(getBuildingCost('academy', 1), {
+    wood: Math.ceil(50 * 1.15),
+    minerals: Math.ceil(70 * 1.15),
+    science: Math.ceil(100 * 1.15),
+  });
+
+  // Before Academy: 1 Library -> 200 science cap, 1.1x science multiplier, 0.44 science/s
+  assert.equal(getResourceCaps(unlockedState).science, 200);
+  assert.equal(getResourceMultipliers(unlockedState).science, 1.1);
+  assert.equal(getResourceRates(unlockedState).science, 0.44);
+
+  const bought = tick(unlockedState, [{ type: 'BUY_BUILDING', buildingId: 'academy' }]);
+  assert.equal(bought.state.buildings.academy, 1);
+  assert.equal(bought.state.resources.wood, 150);
+  assert.equal(bought.state.resources.minerals, 130);
+  assert.equal(getResourceCaps(bought.state).science, 700); // 200 + 500
+  assert.equal(getResourceMultipliers(bought.state).science, 1.3); // 1 + 0.1 + 0.2
+  assert.equal(getResourceRates(bought.state).science, 0.52); // 0.4 * 1.3
+  assert.equal(
+    bought.state.resources.science,
+    Math.round((100 + 0.52 / TICKS_PER_SECOND) * 1e6) / 1e6,
+  );
+  assert.deepEqual(bought.events, [
+    {
+      type: 'BUILDING_PURCHASED',
+      buildingId: 'academy',
+      count: 1,
+      cost: { wood: 50, minerals: 70, science: 100 },
+      source: 'player',
+    },
+  ]);
+});
+
+test('getBuildingMaxCount and getTimeToMaxBuilding handle Academy self-raising science cap cleanly', () => {
+  const barnSixState = {
+    ...createInitialState(),
+    buildings: {
+      ...createInitialState().buildings,
+      gardenPlot: 4,
+      hut: 2,
+      library: 29, // 5800 science cap
+      barn: 6, // 1400 wood cap, 1750 minerals cap
+    },
+    jobs: {
+      ...createInitialState().jobs,
+      woodcutter: 2,
+      scholar: 1,
+      miner: 1,
+    },
+    technologies: {
+      ...createInitialState().technologies,
+      agriculture: true,
+      mining: true,
+      mathematics: true,
+    },
+  };
+  // At Barn 6: 24th Academy costs 1245 wood / 1743 minerals <= 1400 / 1750; 25th costs 1432 / 2004 > caps
+  assert.equal(getBuildingMaxCount(barnSixState, 'academy'), 24);
+  const maxEta = getTimeToMaxBuilding(barnSixState, 'academy');
+  assert.equal(maxEta.status, 'waiting');
+  assert.equal(maxEta.maxCount, 24);
+  assert.ok(maxEta.seconds > 0);
+
+  // Even when wood and minerals caps are enormous, science cap (200 + 500*n) is overtaken by 100*1.15^n
+  const scienceBoundedState = {
+    ...barnSixState,
+    buildings: { ...barnSixState.buildings, library: 1, barn: 1000 },
+  };
+  const scienceMax = getBuildingMaxCount(scienceBoundedState, 'academy');
+  assert.ok(Number.isInteger(scienceMax) && scienceMax > 0 && scienceMax < 50);
+  const lastAffordableCost = getBuildingCost('academy', scienceMax - 1).science;
+  const firstBlockedCost = getBuildingCost('academy', scienceMax).science;
+  assert.ok(lastAffordableCost <= 200 + (scienceMax - 1) * 500);
+  assert.ok(firstBlockedCost > 200 + scienceMax * 500);
+});
+
+test('fastForward matches tick-by-tick simulation with Mathematics and Academy autoplay', () => {
+  const start = {
+    ...createInitialState(),
+    resources: {
+      ...createInitialState().resources,
+      food: 500,
+      wood: 150,
+      minerals: 200,
+      science: 990,
+    },
+    buildings: {
+      ...createInitialState().buildings,
+      gardenPlot: 5,
+      hut: 3, // 6 settlers
+      library: 5, // 1000 science cap
+      barn: 1,
+      mine: 2,
+    },
+    jobs: {
+      woodcutter: 2,
+      scholar: 2,
+      farmer: 1,
+      hunter: 0,
+      miner: 1,
+    },
+    technologies: {
+      ...createInitialState().technologies,
+      agriculture: true,
+      mining: true,
+      mathematics: false,
+    },
+  };
+  const autoplay = {
+    ...createDefaultAutoplay(false),
+    buildings: { academy: true },
+    jobs: { woodcutter: true, scholar: true, farmer: true, miner: true },
+    technologies: { mathematics: true },
+  };
+
+  let ref = start;
+  for (let i = 0; i < 10_000; i += 1) {
+    ref = tick(ref, [], autoplay).state;
+  }
+  const ff = fastForward(start, 10_000, autoplay);
+
+  assert.equal(ff.state.tick, ref.tick);
+  assert.deepEqual(ff.state.technologies, ref.technologies);
+  assert.deepEqual(ff.state.buildings, ref.buildings);
+  assert.deepEqual(ff.state.jobs, ref.jobs);
+  assert.equal(ff.state.technologies.mathematics, true);
+  assert.ok(ff.state.buildings.academy >= 1);
+  for (const r of Object.keys(RESOURCES)) {
+    assert.ok(
+      Math.abs((ff.state.resources[r] ?? 0) - (ref.resources[r] ?? 0)) <= 1e-3,
+      `auto mathematics ${r}: ff=${ff.state.resources[r]} vs ref=${ref.resources[r]}`,
     );
   }
 });

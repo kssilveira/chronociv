@@ -1425,8 +1425,12 @@ export function tick(state, actions = [], autoplay = null) {
 
   if (autoplay?.buildings && typeof autoplay.buildings === 'object') {
     for (const buildingId of Object.keys(BUILDINGS)) {
+      if (autoplay.buildings[buildingId] !== true || !isBuildingUnlocked(next, buildingId)) {
+        continue;
+      }
+      const owned = next.buildings[buildingId] ?? 0;
       if (
-        autoplay.buildings[buildingId] === true &&
+        canAfford(next, getBuildingCost(buildingId, owned)) &&
         !wouldBuildingMakeRateNegative(next, buildingId, autoplay)
       ) {
         tryBuyBuilding(next, buildingId, 'autoplay', events);
@@ -1566,15 +1570,15 @@ function hasImmediateAutoplayAction(state, autoplay) {
 
   if (autoplay.buildings && typeof autoplay.buildings === 'object') {
     for (const buildingId of Object.keys(BUILDINGS)) {
+      if (autoplay.buildings[buildingId] !== true || !isBuildingUnlocked(state, buildingId)) {
+        continue;
+      }
+      const owned = state.buildings?.[buildingId] ?? 0;
       if (
-        autoplay.buildings[buildingId] === true &&
-        isBuildingUnlocked(state, buildingId) &&
+        canAfford(state, getBuildingCost(buildingId, owned)) &&
         !wouldBuildingMakeRateNegative(state, buildingId, autoplay)
       ) {
-        const owned = state.buildings?.[buildingId] ?? 0;
-        if (canAfford(state, getBuildingCost(buildingId, owned))) {
-          return true;
-        }
+        return true;
       }
     }
   }
@@ -1683,20 +1687,6 @@ function getTicksUntilNextEvent(state, autoplay) {
     }
   }
 
-  if (autoplay?.buildings && typeof autoplay.buildings === 'object') {
-    for (const buildingId of Object.keys(BUILDINGS)) {
-      if (autoplay.buildings[buildingId] !== true) continue;
-      if (!isBuildingUnlocked(state, buildingId)) continue;
-      if (wouldBuildingMakeRateNegative(state, buildingId, autoplay)) continue;
-      const owned = state.buildings?.[buildingId] ?? 0;
-      const cost = getBuildingCost(buildingId, owned);
-      const ticks = getTicksUntilCostAffordable(state, cost, caps, rates);
-      if (ticks < minTicks) {
-        minTicks = ticks;
-      }
-    }
-  }
-
   if (autoplay?.recipes && typeof autoplay.recipes === 'object') {
     for (const [recipeId, def] of Object.entries(RECIPES)) {
       if (autoplay.recipes[recipeId] !== true) continue;
@@ -1730,6 +1720,19 @@ function getTicksUntilNextEvent(state, autoplay) {
       }
       const ticks = getTicksUntilCostAffordable(state, def.cost, caps, rates);
       if (ticks < minTicks) {
+        minTicks = ticks;
+      }
+    }
+  }
+
+  if (autoplay?.buildings && typeof autoplay.buildings === 'object') {
+    for (const buildingId of Object.keys(BUILDINGS)) {
+      if (autoplay.buildings[buildingId] !== true) continue;
+      if (!isBuildingUnlocked(state, buildingId)) continue;
+      const owned = state.buildings?.[buildingId] ?? 0;
+      const cost = getBuildingCost(buildingId, owned);
+      const ticks = getTicksUntilCostAffordable(state, cost, caps, rates);
+      if (ticks < minTicks && !wouldBuildingMakeRateNegative(state, buildingId, autoplay)) {
         minTicks = ticks;
       }
     }
@@ -1789,20 +1792,6 @@ function getSafeTicksBeforeOtherAutoplay(state, autoplay, caps, effPerTick, excl
     }
   }
 
-  if (autoplay?.buildings && typeof autoplay.buildings === 'object') {
-    for (const buildingId of Object.keys(BUILDINGS)) {
-      if (autoplay.buildings[buildingId] !== true) continue;
-      if (!isBuildingUnlocked(state, buildingId)) continue;
-      if (wouldBuildingMakeRateNegative(state, buildingId, autoplay)) continue;
-      const owned = state.buildings?.[buildingId] ?? 0;
-      const cost = getBuildingCost(buildingId, owned);
-      const t = getTicksUntilCostUnderRates(state, cost, caps, effPerTick);
-      if (Number.isFinite(t)) {
-        limit = Math.min(limit, Math.floor(t) - safetyTicks);
-      }
-    }
-  }
-
   if (autoplay?.recipes && typeof autoplay.recipes === 'object') {
     for (const [recipeId, def] of Object.entries(RECIPES)) {
       if (autoplay.recipes[recipeId] !== true) continue;
@@ -1837,6 +1826,22 @@ function getSafeTicksBeforeOtherAutoplay(state, autoplay, caps, effPerTick, excl
       const t = getTicksUntilCostUnderRates(state, def.cost, caps, effPerTick);
       if (Number.isFinite(t)) {
         limit = Math.min(limit, Math.floor(t) - safetyTicks);
+      }
+    }
+  }
+
+  if (autoplay?.buildings && typeof autoplay.buildings === 'object') {
+    for (const buildingId of Object.keys(BUILDINGS)) {
+      if (autoplay.buildings[buildingId] !== true) continue;
+      if (!isBuildingUnlocked(state, buildingId)) continue;
+      const owned = state.buildings?.[buildingId] ?? 0;
+      const cost = getBuildingCost(buildingId, owned);
+      const t = getTicksUntilCostUnderRates(state, cost, caps, effPerTick);
+      if (Number.isFinite(t)) {
+        const candidate = Math.floor(t) - safetyTicks;
+        if (candidate < limit && !wouldBuildingMakeRateNegative(state, buildingId, autoplay)) {
+          limit = candidate;
+        }
       }
     }
   }

@@ -255,6 +255,26 @@ export const BUILDINGS = deepFreeze({
       technologies: ['metalWorking'],
     },
   },
+  academy: {
+    id: 'academy',
+    name: 'Academy',
+    description: 'A stone hall of higher study that greatly expands science storage and accelerates scholarly research.',
+    baseCost: {
+      wood: 50,
+      minerals: 70,
+      science: 100,
+    },
+    costRatio: 1.15,
+    storageBonus: {
+      science: 500,
+    },
+    productionMultiplier: {
+      science: 0.2,
+    },
+    requires: {
+      technologies: ['mathematics'],
+    },
+  },
 });
 
 export const RECIPES = deepFreeze({
@@ -400,6 +420,18 @@ export const TECHNOLOGIES = deepFreeze({
     effectLabel: 'Unlocks Smelter, Iron',
     cost: {
       science: 800,
+    },
+    requires: {
+      technologies: ['mining'],
+    },
+  },
+  mathematics: {
+    id: 'mathematics',
+    name: 'Mathematics',
+    description: 'Formal geometry, accounting, and measurement methods that unlock the Academy for deeper research.',
+    effectLabel: 'Unlocks Academy',
+    cost: {
+      science: 1000,
     },
     requires: {
       technologies: ['mining'],
