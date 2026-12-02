@@ -73,10 +73,10 @@ test('createInitialState starts with enough food to buy the first Garden Plot an
       ivory: 0,
       whiteStags: 0,
     },
-    buildings: { gardenPlot: 0, hut: 0, library: 0, barn: 0, pasture: 0, stagPasture: 0, mine: 0, smelter: 0, academy: 0 },
+    buildings: { gardenPlot: 0, hut: 0, library: 0, barn: 0, pasture: 0, stagPasture: 0, mine: 0, smelter: 0, academy: 0, logHouse: 0, lumberMill: 0 },
     activeBuildings: { smelter: 0 },
     jobs: { woodcutter: 0, scholar: 0, farmer: 0, hunter: 0, miner: 0 },
-    technologies: { agriculture: false, archery: false, animalHusbandry: false, mining: false, metalWorking: false, mathematics: false },
+    technologies: { agriculture: false, archery: false, animalHusbandry: false, mining: false, metalWorking: false, mathematics: false, construction: false },
   });
 
   assert.equal(RESOURCES.food.initialAmount, 12);
@@ -222,11 +222,11 @@ test('tick is deterministic and does not mutate input state', () => {
 
 test('createDefaultAutoplay defaults all buildings, activeBuildings, recipes, jobs, technologies, and expeditions to false', () => {
   assert.deepEqual(createDefaultAutoplay(), {
-    buildings: { gardenPlot: false, hut: false, library: false, barn: false, pasture: false, stagPasture: false, mine: false, smelter: false, academy: false },
+    buildings: { gardenPlot: false, hut: false, library: false, barn: false, pasture: false, stagPasture: false, mine: false, smelter: false, academy: false, logHouse: false, lumberMill: false },
     activeBuildings: { smelter: false },
     recipes: { refineFood: false },
     jobs: { woodcutter: false, scholar: false, farmer: false, hunter: false, miner: false },
-    technologies: { agriculture: false, archery: false, animalHusbandry: false, mining: false, metalWorking: false, mathematics: false },
+    technologies: { agriculture: false, archery: false, animalHusbandry: false, mining: false, metalWorking: false, mathematics: false, construction: false },
     expeditions: { sendHunters: false },
   });
 });
@@ -1599,6 +1599,9 @@ test('fastForward simulates 365 days at 100x speed with all autoplay enabled qui
   assert.ok(ff.state.resources.iron > 0);
   assert.equal(ff.state.technologies.mathematics, true);
   assert.ok(ff.state.buildings.academy >= 1);
+  assert.equal(ff.state.technologies.construction, true);
+  assert.ok(ff.state.buildings.logHouse >= 1);
+  assert.ok(ff.state.buildings.lumberMill >= 1);
   assert.ok(ff.summary.expeditions.sendHunters > 1_000_000);
   assert.ok(Number.isFinite(ff.state.resources.whiteStags) && ff.state.resources.whiteStags >= 0);
   assert.ok(Number.isFinite(ff.state.resources.furs) && ff.state.resources.furs >= 0);
@@ -1941,6 +1944,8 @@ test('simulation read helpers match bit-for-bit with and without precomputed der
       mine: 1,
       smelter: 1,
       academy: 0,
+      logHouse: 0,
+      lumberMill: 0,
     },
     activeBuildings: {
       smelter: 1,
@@ -1959,6 +1964,7 @@ test('simulation read helpers match bit-for-bit with and without precomputed der
       mining: true,
       metalWorking: true,
       mathematics: false,
+      construction: false,
     },
   };
 
@@ -2931,6 +2937,293 @@ test('fastForward matches tick-by-tick simulation with Mathematics and Academy a
     assert.ok(
       Math.abs((ff.state.resources[r] ?? 0) - (ref.resources[r] ?? 0)) <= 1e-3,
       `auto mathematics ${r}: ff=${ff.state.resources[r]} vs ref=${ref.resources[r]}`,
+    );
+  }
+});
+
+test('Construction technology requires Mathematics and Metal Working, costs 1300 science, and unlocks Log House and Lumber Mill', () => {
+  const base = createInitialState();
+  const missingMetalWorking = {
+    ...base,
+    resources: { ...base.resources, science: 2000 },
+    buildings: { ...base.buildings, library: 8 },
+    technologies: {
+      ...base.technologies,
+      agriculture: true,
+      mining: true,
+      mathematics: true,
+      metalWorking: false,
+    },
+  };
+  assert.equal(isTechUnlocked(missingMetalWorking, 'construction'), false);
+  assert.equal(canResearchTech(missingMetalWorking, 'construction'), false);
+  assert.equal(isBuildingUnlocked(missingMetalWorking, 'logHouse'), false);
+  assert.equal(isBuildingUnlocked(missingMetalWorking, 'lumberMill'), false);
+
+  const missingMathematics = {
+    ...missingMetalWorking,
+    technologies: {
+      ...missingMetalWorking.technologies,
+      mathematics: false,
+      metalWorking: true,
+    },
+  };
+  assert.equal(isTechUnlocked(missingMathematics, 'construction'), false);
+  assert.equal(canResearchTech(missingMathematics, 'construction'), false);
+
+  const blocked = tick(missingMetalWorking, [{ type: 'RESEARCH_TECH', techId: 'construction' }]);
+  assert.equal(blocked.state.technologies.construction, false);
+  assert.equal(blocked.events.length, 0);
+
+  const bothPrereqsPoor = {
+    ...missingMetalWorking,
+    resources: { ...missingMetalWorking.resources, science: 1299 },
+    technologies: {
+      ...missingMetalWorking.technologies,
+      mathematics: true,
+      metalWorking: true,
+    },
+  };
+  assert.equal(isTechUnlocked(bothPrereqsPoor, 'construction'), true);
+  assert.equal(canResearchTech(bothPrereqsPoor, 'construction'), false);
+
+  const bothPrereqsReady = {
+    ...bothPrereqsPoor,
+    resources: { ...bothPrereqsPoor.resources, science: 1300 },
+  };
+  assert.equal(canResearchTech(bothPrereqsReady, 'construction'), true);
+  const researched = tick(bothPrereqsReady, [{ type: 'RESEARCH_TECH', techId: 'construction' }]);
+  assert.equal(researched.state.technologies.construction, true);
+  assert.equal(researched.state.resources.science, 0);
+  assert.equal(isBuildingUnlocked(researched.state, 'logHouse'), true);
+  assert.equal(isBuildingUnlocked(researched.state, 'lumberMill'), true);
+  assert.deepEqual(researched.events, [
+    {
+      type: 'TECH_RESEARCHED',
+      techId: 'construction',
+      cost: TECHNOLOGIES.construction.cost,
+      source: 'player',
+    },
+  ]);
+});
+
+test('Log House scales at 1.15x on wood and minerals, grants +1 settler and +50 max stamina, and respects autoplay food-upkeep safety', () => {
+  const lockedState = {
+    ...createInitialState(),
+    resources: { ...createInitialState().resources, food: 50, wood: 500, minerals: 500 },
+    buildings: { ...createInitialState().buildings, gardenPlot: 2, barn: 2 },
+  };
+  assert.equal(isBuildingUnlocked(lockedState, 'logHouse'), false);
+  const blockedBuy = tick(lockedState, [{ type: 'BUY_BUILDING', buildingId: 'logHouse' }]);
+  assert.equal(blockedBuy.state.buildings.logHouse, 0);
+
+  assert.deepEqual(getBuildingCost('logHouse', 0), { wood: 200, minerals: 250 });
+  assert.deepEqual(getBuildingCost('logHouse', 1), {
+    wood: Math.ceil(200 * 1.15),
+    minerals: Math.ceil(250 * 1.15),
+  });
+
+  // Base caps (200 wood / 250 minerals) allow 1 Log House; 6 Barns (1400 wood / 1750 minerals) allow 14
+  assert.equal(getBuildingMaxCount(createInitialState(), 'logHouse'), 1);
+  assert.equal(
+    getBuildingMaxCount(
+      { ...createInitialState(), buildings: { ...createInitialState().buildings, barn: 6 } },
+      'logHouse',
+    ),
+    14,
+  );
+
+  // Food-deficit safety: 1 garden plot (0.8/s) + 1 settler from Log House (0.6/s) = +0.2/s -> safe;
+  // 2nd Log House (1.2/s upkeep > 0.8/s) -> blocked by autoplay when no Farmer is available
+  const lowFoodState = {
+    ...createInitialState(),
+    resources: { ...createInitialState().resources, food: 50, wood: 500, minerals: 600 },
+    buildings: { ...createInitialState().buildings, gardenPlot: 1, barn: 2 },
+    technologies: {
+      ...createInitialState().technologies,
+      mathematics: true,
+      metalWorking: true,
+      construction: true,
+    },
+  };
+  const logHouseAutoplay = {
+    ...createDefaultAutoplay(false),
+    buildings: { logHouse: true },
+  };
+
+  assert.equal(wouldBuildingMakeRateNegative(lowFoodState, 'logHouse', logHouseAutoplay), false);
+  const firstAuto = tick(lowFoodState, [], logHouseAutoplay);
+  assert.equal(firstAuto.state.buildings.logHouse, 1);
+  assert.equal(getPopulation(firstAuto.state), 1);
+  assert.equal(getIdleSettlers(firstAuto.state), 1);
+  assert.equal(getResourceCaps(firstAuto.state).stamina, 150); // 100 base + 50
+  assert.equal(firstAuto.state.resources.wood, 300);
+  assert.equal(firstAuto.state.resources.minerals, 350);
+
+  assert.equal(wouldBuildingMakeRateNegative(firstAuto.state, 'logHouse', logHouseAutoplay), true);
+  const secondAuto = tick(firstAuto.state, [], logHouseAutoplay);
+  assert.equal(secondAuto.state.buildings.logHouse, 1);
+
+  // With Agriculture + Farmer autoplay enabled, a new settler can become a Farmer (+1.5 food/s > 0.6 upkeep)
+  const farmerSupportedState = {
+    ...firstAuto.state,
+    technologies: { ...firstAuto.state.technologies, agriculture: true },
+  };
+  const farmerSupportedAutoplay = {
+    ...logHouseAutoplay,
+    jobs: { farmer: true },
+  };
+  assert.equal(
+    wouldBuildingMakeRateNegative(farmerSupportedState, 'logHouse', farmerSupportedAutoplay),
+    false,
+  );
+  const secondWithFarmer = tick(farmerSupportedState, [], farmerSupportedAutoplay);
+  assert.equal(secondWithFarmer.state.buildings.logHouse, 2);
+  assert.equal(getPopulation(secondWithFarmer.state), 2);
+  assert.equal(getResourceCaps(secondWithFarmer.state).stamina, 200);
+});
+
+test('Lumber Mill scales at 1.15x on wood, minerals, and iron, multiplies wood output by +10% each, and expands sustainable active Smelters', () => {
+  const lockedState = {
+    ...createInitialState(),
+    resources: { ...createInitialState().resources, wood: 500, minerals: 500, iron: 100 },
+    buildings: { ...createInitialState().buildings, barn: 2 },
+  };
+  assert.equal(isBuildingUnlocked(lockedState, 'lumberMill'), false);
+  const blockedBuy = tick(lockedState, [{ type: 'BUY_BUILDING', buildingId: 'lumberMill' }]);
+  assert.equal(blockedBuy.state.buildings.lumberMill, 0);
+
+  assert.deepEqual(getBuildingCost('lumberMill', 0), { wood: 100, minerals: 250, iron: 50 });
+  assert.deepEqual(getBuildingCost('lumberMill', 1), {
+    wood: Math.ceil(100 * 1.15),
+    minerals: Math.ceil(250 * 1.15),
+    iron: Math.ceil(50 * 1.15),
+  });
+
+  // Base caps allow 1 Lumber Mill; 6 Barns (1400 wood / 1750 minerals / 350 iron) allow 14
+  assert.equal(getBuildingMaxCount(createInitialState(), 'lumberMill'), 1);
+  assert.equal(
+    getBuildingMaxCount(
+      { ...createInitialState(), buildings: { ...createInitialState().buildings, barn: 6 } },
+      'lumberMill',
+    ),
+    14,
+  );
+
+  // 1 Woodcutter = 0.2 wood/s; 1 Miner = 0.5 minerals/s; 2 Smelters need 0.2 wood/s and 0.4 minerals/s.
+  // Before Lumber Mill: only 1 Woodcutter (0.2 wood/s) supports 2 Smelters if we had 0.2, wait:
+  // with 3 Woodcutters = 0.6 wood/s -> supports 6 Smelters; adding 2 Lumber Mills (+20% wood) raises wood/s to 0.72 -> supports 7 Smelters!
+  const unlockedState = {
+    ...createInitialState(),
+    resources: { ...createInitialState().resources, food: 500, wood: 500, minerals: 800, iron: 200 },
+    buildings: {
+      ...createInitialState().buildings,
+      gardenPlot: 8,
+      hut: 4, // 8 settlers
+      barn: 2,
+      mine: 1,
+      smelter: 8,
+      lumberMill: 0,
+    },
+    jobs: {
+      ...createInitialState().jobs,
+      woodcutter: 3, // 0.6 wood/s
+      miner: 3, // 1.5 minerals/s * 1.2 = 1.8 minerals/s (enough for 9 smelters)
+      farmer: 2,
+    },
+    technologies: {
+      ...createInitialState().technologies,
+      agriculture: true,
+      mining: true,
+      metalWorking: true,
+      mathematics: true,
+      construction: true,
+    },
+  };
+
+  assert.equal(getResourceMultipliers(unlockedState).wood, 1);
+  assert.equal(getResourceRates(unlockedState).wood, 0.6);
+  assert.equal(getMaxSustainableActiveBuildings(unlockedState, 'smelter'), 6);
+
+  const afterOne = tick(unlockedState, [{ type: 'BUY_BUILDING', buildingId: 'lumberMill' }]);
+  assert.equal(afterOne.state.buildings.lumberMill, 1);
+  assert.equal(getResourceMultipliers(afterOne.state).wood, 1.1);
+  assert.equal(getResourceRates(afterOne.state).wood, 0.66); // 0.6 * 1.1
+  assert.equal(getMaxSustainableActiveBuildings(afterOne.state, 'smelter'), 6); // 0.66 / 0.1 = 6
+
+  const afterTwo = tick(afterOne.state, [{ type: 'BUY_BUILDING', buildingId: 'lumberMill' }]);
+  assert.equal(afterTwo.state.buildings.lumberMill, 2);
+  assert.equal(getResourceMultipliers(afterTwo.state).wood, 1.2);
+  assert.equal(getResourceRates(afterTwo.state).wood, 0.72); // 0.6 * 1.2
+  assert.equal(getMaxSustainableActiveBuildings(afterTwo.state, 'smelter'), 7); // 0.72 / 0.1 = 7
+});
+
+test('fastForward matches tick-by-tick simulation with Construction, Log House, and Lumber Mill autoplay', () => {
+  const start = {
+    ...createInitialState(),
+    resources: {
+      ...createInitialState().resources,
+      food: 500,
+      wood: 250,
+      minerals: 500,
+      iron: 100,
+      science: 1290,
+    },
+    buildings: {
+      ...createInitialState().buildings,
+      gardenPlot: 6,
+      hut: 3, // 6 settlers
+      library: 5,
+      academy: 1, // 1000 + 500 = 1500 science cap
+      barn: 2, // 600 wood, 750 minerals, 150 iron caps
+      mine: 2,
+      smelter: 1,
+    },
+    activeBuildings: {
+      smelter: 1,
+    },
+    jobs: {
+      woodcutter: 2,
+      scholar: 1,
+      farmer: 1,
+      hunter: 0,
+      miner: 2,
+    },
+    technologies: {
+      ...createInitialState().technologies,
+      agriculture: true,
+      mining: true,
+      metalWorking: true,
+      mathematics: true,
+      construction: false,
+    },
+  };
+  const autoplay = {
+    ...createDefaultAutoplay(false),
+    buildings: { logHouse: true, lumberMill: true },
+    activeBuildings: { smelter: true },
+    jobs: { woodcutter: true, scholar: true, farmer: true, miner: true },
+    technologies: { construction: true },
+  };
+
+  let ref = start;
+  for (let i = 0; i < 6_000; i += 1) {
+    ref = tick(ref, [], autoplay).state;
+  }
+  const ff = fastForward(start, 6_000, autoplay);
+
+  assert.equal(ff.state.tick, ref.tick);
+  assert.deepEqual(ff.state.technologies, ref.technologies);
+  assert.deepEqual(ff.state.buildings, ref.buildings);
+  assert.deepEqual(ff.state.activeBuildings, ref.activeBuildings);
+  assert.deepEqual(ff.state.jobs, ref.jobs);
+  assert.equal(ff.state.technologies.construction, true);
+  assert.ok(ff.state.buildings.logHouse >= 1);
+  assert.ok(ff.state.buildings.lumberMill >= 1);
+  for (const r of Object.keys(RESOURCES)) {
+    assert.ok(
+      Math.abs((ff.state.resources[r] ?? 0) - (ref.resources[r] ?? 0)) <= 1e-4,
+      `auto construction ${r}: ff=${ff.state.resources[r]} vs ref=${ref.resources[r]}`,
     );
   }
 });

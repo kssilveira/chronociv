@@ -275,6 +275,40 @@ export const BUILDINGS = deepFreeze({
       technologies: ['mathematics'],
     },
   },
+  logHouse: {
+    id: 'logHouse',
+    name: 'Log House',
+    description: 'A hewn-timber home built on stone foundations that steadily expands settlement population.',
+    baseCost: {
+      wood: 200,
+      minerals: 250,
+    },
+    costRatio: 1.15,
+    housing: 1,
+    storageBonus: {
+      stamina: 50,
+    },
+    requires: {
+      technologies: ['construction'],
+    },
+  },
+  lumberMill: {
+    id: 'lumberMill',
+    name: 'Lumber Mill',
+    description: 'An iron-bladed sawmill that processes felled timber more efficiently, boosting wood output.',
+    baseCost: {
+      wood: 100,
+      minerals: 250,
+      iron: 50,
+    },
+    costRatio: 1.15,
+    productionMultiplier: {
+      wood: 0.1,
+    },
+    requires: {
+      technologies: ['construction'],
+    },
+  },
 });
 
 export const RECIPES = deepFreeze({
@@ -435,6 +469,18 @@ export const TECHNOLOGIES = deepFreeze({
     },
     requires: {
       technologies: ['mining'],
+    },
+  },
+  construction: {
+    id: 'construction',
+    name: 'Construction',
+    description: 'Joinery, framing, and timber-milling techniques that unlock the Log House and Lumber Mill.',
+    effectLabel: 'Unlocks Log House, Lumber Mill',
+    cost: {
+      science: 1300,
+    },
+    requires: {
+      technologies: ['mathematics', 'metalWorking'],
     },
   },
 });

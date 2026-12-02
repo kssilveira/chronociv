@@ -890,7 +890,7 @@ test('timeline tabs render compact 2-item summaries, full hover tooltips, and no
   oneTechDeficitState.resources.wood = 50;
   oneTechDeficitState.resources.science = 20;
 
-  // 6. 6/6 Techs researched + luxury decay only (no non-luxury deficit)
+  // 6. 7/7 Techs researched + luxury decay only (no non-luxury deficit)
   const allTechsLuxuryDecayState = createInitialState();
   allTechsLuxuryDecayState.buildings.gardenPlot = 5; // +4.0 Food/s > 2.4 Food/s upkeep
   allTechsLuxuryDecayState.buildings.hut = 2; // 4 settlers
@@ -901,6 +901,7 @@ test('timeline tabs render compact 2-item summaries, full hover tooltips, and no
   allTechsLuxuryDecayState.technologies.mining = true;
   allTechsLuxuryDecayState.technologies.metalWorking = true;
   allTechsLuxuryDecayState.technologies.mathematics = true;
+  allTechsLuxuryDecayState.technologies.construction = true;
   allTechsLuxuryDecayState.resources.food = 600;
   allTechsLuxuryDecayState.resources.wood = 80;
   allTechsLuxuryDecayState.resources.furs = 25; // decays at -0.08/s, luxury only!
@@ -933,33 +934,33 @@ test('timeline tabs render compact 2-item summaries, full hover tooltips, and no
   assert.equal(t2.metaEl.textContent, '250 Food · 5 Wood');
   assert.equal(t3.metaEl.textContent, '2 Pop · 18 Wood');
   assert.equal(t4.metaEl.textContent, '2 Pop · 1.5K Sci');
-  assert.equal(t5.metaEl.textContent, '4 Pop · 1/6 Techs');
-  assert.equal(t6.metaEl.textContent, '4 Pop · 6/6 Techs');
+  assert.equal(t5.metaEl.textContent, '4 Pop · 1/7 Techs');
+  assert.equal(t6.metaEl.textContent, '4 Pop · 7/7 Techs');
 
   // Tooltip datasets live on selectBtn (never tab root)
   assert.equal(t1.tab.dataset.tooltip, undefined);
   assert.equal(t1.selectBtn.dataset.tooltip, 'Food: 12');
   assert.equal(t1.selectBtn.dataset.tooltipEffect, '0 Garden Plots');
-  assert.equal(t1.selectBtn.dataset.tooltipStatus, 'Techs: 0/6');
+  assert.equal(t1.selectBtn.dataset.tooltipStatus, 'Techs: 0/7');
   assert.equal(t1.selectBtn.dataset.tooltipStatusTone, 'muted');
   assert.equal(t1.selectBtn.dataset.tooltipMax, '');
 
-  assert.equal(t4.selectBtn.dataset.tooltipStatus, 'Techs: 0/6');
+  assert.equal(t4.selectBtn.dataset.tooltipStatus, 'Techs: 0/7');
   assert.match(t4.selectBtn.dataset.tooltip, /Science: 1\.5K \(\+0\.72\/s\)/);
   assert.equal(t4.selectBtn.dataset.tooltipEffect, '2 Settlers (1 idle) · Morale 100%');
 
   // Non-luxury Food deficit triggers badge, .is-deficit, and tooltipMax alert
   assert.equal(t5.deficitBadge.hidden, false);
   assert.equal(t5.tab.classList.contains('is-deficit'), true);
-  assert.equal(t5.selectBtn.dataset.tooltipStatus, 'Techs: 1/6');
+  assert.equal(t5.selectBtn.dataset.tooltipStatus, 'Techs: 1/7');
   assert.equal(t5.selectBtn.dataset.tooltipStatusTone, 'active');
   assert.equal(t5.selectBtn.dataset.tooltipMax, 'Deficit: Food (-2.4/s)');
   assert.equal(t5.selectBtn.dataset.tooltipMaxTone, 'deficit');
 
-  // Luxury-only decay (Furs) does NOT trigger deficit badge or .is-deficit, and 6/6 techs has ready tone
+  // Luxury-only decay (Furs) does NOT trigger deficit badge or .is-deficit, and 7/7 techs has ready tone
   assert.equal(t6.deficitBadge.hidden, true);
   assert.equal(t6.tab.classList.contains('is-deficit'), false);
-  assert.equal(t6.selectBtn.dataset.tooltipStatus, 'Techs: 6/6');
+  assert.equal(t6.selectBtn.dataset.tooltipStatus, 'Techs: 7/7');
   assert.equal(t6.selectBtn.dataset.tooltipStatusTone, 'ready');
   assert.equal(t6.selectBtn.dataset.tooltipEffect, '4 Settlers (4 idle) · Morale 110%');
   assert.equal(t6.selectBtn.dataset.tooltipMax, '');
@@ -1180,6 +1181,7 @@ test('Hide locked/max timeline toggle replaces Hide researched, filters per time
   maxedState.technologies.mining = true;
   maxedState.technologies.metalWorking = true;
   maxedState.technologies.mathematics = true;
+  maxedState.technologies.construction = true;
   maxedState.buildings.barn = 6; // maxed at 1400 wood cap (7th costs 1437)
   maxedState.buildings.gardenPlot = 52; // maxed at 16000 food cap (53rd costs 17245)
   maxedState.buildings.hut = 9; // maxed at 1400 wood cap (10th costs 2560)
@@ -1188,6 +1190,8 @@ test('Hide locked/max timeline toggle replaces Hide researched, filters per time
   maxedState.buildings.mine = 19; // maxed at 1400 wood cap (20th costs 1424)
   maxedState.buildings.smelter = 16; // maxed at 1750 minerals cap (17th costs 1872)
   maxedState.buildings.academy = 24; // maxed at 1400 wood / 1750 minerals cap (25th costs 1432 / 2004)
+  maxedState.buildings.logHouse = 14; // maxed at 1400 wood / 1750 minerals cap (15th costs 1416 / 1769)
+  maxedState.buildings.lumberMill = 14; // maxed at 1750 minerals / 350 iron cap (15th costs 1769 / 354)
   maxedState.resources.wood = 1400; // Full wood -> Refine Food has no room
 
   const timelines = [
@@ -1228,6 +1232,8 @@ test('Hide locked/max timeline toggle replaces Hide researched, filters per time
   const stagPastureCard = findCardByTitle(structuresGroup, 'Stag Pasture');
   const smelterCard = findCardByTitle(structuresGroup, 'Smelter');
   const academyCard = findCardByTitle(structuresGroup, 'Academy');
+  const logHouseCard = findCardByTitle(structuresGroup, 'Log House');
+  const lumberMillCard = findCardByTitle(structuresGroup, 'Lumber Mill');
   const woodcutterCard = findCardByTitle(workforceGroup, 'Woodcutter');
   const farmerCard = findCardByTitle(workforceGroup, 'Farmer');
   const hunterCard = findCardByTitle(workforceGroup, 'Hunter');
@@ -1325,6 +1331,8 @@ test('Hide locked/max timeline toggle replaces Hide researched, filters per time
   assert.equal(stagPastureCard.hidden, false); // unbounded building remains visible when unlocked
   assert.equal(smelterCard.hidden, false); // toggleable owned building remains visible when maxed
   assert.equal(academyCard.hidden, true);
+  assert.equal(logHouseCard.hidden, true);
+  assert.equal(lumberMillCard.hidden, true);
   assert.equal(structuresGroup.hidden, false);
   assert.equal(refiningGroup.hidden, true);
   assert.equal(researchGroup.hidden, true);
@@ -1371,6 +1379,8 @@ test('Hide locked/max timeline toggle replaces Hide researched, filters per time
   assert.equal(smelterCard.hidden, true);
   assert.equal(stagPastureCard.hidden, true);
   assert.equal(academyCard.hidden, true);
+  assert.equal(logHouseCard.hidden, true);
+  assert.equal(lumberMillCard.hidden, true);
   assert.equal(structuresGroup.hidden, true);
   assert.equal(researchGroup.hidden, false);
 
@@ -2481,4 +2491,91 @@ test('render displays Mathematics tech and Academy building cards, effects, cost
   const scienceRateEl = findOne(scienceCard, (el) => el.classList?.contains('resource-rate'));
   assert.equal(scienceAmountEl.textContent, '0.0 / 700');
   assert.equal(scienceRateEl.textContent, '+0.52/s');
+});
+
+test('render displays Construction tech, Log House, and Lumber Mill cards, effects, costs, and live updates', (t) => {
+  const prevDocument = globalThis.document;
+  const prevWindow = globalThis.window;
+  const { root, documentStub, windowStub } = createDomStub();
+
+  globalThis.document = documentStub;
+  globalThis.window = windowStub;
+  t.after(() => {
+    globalThis.document = prevDocument;
+    globalThis.window = prevWindow;
+  });
+
+  const ui = mountUI(root, {
+    initialHideLockedOrMaxByTimeline: { t1: false },
+  });
+
+  const state = createInitialState();
+  state.buildings.hut = 1; // 2 settlers, +50 stamina cap
+  state.buildings.library = 2; // 400 science cap
+  state.buildings.academy = 1; // +500 science cap (900 total)
+  state.jobs.woodcutter = 1; // 0.2 wood/s
+  state.technologies.agriculture = true;
+  state.technologies.archery = true;
+  state.technologies.mining = true;
+
+  const timelines = [
+    { id: 't1', name: 'T1', state, autoplay: createDefaultAutoplay(), speed: 1 },
+  ];
+  ui.update({ version: 1, activeTimelineId: 't1', nextNumber: 2, timelines });
+
+  const findCard = (cardClass, titleClass, title) =>
+    findAll(root, (el) => el.classList?.contains(cardClass)).find((card) =>
+      findOne(card, (el) => el.classList?.contains(titleClass) && el.textContent === title),
+    );
+
+  const constructionCard = findCard('tech-card', 'btn-title', 'Construction');
+  const logHouseCard = findCard('building-card', 'btn-title', 'Log House');
+  const lumberMillCard = findCard('building-card', 'btn-title', 'Lumber Mill');
+  const staminaCard = findCard('resource-card', 'resource-name', 'Stamina');
+  const woodCard = findCard('resource-card', 'resource-name', 'Wood');
+  const workforceStats = findOne(root, (el) => el.classList?.contains('workforce-stats'));
+  assert.ok(
+    constructionCard && logHouseCard && lumberMillCard && staminaCard && woodCard && workforceStats,
+  );
+
+  assert.equal(constructionCard.classList.contains('is-locked'), true);
+  assert.equal(constructionCard.dataset.tooltipStatus, 'Requires Mathematics, Metal Working');
+  assert.equal(constructionCard.dataset.tooltipEffect, 'Unlocks Log House, Lumber Mill');
+  assert.equal(constructionCard.dataset.tooltipCost, 'Cost: 1,300 Science');
+
+  assert.equal(logHouseCard.classList.contains('is-locked'), true);
+  assert.equal(logHouseCard.dataset.tooltipStatus, 'Requires Construction');
+  assert.equal(logHouseCard.dataset.tooltipEffect, '+50 Max Stamina · +1 Settler (-0.6 Food/s)');
+  assert.equal(logHouseCard.dataset.tooltipCost, 'Cost: 200 Wood, 250 Minerals');
+
+  assert.equal(lumberMillCard.classList.contains('is-locked'), true);
+  assert.equal(lumberMillCard.dataset.tooltipStatus, 'Requires Construction');
+  assert.equal(lumberMillCard.dataset.tooltipEffect, '+10% Wood');
+  assert.equal(lumberMillCard.dataset.tooltipCost, 'Cost: 100 Wood, 250 Minerals, 50 Iron');
+
+  // Unlock Mathematics + Metal Working -> Construction unlocks (capped at 900 < 1300 science)
+  state.technologies.mathematics = true;
+  state.technologies.metalWorking = true;
+  ui.update({ version: 1, activeTimelineId: 't1', nextNumber: 2, timelines });
+  assert.equal(constructionCard.classList.contains('is-locked'), false);
+  assert.equal(constructionCard.dataset.tooltipStatus, 'Exceeds cap');
+
+  // Research Construction and build 1 Log House + 1 Lumber Mill
+  state.technologies.construction = true;
+  state.buildings.logHouse = 1;
+  state.buildings.lumberMill = 1;
+  ui.update({ version: 1, activeTimelineId: 't1', nextNumber: 2, timelines });
+
+  assert.equal(constructionCard.classList.contains('is-researched'), true);
+  assert.equal(logHouseCard.classList.contains('is-locked'), false);
+  assert.equal(lumberMillCard.classList.contains('is-locked'), false);
+
+  const staminaAmountEl = findOne(staminaCard, (el) => el.classList?.contains('resource-amount'));
+  const woodRateEl = findOne(woodCard, (el) => el.classList?.contains('resource-rate'));
+  const statTexts = findAll(workforceStats, (el) => el.classList?.contains('workforce-stat')).map(
+    (el) => el.textContent,
+  );
+  assert.equal(staminaAmountEl.textContent, '0 / 200'); // 100 base + 50 hut + 50 logHouse
+  assert.equal(woodRateEl.textContent, '+0.22/s'); // 0.2 * 1.1
+  assert.deepEqual(statTexts, ['Settlers: 3', 'Idle: 2']);
 });
