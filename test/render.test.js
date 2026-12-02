@@ -981,7 +981,7 @@ test('timeline tabs render compact 2-item summaries, full hover tooltips, and no
   assert.match(css, /\.ui-tooltip-desc\s*\{[^}]*white-space:\s*pre-line\s*;/);
 });
 
-test('researched tech cards omit the Researched badge while keeping researched state and tooltip', async (t) => {
+test('researched tech cards and purchased upgrade cards show grey Researched/Upgraded badges and empty progress bars', async (t) => {
   const prevDocument = globalThis.document;
   const prevWindow = globalThis.window;
   const { root, documentStub, windowStub } = createDomStub();
@@ -994,41 +994,122 @@ test('researched tech cards omit the Researched badge while keeping researched s
   });
 
   const ui = mountUI(root, {
-    initialHideLockedOrMaxByTimeline: { 'timeline-1': false },
+    initialHideLockedOrMaxByTimeline: { 'timeline-1': false, 'timeline-2': false },
   });
-  const state = createInitialState();
-  state.technologies.agriculture = true;
+  const completedState = createInitialState();
+  completedState.buildings.library = 1;
+  completedState.buildings.workshop = 1;
+  completedState.technologies.agriculture = true;
+  completedState.upgrades.foodEnrichment = true;
 
-  ui.update({
-    version: 1,
-    activeTimelineId: 'timeline-1',
-    nextNumber: 2,
-    timelines: [
-      {
-        id: 'timeline-1',
-        name: 'Timeline 1',
-        state,
-        autoplay: createDefaultAutoplay(),
-        speed: 1,
-      },
-    ],
-  });
+  const freshState = createInitialState();
+
+  const timelines = [
+    {
+      id: 'timeline-1',
+      name: 'Timeline 1',
+      state: completedState,
+      autoplay: createDefaultAutoplay(),
+      speed: 1,
+    },
+    {
+      id: 'timeline-2',
+      name: 'Timeline 2',
+      state: freshState,
+      autoplay: createDefaultAutoplay(),
+      speed: 1,
+    },
+  ];
+
+  ui.update({ version: 1, activeTimelineId: 'timeline-1', nextNumber: 3, timelines });
 
   const techCards = findAll(root, (el) => el.classList?.contains('tech-card'));
   const agricultureCard = techCards.find((card) =>
     findOne(card, (el) => el.classList?.contains('btn-title') && el.textContent === 'Agriculture'),
   );
-  assert.ok(agricultureCard, 'Agriculture tech card should be mounted');
+  const archeryCard = techCards.find((card) =>
+    findOne(card, (el) => el.classList?.contains('btn-title') && el.textContent === 'Archery'),
+  );
+  assert.ok(agricultureCard && archeryCard, 'Tech cards should be mounted');
 
-  assert.equal(findOne(agricultureCard, (el) => el.classList?.contains('tech-status-badge')), null);
-  const header = findOne(agricultureCard, (el) => el.classList?.contains('building-header'));
-  assert.equal(header.children.length, 1);
-  assert.equal(header.children[0].textContent, 'Agriculture');
+  const techHeader = findOne(agricultureCard, (el) => el.classList?.contains('building-header'));
+  const techBadge = findOne(agricultureCard, (el) => el.classList?.contains('status-pill'));
+  const techBtn = findOne(agricultureCard, (el) => el.classList?.contains('building-btn'));
+  const techFill = findOne(agricultureCard, (el) => el.classList?.contains('building-progress-fill'));
+
+  assert.equal(techHeader.children.length, 2);
+  assert.equal(techHeader.children[0].textContent, 'Agriculture');
+  assert.ok(techBadge);
+  assert.equal(techBadge.classList.contains('status-complete'), true);
+  assert.equal(techBadge.textContent, 'Researched');
+  assert.equal(techBadge.hidden, false);
   assert.equal(agricultureCard.classList.contains('is-researched'), true);
+  assert.equal(techBtn.disabled, true);
+  assert.equal(techBtn.classList.contains('is-affordable'), false);
+  assert.equal(techFill.style.width, '0%');
+  assert.equal(techFill.classList.contains('is-ready'), false);
+  assert.equal(techFill.classList.contains('is-waiting'), false);
+  assert.equal(techFill.classList.contains('is-capped'), false);
   assert.equal(agricultureCard.dataset.tooltipStatus, 'Researched');
+
+  const archeryBadge = findOne(archeryCard, (el) => el.classList?.contains('status-pill'));
+  assert.ok(archeryBadge);
+  assert.equal(archeryBadge.hidden, true);
+
+  const upgradeCards = findAll(root, (el) => el.classList?.contains('upgrade-card'));
+  const foodEnrichCard = upgradeCards.find((card) =>
+    findOne(card, (el) => el.classList?.contains('btn-title') && el.textContent === 'Food Enrichment'),
+  );
+  const mineralHoesCard = upgradeCards.find((card) =>
+    findOne(card, (el) => el.classList?.contains('btn-title') && el.textContent === 'Mineral Hoes'),
+  );
+  assert.ok(foodEnrichCard && mineralHoesCard, 'Upgrade cards should be mounted');
+
+  const upgradeHeader = findOne(foodEnrichCard, (el) => el.classList?.contains('building-header'));
+  const upgradeBadge = findOne(foodEnrichCard, (el) => el.classList?.contains('status-pill'));
+  const upgradeBtn = findOne(foodEnrichCard, (el) => el.classList?.contains('building-btn'));
+  const upgradeFill = findOne(foodEnrichCard, (el) => el.classList?.contains('building-progress-fill'));
+
+  assert.equal(upgradeHeader.children.length, 2);
+  assert.equal(upgradeHeader.children[0].textContent, 'Food Enrichment');
+  assert.ok(upgradeBadge);
+  assert.equal(upgradeBadge.classList.contains('status-complete'), true);
+  assert.equal(upgradeBadge.textContent, 'Upgraded');
+  assert.equal(upgradeBadge.hidden, false);
+  assert.equal(foodEnrichCard.classList.contains('is-purchased'), true);
+  assert.equal(upgradeBtn.disabled, true);
+  assert.equal(upgradeBtn.classList.contains('is-affordable'), false);
+  assert.equal(upgradeFill.style.width, '0%');
+  assert.equal(upgradeFill.classList.contains('is-ready'), false);
+  assert.equal(upgradeFill.classList.contains('is-waiting'), false);
+  assert.equal(upgradeFill.classList.contains('is-capped'), false);
+  assert.equal(foodEnrichCard.dataset.tooltipStatus, 'Purchased');
+
+  const mineralHoesBadge = findOne(mineralHoesCard, (el) => el.classList?.contains('status-pill'));
+  assert.ok(mineralHoesBadge);
+  assert.equal(mineralHoesBadge.hidden, true);
+
+  // Switch to fresh timeline: badges hide again
+  ui.update({ version: 1, activeTimelineId: 'timeline-2', nextNumber: 3, timelines });
+  assert.equal(techBadge.hidden, true);
+  assert.equal(agricultureCard.classList.contains('is-researched'), false);
+  assert.equal(upgradeBadge.hidden, true);
+  assert.equal(foodEnrichCard.classList.contains('is-purchased'), false);
 
   const css = await readFile(new URL('../src/styles/main.css', import.meta.url), 'utf8');
   assert.equal(css.includes('.tech-status-badge'), false);
+  assert.match(
+    css,
+    /\.status-complete\s*\{[^}]*color:\s*var\(--text-secondary\)\s*;[^}]*background:\s*var\(--bg-canvas\)\s*;[^}]*border:\s*1px solid var\(--border-subtle\)\s*;/,
+  );
+  assert.match(
+    css,
+    /\.tech-card\.is-researched,\s*\.upgrade-card\.is-locked,\s*\.upgrade-card\.is-purchased,[^}]*opacity:\s*0\.78\s*;/,
+  );
+  assert.doesNotMatch(
+    css,
+    /\.tech-card\.is-researched,\s*\.upgrade-card\.is-purchased\s*\{\s*border-color:\s*rgba\(111,\s*185,\s*143/,
+  );
 });
 
 test('Auto all toggle reflects off, partial, and all-on states per timeline and emits onToggleAllAuto', (t) => {

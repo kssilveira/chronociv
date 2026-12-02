@@ -1201,7 +1201,9 @@ export function mountUI(
 
     const cardHeader = el('div', 'building-header');
     const cardTitle = el('span', 'btn-title', def.name);
-    cardHeader.append(cardTitle);
+    const statusBadge = el('span', 'status-pill status-complete', 'Researched');
+    statusBadge.hidden = true;
+    cardHeader.append(cardTitle, statusBadge);
 
     button.append(cardHeader);
     button.addEventListener('click', () => {
@@ -1227,6 +1229,7 @@ export function mountUI(
       def,
       card,
       button,
+      statusBadge,
       progressFill,
       autoToggle,
       autoCheckbox,
@@ -1270,7 +1273,9 @@ export function mountUI(
 
     const cardHeader = el('div', 'building-header');
     const cardTitle = el('span', 'btn-title', def.name);
-    cardHeader.append(cardTitle);
+    const statusBadge = el('span', 'status-pill status-complete', 'Upgraded');
+    statusBadge.hidden = true;
+    cardHeader.append(cardTitle, statusBadge);
 
     button.append(cardHeader);
     button.addEventListener('click', () => {
@@ -1296,6 +1301,7 @@ export function mountUI(
       def,
       card,
       button,
+      statusBadge,
       progressFill,
       autoToggle,
       autoCheckbox,
@@ -2386,15 +2392,15 @@ export function mountUI(
       const autoEnabled = Boolean(autoplay?.technologies?.[techId]);
 
       card.hideWhenFiltered = researched || !unlocked;
+      card.statusBadge.hidden = !researched;
       card.card.classList.toggle('is-researched', researched);
       card.card.classList.toggle('is-locked', !researched && !unlocked);
 
       if (researched) {
         card.button.disabled = true;
         card.button.classList.remove('is-affordable');
-        card.progressFill.style.width = '100%';
-        card.progressFill.classList.add('is-ready');
-        card.progressFill.classList.remove('is-waiting', 'is-capped');
+        card.progressFill.style.width = '0%';
+        card.progressFill.classList.remove('is-ready', 'is-waiting', 'is-capped');
         setTooltipStatus(card.card, 'Researched', 'ready');
       } else if (!unlocked) {
         card.button.disabled = true;
@@ -2436,15 +2442,15 @@ export function mountUI(
       const autoEnabled = Boolean(autoplay?.upgrades?.[upgradeId]);
 
       card.hideWhenFiltered = purchased || !unlocked;
+      card.statusBadge.hidden = !purchased;
       card.card.classList.toggle('is-purchased', purchased);
       card.card.classList.toggle('is-locked', !purchased && !unlocked);
 
       if (purchased) {
         card.button.disabled = true;
         card.button.classList.remove('is-affordable');
-        card.progressFill.style.width = '100%';
-        card.progressFill.classList.add('is-ready');
-        card.progressFill.classList.remove('is-waiting', 'is-capped');
+        card.progressFill.style.width = '0%';
+        card.progressFill.classList.remove('is-ready', 'is-waiting', 'is-capped');
         setTooltipStatus(card.card, 'Purchased', 'ready');
       } else if (!unlocked) {
         card.button.disabled = true;

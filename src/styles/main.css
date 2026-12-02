@@ -939,6 +939,7 @@ body {
 }
 
 .status-pill {
+  flex-shrink: 0;
   font-size: 0.72rem;
   font-weight: 700;
   text-transform: uppercase;
@@ -951,6 +952,12 @@ body {
   color: var(--accent-danger);
   background: var(--accent-danger-dim);
   border: 1px solid rgba(217, 107, 107, 0.42);
+}
+
+.status-complete {
+  color: var(--text-secondary);
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-subtle);
 }
 
 .status-pill[hidden] {
@@ -1146,16 +1153,13 @@ body {
   cursor: not-allowed;
 }
 
-.tech-card.is-researched,
-.upgrade-card.is-purchased {
-  border-color: rgba(111, 185, 143, 0.45);
-}
-
 .resource-card.is-locked,
 .building-card.is-locked,
 .recipe-card.is-locked,
 .tech-card.is-locked,
+.tech-card.is-researched,
 .upgrade-card.is-locked,
+.upgrade-card.is-purchased,
 .job-card.is-locked,
 .expedition-card.is-locked,
 .crafting-summary.is-locked,
