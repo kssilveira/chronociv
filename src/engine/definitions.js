@@ -88,6 +88,17 @@ export const RESOURCES = deepFreeze({
       upgrades: ['goldOre'],
     },
   },
+  coal: {
+    id: 'coal',
+    name: 'Coal',
+    description: 'Dense mineral fuel excavated from deep shafts and coking hearths for steelmaking.',
+    baseCap: 60,
+    initialAmount: 0,
+    displayDecimals: 2,
+    requires: {
+      any: [{ upgrades: ['deepMining'] }, { upgrades: ['coalFurnace'] }],
+    },
+  },
   science: {
     id: 'science',
     name: 'Science',
@@ -170,6 +181,26 @@ export const RESOURCES = deepFreeze({
     id: 'plate',
     name: 'Plate',
     description: 'Hammered iron sheets forged for reinforced framing and heavy gear.',
+    baseCap: null,
+    initialAmount: 0,
+    displayDecimals: 2,
+    hiddenWhenEmpty: true,
+    crafted: true,
+  },
+  steel: {
+    id: 'steel',
+    name: 'Steel',
+    description: 'Carbon-hardened metal forged from iron and coal for precision tools and heavy frames.',
+    baseCap: null,
+    initialAmount: 0,
+    displayDecimals: 2,
+    hiddenWhenEmpty: true,
+    crafted: true,
+  },
+  gear: {
+    id: 'gear',
+    name: 'Gear',
+    description: 'Toothed steel wheels machined for mechanical drives, winches, and reinforced mechanisms.',
     baseCap: null,
     initialAmount: 0,
     displayDecimals: 2,
@@ -295,6 +326,7 @@ export const BUILDINGS = deepFreeze({
       minerals: 250,
       iron: 50,
       gold: 10,
+      coal: 50,
     },
     requires: {
       technologies: ['agriculture'],
@@ -461,6 +493,7 @@ export const BUILDINGS = deepFreeze({
       minerals: 200,
       iron: 25,
       gold: 10,
+      coal: 30,
     },
     requires: {
       technologies: ['construction'],
@@ -595,6 +628,42 @@ export const RECIPES = deepFreeze({
     },
     outputs: {
       plate: 1,
+    },
+  },
+  craftSteel: {
+    id: 'craftSteel',
+    name: 'Steel',
+    description: 'Smelt iron ingots with coal to forge hardened steel bars.',
+    requires: {
+      buildings: {
+        workshop: 1,
+      },
+      technologies: ['engineering'],
+      any: [{ upgrades: ['deepMining'] }, { upgrades: ['coalFurnace'] }],
+    },
+    inputs: {
+      iron: 60,
+      coal: 60,
+    },
+    outputs: {
+      steel: 1,
+    },
+  },
+  craftGear: {
+    id: 'craftGear',
+    name: 'Gear',
+    description: 'Cut and file steel stock into interlocking mechanical gears.',
+    requires: {
+      buildings: {
+        workshop: 1,
+      },
+      technologies: ['machinery'],
+    },
+    inputs: {
+      steel: 10,
+    },
+    outputs: {
+      gear: 1,
     },
   },
   craftScaffold: {
@@ -844,13 +913,26 @@ export const TECHNOLOGIES = deepFreeze({
   engineering: {
     id: 'engineering',
     name: 'Engineering',
-    description: 'Hydraulics, stone masonry, and channel-building methods that unlock the Aqueduct.',
-    effectLabel: 'Unlocks Aqueduct',
+    description: 'Hydraulics, deep shafting, and masonry methods that unlock the Aqueduct, Coal upgrades, and Steel crafting.',
+    effectLabel: 'Unlocks Aqueduct, Deep Mining, Coal Furnace, Steel',
     cost: {
       science: 1500,
     },
     requires: {
       technologies: ['construction'],
+    },
+  },
+  machinery: {
+    id: 'machinery',
+    name: 'Machinery',
+    description: 'Geared mechanisms, steelworking, and mechanical assemblies that unlock Gear crafting and advanced steel upgrades.',
+    effectLabel: 'Unlocks Gear, Crossbow, Steel Axe, Steel Armor, Reinforced Warehouses, Ironwood Huts',
+    cost: {
+      science: 2000,
+      steel: 5,
+    },
+    requires: {
+      technologies: ['engineering'],
     },
   },
   writing: {
@@ -1139,6 +1221,159 @@ export const UPGRADES = deepFreeze({
         workshop: 1,
       },
       technologies: ['metalWorking'],
+    },
+  },
+  deepMining: {
+    id: 'deepMining',
+    name: 'Deep Mining',
+    description: 'Reinforced pit props and deeper galleries that uncover coal seams beneath active mines.',
+    effectLabel: 'Mines also produce +0.005 Coal/s',
+    cost: {
+      iron: 80,
+      plate: 10,
+      science: 800,
+    },
+    buildingProductionBonus: {
+      mine: {
+        coal: 0.005,
+      },
+    },
+    requires: {
+      buildings: {
+        workshop: 1,
+      },
+      technologies: ['engineering'],
+    },
+  },
+  coalFurnace: {
+    id: 'coalFurnace',
+    name: 'Coal Furnace',
+    description: 'Sealed coking chambers fitted to smelters that recover steady coal alongside smelted iron.',
+    effectLabel: 'Smelters also produce +0.01 Coal/s',
+    cost: {
+      minerals: 600,
+      iron: 80,
+      plate: 10,
+      science: 800,
+    },
+    buildingProductionBonus: {
+      smelter: {
+        coal: 0.01,
+      },
+    },
+    requires: {
+      buildings: {
+        workshop: 1,
+      },
+      technologies: ['engineering'],
+    },
+  },
+  steelAxe: {
+    id: 'steelAxe',
+    name: 'Steel Axe',
+    description: 'Hardened steel felling blades that stay keen through dense old-growth timber.',
+    effectLabel: '+50% Woodcutter output',
+    cost: {
+      steel: 15,
+      science: 1200,
+    },
+    jobMultiplier: {
+      woodcutter: 0.5,
+    },
+    requires: {
+      buildings: {
+        workshop: 1,
+      },
+      technologies: ['machinery'],
+      upgrades: ['ironAxe'],
+    },
+  },
+  crossbow: {
+    id: 'crossbow',
+    name: 'Crossbow',
+    description: 'Geared spanning windlasses and steel prods that boost hunter stamina output.',
+    effectLabel: '+75% Hunter stamina output',
+    cost: {
+      wood: 400,
+      steel: 10,
+      gear: 2,
+      science: 1400,
+    },
+    jobMultiplier: {
+      hunter: 0.75,
+    },
+    requires: {
+      buildings: {
+        workshop: 1,
+      },
+      technologies: ['machinery'],
+      upgrades: ['compositeBow'],
+    },
+  },
+  steelArmor: {
+    id: 'steelArmor',
+    name: 'Steel Armor',
+    description: 'Articulated steel plates that protect hunting parties on far-ranging expeditions.',
+    effectLabel: '+300% Send Hunters yields',
+    cost: {
+      steel: 20,
+      furs: 200,
+      science: 1500,
+    },
+    expeditionYieldMultiplier: {
+      sendHunters: 3.0,
+    },
+    requires: {
+      buildings: {
+        workshop: 1,
+      },
+      technologies: ['machinery'],
+      upgrades: ['huntingArmor'],
+    },
+  },
+  reinforcedWarehouses: {
+    id: 'reinforcedWarehouses',
+    name: 'Reinforced Warehouses',
+    description: 'Steel roof trusses and geared hoists that expand Warehouse storage capacity.',
+    effectLabel: '+100% Warehouse storage',
+    cost: {
+      plate: 25,
+      steel: 15,
+      gear: 3,
+      science: 1600,
+    },
+    buildingStorageBonus: {
+      warehouse: 1.0,
+    },
+    requires: {
+      buildings: {
+        workshop: 1,
+      },
+      technologies: ['machinery'],
+      upgrades: ['reinforcedBarns'],
+    },
+  },
+  ironwoodHuts: {
+    id: 'ironwoodHuts',
+    name: 'Ironwood Huts',
+    description: 'Steel-joined framing techniques that halve the Wood required to build Huts.',
+    effectLabel: '-50% Hut Wood cost',
+    cost: {
+      wood: 800,
+      steel: 15,
+      gear: 2,
+      science: 1600,
+    },
+    buildingCostMultiplier: {
+      hut: {
+        wood: 0.5,
+      },
+    },
+    requires: {
+      buildings: {
+        workshop: 1,
+      },
+      technologies: ['machinery'],
     },
   },
 });

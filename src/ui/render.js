@@ -280,11 +280,16 @@ function formatBuildingEffect(def, state = null, rates = null, caps = null) {
   return parts.join(' · ');
 }
 
-function formatRequirementParts(requires, parts = []) {
+function isSelfBuildingBranch(branch, selfBuildingId) {
+  if (!selfBuildingId || !branch || typeof branch !== 'object') return false;
+  const keys = Object.keys(branch);
+  if (keys.length !== 1 || keys[0] !== 'buildings') return false;
+  const bKeys = Object.keys(branch.buildings ?? {});
+  return bKeys.length === 1 && bKeys[0] === selfBuildingId;
+}
+
+function formatRequirementParts(requires, parts = [], selfBuildingId = null) {
   if (!requires) return parts;
-  if (Array.isArray(requires.any) && requires.any.length > 0) {
-    return formatRequirementParts(requires.any[0], parts);
-  }
   for (const [buildingId, minCount] of Object.entries(requires.buildings ?? {})) {
     const name = BUILDINGS[buildingId]?.name ?? buildingId;
     parts.push(`${integerFormatter.format(minCount)} ${name}`);
@@ -301,11 +306,20 @@ function formatRequirementParts(requires, parts = []) {
     const name = RESOURCES[resourceId]?.name ?? resourceId;
     parts.push(`${integerFormatter.format(minAmount)} ${name}`);
   }
+  if (Array.isArray(requires.any) && requires.any.length > 0) {
+    const branches = requires.any
+      .filter((branch) => !isSelfBuildingBranch(branch, selfBuildingId))
+      .map((branch) => formatRequirementParts(branch, [], selfBuildingId).join(', '))
+      .filter(Boolean);
+    if (branches.length > 0) {
+      parts.push(branches.join(' or '));
+    }
+  }
   return parts;
 }
 
-function formatRequirementText(requires) {
-  const parts = formatRequirementParts(requires);
+function formatRequirementText(requires, selfBuildingId = null) {
+  const parts = formatRequirementParts(requires, [], selfBuildingId);
   return parts.length > 0 ? `Requires ${parts.join(', ')}` : '';
 }
 
@@ -2441,7 +2455,7 @@ export function mountUI(
     for (const [buildingId, card] of buildingCards.entries()) {
       const owned = state.buildings?.[buildingId] ?? 0;
       const unlocked = isBuildingUnlocked(state, buildingId);
-      const nextCost = getBuildingCost(buildingId, owned);
+      const nextCost = getBuildingCost(buildingId, owned, state);
       const autoEnabled = Boolean(autoplay?.buildings?.[buildingId]);
       const autoActiveEnabled = card.def.toggleable
         ? Boolean(autoplay?.activeBuildings?.[buildingId])
@@ -2464,7 +2478,7 @@ export function mountUI(
         card.button.classList.remove('is-affordable');
         card.progressFill.style.width = '0%';
         card.progressFill.classList.remove('is-ready', 'is-waiting', 'is-capped');
-        setTooltipStatus(card.card, formatRequirementText(card.def.requires), 'muted');
+        setTooltipStatus(card.card, formatRequirementText(card.def.requires, buildingId), 'muted');
         setTooltipMaxStatus(card.card, '', '');
         card.maxProgressTrack.hidden = true;
         if (card.activeRow) {

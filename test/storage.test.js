@@ -43,6 +43,7 @@ function makeResources(overrides = {}) {
     minerals: 0,
     iron: 0,
     gold: 0,
+    coal: 0,
     science: 0,
     culture: 0,
     stamina: 0,
@@ -52,6 +53,8 @@ function makeResources(overrides = {}) {
     beam: 0,
     slab: 0,
     plate: 0,
+    steel: 0,
+    gear: 0,
     scaffold: 0,
     parchment: 0,
     manuscript: 0,
@@ -94,6 +97,7 @@ function makeTechnologies(overrides = {}) {
     mathematics: false,
     construction: false,
     engineering: false,
+    machinery: false,
     writing: false,
     currency: false,
     philosophy: false,
@@ -115,6 +119,13 @@ function makeUpgrades(overrides = {}) {
     huntingArmor: false,
     reinforcedSaw: false,
     goldOre: false,
+    deepMining: false,
+    coalFurnace: false,
+    steelAxe: false,
+    crossbow: false,
+    steelArmor: false,
+    reinforcedWarehouses: false,
+    ironwoodHuts: false,
     ...overrides,
   };
 }
@@ -150,6 +161,8 @@ function makeAutoplayConfig(overrides = {}) {
       craftBeam: false,
       craftSlab: false,
       craftPlate: false,
+      craftSteel: false,
+      craftGear: false,
       craftScaffold: false,
       craftParchment: false,
       craftManuscript: false,
@@ -1520,4 +1533,65 @@ test('sanitizeState preserves Philosophy, Temple, Compendium, and Compendium-boo
   assert.equal(boostedSave.buildings.temple, 3);
   assert.equal(boostedSave.resources.compendium, 100);
   assert.equal(boostedSave.resources.science, 800);
+});
+
+test('sanitizeState and sanitizeAutoplayConfig migrate pre-Machinery saves, strip locked Machinery upgrades, and clamp Coal', () => {
+  const preMachinerySave = {
+    version: 1,
+    tick: 3000,
+    resources: { food: 400, coal: 500, steel: 12, gear: 4 },
+    buildings: { hut: 2, workshop: 1, barn: 1, warehouse: 1 },
+    technologies: {
+      agriculture: true,
+      mining: true,
+      metalWorking: true,
+      mathematics: true,
+      construction: true,
+      engineering: true,
+    },
+    upgrades: {
+      deepMining: true,
+      ironwoodHuts: true, // locked without machinery: true
+      reinforcedWarehouses: true, // locked without machinery + reinforcedBarns
+    },
+  };
+
+  // Missing machinery -> defaults to false, locked Machinery upgrades stripped, Coal clamped to 60 + 50 + 30 = 140
+  const migrated = sanitizeState(preMachinerySave);
+  assert.equal(migrated.technologies.machinery, false);
+  assert.equal(migrated.upgrades.deepMining, true);
+  assert.equal(migrated.upgrades.coalFurnace, false);
+  assert.equal(migrated.upgrades.ironwoodHuts, false);
+  assert.equal(migrated.upgrades.reinforcedWarehouses, false);
+  assert.equal(migrated.resources.coal, 140);
+  assert.equal(migrated.resources.steel, 12);
+  assert.equal(migrated.resources.gear, 4);
+
+  // With machinery + reinforcedBarns + expandedBarns present: reinforcedWarehouses preserved,
+  // Coal cap = 60 + 50*2.55 (Barn) + 30*3.55 (Warehouse) = 294
+  const advanced = sanitizeState({
+    ...preMachinerySave,
+    technologies: { ...preMachinerySave.technologies, machinery: true },
+    upgrades: {
+      ...preMachinerySave.upgrades,
+      expandedBarns: true,
+      reinforcedBarns: true,
+    },
+  });
+  assert.equal(advanced.technologies.machinery, true);
+  assert.equal(advanced.upgrades.ironwoodHuts, true);
+  assert.equal(advanced.upgrades.reinforcedWarehouses, true);
+  assert.equal(advanced.resources.coal, 294);
+
+  // Legacy autoplay without new recipe/tech/upgrade flags initializes them cleanly to false
+  const auto = sanitizeAutoplayConfig({
+    recipes: { craftPlate: true },
+    technologies: { engineering: true },
+    upgrades: { deepMining: true },
+  });
+  assert.equal(auto.recipes.craftSteel, false);
+  assert.equal(auto.recipes.craftGear, false);
+  assert.equal(auto.technologies.machinery, false);
+  assert.equal(auto.upgrades.deepMining, true);
+  assert.equal(auto.upgrades.ironwoodHuts, false);
 });

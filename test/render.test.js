@@ -903,6 +903,7 @@ test('timeline tabs render compact 2-item summaries, full hover tooltips, and no
   allTechsLuxuryDecayState.technologies.mathematics = true;
   allTechsLuxuryDecayState.technologies.construction = true;
   allTechsLuxuryDecayState.technologies.engineering = true;
+  allTechsLuxuryDecayState.technologies.machinery = true;
   allTechsLuxuryDecayState.technologies.writing = true;
   allTechsLuxuryDecayState.technologies.currency = true;
   allTechsLuxuryDecayState.technologies.philosophy = true;
@@ -938,33 +939,33 @@ test('timeline tabs render compact 2-item summaries, full hover tooltips, and no
   assert.equal(t2.metaEl.textContent, '250 Food · 5 Wood');
   assert.equal(t3.metaEl.textContent, '2 Pop · 18 Wood');
   assert.equal(t4.metaEl.textContent, '2 Pop · 1.5K Sci');
-  assert.equal(t5.metaEl.textContent, '4 Pop · 1/11 Techs');
-  assert.equal(t6.metaEl.textContent, '4 Pop · 11/11 Techs');
+  assert.equal(t5.metaEl.textContent, '4 Pop · 1/12 Techs');
+  assert.equal(t6.metaEl.textContent, '4 Pop · 12/12 Techs');
 
   // Tooltip datasets live on selectBtn (never tab root)
   assert.equal(t1.tab.dataset.tooltip, undefined);
   assert.equal(t1.selectBtn.dataset.tooltip, 'Food: 12');
   assert.equal(t1.selectBtn.dataset.tooltipEffect, '0 Garden Plots');
-  assert.equal(t1.selectBtn.dataset.tooltipStatus, 'Techs: 0/11');
+  assert.equal(t1.selectBtn.dataset.tooltipStatus, 'Techs: 0/12');
   assert.equal(t1.selectBtn.dataset.tooltipStatusTone, 'muted');
   assert.equal(t1.selectBtn.dataset.tooltipMax, '');
 
-  assert.equal(t4.selectBtn.dataset.tooltipStatus, 'Techs: 0/11');
+  assert.equal(t4.selectBtn.dataset.tooltipStatus, 'Techs: 0/12');
   assert.match(t4.selectBtn.dataset.tooltip, /Science: 1\.5K \(\+0\.72\/s\)/);
   assert.equal(t4.selectBtn.dataset.tooltipEffect, '2 Settlers (1 idle) · Morale 100%');
 
   // Non-luxury Food deficit triggers badge, .is-deficit, and tooltipMax alert
   assert.equal(t5.deficitBadge.hidden, false);
   assert.equal(t5.tab.classList.contains('is-deficit'), true);
-  assert.equal(t5.selectBtn.dataset.tooltipStatus, 'Techs: 1/11');
+  assert.equal(t5.selectBtn.dataset.tooltipStatus, 'Techs: 1/12');
   assert.equal(t5.selectBtn.dataset.tooltipStatusTone, 'active');
   assert.equal(t5.selectBtn.dataset.tooltipMax, 'Deficit: Food (-2.4/s)');
   assert.equal(t5.selectBtn.dataset.tooltipMaxTone, 'deficit');
 
-  // Luxury-only decay (Furs) does NOT trigger deficit badge or .is-deficit, and 11/11 techs has ready tone
+  // Luxury-only decay (Furs) does NOT trigger deficit badge or .is-deficit, and 12/12 techs has ready tone
   assert.equal(t6.deficitBadge.hidden, true);
   assert.equal(t6.tab.classList.contains('is-deficit'), false);
-  assert.equal(t6.selectBtn.dataset.tooltipStatus, 'Techs: 11/11');
+  assert.equal(t6.selectBtn.dataset.tooltipStatus, 'Techs: 12/12');
   assert.equal(t6.selectBtn.dataset.tooltipStatusTone, 'ready');
   assert.equal(t6.selectBtn.dataset.tooltipEffect, '4 Settlers (4 idle) · Morale 110%');
   assert.equal(t6.selectBtn.dataset.tooltipMax, '');
@@ -1187,6 +1188,7 @@ test('Hide locked/max timeline toggle replaces Hide researched, filters per time
   maxedState.technologies.mathematics = true;
   maxedState.technologies.construction = true;
   maxedState.technologies.engineering = true;
+  maxedState.technologies.machinery = true;
   maxedState.technologies.writing = true;
   maxedState.technologies.currency = true;
   maxedState.technologies.philosophy = true;
@@ -2643,7 +2645,10 @@ test('render displays Engineering tech and Aqueduct building cards, effects, cos
 
   assert.equal(engineeringCard.classList.contains('is-locked'), true);
   assert.equal(engineeringCard.dataset.tooltipStatus, 'Requires Construction');
-  assert.equal(engineeringCard.dataset.tooltipEffect, 'Unlocks Aqueduct');
+  assert.equal(
+    engineeringCard.dataset.tooltipEffect,
+    'Unlocks Aqueduct, Deep Mining, Coal Furnace, Steel',
+  );
   assert.equal(engineeringCard.dataset.tooltipCost, 'Cost: 1,500 Science');
 
   assert.equal(aqueductCard.classList.contains('is-locked'), true);
@@ -2947,4 +2952,142 @@ test('render mounts Philosophy, Compendium crafting & tooltips, and Temple moral
     workforceStats.dataset.tooltipEffect,
     'Morale: 102% (+4% buildings, −2% crowding) · Job output ×1.02',
   );
+});
+
+test('render mounts Coal, Steel, Gear, Machinery, Coal upgrades, Reinforced Warehouses, and Ironwood Huts UI cleanly', (t) => {
+  const prevDocument = globalThis.document;
+  const prevWindow = globalThis.window;
+  const { root, documentStub, windowStub } = createDomStub();
+
+  globalThis.document = documentStub;
+  globalThis.window = windowStub;
+  t.after(() => {
+    globalThis.document = prevDocument;
+    globalThis.window = prevWindow;
+  });
+
+  const researchCalls = [];
+  const ui = mountUI(root, {
+    onResearchTech: (techId) => researchCalls.push(techId),
+  });
+
+  const state = createInitialState();
+  state.buildings.gardenPlot = 4;
+  state.buildings.hut = 2; // 4 settlers -> Hut #2 normally costs 20 Wood, max 6 at 200 cap
+  state.buildings.library = 1;
+  state.buildings.barn = 1;
+  state.buildings.warehouse = 1;
+  state.buildings.mine = 2;
+  state.buildings.smelter = 1;
+  state.activeBuildings.smelter = 1;
+  state.jobs.woodcutter = 1;
+  state.resources.wood = 200;
+  state.resources.science = 2000;
+  state.resources.steel = 10;
+
+  const timelines = [
+    { id: 't1', name: 'T1', state, autoplay: createDefaultAutoplay(), speed: 1 },
+  ];
+  ui.update({ version: 1, activeTimelineId: 't1', nextNumber: 2, timelines });
+
+  const findCard = (cardClass, titleClass, title) =>
+    findAll(root, (el) => el.classList?.contains(cardClass)).find((card) =>
+      findOne(card, (el) => el.classList?.contains(titleClass) && el.textContent === title),
+    );
+
+  const coalResourceCard = findCard('resource-card', 'resource-name', 'Coal');
+  const steelResourceCard = findCard('resource-card', 'resource-name', 'Steel');
+  const gearResourceCard = findCard('resource-card', 'resource-name', 'Gear');
+  const steelRecipeCard = findCard('recipe-card', 'btn-title', 'Steel');
+  const gearRecipeCard = findCard('recipe-card', 'btn-title', 'Gear');
+  const machineryCard = findCard('tech-card', 'btn-title', 'Machinery');
+  const mineCard = findCard('building-card', 'btn-title', 'Mine');
+  const smelterCard = findCard('building-card', 'btn-title', 'Smelter');
+  const barnCard = findCard('building-card', 'btn-title', 'Barn');
+  const warehouseCard = findCard('building-card', 'btn-title', 'Warehouse');
+  const hutCard = findCard('building-card', 'btn-title', 'Hut');
+
+  assert.ok(
+    coalResourceCard &&
+      steelResourceCard &&
+      gearResourceCard &&
+      steelRecipeCard &&
+      gearRecipeCard &&
+      machineryCard &&
+      mineCard &&
+      smelterCard &&
+      barnCard &&
+      warehouseCard &&
+      hutCard,
+  );
+
+  // Before Coal upgrades & Engineering: Coal hidden, craftSteel shows compound requirement with 'or'
+  assert.equal(coalResourceCard.hidden, true);
+  assert.equal(steelRecipeCard.classList.contains('is-locked'), true);
+  assert.equal(
+    steelRecipeCard.dataset.tooltipStatus,
+    'Requires 1 Workshop, Engineering, Deep Mining or Coal Furnace',
+  );
+  assert.equal(machineryCard.classList.contains('is-locked'), true);
+  assert.equal(machineryCard.dataset.tooltipStatus, 'Requires Engineering');
+  assert.equal(machineryCard.dataset.tooltipCost, 'Cost: 2,000 Science, 5 Steel');
+  assert.doesNotMatch(barnCard.dataset.tooltipEffect, /Max Coal/);
+  assert.doesNotMatch(warehouseCard.dataset.tooltipEffect, /Max Coal/);
+  assert.equal(hutCard.dataset.tooltipCost, 'Cost: 20 Wood');
+
+  // Unlock Engineering + Deep Mining + Coal Furnace -> Coal visible, Mine & Smelter & Barn & Warehouse tooltips update
+  state.technologies.agriculture = true;
+  state.technologies.mining = true;
+  state.technologies.metalWorking = true;
+  state.technologies.mathematics = true;
+  state.technologies.construction = true;
+  state.technologies.engineering = true;
+  state.buildings.workshop = 1;
+  state.upgrades.deepMining = true;
+  state.upgrades.coalFurnace = true;
+  ui.update({ version: 1, activeTimelineId: 't1', nextNumber: 2, timelines });
+
+  assert.equal(coalResourceCard.hidden, false);
+  assert.equal(steelRecipeCard.classList.contains('is-locked'), false);
+  assert.equal(steelRecipeCard.dataset.tooltipCost, 'Cost: 60 Iron, 60 Coal');
+  assert.equal(steelRecipeCard.dataset.tooltipEffect, 'Yields 1.06 Steel');
+  assert.equal(steelResourceCard.hidden, false);
+  assert.equal(mineCard.dataset.tooltipEffect, '+0.005 Coal/s · +20% Minerals');
+  assert.match(smelterCard.dataset.tooltipEffect, /\+0\.01 Coal\/s/);
+  assert.match(barnCard.dataset.tooltipEffect, /\+50 Max Coal/);
+  assert.match(warehouseCard.dataset.tooltipEffect, /\+30 Max Coal/);
+
+  // Machinery tech ready and clickable
+  assert.equal(machineryCard.classList.contains('is-locked'), false);
+  const machineryBtn = findOne(machineryCard, (el) => el.classList?.contains('building-btn'));
+  assert.equal(machineryBtn.disabled, false);
+  machineryBtn.click();
+  assert.deepEqual(researchCalls, ['machinery']);
+
+  // Research Machinery + Reinforced Warehouses + Ironwood Huts
+  state.technologies.machinery = true;
+  state.upgrades.expandedBarns = true;
+  state.upgrades.reinforcedBarns = true;
+  state.upgrades.reinforcedWarehouses = true;
+  state.upgrades.ironwoodHuts = true;
+  state.resources.gear = 1;
+  ui.update({ version: 1, activeTimelineId: 't1', nextNumber: 2, timelines });
+
+  assert.equal(machineryCard.classList.contains('is-researched'), true);
+  assert.equal(gearRecipeCard.classList.contains('is-locked'), false);
+  assert.equal(gearRecipeCard.dataset.tooltipCost, 'Cost: 10 Steel');
+  assert.equal(gearRecipeCard.dataset.tooltipEffect, 'Yields 1.06 Gear');
+  assert.equal(gearResourceCard.hidden, false);
+
+  // Warehouse storage boosted by 3.55x (150 * 3.55 = 532.5 -> 533 Max Wood, 30 * 3.55 = 106.5 -> 107 Max Coal)
+  assert.match(warehouseCard.dataset.tooltipEffect, /\+533 Max Wood/);
+  assert.match(warehouseCard.dataset.tooltipEffect, /\+107 Max Coal/);
+  // Barn remains at 2.55x (Math.round(50 * 2.55) = 127 in IEEE-754 float)
+  assert.match(barnCard.dataset.tooltipEffect, /\+127 Max Coal/);
+
+  // Hut #2 cost halved from 20 Wood to 10 Wood, and max count increased
+  assert.equal(hutCard.dataset.tooltipCost, 'Cost: 10 Wood');
+  const hutCountEl = findOne(hutCard, (el) => el.classList?.contains('building-count'));
+  // At 1*200*2.55 (Barn) + 1*150*3.55 (Warehouse) + 200 (base) = 1242.5 Wood cap -> 5*2^8*0.5 = 640 <= 1242.5, #9 = 1280 > 1242.5 -> max 9
+  assert.equal(hutCountEl.textContent, '2 / 9');
 });
