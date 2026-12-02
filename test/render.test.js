@@ -428,7 +428,7 @@ test('workforce moves upkeep to tooltip, toggles 1/5/All quantity, and disables 
   assert.ok(statsEl, 'Workforce stats wrapper should be mounted');
   assert.equal(
     statsEl.dataset.tooltip,
-    'Each settler consumes 0.6 Food/s.\nBase 100% morale. Stocked luxuries raise worker output.',
+    'Each settler consumes 0.6 Food/s.\nBase 100% morale (-2% per settler over 5). Stocked luxuries raise worker output.',
   );
   assert.equal(statsEl.dataset.tooltipEffect, 'Morale: 100% · Job output ×1.00');
   assert.equal(statsEl.dataset.tooltipStatus, 'Upkeep: 0.0 Food/s');
@@ -890,7 +890,7 @@ test('timeline tabs render compact 2-item summaries, full hover tooltips, and no
   oneTechDeficitState.resources.wood = 50;
   oneTechDeficitState.resources.science = 20;
 
-  // 6. 8/8 Techs researched + luxury decay only (no non-luxury deficit)
+  // 6. 10/10 Techs researched + luxury decay only (no non-luxury deficit)
   const allTechsLuxuryDecayState = createInitialState();
   allTechsLuxuryDecayState.buildings.gardenPlot = 5; // +4.0 Food/s > 2.4 Food/s upkeep
   allTechsLuxuryDecayState.buildings.hut = 2; // 4 settlers
@@ -903,6 +903,8 @@ test('timeline tabs render compact 2-item summaries, full hover tooltips, and no
   allTechsLuxuryDecayState.technologies.mathematics = true;
   allTechsLuxuryDecayState.technologies.construction = true;
   allTechsLuxuryDecayState.technologies.engineering = true;
+  allTechsLuxuryDecayState.technologies.writing = true;
+  allTechsLuxuryDecayState.technologies.currency = true;
   allTechsLuxuryDecayState.resources.food = 600;
   allTechsLuxuryDecayState.resources.wood = 80;
   allTechsLuxuryDecayState.resources.furs = 25; // decays at -0.08/s, luxury only!
@@ -935,33 +937,33 @@ test('timeline tabs render compact 2-item summaries, full hover tooltips, and no
   assert.equal(t2.metaEl.textContent, '250 Food · 5 Wood');
   assert.equal(t3.metaEl.textContent, '2 Pop · 18 Wood');
   assert.equal(t4.metaEl.textContent, '2 Pop · 1.5K Sci');
-  assert.equal(t5.metaEl.textContent, '4 Pop · 1/8 Techs');
-  assert.equal(t6.metaEl.textContent, '4 Pop · 8/8 Techs');
+  assert.equal(t5.metaEl.textContent, '4 Pop · 1/10 Techs');
+  assert.equal(t6.metaEl.textContent, '4 Pop · 10/10 Techs');
 
   // Tooltip datasets live on selectBtn (never tab root)
   assert.equal(t1.tab.dataset.tooltip, undefined);
   assert.equal(t1.selectBtn.dataset.tooltip, 'Food: 12');
   assert.equal(t1.selectBtn.dataset.tooltipEffect, '0 Garden Plots');
-  assert.equal(t1.selectBtn.dataset.tooltipStatus, 'Techs: 0/8');
+  assert.equal(t1.selectBtn.dataset.tooltipStatus, 'Techs: 0/10');
   assert.equal(t1.selectBtn.dataset.tooltipStatusTone, 'muted');
   assert.equal(t1.selectBtn.dataset.tooltipMax, '');
 
-  assert.equal(t4.selectBtn.dataset.tooltipStatus, 'Techs: 0/8');
+  assert.equal(t4.selectBtn.dataset.tooltipStatus, 'Techs: 0/10');
   assert.match(t4.selectBtn.dataset.tooltip, /Science: 1\.5K \(\+0\.72\/s\)/);
   assert.equal(t4.selectBtn.dataset.tooltipEffect, '2 Settlers (1 idle) · Morale 100%');
 
   // Non-luxury Food deficit triggers badge, .is-deficit, and tooltipMax alert
   assert.equal(t5.deficitBadge.hidden, false);
   assert.equal(t5.tab.classList.contains('is-deficit'), true);
-  assert.equal(t5.selectBtn.dataset.tooltipStatus, 'Techs: 1/8');
+  assert.equal(t5.selectBtn.dataset.tooltipStatus, 'Techs: 1/10');
   assert.equal(t5.selectBtn.dataset.tooltipStatusTone, 'active');
   assert.equal(t5.selectBtn.dataset.tooltipMax, 'Deficit: Food (-2.4/s)');
   assert.equal(t5.selectBtn.dataset.tooltipMaxTone, 'deficit');
 
-  // Luxury-only decay (Furs) does NOT trigger deficit badge or .is-deficit, and 8/8 techs has ready tone
+  // Luxury-only decay (Furs) does NOT trigger deficit badge or .is-deficit, and 10/10 techs has ready tone
   assert.equal(t6.deficitBadge.hidden, true);
   assert.equal(t6.tab.classList.contains('is-deficit'), false);
-  assert.equal(t6.selectBtn.dataset.tooltipStatus, 'Techs: 8/8');
+  assert.equal(t6.selectBtn.dataset.tooltipStatus, 'Techs: 10/10');
   assert.equal(t6.selectBtn.dataset.tooltipStatusTone, 'ready');
   assert.equal(t6.selectBtn.dataset.tooltipEffect, '4 Settlers (4 idle) · Morale 110%');
   assert.equal(t6.selectBtn.dataset.tooltipMax, '');
@@ -1184,7 +1186,10 @@ test('Hide locked/max timeline toggle replaces Hide researched, filters per time
   maxedState.technologies.mathematics = true;
   maxedState.technologies.construction = true;
   maxedState.technologies.engineering = true;
+  maxedState.technologies.writing = true;
+  maxedState.technologies.currency = true;
   maxedState.buildings.barn = 6; // maxed at 1400 wood cap (7th costs 1437)
+  maxedState.buildings.workshop = 20; // maxed at 1400 wood cap (21st costs 1637)
   maxedState.buildings.gardenPlot = 52; // maxed at 16000 food cap (53rd costs 17245)
   maxedState.buildings.hut = 9; // maxed at 1400 wood cap (10th costs 2560)
   maxedState.buildings.library = 29; // maxed at 1400 wood cap (30th costs 1438)
@@ -1195,6 +1200,8 @@ test('Hide locked/max timeline toggle replaces Hide researched, filters per time
   maxedState.buildings.logHouse = 14; // maxed at 1400 wood / 1750 minerals cap (15th costs 1416 / 1769)
   maxedState.buildings.lumberMill = 14; // maxed at 1750 minerals / 350 iron cap (15th costs 1769 / 354)
   maxedState.buildings.aqueduct = 28; // maxed at 1750 minerals cap (29th costs 1792)
+  maxedState.buildings.amphitheatre = 16; // maxed at 1750 minerals cap (17th costs 2340)
+  maxedState.buildings.tradepost = 13; // maxed at 1750 minerals cap (14th costs 1846)
   maxedState.resources.wood = 1400; // Full wood -> Refine Food has no room
 
   const timelines = [
@@ -1214,19 +1221,19 @@ test('Hide locked/max timeline toggle replaces Hide researched, filters per time
       findOne(group, (el) => el.classList?.contains('section-subtitle') && el.textContent === subtitle),
     );
 
-  const refiningGroup = findControlGroup('Refining');
+  const craftingGroup = findControlGroup('Crafting');
   const researchGroup = findControlGroup('Research');
   const structuresGroup = findControlGroup('Structures');
   const workforceGroup = findControlGroup('Workforce');
   const expeditionsGroup = findControlGroup('Expeditions');
-  assert.ok(refiningGroup && researchGroup && structuresGroup && workforceGroup && expeditionsGroup);
+  assert.ok(craftingGroup && researchGroup && structuresGroup && workforceGroup && expeditionsGroup);
 
   const findCardByTitle = (group, title) =>
     findAll(group, (el) => el.dataset?.tooltip !== undefined).find((card) =>
       findOne(card, (el) => el.classList?.contains('btn-title') && el.textContent === title),
     );
 
-  const refineFoodCard = findCardByTitle(refiningGroup, 'Refine Food');
+  const refineFoodCard = findCardByTitle(craftingGroup, 'Refine Food');
   const agricultureCard = findCardByTitle(researchGroup, 'Agriculture');
   const archeryCard = findCardByTitle(researchGroup, 'Archery');
   const gardenPlotCard = findCardByTitle(structuresGroup, 'Garden Plot');
@@ -1274,9 +1281,9 @@ test('Hide locked/max timeline toggle replaces Hide researched, filters per time
   assert.equal(foodResourceCard.hidden, false);
   assert.equal(woodResourceCard.hidden, true);
 
-  // Full-output recipe (Wood 200/200) is hidden and Refining section hides when empty
+  // Full-output recipe (Wood 200/200) is hidden and Crafting section hides when empty
   assert.equal(refineFoodCard.hidden, true);
-  assert.equal(refiningGroup.hidden, true);
+  assert.equal(craftingGroup.hidden, true);
 
   // Agriculture is researched -> hidden; Archery is unlocked & unresearched -> visible
   assert.equal(agricultureCard.hidden, true);
@@ -1298,12 +1305,12 @@ test('Hide locked/max timeline toggle replaces Hide researched, filters per time
   assert.equal(sendHuntersCard.hidden, true);
   assert.equal(expeditionsGroup.hidden, true);
 
-  // Dropping Wood below cap on t2 makes Wood, Refine Food, and Refining section visible again
+  // Dropping Wood below cap on t2 makes Wood, Refine Food, and Crafting section visible again
   midState.resources.wood = 199;
   ui.update({ version: 1, activeTimelineId: 't2', nextNumber: 4, timelines });
   assert.equal(woodResourceCard.hidden, false);
   assert.equal(refineFoodCard.hidden, false);
-  assert.equal(refiningGroup.hidden, false);
+  assert.equal(craftingGroup.hidden, false);
 
   // 3. Switch back to t1: toggle state stays OFF for t1 (per-timeline isolation)
   ui.update({ version: 1, activeTimelineId: 't1', nextNumber: 4, timelines });
@@ -1339,7 +1346,8 @@ test('Hide locked/max timeline toggle replaces Hide researched, filters per time
   assert.equal(lumberMillCard.hidden, true);
   assert.equal(aqueductCard.hidden, true);
   assert.equal(structuresGroup.hidden, false);
-  assert.equal(refiningGroup.hidden, true);
+  assert.equal(refineFoodCard.hidden, true);
+  assert.equal(craftingGroup.hidden, false); // workshop recipes produce uncapped goods
   assert.equal(researchGroup.hidden, true);
   assert.equal(expeditionsGroup.hidden, false);
   assert.equal(workforceGroup.hidden, false);
@@ -1355,7 +1363,7 @@ test('Hide locked/max timeline toggle replaces Hide researched, filters per time
   ]);
   assert.equal(woodResourceCard.hidden, false);
   assert.equal(structuresGroup.hidden, false);
-  assert.equal(refiningGroup.hidden, false);
+  assert.equal(craftingGroup.hidden, false);
   assert.equal(researchGroup.hidden, false);
   assert.equal(expeditionsGroup.hidden, false);
   assert.equal(gardenPlotCard.hidden, false);
@@ -1373,13 +1381,15 @@ test('Hide locked/max timeline toggle replaces Hide researched, filters per time
   ]);
   assert.equal(woodResourceCard.hidden, true);
   assert.equal(structuresGroup.hidden, false);
-  assert.equal(refiningGroup.hidden, true);
+  assert.equal(refineFoodCard.hidden, true);
+  assert.equal(craftingGroup.hidden, false); // workshop recipes produce uncapped goods
   assert.equal(researchGroup.hidden, true);
 
-  // When Smelter and Stag Pasture are locked (owned 0) and all other buildings are maxed, Structures group hides
+  // When Smelter, Stag Pasture, and Construction-gated Warehouse are locked (owned 0) and all other buildings are maxed, Structures group hides
   maxedState.buildings.smelter = 0;
   maxedState.technologies.metalWorking = false;
   maxedState.technologies.animalHusbandry = false;
+  maxedState.technologies.construction = false;
   ui.update({ version: 1, activeTimelineId: 't3', nextNumber: 4, timelines });
   assert.equal(smelterCard.hidden, true);
   assert.equal(stagPastureCard.hidden, true);
@@ -1446,13 +1456,13 @@ test('early-game unlock ladder reveals only Food and Garden Plot at tick 0 and u
 
   const foodCard = findResourceCard('Food');
   const woodCard = findResourceCard('Wood');
-  const refiningGroup = findControlGroup('Refining');
+  const craftingGroup = findControlGroup('Crafting');
   const researchGroup = findControlGroup('Research');
   const structuresGroup = findControlGroup('Structures');
   const workforceGroup = findControlGroup('Workforce');
   const expeditionsGroup = findControlGroup('Expeditions');
 
-  const refineFoodCard = findCardByTitle(refiningGroup, 'Refine Food');
+  const refineFoodCard = findCardByTitle(craftingGroup, 'Refine Food');
   const gardenPlotCard = findCardByTitle(structuresGroup, 'Garden Plot');
   const hutCard = findCardByTitle(structuresGroup, 'Hut');
   const libraryCard = findCardByTitle(structuresGroup, 'Library');
@@ -1471,7 +1481,7 @@ test('early-game unlock ladder reveals only Food and Garden Plot at tick 0 and u
   assert.equal(hutCard.hidden, true);
   assert.equal(libraryCard.hidden, true);
   assert.equal(barnCard.hidden, true);
-  assert.equal(refiningGroup.hidden, true);
+  assert.equal(craftingGroup.hidden, true);
   assert.equal(researchGroup.hidden, true);
   assert.equal(workforceGroup.hidden, true);
   assert.equal(expeditionsGroup.hidden, true);
@@ -1481,7 +1491,7 @@ test('early-game unlock ladder reveals only Food and Garden Plot at tick 0 and u
   for (const fn of hideCheckbox.listeners.get('change') ?? []) {
     fn({ target: hideCheckbox });
   }
-  assert.equal(refiningGroup.hidden, false);
+  assert.equal(craftingGroup.hidden, false);
   assert.equal(refineFoodCard.classList.contains('is-locked'), true);
   assert.equal(refineFoodCard.dataset.tooltipStatus, 'Requires 1 Garden Plot');
   assert.equal(hutCard.hidden, false);
@@ -1495,10 +1505,10 @@ test('early-game unlock ladder reveals only Food and Garden Plot at tick 0 and u
     fn({ target: hideCheckbox });
   }
 
-  // 2. gardenPlot = 1 -> Refining -> Refine Food appears; Wood/Hut/Library/Workforce stay hidden
+  // 2. gardenPlot = 1 -> Crafting -> Refine Food appears; Wood/Hut/Library/Workforce stay hidden
   state.buildings.gardenPlot = 1;
   ui.update(snapshot);
-  assert.equal(refiningGroup.hidden, false);
+  assert.equal(craftingGroup.hidden, false);
   assert.equal(refineFoodCard.hidden, false);
   assert.equal(refineFoodCard.classList.contains('is-locked'), false);
   assert.equal(woodCard.hidden, true);
@@ -1590,7 +1600,7 @@ test('Hide locked/max collapses empty resource-list when all revealed resources 
   assert.equal(resourceList.hidden, true);
 });
 
-test('all 10 sections collapse per timeline, support Expand/Collapse all, and stay independent of Hide locked/max', async (t) => {
+test('all 12 sections collapse per timeline, support Expand/Collapse all, and stay independent of Hide locked/max', async (t) => {
   const prevDocument = globalThis.document;
   const prevWindow = globalThis.window;
   const { root, documentStub, windowStub } = createDomStub();
@@ -1629,8 +1639,9 @@ test('all 10 sections collapse per timeline, support Expand/Collapse all, and st
     'timelineControls',
     'resourcesPanel',
     'resources',
-    'refining',
+    'crafting',
     'research',
+    'upgrades',
     'settlementPanel',
     'structures',
     'workforce',
@@ -1672,21 +1683,21 @@ test('all 10 sections collapse per timeline, support Expand/Collapse all, and st
   }
 
   // 2. Clicking a section toggle collapses only that section and emits onSetCollapsedSections
-  const refiningSec = getSection('refining');
-  refiningSec.button.click();
-  assert.equal(refiningSec.button.getAttribute('aria-expanded'), 'false');
-  assert.equal(refiningSec.body.hidden, true);
-  assert.equal(refiningSec.root.classList.contains('is-collapsed'), true);
+  const craftingSec = getSection('crafting');
+  craftingSec.button.click();
+  assert.equal(craftingSec.button.getAttribute('aria-expanded'), 'false');
+  assert.equal(craftingSec.body.hidden, true);
+  assert.equal(craftingSec.root.classList.contains('is-collapsed'), true);
   assert.equal(getSection('resources').body.hidden, false);
   assert.deepEqual(collapseCalls.at(-1), {
     timelineId: 't1',
-    collapsedSections: { refining: true },
+    collapsedSections: { crafting: true },
   });
   assert.equal(collapseAllBtn.textContent, 'Collapse all');
 
   // 3. Switching to t2 hydrates initialCollapsedSectionsByTimeline independently
   ui.update({ version: 1, activeTimelineId: 't2', nextNumber: 3, timelines });
-  assert.equal(getSection('refining').body.hidden, false);
+  assert.equal(getSection('crafting').body.hidden, false);
   assert.equal(getSection('timelines').body.hidden, true);
   assert.equal(getSection('timelines').button.getAttribute('aria-expanded'), 'false');
   assert.equal(getSection('research').body.hidden, true);
@@ -1709,9 +1720,9 @@ test('all 10 sections collapse per timeline, support Expand/Collapse all, and st
     fn({ target: hideCheckbox });
   }
   // Currently visible uncollapsed top-level sections on t2: timelineControls, resourcesPanel, settlementPanel, activityLog
-  // Plus visible uncollapsed subsections under resourcesPanel: resources, refining (research already collapsed)
+  // Plus visible uncollapsed subsections under resourcesPanel: resources, crafting (research already collapsed, upgrades hidden)
   // Plus visible uncollapsed subsections under settlementPanel: structures, workforce (expeditions is root.hidden)
-  for (const id of ['resources', 'refining', 'structures', 'workforce', 'timelineControls', 'activityLog']) {
+  for (const id of ['resources', 'crafting', 'structures', 'workforce', 'timelineControls', 'activityLog']) {
     getSection(id).button.click();
   }
   // Collapsing parent panels hides remaining visible top-level sections while expeditions is hidden by filter
@@ -1731,9 +1742,9 @@ test('all 10 sections collapse per timeline, support Expand/Collapse all, and st
     assert.equal(getSection(id).button.getAttribute('aria-expanded'), 'true');
   }
 
-  // 5. Switch back to t1: t1 still has only refining collapsed, then Collapse all collapses all 10 on t1
+  // 5. Switch back to t1: t1 still has only crafting collapsed, then Collapse all collapses all 12 on t1
   ui.update({ version: 1, activeTimelineId: 't1', nextNumber: 3, timelines });
-  assert.equal(getSection('refining').body.hidden, true);
+  assert.equal(getSection('crafting').body.hidden, true);
   assert.equal(getSection('timelines').body.hidden, false);
 
   collapseAllBtn.click();
@@ -2546,7 +2557,7 @@ test('render displays Construction tech, Log House, and Lumber Mill cards, effec
 
   assert.equal(constructionCard.classList.contains('is-locked'), true);
   assert.equal(constructionCard.dataset.tooltipStatus, 'Requires Mathematics, Metal Working');
-  assert.equal(constructionCard.dataset.tooltipEffect, 'Unlocks Log House, Lumber Mill');
+  assert.equal(constructionCard.dataset.tooltipEffect, 'Unlocks Log House, Lumber Mill, Warehouse');
   assert.equal(constructionCard.dataset.tooltipCost, 'Cost: 1,300 Science');
 
   assert.equal(logHouseCard.classList.contains('is-locked'), true);
@@ -2655,4 +2666,193 @@ test('render displays Engineering tech and Aqueduct building cards, effects, cos
   const foodRateEl = findOne(foodCard, (el) => el.classList?.contains('resource-rate'));
   // (0.8 + 1.5) * 1.06 - 1.2 = 2.438 - 1.2 = +1.238/s
   assert.equal(foodRateEl.textContent, '+1.238/s');
+});
+
+test('render Crafting bulk selector, Upgrades section, crafted Stockpile visibility, dynamic upgrade tooltips, and offline upgrade chips', (t) => {
+  const prevDocument = globalThis.document;
+  const prevWindow = globalThis.window;
+  const { root, documentStub, windowStub } = createDomStub();
+
+  globalThis.document = documentStub;
+  globalThis.window = windowStub;
+  t.after(() => {
+    globalThis.document = prevDocument;
+    globalThis.window = prevWindow;
+  });
+
+  const craftCalls = [];
+  const craftQtyCalls = [];
+  const buyUpgradeCalls = [];
+  const autoUpgradeCalls = [];
+
+  const ui = mountUI(root, {
+    initialHideLockedOrMaxByTimeline: { t1: false },
+    initialCraftQuantity: 5,
+    onCraftRecipe(recipeId, count) {
+      craftCalls.push({ recipeId, count });
+    },
+    onChangeCraftQuantity(qty) {
+      craftQtyCalls.push(qty);
+    },
+    onBuyUpgrade(upgradeId) {
+      buyUpgradeCalls.push(upgradeId);
+    },
+    onToggleAutoUpgrade(upgradeId, enabled) {
+      autoUpgradeCalls.push({ upgradeId, enabled });
+    },
+  });
+
+  const state = createInitialState();
+  state.technologies.agriculture = true;
+  state.technologies.archery = true;
+  state.technologies.mining = true;
+  state.technologies.metalWorking = true;
+  state.technologies.mathematics = true;
+  state.technologies.construction = true;
+  state.technologies.writing = true;
+  state.buildings.gardenPlot = 2;
+  state.buildings.hut = 4; // 8 settlers (-6% crowding)
+  state.buildings.barn = 2;
+  state.buildings.warehouse = 1;
+  state.buildings.workshop = 2; // 1.12x craft output
+  state.buildings.lumberMill = 1;
+  state.buildings.smelter = 1;
+  state.buildings.amphitheatre = 2; // -10% crowding mitigation -> 0.06 * 0.90 = 0.054 penalty -> 0.946 (rounds 95%)
+  state.activeBuildings.smelter = 1;
+  state.jobs.woodcutter = 2;
+  state.jobs.hunter = 1;
+  state.resources.wood = 400;
+  state.resources.minerals = 500;
+  state.resources.iron = 100;
+  state.resources.science = 500;
+  state.resources.furs = 100;
+  state.resources.beam = 0;
+  state.resources.slab = 3.5;
+
+  const timelines = [
+    { id: 't1', name: 'T1', state, autoplay: createDefaultAutoplay(), speed: 1 },
+  ];
+  ui.update({ version: 1, activeTimelineId: 't1', nextNumber: 2, timelines });
+
+  const findCard = (cardClass, titleClass, title) =>
+    findAll(root, (el) => el.classList?.contains(cardClass)).find((card) =>
+      findOne(card, (el) => el.classList?.contains(titleClass) && el.textContent === title),
+    );
+
+  // 1. Crafting bonus readout & 1 / 5 / 25 / All quantity selector
+  const craftingBonus = findOne(root, (el) => el.classList?.contains('crafting-bonus'));
+  assert.equal(craftingBonus.textContent, 'Craft output: ×1.12');
+  assert.equal(craftingBonus.classList.contains('is-boosted'), true);
+
+  const craftQtyGroup = findOne(root, (el) => el.classList?.contains('crafting-qty'));
+  const qtyBtns = findAll(craftQtyGroup, (el) => el.classList?.contains('qty-btn'));
+  assert.deepEqual(
+    qtyBtns.map((b) => b.textContent),
+    ['1', '5', '25', 'All'],
+  );
+  assert.equal(qtyBtns[1].classList.contains('is-active'), true); // hydrated initialCraftQuantity: 5
+
+  const beamCard = findCard('recipe-card', 'btn-title', 'Wooden Beam');
+  const beamBtn = findOne(beamCard, (el) => el.classList?.contains('building-btn'));
+  beamBtn.click();
+  qtyBtns[2].click(); // 25
+  beamBtn.click();
+  qtyBtns[3].click(); // All
+  beamBtn.click();
+
+  assert.deepEqual(craftQtyCalls, [25, 'all']);
+  assert.deepEqual(craftCalls, [
+    { recipeId: 'craftBeam', count: 5 },
+    { recipeId: 'craftBeam', count: 25 },
+    { recipeId: 'craftBeam', count: Number.MAX_SAFE_INTEGER },
+  ]);
+
+  // 2. Crafted Stockpile visibility: Beam = 0 -> hidden, Slab = 3.5 -> visible
+  const beamResourceCard = findCard('resource-card', 'resource-name', 'Beam');
+  const slabResourceCard = findCard('resource-card', 'resource-name', 'Slab');
+  assert.equal(beamResourceCard.hidden, true);
+  assert.equal(slabResourceCard.hidden, false);
+
+  // 3. Upgrades section rendered below Research, supports Buy, Auto-buy, Purchased, and Hide locked/max
+  const mineralHoesCard = findCard('upgrade-card', 'btn-title', 'Mineral Hoes');
+  const ironHoesCard = findCard('upgrade-card', 'btn-title', 'Iron Hoes');
+  assert.ok(mineralHoesCard && ironHoesCard);
+  assert.equal(mineralHoesCard.classList.contains('is-locked'), false);
+  assert.equal(ironHoesCard.classList.contains('is-locked'), true);
+  assert.equal(ironHoesCard.dataset.tooltipStatus, 'Requires 1 Workshop, Metal Working, Mineral Hoes');
+
+  const hoesBuyBtn = findOne(mineralHoesCard, (el) => el.classList?.contains('building-btn'));
+  const hoesAuto = findOne(mineralHoesCard, (el) => el.classList?.contains('auto-buy-checkbox'));
+  hoesBuyBtn.click();
+  hoesAuto.checked = true;
+  for (const fn of hoesAuto.listeners.get('change') ?? []) {
+    fn({ target: hoesAuto });
+  }
+  assert.deepEqual(buyUpgradeCalls, ['mineralHoes']);
+  assert.deepEqual(autoUpgradeCalls, [{ upgradeId: 'mineralHoes', enabled: true }]);
+
+  // 4. Dynamic upgrade tooltips on Smelter (goldOre), Barn & Warehouse (expandedBarns),
+  //    Lumber Mill (reinforcedSaw), Send Hunters (bolas), and Workforce crowding
+  state.upgrades.goldOre = true;
+  state.upgrades.expandedBarns = true;
+  state.upgrades.reinforcedSaw = true;
+  state.upgrades.bolas = true;
+  state.upgrades.foodEnrichment = true;
+  ui.update({ version: 1, activeTimelineId: 't1', nextNumber: 2, timelines });
+
+  const smelterCard = findCard('building-card', 'btn-title', 'Smelter');
+  const barnCard = findCard('building-card', 'btn-title', 'Barn');
+  const warehouseCard = findCard('building-card', 'btn-title', 'Warehouse');
+  const lumberMillCard = findCard('building-card', 'btn-title', 'Lumber Mill');
+  const sendHuntersCard = findCard('expedition-card', 'btn-title', 'Send Hunters');
+  const foodEnrichCard = findCard('upgrade-card', 'btn-title', 'Food Enrichment');
+  const workforceStats = findOne(root, (el) => el.classList?.contains('workforce-stats'));
+
+  assert.equal(foodEnrichCard.classList.contains('is-purchased'), true);
+  assert.equal(foodEnrichCard.dataset.tooltipStatus, 'Purchased');
+  assert.match(smelterCard.dataset.tooltipEffect, /\+0\.005 Gold\/s/);
+  assert.match(barnCard.dataset.tooltipEffect, /\+4,375 Max Food/); // 2500 * 1.75
+  assert.match(warehouseCard.dataset.tooltipEffect, /\+263 Max Wood/); // 150 * 1.75 = 262.5 -> 263
+  assert.equal(lumberMillCard.dataset.tooltipEffect, '+12% Wood');
+  assert.equal(sendHuntersCard.dataset.tooltipEffect, 'Yields 60 Furs, 20 Ivory, 0.1 White Stags');
+  assert.match(workforceStats.dataset.tooltipEffect, /−5\.4% crowding/);
+
+  // Hide locked/max ON hides purchased Upgrades
+  const hideCheckbox = findOne(root, (el) =>
+    el.getAttribute?.('aria-label') === 'Hide locked/max',
+  );
+  hideCheckbox.checked = true;
+  for (const fn of hideCheckbox.listeners.get('change') ?? []) {
+    fn({ target: hideCheckbox });
+  }
+  assert.equal(foodEnrichCard.hidden, true);
+  assert.equal(mineralHoesCard.hidden, false);
+
+  // 5. Offline summary displays Upgraded chips
+  ui.showOfflineSummary({
+    elapsedSeconds: 120,
+    activeTimelineId: 't1',
+    timelines: [
+      {
+        id: 't1',
+        name: 'T1',
+        speed: 1,
+        simulatedSeconds: 120,
+        resourceDeltas: { gold: 0.6 },
+        buildings: {},
+        technologies: [],
+        upgrades: ['goldOre', 'expandedBarns'],
+        jobs: {},
+        recipes: {},
+        expeditions: {},
+      },
+    ],
+  });
+  const banner = findOne(root, (el) => el.classList?.contains('offline-banner'));
+  assert.equal(banner.hidden, false);
+  const chipTexts = findAll(banner, (el) => el.classList?.contains('offline-chip')).map(
+    (c) => c.textContent,
+  );
+  assert.ok(chipTexts.includes('Upgraded Gold Ore'));
+  assert.ok(chipTexts.includes('Upgraded Expanded Barns'));
 });

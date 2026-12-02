@@ -13,6 +13,7 @@ test('getEventTargetId resolves entity IDs for all supported event types and ign
   assert.equal(getEventTargetId({ type: 'BUILDING_PURCHASED', buildingId: 'gardenPlot' }), 'gardenPlot');
   assert.equal(getEventTargetId({ type: 'BUILDING_TOGGLED', buildingId: 'smelter' }), 'smelter');
   assert.equal(getEventTargetId({ type: 'TECH_RESEARCHED', techId: 'agriculture' }), 'agriculture');
+  assert.equal(getEventTargetId({ type: 'UPGRADE_PURCHASED', upgradeId: 'mineralHoes' }), 'mineralHoes');
   assert.equal(getEventTargetId({ type: 'JOB_ASSIGNED', jobId: 'woodcutter' }), 'woodcutter');
   assert.equal(getEventTargetId({ type: 'RECIPE_CRAFTED', recipeId: 'refineFood' }), 'refineFood');
   assert.equal(getEventTargetId({ type: 'EXPEDITION_LAUNCHED', expeditionId: 'sendHunters' }), 'sendHunters');
@@ -211,4 +212,48 @@ test('appendActivityEvents formats and coalesces BUILDING_TOGGLED across normal 
   assert.equal(formatted[1].message, 'Smelter starved −1 (2/3 on)');
   assert.equal(formatted[2].sourceLabel, 'Manual');
   assert.equal(formatted[2].message, 'Smelter +3 (3/3 on)');
+});
+
+test('appendActivityEvents formats UPGRADE_PURCHASED without coalescing and accumulates bulk RECIPE_CRAFTED counts', () => {
+  const logs = new Map();
+  const snapshot = { timelines: [{ id: 't1', state: { tick: 320 } }] };
+
+  appendActivityEvents(
+    logs,
+    [
+      { type: 'RECIPE_CRAFTED', recipeId: 'craftBeam', count: 5, source: 'player', timelineId: 't1' },
+      { type: 'RECIPE_CRAFTED', recipeId: 'craftBeam', count: 25, source: 'player', timelineId: 't1' },
+      { type: 'UPGRADE_PURCHASED', upgradeId: 'mineralHoes', source: 'player', timelineId: 't1' },
+      { type: 'UPGRADE_PURCHASED', upgradeId: 'mineralHoes', source: 'player', timelineId: 't1' },
+      { type: 'UPGRADE_PURCHASED', upgradeId: 'foodEnrichment', source: 'autoplay', timelineId: 't1' },
+    ],
+    snapshot,
+  );
+
+  const formatted = logs.get('t1').map(formatActivityEntry);
+  assert.equal(formatted.length, 4);
+  assert.deepEqual(formatted[0], {
+    dateText: 'Y1 · Spr 9',
+    sourceLabel: 'Auto',
+    source: 'autoplay',
+    message: 'Upgraded Food Enrichment',
+  });
+  assert.deepEqual(formatted[1], {
+    dateText: 'Y1 · Spr 9',
+    sourceLabel: 'Manual',
+    source: 'player',
+    message: 'Upgraded Mineral Hoes',
+  });
+  assert.deepEqual(formatted[2], {
+    dateText: 'Y1 · Spr 9',
+    sourceLabel: 'Manual',
+    source: 'player',
+    message: 'Upgraded Mineral Hoes',
+  });
+  assert.deepEqual(formatted[3], {
+    dateText: 'Y1 · Spr 9',
+    sourceLabel: 'Manual',
+    source: 'player',
+    message: 'Wooden Beam ×30',
+  });
 });

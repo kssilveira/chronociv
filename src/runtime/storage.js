@@ -5,6 +5,7 @@ import {
   RECIPES,
   RESOURCES,
   TECHNOLOGIES,
+  UPGRADES,
 } from '../engine/definitions.js';
 import {
   createDefaultAutoplay,
@@ -13,6 +14,7 @@ import {
   getResourceCaps,
   isBuildingUnlocked,
   isJobUnlocked,
+  isUpgradeUnlocked,
 } from '../engine/simulation.js';
 import {
   DEFAULT_TIMELINE_SPEED,
@@ -25,15 +27,18 @@ export const AUTOPLAY_STORAGE_KEY = 'chronociv:autoplay';
 export const TIMELINES_STORAGE_KEY = 'chronociv:timelines';
 export const UI_PREFS_STORAGE_KEY = 'chronociv:ui';
 export const DEFAULT_JOB_QUANTITY = 1;
+export const DEFAULT_CRAFT_QUANTITY = 1;
 export const DEFAULT_COMPACT_MODE = false;
 export const JOB_QUANTITY_OPTIONS = Object.freeze([1, 5, 'all']);
+export const CRAFT_QUANTITY_OPTIONS = Object.freeze([1, 5, 25, 'all']);
 export const COLLAPSIBLE_SECTION_IDS = Object.freeze([
   'timelines',
   'timelineControls',
   'resourcesPanel',
   'resources',
-  'refining',
+  'crafting',
   'research',
+  'upgrades',
   'settlementPanel',
   'structures',
   'workforce',
@@ -46,6 +51,13 @@ export const COLLAPSIBLE_SECTION_IDS = Object.freeze([
  */
 export function sanitizeJobQuantity(value) {
   return JOB_QUANTITY_OPTIONS.includes(value) ? value : DEFAULT_JOB_QUANTITY;
+}
+
+/**
+ * Return `value` if it is a supported craft quantity, otherwise `DEFAULT_CRAFT_QUANTITY`.
+ */
+export function sanitizeCraftQuantity(value) {
+  return CRAFT_QUANTITY_OPTIONS.includes(value) ? value : DEFAULT_CRAFT_QUANTITY;
 }
 
 /**
@@ -123,19 +135,30 @@ export function sanitizeState(raw) {
     technologies[id] = raw.technologies?.[id] === true;
   }
 
+  const upgrades = {};
+  for (const id of Object.keys(UPGRADES)) {
+    upgrades[id] = raw.upgrades?.[id] === true;
+  }
+
   const buildings = {};
   for (const id of Object.keys(BUILDINGS)) {
     const count = raw.buildings?.[id];
     buildings[id] = Number.isInteger(count) && count >= 0 ? count : 0;
   }
 
-  const unlockedContext = { ...base, buildings, technologies };
+  const unlockedContext = { ...base, buildings, technologies, upgrades };
   let changed = true;
   while (changed) {
     changed = false;
     for (const id of Object.keys(BUILDINGS)) {
       if (buildings[id] > 0 && !isBuildingUnlocked(unlockedContext, id)) {
         buildings[id] = 0;
+        changed = true;
+      }
+    }
+    for (const id of Object.keys(UPGRADES)) {
+      if (upgrades[id] === true && !isUpgradeUnlocked(unlockedContext, id)) {
+        upgrades[id] = false;
         changed = true;
       }
     }
@@ -184,6 +207,7 @@ export function sanitizeState(raw) {
     activeBuildings,
     jobs,
     technologies,
+    upgrades,
   };
 }
 
@@ -220,12 +244,17 @@ export function sanitizeAutoplayConfig(raw) {
     technologies[id] = Boolean(raw.technologies?.[id] ?? base.technologies[id]);
   }
 
+  const upgrades = {};
+  for (const id of Object.keys(UPGRADES)) {
+    upgrades[id] = Boolean(raw.upgrades?.[id] ?? base.upgrades[id]);
+  }
+
   const expeditions = {};
   for (const id of Object.keys(EXPEDITIONS)) {
     expeditions[id] = Boolean(raw.expeditions?.[id] ?? base.expeditions[id]);
   }
 
-  return { buildings, activeBuildings, recipes, jobs, technologies, expeditions };
+  return { buildings, activeBuildings, recipes, jobs, technologies, upgrades, expeditions };
 }
 
 /**
@@ -430,6 +459,9 @@ export function sanitizeCollapsedSections(raw) {
       result[id] = true;
     }
   }
+  if (raw.crafting === undefined && raw.refining === true) {
+    result.crafting = true;
+  }
   return result;
 }
 
@@ -461,6 +493,7 @@ export function createDefaultUiPreferences() {
     hideLockedOrMaxByTimeline: {},
     collapsedSectionsByTimeline: {},
     jobQuantity: DEFAULT_JOB_QUANTITY,
+    craftQuantity: DEFAULT_CRAFT_QUANTITY,
     compactMode: DEFAULT_COMPACT_MODE,
   };
 }
@@ -478,6 +511,7 @@ export function sanitizeUiPreferences(raw) {
       raw.collapsedSectionsByTimeline,
     ),
     jobQuantity: sanitizeJobQuantity(raw.jobQuantity),
+    craftQuantity: sanitizeCraftQuantity(raw.craftQuantity),
     compactMode: sanitizeCompactMode(raw.compactMode),
   };
 }

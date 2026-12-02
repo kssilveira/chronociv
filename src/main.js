@@ -43,6 +43,7 @@ const ui = mountUI(root, {
   initialHideLockedOrMaxByTimeline: uiPreferences.hideLockedOrMaxByTimeline,
   initialCollapsedSectionsByTimeline: uiPreferences.collapsedSectionsByTimeline,
   initialJobQuantity: uiPreferences.jobQuantity,
+  initialCraftQuantity: uiPreferences.craftQuantity,
   initialCompactMode: uiPreferences.compactMode,
   onBuyBuilding(buildingId) {
     loop.dispatch({ type: 'BUY_BUILDING', buildingId });
@@ -59,11 +60,18 @@ const ui = mountUI(root, {
   onToggleAutoActiveBuilding(buildingId, enabled) {
     updateAutoplayFlag('activeBuildings', buildingId, enabled);
   },
-  onCraftRecipe(recipeId) {
-    loop.dispatch({ type: 'CRAFT_RECIPE', recipeId });
+  onCraftRecipe(recipeId, count = 1) {
+    loop.dispatch({ type: 'CRAFT_RECIPE', recipeId, count });
   },
   onToggleAutoRecipe(recipeId, enabled) {
     updateAutoplayFlag('recipes', recipeId, enabled);
+  },
+  onChangeCraftQuantity(quantity) {
+    uiPreferences = {
+      ...uiPreferences,
+      craftQuantity: quantity,
+    };
+    saveUiPreferences(uiPreferences);
   },
   onAssignJob(jobId, delta) {
     if (delta < 0 && loop.getActiveTimeline().autoplay?.jobs?.[jobId] === true) {
@@ -86,6 +94,12 @@ const ui = mountUI(root, {
   },
   onToggleAutoTech(techId, enabled) {
     updateAutoplayFlag('technologies', techId, enabled);
+  },
+  onBuyUpgrade(upgradeId) {
+    loop.dispatch({ type: 'BUY_UPGRADE', upgradeId });
+  },
+  onToggleAutoUpgrade(upgradeId, enabled) {
+    updateAutoplayFlag('upgrades', upgradeId, enabled);
   },
   onLaunchExpedition(expeditionId) {
     loop.dispatch({ type: 'LAUNCH_EXPEDITION', expeditionId });

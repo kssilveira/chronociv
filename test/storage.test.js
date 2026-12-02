@@ -4,6 +4,8 @@ import { MAX_TIMELINE_NAME_LENGTH } from '../src/runtime/manager.js';
 import {
   AUTOPLAY_STORAGE_KEY,
   COLLAPSIBLE_SECTION_IDS,
+  CRAFT_QUANTITY_OPTIONS,
+  DEFAULT_CRAFT_QUANTITY,
   DEFAULT_JOB_QUANTITY,
   JOB_QUANTITY_OPTIONS,
   STORAGE_KEY,
@@ -22,6 +24,7 @@ import {
   sanitizeCollapsedSections,
   sanitizeCollapsedSectionsByTimeline,
   sanitizeCompactMode,
+  sanitizeCraftQuantity,
   sanitizeHideLockedOrMaxByTimeline,
   sanitizeJobQuantity,
   sanitizeState,
@@ -32,6 +35,145 @@ import {
   saveTimelinesWorkspace,
   saveUiPreferences,
 } from '../src/runtime/storage.js';
+
+function makeResources(overrides = {}) {
+  return {
+    food: 0,
+    wood: 0,
+    minerals: 0,
+    iron: 0,
+    gold: 0,
+    science: 0,
+    culture: 0,
+    stamina: 0,
+    furs: 0,
+    ivory: 0,
+    whiteStags: 0,
+    beam: 0,
+    slab: 0,
+    plate: 0,
+    scaffold: 0,
+    parchment: 0,
+    manuscript: 0,
+    megalith: 0,
+    ...overrides,
+  };
+}
+
+function makeBuildings(overrides = {}) {
+  return {
+    gardenPlot: 0,
+    hut: 0,
+    library: 0,
+    barn: 0,
+    workshop: 0,
+    pasture: 0,
+    stagPasture: 0,
+    mine: 0,
+    smelter: 0,
+    academy: 0,
+    logHouse: 0,
+    lumberMill: 0,
+    aqueduct: 0,
+    warehouse: 0,
+    amphitheatre: 0,
+    tradepost: 0,
+    ...overrides,
+  };
+}
+
+function makeTechnologies(overrides = {}) {
+  return {
+    agriculture: false,
+    archery: false,
+    animalHusbandry: false,
+    mining: false,
+    metalWorking: false,
+    mathematics: false,
+    construction: false,
+    engineering: false,
+    writing: false,
+    currency: false,
+    ...overrides,
+  };
+}
+
+function makeUpgrades(overrides = {}) {
+  return {
+    foodEnrichment: false,
+    mineralHoes: false,
+    ironHoes: false,
+    mineralAxe: false,
+    ironAxe: false,
+    expandedBarns: false,
+    reinforcedBarns: false,
+    compositeBow: false,
+    bolas: false,
+    huntingArmor: false,
+    reinforcedSaw: false,
+    goldOre: false,
+    ...overrides,
+  };
+}
+
+function makeAutoplayConfig(overrides = {}) {
+  return {
+    buildings: {
+      gardenPlot: false,
+      hut: false,
+      library: false,
+      barn: false,
+      workshop: false,
+      pasture: false,
+      stagPasture: false,
+      mine: false,
+      smelter: false,
+      academy: false,
+      logHouse: false,
+      lumberMill: false,
+      aqueduct: false,
+      warehouse: false,
+      amphitheatre: false,
+      tradepost: false,
+      ...overrides.buildings,
+    },
+    activeBuildings: {
+      smelter: false,
+      ...overrides.activeBuildings,
+    },
+    recipes: {
+      refineFood: false,
+      craftBeam: false,
+      craftSlab: false,
+      craftPlate: false,
+      craftScaffold: false,
+      craftParchment: false,
+      craftManuscript: false,
+      craftMegalith: false,
+      ...overrides.recipes,
+    },
+    jobs: {
+      woodcutter: false,
+      scholar: false,
+      farmer: false,
+      hunter: false,
+      miner: false,
+      ...overrides.jobs,
+    },
+    technologies: {
+      ...makeTechnologies(),
+      ...overrides.technologies,
+    },
+    upgrades: {
+      ...makeUpgrades(),
+      ...overrides.upgrades,
+    },
+    expeditions: {
+      sendHunters: false,
+      ...overrides.expeditions,
+    },
+  };
+}
 
 function createMemoryStorage() {
   const map = new Map();
@@ -54,11 +196,12 @@ test('saveState writes under chronociv:state and loadSavedState round-trips exac
   const state = {
     version: 1,
     tick: 420,
-    resources: { food: 18.44, wood: 3, minerals: 0, iron: 0, science: 25, stamina: 40, furs: 30, ivory: 10, whiteStags: 0.05 },
-    buildings: { gardenPlot: 2, hut: 1, library: 1, barn: 0, pasture: 0, stagPasture: 0, mine: 0, smelter: 0, academy: 0, logHouse: 0, lumberMill: 0, aqueduct: 0 },
+    resources: makeResources({ food: 18.44, wood: 3, science: 25, stamina: 40, furs: 30, ivory: 10, whiteStags: 0.05 }),
+    buildings: makeBuildings({ gardenPlot: 2, hut: 1, library: 1 }),
     activeBuildings: { smelter: 0 },
     jobs: { woodcutter: 1, scholar: 1, farmer: 0, hunter: 0, miner: 0 },
-    technologies: { agriculture: false, archery: false, animalHusbandry: false, mining: false, metalWorking: false, mathematics: false, construction: false, engineering: false },
+    technologies: makeTechnologies(),
+    upgrades: makeUpgrades(),
   };
 
   assert.equal(saveState(state, storage), true);
@@ -97,11 +240,12 @@ test('sanitizeState clamps out-of-range resources and resets invalid counts and 
     {
       version: 1,
       tick: 0,
-      resources: { food: 1000, wood: 0, minerals: 0, iron: 0, science: 0, stamina: 0, furs: 0, ivory: 0, whiteStags: 0 },
-      buildings: { gardenPlot: 0, hut: 0, library: 0, barn: 0, pasture: 0, stagPasture: 0, mine: 0, smelter: 0, academy: 0, logHouse: 0, lumberMill: 0, aqueduct: 0 },
+      resources: makeResources({ food: 1000 }),
+      buildings: makeBuildings(),
       activeBuildings: { smelter: 0 },
       jobs: { woodcutter: 0, scholar: 0, farmer: 0, hunter: 0, miner: 0 },
-      technologies: { agriculture: false, archery: false, animalHusbandry: false, mining: false, metalWorking: false, mathematics: false, construction: false, engineering: false },
+      technologies: makeTechnologies(),
+      upgrades: makeUpgrades(),
     },
   );
 
@@ -115,11 +259,12 @@ test('sanitizeState clamps out-of-range resources and resets invalid counts and 
     {
       version: 1,
       tick: 0,
-      resources: { food: 0, wood: 0, minerals: 0, iron: 0, science: 0, stamina: 0, furs: 0, ivory: 0, whiteStags: 0 },
-      buildings: { gardenPlot: 0, hut: 0, library: 0, barn: 0, pasture: 0, stagPasture: 0, mine: 0, smelter: 0, academy: 0, logHouse: 0, lumberMill: 0, aqueduct: 0 },
+      resources: makeResources(),
+      buildings: makeBuildings(),
       activeBuildings: { smelter: 0 },
       jobs: { woodcutter: 0, scholar: 0, farmer: 0, hunter: 0, miner: 0 },
-      technologies: { agriculture: false, archery: false, animalHusbandry: false, mining: false, metalWorking: false, mathematics: false, construction: false, engineering: false },
+      technologies: makeTechnologies(),
+      upgrades: makeUpgrades(),
     },
   );
 
@@ -134,11 +279,12 @@ test('sanitizeState clamps out-of-range resources and resets invalid counts and 
     {
       version: 1,
       tick: 10,
-      resources: { food: 12, wood: 0, minerals: 0, iron: 0, science: 0, stamina: 0, furs: 0, ivory: 0, whiteStags: 0 },
-      buildings: { gardenPlot: 3, hut: 0, library: 0, barn: 0, pasture: 0, stagPasture: 0, mine: 0, smelter: 0, academy: 0, logHouse: 0, lumberMill: 0, aqueduct: 0 },
+      resources: makeResources({ food: 12 }),
+      buildings: makeBuildings({ gardenPlot: 3 }),
       activeBuildings: { smelter: 0 },
       jobs: { woodcutter: 0, scholar: 0, farmer: 0, hunter: 0, miner: 0 },
-      technologies: { agriculture: false, archery: false, animalHusbandry: false, mining: false, metalWorking: false, mathematics: false, construction: false, engineering: false },
+      technologies: makeTechnologies(),
+      upgrades: makeUpgrades(),
     },
   );
 
@@ -152,11 +298,12 @@ test('sanitizeState clamps out-of-range resources and resets invalid counts and 
     {
       version: 1,
       tick: 10,
-      resources: { food: 12, wood: 0, minerals: 0, iron: 0, science: 0, stamina: 0, furs: 0, ivory: 0, whiteStags: 0 },
-      buildings: { gardenPlot: 3, hut: 0, library: 0, barn: 0, pasture: 0, stagPasture: 0, mine: 0, smelter: 0, academy: 0, logHouse: 0, lumberMill: 0, aqueduct: 0 },
+      resources: makeResources({ food: 12 }),
+      buildings: makeBuildings({ gardenPlot: 3 }),
       activeBuildings: { smelter: 0 },
       jobs: { woodcutter: 0, scholar: 0, farmer: 0, hunter: 0, miner: 0 },
-      technologies: { agriculture: false, archery: false, animalHusbandry: false, mining: false, metalWorking: false, mathematics: false, construction: false, engineering: false },
+      technologies: makeTechnologies(),
+      upgrades: makeUpgrades(),
     },
   );
 
@@ -172,11 +319,12 @@ test('sanitizeState clamps out-of-range resources and resets invalid counts and 
     {
       version: 1,
       tick: 50,
-      resources: { food: 20, wood: 10, minerals: 0, iron: 0, science: 0, stamina: 0, furs: 0, ivory: 0, whiteStags: 0 },
-      buildings: { gardenPlot: 2, hut: 1, library: 0, barn: 0, pasture: 0, stagPasture: 0, mine: 0, smelter: 0, academy: 0, logHouse: 0, lumberMill: 0, aqueduct: 0 },
+      resources: makeResources({ food: 20, wood: 10 }),
+      buildings: makeBuildings({ gardenPlot: 2, hut: 1 }),
       activeBuildings: { smelter: 0 },
       jobs: { woodcutter: 2, scholar: 0, farmer: 0, hunter: 0, miner: 0 },
-      technologies: { agriculture: false, archery: false, animalHusbandry: false, mining: false, metalWorking: false, mathematics: false, construction: false, engineering: false },
+      technologies: makeTechnologies(),
+      upgrades: makeUpgrades(),
     },
   );
 
@@ -193,11 +341,12 @@ test('sanitizeState clamps out-of-range resources and resets invalid counts and 
     {
       version: 1,
       tick: 75,
-      resources: { food: 20, wood: 10, minerals: 0, iron: 0, science: 200, stamina: 0, furs: 0, ivory: 0, whiteStags: 0 },
-      buildings: { gardenPlot: 2, hut: 1, library: 1, barn: 0, pasture: 0, stagPasture: 0, mine: 0, smelter: 0, academy: 0, logHouse: 0, lumberMill: 0, aqueduct: 0 },
+      resources: makeResources({ food: 20, wood: 10, science: 200 }),
+      buildings: makeBuildings({ gardenPlot: 2, hut: 1, library: 1 }),
       activeBuildings: { smelter: 0 },
       jobs: { woodcutter: 2, scholar: 0, farmer: 0, hunter: 0, miner: 0 },
-      technologies: { agriculture: false, archery: false, animalHusbandry: false, mining: false, metalWorking: false, mathematics: false, construction: false, engineering: false },
+      technologies: makeTechnologies(),
+      upgrades: makeUpgrades(),
     },
   );
 
@@ -213,11 +362,12 @@ test('sanitizeState clamps out-of-range resources and resets invalid counts and 
     {
       version: 1,
       tick: 80,
-      resources: { food: 20, wood: 10, minerals: 0, iron: 0, science: 0, stamina: 0, furs: 0, ivory: 0, whiteStags: 0 },
-      buildings: { gardenPlot: 2, hut: 1, library: 0, barn: 0, pasture: 0, stagPasture: 0, mine: 0, smelter: 0, academy: 0, logHouse: 0, lumberMill: 0, aqueduct: 0 },
+      resources: makeResources({ food: 20, wood: 10 }),
+      buildings: makeBuildings({ gardenPlot: 2, hut: 1 }),
       activeBuildings: { smelter: 0 },
       jobs: { woodcutter: 1, scholar: 0, farmer: 1, hunter: 0, miner: 0 },
-      technologies: { agriculture: true, archery: false, animalHusbandry: false, mining: false, metalWorking: false, mathematics: false, construction: false, engineering: false },
+      technologies: makeTechnologies({ agriculture: true }),
+      upgrades: makeUpgrades(),
     },
   );
 
@@ -235,11 +385,12 @@ test('sanitizeState clamps out-of-range resources and resets invalid counts and 
     {
       version: 1,
       tick: 90,
-      resources: { food: 1000, wood: 0, minerals: 0, iron: 0, science: 0, stamina: 0, furs: 0, ivory: 0, whiteStags: 0 },
-      buildings: { gardenPlot: 2, hut: 1, library: 0, barn: 0, pasture: 0, stagPasture: 0, mine: 0, smelter: 0, academy: 0, logHouse: 0, lumberMill: 0, aqueduct: 0 },
+      resources: makeResources({ food: 1000 }),
+      buildings: makeBuildings({ gardenPlot: 2, hut: 1 }),
       activeBuildings: { smelter: 0 },
       jobs: { woodcutter: 1, scholar: 0, farmer: 0, hunter: 0, miner: 0 },
-      technologies: { agriculture: false, archery: false, animalHusbandry: false, mining: false, metalWorking: false, mathematics: false, construction: false, engineering: false },
+      technologies: makeTechnologies(),
+      upgrades: makeUpgrades(),
     },
   );
 
@@ -256,11 +407,12 @@ test('sanitizeState clamps out-of-range resources and resets invalid counts and 
     {
       version: 1,
       tick: 92,
-      resources: { food: 50, wood: 25, minerals: 0, iron: 0, science: 0, stamina: 0, furs: 0, ivory: 0, whiteStags: 0 },
-      buildings: { gardenPlot: 2, hut: 0, library: 0, barn: 0, pasture: 0, stagPasture: 0, mine: 0, smelter: 0, academy: 0, logHouse: 0, lumberMill: 0, aqueduct: 0 },
+      resources: makeResources({ food: 50, wood: 25 }),
+      buildings: makeBuildings({ gardenPlot: 2 }),
       activeBuildings: { smelter: 0 },
       jobs: { woodcutter: 0, scholar: 0, farmer: 0, hunter: 0, miner: 0 },
-      technologies: { agriculture: false, archery: false, animalHusbandry: false, mining: false, metalWorking: false, mathematics: false, construction: false, engineering: false },
+      technologies: makeTechnologies(),
+      upgrades: makeUpgrades(),
     },
   );
 
@@ -277,11 +429,12 @@ test('sanitizeState clamps out-of-range resources and resets invalid counts and 
     {
       version: 1,
       tick: 95,
-      resources: { food: 3200, wood: 350, minerals: 0, iron: 0, science: 0, stamina: 0, furs: 0, ivory: 0, whiteStags: 0 },
-      buildings: { gardenPlot: 2, hut: 1, library: 0, barn: 1, pasture: 0, stagPasture: 0, mine: 0, smelter: 0, academy: 0, logHouse: 0, lumberMill: 0, aqueduct: 0 },
+      resources: makeResources({ food: 3200, wood: 350 }),
+      buildings: makeBuildings({ gardenPlot: 2, hut: 1, barn: 1 }),
       activeBuildings: { smelter: 0 },
       jobs: { woodcutter: 1, scholar: 0, farmer: 1, hunter: 0, miner: 0 },
-      technologies: { agriculture: true, archery: false, animalHusbandry: false, mining: false, metalWorking: false, mathematics: false, construction: false, engineering: false },
+      technologies: makeTechnologies({ agriculture: true }),
+      upgrades: makeUpgrades(),
     },
   );
 
@@ -307,21 +460,20 @@ test('sanitizeState clamps out-of-range resources and resets invalid counts and 
     {
       version: 1,
       tick: 120,
-      resources: {
+      resources: makeResources({
         food: 50,
         wood: 20,
-        minerals: 0,
-        iron: 0,
         science: 100,
         stamina: 200,
         furs: 50000,
         ivory: 1234.5,
         whiteStags: 0.15,
-      },
-      buildings: { gardenPlot: 2, hut: 2, library: 1, barn: 0, pasture: 0, stagPasture: 0, mine: 0, smelter: 0, academy: 0, logHouse: 0, lumberMill: 0, aqueduct: 0 },
+      }),
+      buildings: makeBuildings({ gardenPlot: 2, hut: 2, library: 1 }),
       activeBuildings: { smelter: 0 },
       jobs: { woodcutter: 1, scholar: 0, farmer: 0, hunter: 2, miner: 0 },
-      technologies: { agriculture: false, archery: true, animalHusbandry: false, mining: false, metalWorking: false, mathematics: false, construction: false, engineering: false },
+      technologies: makeTechnologies({ archery: true }),
+      upgrades: makeUpgrades(),
     },
   );
 
@@ -360,14 +512,13 @@ test('storage helpers fail safely without throwing when underlying storage throw
 
 test('saveAutoplayConfig writes under chronociv:autoplay and round-trips safely', () => {
   const storage = createMemoryStorage();
-  const config = {
-    buildings: { gardenPlot: true, hut: false, library: false, barn: false, pasture: false, stagPasture: false, mine: false, smelter: false, academy: false, logHouse: false, lumberMill: false, aqueduct: false },
-    activeBuildings: { smelter: false },
+  const config = makeAutoplayConfig({
+    buildings: { gardenPlot: true },
     recipes: { refineFood: true },
-    jobs: { woodcutter: false, scholar: false, farmer: false, hunter: true, miner: false },
-    technologies: { agriculture: false, archery: true, animalHusbandry: false, mining: false, metalWorking: false, mathematics: false, construction: false, engineering: false },
+    jobs: { hunter: true },
+    technologies: { archery: true },
     expeditions: { sendHunters: true },
-  };
+  });
 
   assert.equal(AUTOPLAY_STORAGE_KEY, 'chronociv:autoplay');
   assert.equal(saveAutoplayConfig(config, storage), true);
@@ -392,25 +543,14 @@ test('sanitizeAutoplayConfig and loadAutoplayConfig handle corrupt, empty, and n
       buildings: { gardenPlot: 'yes', extra: true },
       expeditions: { sendHunters: 'yes' },
     }),
-    {
-      buildings: { gardenPlot: true, hut: false, library: false, barn: false, pasture: false, stagPasture: false, mine: false, smelter: false, academy: false, logHouse: false, lumberMill: false, aqueduct: false },
-      activeBuildings: { smelter: false },
-      recipes: { refineFood: false },
-      jobs: { woodcutter: false, scholar: false, farmer: false, hunter: false, miner: false },
-      technologies: { agriculture: false, archery: false, animalHusbandry: false, mining: false, metalWorking: false, mathematics: false, construction: false, engineering: false },
+    makeAutoplayConfig({
+      buildings: { gardenPlot: true },
       expeditions: { sendHunters: true },
-    },
+    }),
   );
   assert.deepEqual(
     sanitizeAutoplayConfig({ buildings: { gardenPlot: 0 } }),
-    {
-      buildings: { gardenPlot: false, hut: false, library: false, barn: false, pasture: false, stagPasture: false, mine: false, smelter: false, academy: false, logHouse: false, lumberMill: false, aqueduct: false },
-      activeBuildings: { smelter: false },
-      recipes: { refineFood: false },
-      jobs: { woodcutter: false, scholar: false, farmer: false, hunter: false, miner: false },
-      technologies: { agriculture: false, archery: false, animalHusbandry: false, mining: false, metalWorking: false, mathematics: false, construction: false, engineering: false },
-      expeditions: { sendHunters: false },
-    },
+    makeAutoplayConfig(),
   );
 
   const brokenStorage = {
@@ -442,20 +582,18 @@ test('saveTimelinesWorkspace, loadTimelinesWorkspace, and clearTimelinesWorkspac
         state: {
           version: 1,
           tick: 200,
-          resources: { food: 42.5, wood: 7, minerals: 0, iron: 0, science: 0, stamina: 0, furs: 0, ivory: 0, whiteStags: 0 },
-          buildings: { gardenPlot: 2, hut: 1, library: 0, barn: 0, pasture: 0, stagPasture: 0, mine: 0, smelter: 0, academy: 0, logHouse: 0, lumberMill: 0, aqueduct: 0 },
+          resources: makeResources({ food: 42.5, wood: 7 }),
+          buildings: makeBuildings({ gardenPlot: 2, hut: 1 }),
           activeBuildings: { smelter: 0 },
           jobs: { woodcutter: 2, scholar: 0, farmer: 0, hunter: 0, miner: 0 },
-          technologies: { agriculture: false, archery: false, animalHusbandry: false, mining: false, metalWorking: false, mathematics: false, construction: false, engineering: false },
+          technologies: makeTechnologies(),
+          upgrades: makeUpgrades(),
         },
-        autoplay: {
-          buildings: { gardenPlot: true, hut: true, library: false, barn: false, pasture: false, stagPasture: false, mine: false, smelter: false, academy: false, logHouse: false, lumberMill: false, aqueduct: false },
-          activeBuildings: { smelter: false },
+        autoplay: makeAutoplayConfig({
+          buildings: { gardenPlot: true, hut: true },
           recipes: { refineFood: true },
-          jobs: { woodcutter: true, scholar: false, farmer: false, hunter: false, miner: false },
-          technologies: { agriculture: false, archery: false, animalHusbandry: false, mining: false, metalWorking: false, mathematics: false, construction: false, engineering: false },
-          expeditions: { sendHunters: false },
-        },
+          jobs: { woodcutter: true },
+        }),
         speed: 10,
       },
       {
@@ -464,20 +602,14 @@ test('saveTimelinesWorkspace, loadTimelinesWorkspace, and clearTimelinesWorkspac
         state: {
           version: 1,
           tick: 15,
-          resources: { food: 12, wood: 0, minerals: 0, iron: 0, science: 0, stamina: 0, furs: 0, ivory: 0, whiteStags: 0 },
-          buildings: { gardenPlot: 0, hut: 0, library: 0, barn: 0, pasture: 0, stagPasture: 0, mine: 0, smelter: 0, academy: 0, logHouse: 0, lumberMill: 0, aqueduct: 0 },
+          resources: makeResources({ food: 12 }),
+          buildings: makeBuildings(),
           activeBuildings: { smelter: 0 },
           jobs: { woodcutter: 0, scholar: 0, farmer: 0, hunter: 0, miner: 0 },
-          technologies: { agriculture: false, archery: false, animalHusbandry: false, mining: false, metalWorking: false, mathematics: false, construction: false, engineering: false },
+          technologies: makeTechnologies(),
+          upgrades: makeUpgrades(),
         },
-        autoplay: {
-          buildings: { gardenPlot: false, hut: false, library: false, barn: false, pasture: false, stagPasture: false, mine: false, smelter: false, academy: false, logHouse: false, lumberMill: false, aqueduct: false },
-          activeBuildings: { smelter: false },
-          recipes: { refineFood: false },
-          jobs: { woodcutter: false, scholar: false, farmer: false, hunter: false, miner: false },
-          technologies: { agriculture: false, archery: false, animalHusbandry: false, mining: false, metalWorking: false, mathematics: false, construction: false, engineering: false },
-          expeditions: { sendHunters: false },
-        },
+        autoplay: makeAutoplayConfig(),
         speed: 100,
       },
     ],
@@ -516,20 +648,14 @@ test('loadTimelinesWorkspace migrates legacy chronociv:state and chronociv:autop
         state: {
           version: 1,
           tick: 120,
-          resources: { food: 55.2, wood: 0, minerals: 0, iron: 0, science: 0, stamina: 0, furs: 0, ivory: 0, whiteStags: 0 },
-          buildings: { gardenPlot: 3, hut: 0, library: 0, barn: 0, pasture: 0, stagPasture: 0, mine: 0, smelter: 0, academy: 0, logHouse: 0, lumberMill: 0, aqueduct: 0 },
+          resources: makeResources({ food: 55.2 }),
+          buildings: makeBuildings({ gardenPlot: 3 }),
           activeBuildings: { smelter: 0 },
           jobs: { woodcutter: 0, scholar: 0, farmer: 0, hunter: 0, miner: 0 },
-          technologies: { agriculture: false, archery: false, animalHusbandry: false, mining: false, metalWorking: false, mathematics: false, construction: false, engineering: false },
+          technologies: makeTechnologies(),
+          upgrades: makeUpgrades(),
         },
-        autoplay: {
-          buildings: { gardenPlot: true, hut: false, library: false, barn: false, pasture: false, stagPasture: false, mine: false, smelter: false, academy: false, logHouse: false, lumberMill: false, aqueduct: false },
-          activeBuildings: { smelter: false },
-          recipes: { refineFood: false },
-          jobs: { woodcutter: false, scholar: false, farmer: false, hunter: false, miner: false },
-          technologies: { agriculture: false, archery: false, animalHusbandry: false, mining: false, metalWorking: false, mathematics: false, construction: false, engineering: false },
-          expeditions: { sendHunters: false },
-        },
+        autoplay: makeAutoplayConfig({ buildings: { gardenPlot: true } }),
         speed: 1,
       },
     ],
@@ -599,20 +725,14 @@ test('sanitizeTimelinesWorkspace rejects corrupt payloads, deduplicates IDs, and
         state: {
           version: 1,
           tick: 10,
-          resources: { food: 25, wood: 0, minerals: 0, iron: 0, science: 0, stamina: 0, furs: 0, ivory: 0, whiteStags: 0 },
-          buildings: { gardenPlot: 1, hut: 0, library: 0, barn: 0, pasture: 0, stagPasture: 0, mine: 0, smelter: 0, academy: 0, logHouse: 0, lumberMill: 0, aqueduct: 0 },
+          resources: makeResources({ food: 25 }),
+          buildings: makeBuildings({ gardenPlot: 1 }),
           activeBuildings: { smelter: 0 },
           jobs: { woodcutter: 0, scholar: 0, farmer: 0, hunter: 0, miner: 0 },
-          technologies: { agriculture: false, archery: false, animalHusbandry: false, mining: false, metalWorking: false, mathematics: false, construction: false, engineering: false },
+          technologies: makeTechnologies(),
+          upgrades: makeUpgrades(),
         },
-        autoplay: {
-          buildings: { gardenPlot: true, hut: false, library: false, barn: false, pasture: false, stagPasture: false, mine: false, smelter: false, academy: false, logHouse: false, lumberMill: false, aqueduct: false },
-          activeBuildings: { smelter: false },
-          recipes: { refineFood: false },
-          jobs: { woodcutter: false, scholar: false, farmer: false, hunter: false, miner: false },
-          technologies: { agriculture: false, archery: false, animalHusbandry: false, mining: false, metalWorking: false, mathematics: false, construction: false, engineering: false },
-          expeditions: { sendHunters: false },
-        },
+        autoplay: makeAutoplayConfig({ buildings: { gardenPlot: true } }),
         speed: 1,
       },
       {
@@ -621,20 +741,14 @@ test('sanitizeTimelinesWorkspace rejects corrupt payloads, deduplicates IDs, and
         state: {
           version: 1,
           tick: 0,
-          resources: { food: 12, wood: 0, minerals: 0, iron: 0, science: 0, stamina: 0, furs: 0, ivory: 0, whiteStags: 0 },
-          buildings: { gardenPlot: 0, hut: 0, library: 0, barn: 0, pasture: 0, stagPasture: 0, mine: 0, smelter: 0, academy: 0, logHouse: 0, lumberMill: 0, aqueduct: 0 },
+          resources: makeResources({ food: 12 }),
+          buildings: makeBuildings(),
           activeBuildings: { smelter: 0 },
           jobs: { woodcutter: 0, scholar: 0, farmer: 0, hunter: 0, miner: 0 },
-          technologies: { agriculture: false, archery: false, animalHusbandry: false, mining: false, metalWorking: false, mathematics: false, construction: false, engineering: false },
+          technologies: makeTechnologies(),
+          upgrades: makeUpgrades(),
         },
-        autoplay: {
-          buildings: { gardenPlot: false, hut: false, library: false, barn: false, pasture: false, stagPasture: false, mine: false, smelter: false, academy: false, logHouse: false, lumberMill: false, aqueduct: false },
-          activeBuildings: { smelter: false },
-          recipes: { refineFood: false },
-          jobs: { woodcutter: false, scholar: false, farmer: false, hunter: false, miner: false },
-          technologies: { agriculture: false, archery: false, animalHusbandry: false, mining: false, metalWorking: false, mathematics: false, construction: false, engineering: false },
-          expeditions: { sendHunters: false },
-        },
+        autoplay: makeAutoplayConfig(),
         speed: 1,
       },
     ],
@@ -646,13 +760,16 @@ test('saveUiPreferences writes under chronociv:ui and round-trips safely', () =>
   assert.equal(UI_PREFS_STORAGE_KEY, 'chronociv:ui');
   assert.equal(DEFAULT_JOB_QUANTITY, 1);
   assert.deepEqual(JOB_QUANTITY_OPTIONS, [1, 5, 'all']);
+  assert.equal(DEFAULT_CRAFT_QUANTITY, 1);
+  assert.deepEqual(CRAFT_QUANTITY_OPTIONS, [1, 5, 25, 'all']);
   assert.deepEqual(COLLAPSIBLE_SECTION_IDS, [
     'timelines',
     'timelineControls',
     'resourcesPanel',
     'resources',
-    'refining',
+    'crafting',
     'research',
+    'upgrades',
     'settlementPanel',
     'structures',
     'workforce',
@@ -663,6 +780,7 @@ test('saveUiPreferences writes under chronociv:ui and round-trips safely', () =>
     hideLockedOrMaxByTimeline: {},
     collapsedSectionsByTimeline: {},
     jobQuantity: 1,
+    craftQuantity: 1,
     compactMode: false,
   });
 
@@ -675,6 +793,7 @@ test('saveUiPreferences writes under chronociv:ui and round-trips safely', () =>
           'timeline-2': { timelines: true },
         },
         jobQuantity: 5,
+        craftQuantity: 25,
         compactMode: true,
       },
       storage,
@@ -689,28 +808,34 @@ test('saveUiPreferences writes under chronociv:ui and round-trips safely', () =>
       'timeline-2': { timelines: true },
     },
     jobQuantity: 5,
+    craftQuantity: 25,
     compactMode: true,
   });
 
   assert.equal(
-    saveUiPreferences({ hideLockedOrMaxByTimeline: {}, jobQuantity: 'all' }, storage),
+    saveUiPreferences(
+      { hideLockedOrMaxByTimeline: {}, jobQuantity: 'all', craftQuantity: 'all' },
+      storage,
+    ),
     true,
   );
   assert.deepEqual(loadUiPreferences(storage), {
     hideLockedOrMaxByTimeline: {},
     collapsedSectionsByTimeline: {},
     jobQuantity: 'all',
+    craftQuantity: 'all',
     compactMode: false,
   });
 
   assert.equal(
-    saveUiPreferences({ hideLockedOrMaxByTimeline: {}, jobQuantity: 1 }, storage),
+    saveUiPreferences({ hideLockedOrMaxByTimeline: {}, jobQuantity: 1, craftQuantity: 5 }, storage),
     true,
   );
   assert.deepEqual(loadUiPreferences(storage), {
     hideLockedOrMaxByTimeline: {},
     collapsedSectionsByTimeline: {},
     jobQuantity: 1,
+    craftQuantity: 5,
     compactMode: false,
   });
 
@@ -731,6 +856,14 @@ test('sanitizeUiPreferences and loadUiPreferences normalize invalid inputs and f
   assert.equal(sanitizeJobQuantity(10), 1);
   assert.equal(sanitizeJobQuantity('5'), 1);
   assert.equal(sanitizeJobQuantity(null), 1);
+
+  assert.equal(sanitizeCraftQuantity(1), 1);
+  assert.equal(sanitizeCraftQuantity(5), 5);
+  assert.equal(sanitizeCraftQuantity(25), 25);
+  assert.equal(sanitizeCraftQuantity('all'), 'all');
+  assert.equal(sanitizeCraftQuantity(10), 1);
+  assert.equal(sanitizeCraftQuantity('25'), 1);
+  assert.equal(sanitizeCraftQuantity(null), 1);
 
   assert.equal(sanitizeCompactMode(true), true);
   assert.equal(sanitizeCompactMode(false), false);
@@ -768,6 +901,9 @@ test('sanitizeUiPreferences and loadUiPreferences normalize invalid inputs and f
     }),
     { resources: true, expeditions: true },
   );
+  // Migrates legacy collapsed 'refining' flag to 'crafting' unless 'crafting' is explicitly set
+  assert.deepEqual(sanitizeCollapsedSections({ refining: true }), { crafting: true });
+  assert.deepEqual(sanitizeCollapsedSections({ refining: true, crafting: false }), {});
 
   assert.deepEqual(sanitizeCollapsedSectionsByTimeline(null), {});
   assert.deepEqual(sanitizeCollapsedSectionsByTimeline(['timeline-1']), {});
@@ -788,6 +924,7 @@ test('sanitizeUiPreferences and loadUiPreferences normalize invalid inputs and f
     hideLockedOrMaxByTimeline: {},
     collapsedSectionsByTimeline: {},
     jobQuantity: 1,
+    craftQuantity: 1,
     compactMode: false,
   });
   assert.deepEqual(
@@ -799,12 +936,14 @@ test('sanitizeUiPreferences and loadUiPreferences normalize invalid inputs and f
         'timeline-2': { settlementPanel: true, bogus: true },
       },
       jobQuantity: 99,
+      craftQuantity: 99,
       compactMode: 'true',
     }),
     {
       hideLockedOrMaxByTimeline: { 'timeline-2': false },
       collapsedSectionsByTimeline: { 'timeline-2': { settlementPanel: true } },
       jobQuantity: 1,
+      craftQuantity: 1,
       compactMode: false,
     },
   );
@@ -813,12 +952,14 @@ test('sanitizeUiPreferences and loadUiPreferences normalize invalid inputs and f
       hideLockedOrMaxByTimeline: ['timeline-1'],
       collapsedSectionsByTimeline: ['timeline-1'],
       jobQuantity: 'all',
+      craftQuantity: 'all',
       compactMode: true,
     }),
     {
       hideLockedOrMaxByTimeline: {},
       collapsedSectionsByTimeline: {},
       jobQuantity: 'all',
+      craftQuantity: 'all',
       compactMode: true,
     },
   );
@@ -827,6 +968,7 @@ test('sanitizeUiPreferences and loadUiPreferences normalize invalid inputs and f
       hideLockedOrMaxByTimeline: { 'timeline-1': true, 'timeline-2': false, '': true },
       collapsedSectionsByTimeline: { 'timeline-1': { timelines: true } },
       jobQuantity: 5,
+      craftQuantity: 25,
       compactMode: 1,
       extra: 'ignored',
     }),
@@ -834,6 +976,7 @@ test('sanitizeUiPreferences and loadUiPreferences normalize invalid inputs and f
       hideLockedOrMaxByTimeline: { 'timeline-1': true, 'timeline-2': false },
       collapsedSectionsByTimeline: { 'timeline-1': { timelines: true } },
       jobQuantity: 5,
+      craftQuantity: 25,
       compactMode: false,
     },
   );
@@ -843,6 +986,7 @@ test('sanitizeUiPreferences and loadUiPreferences normalize invalid inputs and f
       hideLockedOrMaxByTimeline: { 'timeline-2': false },
       collapsedSectionsByTimeline: {},
       jobQuantity: 1,
+      craftQuantity: 1,
       compactMode: false,
     },
   );
@@ -1242,4 +1386,94 @@ test('sanitizeState migrates pre-engineering saves, strips locked aqueducts, and
     technologies: { ...preEngineeringSave.technologies, engineering: true },
   });
   assert.equal(unlockedEngineering.buildings.aqueduct, 3);
+});
+
+test('sanitizeState and sanitizeAutoplayConfig migrate saves missing upgrades, warehouse, writing, and currency', () => {
+  const legacySave = {
+    version: 1,
+    tick: 1500,
+    resources: { food: 400, wood: 300, minerals: 300, iron: 50, science: 1000, gold: 99, culture: 99, beam: 12.5 },
+    buildings: {
+      gardenPlot: 6,
+      hut: 2,
+      library: 2,
+      barn: 1,
+      workshop: 2,
+      warehouse: 2,
+      amphitheatre: 2,
+      tradepost: 2,
+    },
+    technologies: {
+      agriculture: true,
+      mining: true,
+      metalWorking: true,
+      mathematics: true,
+      construction: false,
+      writing: false,
+      currency: false,
+    },
+    upgrades: {
+      foodEnrichment: true,
+      mineralHoes: true,
+      ironHoes: false,
+      expandedBarns: true,
+      reinforcedBarns: true,
+    },
+  };
+
+  const migrated = sanitizeState(legacySave);
+  assert.equal(migrated.buildings.workshop, 2);
+  assert.equal(migrated.buildings.warehouse, 0);
+  assert.equal(migrated.buildings.amphitheatre, 0);
+  assert.equal(migrated.buildings.tradepost, 0);
+  assert.equal(migrated.upgrades.foodEnrichment, true);
+  assert.equal(migrated.upgrades.mineralHoes, true);
+  assert.equal(migrated.upgrades.expandedBarns, true);
+  // reinforcedBarns requires construction: true, so it is stripped
+  assert.equal(migrated.upgrades.reinforcedBarns, false);
+  // Gold cap without Tradepost: base 10 + Barn 1 * 10 * 1.75 (expandedBarns) = 27.5
+  assert.equal(migrated.resources.gold, 27.5);
+  assert.equal(migrated.resources.culture, 0);
+  assert.equal(migrated.resources.beam, 12.5);
+
+  // Without workshop: 1, even agriculture-unlocked upgrades are stripped
+  const noWorkshop = sanitizeState({
+    ...legacySave,
+    buildings: { ...legacySave.buildings, workshop: 0 },
+  });
+  assert.equal(noWorkshop.upgrades.foodEnrichment, false);
+  assert.equal(noWorkshop.upgrades.mineralHoes, false);
+  assert.equal(noWorkshop.upgrades.expandedBarns, false);
+
+  // Valid unlocked warehouse + writing + currency + goldOre + expanded/reinforcedBarns preserve counts and caps
+  const advanced = sanitizeState({
+    ...legacySave,
+    technologies: {
+      ...legacySave.technologies,
+      construction: true,
+      writing: true,
+      currency: true,
+    },
+    upgrades: {
+      ...legacySave.upgrades,
+      goldOre: true,
+      reinforcedBarns: true,
+    },
+  });
+  assert.equal(advanced.buildings.warehouse, 2);
+  assert.equal(advanced.buildings.amphitheatre, 2);
+  assert.equal(advanced.buildings.tradepost, 2);
+  assert.equal(advanced.upgrades.reinforcedBarns, true);
+  assert.equal(advanced.resources.gold, 99);
+  assert.equal(advanced.resources.culture, 99);
+
+  // Legacy autoplay without upgrades section initializes all upgrades to false safely
+  const legacyAuto = sanitizeAutoplayConfig({
+    buildings: { workshop: true },
+    upgrades: { mineralHoes: true, unknownUpgrade: true },
+  });
+  assert.equal(legacyAuto.buildings.workshop, true);
+  assert.equal(legacyAuto.upgrades.mineralHoes, true);
+  assert.equal(legacyAuto.upgrades.ironHoes, false);
+  assert.equal('unknownUpgrade' in legacyAuto.upgrades, false);
 });

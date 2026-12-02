@@ -6,14 +6,20 @@ import {
   EXPEDITIONS,
   FOOD_UPKEEP_REDUCTION_SOFT_CAP,
   JOBS,
+  LUXURY_UPKEEP_REDUCTION_SOFT_CAP,
+  MIN_MORALE,
+  MORALE_PENALTY_REDUCTION_SOFT_CAP,
+  OVERPOPULATION_FREE_SETTLERS,
   RECIPES,
   RESOURCES,
   SETTLER_FOOD_UPKEEP_PER_SECOND,
   TECHNOLOGIES,
   TICKS_PER_SECOND,
+  UPGRADES,
 } from '../src/engine/definitions.js';
 import {
   canAfford,
+  canBuyUpgrade,
   canCraftRecipe,
   canLaunchExpedition,
   canResearchTech,
@@ -23,18 +29,27 @@ import {
   createInitialState,
   fastForward,
   getActiveLuxuries,
+  getAutoplayRecipeInputReserve,
+  getAutoplayRecipeThresholdCost,
   getAutoplaySummary,
   getAssignedWorkers,
   getBuildingCost,
   getBuildingMaxCount,
   getBuildingMaxProgress,
   getCostProgress,
+  getCraftMultiplier,
+  getExpeditionYields,
   getFoodUpkeepReduction,
   getGameClock,
   getIdleSettlers,
+  getJobMultipliers,
+  getLuxuryUpkeepReduction,
+  getMaxCraftCount,
   getMaxSustainableActiveBuildings,
   getMorale,
   getPopulation,
+  getRecipeInputs,
+  getRecipeOutputs,
   getResourceCaps,
   getResourceMultipliers,
   getResourceRates,
@@ -53,6 +68,8 @@ import {
   isTechResearched,
   isTechUnlocked,
   isToggleableBuilding,
+  isUpgradePurchased,
+  isUpgradeUnlocked,
   tick,
   wouldBuildingMakeRateNegative,
 } from '../src/engine/simulation.js';
@@ -67,16 +84,67 @@ test('createInitialState starts with enough food to buy the first Garden Plot an
       wood: 0,
       minerals: 0,
       iron: 0,
+      gold: 0,
       science: 0,
+      culture: 0,
       stamina: 0,
       furs: 0,
       ivory: 0,
       whiteStags: 0,
+      beam: 0,
+      slab: 0,
+      plate: 0,
+      scaffold: 0,
+      parchment: 0,
+      manuscript: 0,
+      megalith: 0,
     },
-    buildings: { gardenPlot: 0, hut: 0, library: 0, barn: 0, pasture: 0, stagPasture: 0, mine: 0, smelter: 0, academy: 0, logHouse: 0, lumberMill: 0, aqueduct: 0 },
+    buildings: {
+      gardenPlot: 0,
+      hut: 0,
+      library: 0,
+      barn: 0,
+      workshop: 0,
+      pasture: 0,
+      stagPasture: 0,
+      mine: 0,
+      smelter: 0,
+      academy: 0,
+      logHouse: 0,
+      lumberMill: 0,
+      aqueduct: 0,
+      warehouse: 0,
+      amphitheatre: 0,
+      tradepost: 0,
+    },
     activeBuildings: { smelter: 0 },
     jobs: { woodcutter: 0, scholar: 0, farmer: 0, hunter: 0, miner: 0 },
-    technologies: { agriculture: false, archery: false, animalHusbandry: false, mining: false, metalWorking: false, mathematics: false, construction: false, engineering: false },
+    technologies: {
+      agriculture: false,
+      archery: false,
+      animalHusbandry: false,
+      mining: false,
+      metalWorking: false,
+      mathematics: false,
+      construction: false,
+      engineering: false,
+      writing: false,
+      currency: false,
+    },
+    upgrades: {
+      foodEnrichment: false,
+      mineralHoes: false,
+      ironHoes: false,
+      mineralAxe: false,
+      ironAxe: false,
+      expandedBarns: false,
+      reinforcedBarns: false,
+      compositeBow: false,
+      bolas: false,
+      huntingArmor: false,
+      reinforcedSaw: false,
+      goldOre: false,
+    },
   });
 
   assert.equal(RESOURCES.food.initialAmount, 12);
@@ -135,22 +203,40 @@ test('gardenPlot generates 0.04 food/tick (0.8/sec over 20 ticks) and clamps at 
     wood: 0,
     minerals: 0,
     iron: 0,
+    gold: 0,
     science: 0,
+    culture: 0,
     stamina: 0,
     furs: 0,
     ivory: 0,
     whiteStags: 0,
+    beam: 0,
+    slab: 0,
+    plate: 0,
+    scaffold: 0,
+    parchment: 0,
+    manuscript: 0,
+    megalith: 0,
   });
   assert.deepEqual(getResourceCaps(state), {
     food: 1000,
     wood: 200,
     minerals: 250,
     iron: 50,
+    gold: 10,
     science: 0,
+    culture: 0,
     stamina: 100,
     furs: Infinity,
     ivory: Infinity,
     whiteStags: Infinity,
+    beam: Infinity,
+    slab: Infinity,
+    plate: Infinity,
+    scaffold: Infinity,
+    parchment: Infinity,
+    manuscript: Infinity,
+    megalith: Infinity,
   });
 
   state = tick(state).state;
@@ -220,13 +306,64 @@ test('tick is deterministic and does not mutate input state', () => {
   assert.deepEqual(runA, runB);
 });
 
-test('createDefaultAutoplay defaults all buildings, activeBuildings, recipes, jobs, technologies, and expeditions to false', () => {
+test('createDefaultAutoplay defaults all buildings, activeBuildings, recipes, jobs, technologies, upgrades, and expeditions to false', () => {
   assert.deepEqual(createDefaultAutoplay(), {
-    buildings: { gardenPlot: false, hut: false, library: false, barn: false, pasture: false, stagPasture: false, mine: false, smelter: false, academy: false, logHouse: false, lumberMill: false, aqueduct: false },
+    buildings: {
+      gardenPlot: false,
+      hut: false,
+      library: false,
+      barn: false,
+      workshop: false,
+      pasture: false,
+      stagPasture: false,
+      mine: false,
+      smelter: false,
+      academy: false,
+      logHouse: false,
+      lumberMill: false,
+      aqueduct: false,
+      warehouse: false,
+      amphitheatre: false,
+      tradepost: false,
+    },
     activeBuildings: { smelter: false },
-    recipes: { refineFood: false },
+    recipes: {
+      refineFood: false,
+      craftBeam: false,
+      craftSlab: false,
+      craftPlate: false,
+      craftScaffold: false,
+      craftParchment: false,
+      craftManuscript: false,
+      craftMegalith: false,
+    },
     jobs: { woodcutter: false, scholar: false, farmer: false, hunter: false, miner: false },
-    technologies: { agriculture: false, archery: false, animalHusbandry: false, mining: false, metalWorking: false, mathematics: false, construction: false, engineering: false },
+    technologies: {
+      agriculture: false,
+      archery: false,
+      animalHusbandry: false,
+      mining: false,
+      metalWorking: false,
+      mathematics: false,
+      construction: false,
+      engineering: false,
+      writing: false,
+      currency: false,
+    },
+    upgrades: {
+      foodEnrichment: false,
+      mineralHoes: false,
+      ironHoes: false,
+      mineralAxe: false,
+      ironAxe: false,
+      expandedBarns: false,
+      reinforcedBarns: false,
+      compositeBow: false,
+      bolas: false,
+      huntingArmor: false,
+      reinforcedSaw: false,
+      goldOre: false,
+    },
     expeditions: { sendHunters: false },
   });
 });
@@ -683,17 +820,25 @@ test('getTimeToMaxBuilding estimates Hut max time accurately with Woodcutter pro
     buildings: { gardenPlot: 2, hut: 1 },
     jobs: { woodcutter: 2 },
   };
-  // Remaining huts cost 10 + 20 + 40 + 80 + 160 = 310 wood at 0.4 wood/s -> 775s
+  // Remaining huts cost 10 + 20 + 40 + 80 + 160 wood; beyond 5 settlers morale drops (-2%/settler):
+  // hut 1 (2 pop): 10 / 0.4 = 25s
+  // hut 2 (4 pop): 20 / 0.4 = 50s
+  // hut 3 (6 pop, 0.98 morale): 40 / 0.392
+  // hut 4 (8 pop, 0.94 morale): 80 / 0.376
+  // hut 5 (10 pop, 0.90 morale): 160 / 0.36
+  const expectedSeconds =
+    10 / 0.4 + 20 / 0.4 + 40 / (0.4 * 0.98) + 80 / (0.4 * 0.94) + 160 / (0.4 * 0.9);
   const estimate = getTimeToMaxBuilding(activeCamp, 'hut');
   assert.equal(estimate.status, 'waiting');
   assert.equal(estimate.maxCount, 6);
-  assert.equal(estimate.seconds, 775);
+  assert.ok(Math.abs(estimate.seconds - expectedSeconds) < 1e-9);
 });
 
 test('autoplay handles hut purchase, immediate woodcutter assignment, and food refining', () => {
   const state = {
     ...createInitialState(),
-    resources: { food: 100, wood: 5 },
+    // Consumer reserve includes next Garden Plot (16 food), so >= 116 food is required before auto-refining
+    resources: { food: 120, wood: 5 },
     buildings: { gardenPlot: 2, hut: 0 },
   };
   const autoplay = {
@@ -855,11 +1000,20 @@ test('Scholar requires 1 Library, produces Science boosted by Library multiplier
     wood: 1,
     minerals: 1,
     iron: 1,
+    gold: 1,
     science: 1.2,
+    culture: 1,
     stamina: 1,
     furs: 1,
     ivory: 1,
     whiteStags: 1,
+    beam: 1,
+    slab: 1,
+    plate: 1,
+    scaffold: 1,
+    parchment: 1,
+    manuscript: 1,
+    megalith: 1,
   });
 
   const rates = getResourceRates(twoLibraries);
@@ -1070,11 +1224,20 @@ test('Barn scales 50 * 1.75^n, expands Food (+2500) and Wood (+200) caps, and li
     wood: 400,
     minerals: 500,
     iron: 100,
+    gold: 20,
     science: 0,
+    culture: 0,
     stamina: 100,
     furs: Infinity,
     ivory: Infinity,
     whiteStags: Infinity,
+    beam: Infinity,
+    slab: Infinity,
+    plate: Infinity,
+    scaffold: Infinity,
+    parchment: Infinity,
+    manuscript: Infinity,
+    megalith: Infinity,
   });
   // Hut costs at n=6,7: 320, 640 -> wood cap 400 allows 7 huts
   assert.equal(getBuildingMaxCount(oneBarn, 'hut'), 7);
@@ -1092,11 +1255,20 @@ test('Barn scales 50 * 1.75^n, expands Food (+2500) and Wood (+200) caps, and li
     wood: 1400,
     minerals: 1750,
     iron: 350,
+    gold: 70,
     science: 0,
+    culture: 0,
     stamina: 100,
     furs: Infinity,
     ivory: Infinity,
     whiteStags: Infinity,
+    beam: Infinity,
+    slab: Infinity,
+    plate: Infinity,
+    scaffold: Infinity,
+    parchment: Infinity,
+    manuscript: Infinity,
+    megalith: Infinity,
   });
   // Hut costs at n=8,9: 1280, 2560 -> wood cap 1400 allows 9 huts
   assert.equal(getBuildingMaxCount(sixBarns, 'hut'), 9);
@@ -1431,6 +1603,7 @@ test('fastForward handles zero, negative, and invalid ticks without mutating inp
     assert.deepEqual(res.summary, {
       buildings: {},
       technologies: [],
+      upgrades: [],
       jobs: {},
       recipes: {},
       expeditions: {},
@@ -1602,8 +1775,15 @@ test('fastForward simulates 365 days at 100x speed with all autoplay enabled qui
   assert.equal(ff.state.technologies.construction, true);
   assert.ok(ff.state.buildings.logHouse >= 1);
   assert.ok(ff.state.buildings.lumberMill >= 1);
+  assert.ok(ff.state.buildings.workshop >= 1);
+  assert.ok(ff.state.buildings.warehouse >= 1);
+  assert.equal(ff.state.technologies.writing, true);
+  assert.ok(ff.state.buildings.amphitheatre >= 1);
+  assert.equal(ff.state.technologies.currency, true);
+  assert.ok(ff.state.buildings.tradepost >= 1);
   assert.equal(ff.state.technologies.engineering, true);
   assert.ok(ff.state.buildings.aqueduct >= 1);
+  assert.ok(Object.values(ff.state.upgrades).every((purchased) => purchased === true));
   assert.ok(ff.summary.expeditions.sendHunters > 1_000_000);
   assert.ok(Number.isFinite(ff.state.resources.whiteStags) && ff.state.resources.whiteStags >= 0);
   assert.ok(Number.isFinite(ff.state.resources.furs) && ff.state.resources.furs >= 0);
@@ -1659,7 +1839,7 @@ test('autoplay rebalances with farmer priority on tech unlock and returns to equ
     jobs: { woodcutter: true, scholar: true, farmer: true },
   };
 
-  // Researches Agriculture and shifts existing workers so 3 Farmers cover -3.6 food/s (+0.9/s)
+  // Researches Agriculture and shifts existing workers so 3 Farmers cover -3.6 food/s (6 settlers -> 0.98 morale, 3*1.5*0.98 - 3.6 = +0.81/s)
   const afterUnlock = tick(preTech, [], autoplay);
   assert.equal(afterUnlock.state.technologies.agriculture, true);
   assert.deepEqual(afterUnlock.state.jobs, {
@@ -1669,7 +1849,7 @@ test('autoplay rebalances with farmer priority on tech unlock and returns to equ
     hunter: 0,
     miner: 0,
   });
-  assert.equal(getResourceRates(afterUnlock.state).food, 0.9);
+  assert.equal(getResourceRates(afterUnlock.state).food, 0.81);
 
   // With 3 Garden Plots (+2.4 food/s), only 1 Farmer is required so all 3 enabled jobs split 2/2/2
   const withPlots = {
@@ -1728,15 +1908,15 @@ test('autoplay preserves disabled jobs during rebalancing and caps farmers to th
 });
 
 test('morale decay triggers farmer rebalance in both tick() and fastForward()', () => {
-  // 5 huts = 10 settlers (-6.0 food/s), 1 plot (+0.8 food/s -> base deficit -5.2 food/s)
-  // With furs + ivory stocked (morale 1.2), 1 farmer produces 1.8/s -> 3 farmers = +5.4/s (>= 5.2)
-  // When luxuries run out (morale 1.0), 1 farmer produces 1.5/s -> 4 farmers needed (+6.0/s >= 5.2)
+  // 5 huts = 10 settlers (-6.0 food/s, -10% crowding penalty), 2 plots (+1.6 food/s -> base deficit -4.4 food/s)
+  // With furs + ivory stocked (morale 1.1), 1 farmer produces 1.65/s -> 3 farmers = +4.95/s (>= 4.4)
+  // When luxuries run out (morale 0.9), 1 farmer produces 1.35/s -> 4 farmers needed (+5.4/s >= 4.4)
   const start = {
     ...createInitialState(),
     resources: { ...createInitialState().resources, food: 200, furs: 0.4, ivory: 0.2 },
-    buildings: { gardenPlot: 1, hut: 5, library: 1, barn: 0 },
+    buildings: { ...createInitialState().buildings, gardenPlot: 2, hut: 5, library: 1, barn: 0 },
     jobs: { woodcutter: 4, scholar: 3, farmer: 3, hunter: 0, miner: 0 },
-    technologies: { agriculture: true },
+    technologies: { ...createInitialState().technologies, agriculture: true },
   };
   const autoplay = {
     jobs: { woodcutter: true, scholar: true, farmer: true },
@@ -1806,6 +1986,7 @@ test('createDefaultAutoplay supports defaultEnabled boolean and getAutoplaySumma
     Object.keys(RECIPES).length +
     Object.keys(JOBS).length +
     Object.keys(TECHNOLOGIES).length +
+    Object.keys(UPGRADES).length +
     Object.keys(EXPEDITIONS).length;
 
   for (const section of [
@@ -1814,6 +1995,7 @@ test('createDefaultAutoplay supports defaultEnabled boolean and getAutoplaySumma
     allOn.recipes,
     allOn.jobs,
     allOn.technologies,
+    allOn.upgrades,
     allOn.expeditions,
   ]) {
     assert.ok(Object.values(section).every((v) => v === true));
@@ -1922,10 +2104,12 @@ test('getGameClock derives deterministic calendar dates, season rollovers, and e
 });
 
 test('simulation read helpers match bit-for-bit with and without precomputed derived values', () => {
+  const base = createInitialState();
   const state = {
-    version: 1,
+    ...base,
     tick: 4200,
     resources: {
+      ...base.resources,
       food: 450,
       wood: 120,
       minerals: 50,
@@ -1937,6 +2121,7 @@ test('simulation read helpers match bit-for-bit with and without precomputed der
       whiteStags: 0.25,
     },
     buildings: {
+      ...base.buildings,
       gardenPlot: 8,
       hut: 3,
       library: 2,
@@ -1945,10 +2130,6 @@ test('simulation read helpers match bit-for-bit with and without precomputed der
       stagPasture: 1,
       mine: 1,
       smelter: 1,
-      academy: 0,
-      logHouse: 0,
-      lumberMill: 0,
-      aqueduct: 0,
     },
     activeBuildings: {
       smelter: 1,
@@ -1961,14 +2142,12 @@ test('simulation read helpers match bit-for-bit with and without precomputed der
       miner: 1,
     },
     technologies: {
+      ...base.technologies,
       agriculture: true,
       archery: true,
       animalHusbandry: true,
       mining: true,
       metalWorking: true,
-      mathematics: false,
-      construction: false,
-      engineering: false,
     },
   };
 
@@ -2623,18 +2802,19 @@ test('Pasture reduces settler food upkeep with soft-capped diminishing returns, 
   // Buying a Pasture reduces negative food rate, so negative-rate guard allows it
   assert.equal(wouldBuildingMakeRateNegative(baseState, 'pasture'), false);
 
-  // Autoplay job targets: 10 settlers -> 6.0/s base upkeep needs 4 Farmers (4 * 1.5 = 6.0);
-  // with 50 Pastures (25% reduction -> 4.5/s upkeep) only 3 Farmers are needed!
+  // Autoplay job targets: 10 settlers -> -10% crowding (0.9 morale -> 1.35 food/s per farmer):
+  // 6.0/s base upkeep needs 5 Farmers (5 * 1.35 = 6.75);
+  // with 50 Pastures (25% reduction -> 4.5/s upkeep) only 4 Farmers are needed (4 * 1.35 = 5.4)!
   const jobAuto = { jobs: { farmer: true, woodcutter: true, scholar: true, miner: true } };
   const withoutPastures = computeAutoplayJobTargets(baseState, jobAuto);
-  assert.equal(withoutPastures.farmer, 4);
+  assert.equal(withoutPastures.farmer, 5);
 
   const fiftyPastures = {
     ...baseState,
     buildings: { ...baseState.buildings, pasture: 50 },
   };
   const withPastures = computeAutoplayJobTargets(fiftyPastures, jobAuto);
-  assert.equal(withPastures.farmer, 3);
+  assert.equal(withPastures.farmer, 4);
 });
 
 test('Stag Pasture unlocks with Animal Husbandry + Archery, breeds whiteStags, reduces upkeep, and is unbounded', () => {
@@ -3114,16 +3294,15 @@ test('Lumber Mill scales at 1.15x on wood, minerals, and iron, multiplies wood o
     14,
   );
 
-  // 1 Woodcutter = 0.2 wood/s; 1 Miner = 0.5 minerals/s; 2 Smelters need 0.2 wood/s and 0.4 minerals/s.
-  // Before Lumber Mill: only 1 Woodcutter (0.2 wood/s) supports 2 Smelters if we had 0.2, wait:
-  // with 3 Woodcutters = 0.6 wood/s -> supports 6 Smelters; adding 2 Lumber Mills (+20% wood) raises wood/s to 0.72 -> supports 7 Smelters!
+  // With 8 settlers (0.94 morale) and 3 Woodcutters = 0.6 * 0.94 = 0.564 wood/s -> supports 5 Smelters;
+  // adding 1 Lumber Mill (+10% wood) raises wood/s to 0.6204 -> supports 6 Smelters!
   const unlockedState = {
     ...createInitialState(),
     resources: { ...createInitialState().resources, food: 500, wood: 500, minerals: 800, iron: 200 },
     buildings: {
       ...createInitialState().buildings,
       gardenPlot: 8,
-      hut: 4, // 8 settlers
+      hut: 4, // 8 settlers (0.94 morale)
       barn: 2,
       mine: 1,
       smelter: 8,
@@ -3131,8 +3310,8 @@ test('Lumber Mill scales at 1.15x on wood, minerals, and iron, multiplies wood o
     },
     jobs: {
       ...createInitialState().jobs,
-      woodcutter: 3, // 0.6 wood/s
-      miner: 3, // 1.5 minerals/s * 1.2 = 1.8 minerals/s (enough for 9 smelters)
+      woodcutter: 3, // 0.6 * 0.94 = 0.564 wood/s
+      miner: 3, // 1.5 * 0.94 * 1.2 = 1.692 minerals/s (enough for 8 smelters)
       farmer: 2,
     },
     technologies: {
@@ -3146,20 +3325,20 @@ test('Lumber Mill scales at 1.15x on wood, minerals, and iron, multiplies wood o
   };
 
   assert.equal(getResourceMultipliers(unlockedState).wood, 1);
-  assert.equal(getResourceRates(unlockedState).wood, 0.6);
-  assert.equal(getMaxSustainableActiveBuildings(unlockedState, 'smelter'), 6);
+  assert.equal(getResourceRates(unlockedState).wood, 0.564);
+  assert.equal(getMaxSustainableActiveBuildings(unlockedState, 'smelter'), 5);
 
   const afterOne = tick(unlockedState, [{ type: 'BUY_BUILDING', buildingId: 'lumberMill' }]);
   assert.equal(afterOne.state.buildings.lumberMill, 1);
   assert.equal(getResourceMultipliers(afterOne.state).wood, 1.1);
-  assert.equal(getResourceRates(afterOne.state).wood, 0.66); // 0.6 * 1.1
-  assert.equal(getMaxSustainableActiveBuildings(afterOne.state, 'smelter'), 6); // 0.66 / 0.1 = 6
+  assert.equal(getResourceRates(afterOne.state).wood, 0.6204); // 0.564 * 1.1
+  assert.equal(getMaxSustainableActiveBuildings(afterOne.state, 'smelter'), 6); // floor(0.6204 / 0.1) = 6
 
   const afterTwo = tick(afterOne.state, [{ type: 'BUY_BUILDING', buildingId: 'lumberMill' }]);
   assert.equal(afterTwo.state.buildings.lumberMill, 2);
   assert.equal(getResourceMultipliers(afterTwo.state).wood, 1.2);
-  assert.equal(getResourceRates(afterTwo.state).wood, 0.72); // 0.6 * 1.2
-  assert.equal(getMaxSustainableActiveBuildings(afterTwo.state, 'smelter'), 7); // 0.72 / 0.1 = 7
+  assert.equal(getResourceRates(afterTwo.state).wood, 0.6768); // 0.564 * 1.2
+  assert.equal(getMaxSustainableActiveBuildings(afterTwo.state, 'smelter'), 6);
 });
 
 test('fastForward matches tick-by-tick simulation with Construction, Log House, and Lumber Mill autoplay', () => {
@@ -3345,14 +3524,15 @@ test('Aqueduct requires Engineering, scales at 1.12x minerals, boosts Garden Plo
   assert.equal(getResourceRates(afterTwo.state).food, 0.038);
 
   // Autoplay Farmer assignment drops as Aqueducts multiply food output:
-  // 42 settlers -> 25.2 food/s upkeep; 0 gardenPlots; 1 farmer = 1.5 food/s
-  // 0 aqueducts: ceil(25.2 / 1.5) = 17 farmers -> 25 woodcutters
-  // 20 aqueducts (+60% food): 1 farmer = 2.4 food/s -> ceil(25.2 / 2.4) = 11 farmers -> 31 woodcutters
+  // 12 settlers (0.86 morale -> 1 farmer = 1.29 food/s) -> 7.2 food/s upkeep; 0 gardenPlots
+  // 2 jobs (6/6): equal split already covers 7.2/s (6 * 1.29 = 7.74 >= 7.2)
+  // 3 jobs (12 / 3 = 4 each): 0 aqueducts -> 4 * 1.29 = 5.16 < 7.2 so minFarmers = 6,
+  // whereas with 20 Aqueducts (+60% food) 4 * (1.29 * 1.6 = 2.064) = 8.256 >= 7.2 so equal share (4) suffices.
   const jobBaseState = {
     ...createInitialState(),
     buildings: {
       ...createInitialState().buildings,
-      hut: 21, // 42 settlers
+      hut: 6, // 12 settlers
       aqueduct: 0,
     },
     technologies: {
@@ -3369,10 +3549,8 @@ test('Aqueduct requires Engineering, scales at 1.12x minerals, boosts Garden Plo
     jobs: { farmer: true, woodcutter: true },
   };
   const targetsNoAqueduct = computeAutoplayJobTargets(jobBaseState, jobAutoplay);
-  assert.equal(targetsNoAqueduct.farmer, 21); // equal split (21/21) already covers 25.2/s
+  assert.equal(targetsNoAqueduct.farmer, 6);
 
-  // With 3 jobs enabled (42 / 3 = 14 each), 14 farmers * 1.5 = 21 < 25.2 so minFarmers = 17,
-  // whereas with 20 Aqueducts (1.6x) 14 farmers * 2.4 = 33.6 >= 25.2 so equal share (14) suffices.
   const threeJobAutoplay = {
     jobs: { farmer: true, woodcutter: true, miner: true },
   };
@@ -3390,8 +3568,8 @@ test('Aqueduct requires Engineering, scales at 1.12x minerals, boosts Garden Plo
     },
     threeJobAutoplay,
   );
-  assert.equal(threeNoAqueduct.farmer, 17);
-  assert.equal(threeWithAqueducts.farmer, 14);
+  assert.equal(threeNoAqueduct.farmer, 6);
+  assert.equal(threeWithAqueducts.farmer, 4);
 });
 
 test('fastForward matches tick-by-tick simulation with Engineering and Aqueduct autoplay enabled', () => {
@@ -3456,4 +3634,491 @@ test('fastForward matches tick-by-tick simulation with Engineering and Aqueduct 
       `auto engineering ${r}: ff=${ff.state.resources[r]} vs ref=${ref.resources[r]}`,
     );
   }
+});
+
+test('Workshop unlocks at Agriculture, scales 100 * 1.15^n wood, and boosts all recipe outputs including Refine Food', () => {
+  const locked = {
+    ...createInitialState(),
+    resources: { ...createInitialState().resources, wood: 150, food: 300 },
+    buildings: { ...createInitialState().buildings, gardenPlot: 1 },
+  };
+  assert.equal(isBuildingUnlocked(locked, 'workshop'), false);
+  const blockedBuy = tick(locked, [{ type: 'BUY_BUILDING', buildingId: 'workshop' }]);
+  assert.equal(blockedBuy.state.buildings.workshop, 0);
+
+  const unlocked = {
+    ...locked,
+    technologies: { ...locked.technologies, agriculture: true },
+  };
+  assert.equal(isBuildingUnlocked(unlocked, 'workshop'), true);
+  assert.deepEqual(getBuildingCost('workshop', 0), { wood: 100 });
+  assert.deepEqual(getBuildingCost('workshop', 1), { wood: Math.ceil(100 * 1.15) });
+
+  const bought = tick(unlocked, [{ type: 'BUY_BUILDING', buildingId: 'workshop' }]);
+  assert.equal(bought.state.buildings.workshop, 1);
+  assert.equal(getCraftMultiplier(bought.state), 1.06);
+  assert.deepEqual(getRecipeOutputs(bought.state, 'refineFood'), { wood: 1.06 });
+  assert.deepEqual(getRecipeOutputs(bought.state, 'craftBeam'), { beam: 1.06 });
+
+  const withThree = {
+    ...bought.state,
+    resources: { ...bought.state.resources, wood: 200, food: 200 },
+    buildings: { ...bought.state.buildings, workshop: 3 },
+  };
+  assert.equal(getCraftMultiplier(withThree), 1.18);
+
+  const crafted = tick(withThree, [
+    { type: 'CRAFT_RECIPE', recipeId: 'craftBeam' },
+    { type: 'CRAFT_RECIPE', recipeId: 'refineFood' },
+  ]);
+  // craftBeam spends 100 wood (making room) -> 1.18 beam; refineFood then yields 1.18 wood; gardenPlot -> +0.04 food
+  assert.equal(crafted.state.resources.wood, 101.18);
+  assert.equal(crafted.state.resources.beam, 1.18);
+  assert.equal(crafted.state.resources.food, 100.04);
+  assert.equal('count' in crafted.events[0], false);
+  assert.deepEqual(crafted.events[0].outputs, { beam: 1.18 });
+  assert.deepEqual(crafted.events[1].outputs, { wood: 1.18 });
+});
+
+test('Workshop crafting recipes unlock properly and support bulk crafting capped at Wood storage room', () => {
+  const base = createInitialState();
+  const prep = {
+    ...base,
+    resources: {
+      ...base.resources,
+      food: 1000,
+      wood: 500,
+      minerals: 500,
+      iron: 300,
+      furs: 500,
+      culture: 400,
+    },
+    buildings: {
+      ...base.buildings,
+      gardenPlot: 1,
+      barn: 5, // 300 iron cap (50 + 5*50) and 1200 wood cap
+      workshop: 2, // 1.12x craft
+      amphitheatre: 4, // 400 culture cap
+    },
+    technologies: {
+      ...base.technologies,
+      agriculture: true,
+      mining: true,
+      metalWorking: true,
+      construction: true,
+      engineering: true,
+      writing: true,
+    },
+  };
+
+  for (const recipeId of Object.keys(RECIPES)) {
+    assert.equal(isRecipeUnlocked(prep, recipeId), true);
+  }
+
+  // Bulk x5 craftBeam: 500 wood -> 5 * 1.12 = 5.6 beam
+  const beams = tick(prep, [{ type: 'CRAFT_RECIPE', recipeId: 'craftBeam', count: 5 }]);
+  assert.equal(beams.state.resources.wood, 0);
+  assert.equal(beams.state.resources.beam, 5.6);
+  assert.equal(beams.events[0].count, 5);
+
+  // Bulk x25 craftSlab exceeds 500 minerals (max 3), so capped at 3
+  const slabs = tick(beams.state, [{ type: 'CRAFT_RECIPE', recipeId: 'craftSlab', count: 25 }]);
+  assert.equal(slabs.state.resources.slab, 3.36); // 3 * 1.12
+  assert.equal(slabs.state.resources.minerals, 50);
+  assert.equal(slabs.events[0].count, 3);
+
+  // Craft All (MAX_SAFE_INTEGER) plate + parchment + manuscript + scaffold + megalith chain
+  const plates = tick(slabs.state, [
+    { type: 'CRAFT_RECIPE', recipeId: 'craftPlate', count: Number.MAX_SAFE_INTEGER },
+  ]);
+  assert.equal(plates.state.resources.plate, 6.72); // 6 * 1.12
+  assert.equal(plates.state.resources.iron, 0);
+
+  const parchments = tick(plates.state, [
+    { type: 'CRAFT_RECIPE', recipeId: 'craftParchment', count: Number.MAX_SAFE_INTEGER },
+  ]);
+  assert.equal(parchments.state.resources.parchment, 5.6); // 5 * 1.12
+
+  // Bulk refineFood caps cleanly at available Wood storage room
+  const woodCapState = {
+    ...prep,
+    resources: {
+      ...prep.resources,
+      food: 1000,
+      wood: 1197, // barn 5 wood cap = 1200 -> room = 3 wood -> with 1.12 per craft, ceil(3 / 1.12) = 3 crafts max
+    },
+  };
+  assert.equal(getMaxCraftCount(woodCapState, 'refineFood'), 3);
+  const refined = tick(woodCapState, [
+    { type: 'CRAFT_RECIPE', recipeId: 'refineFood', count: Number.MAX_SAFE_INTEGER },
+  ]);
+  assert.equal(refined.state.resources.wood, 1200);
+  assert.equal(refined.state.resources.food, 700.04); // spent 300 food + 0.04 tick from gardenPlot
+  assert.equal(refined.events[0].count, 3);
+
+  // Chain scaffold & megalith recipes
+  const readyChain = {
+    ...prep,
+    resources: {
+      ...prep.resources,
+      beam: 40, // 25 for scaffold, 15 remaining for megalith
+      slab: 25,
+      plate: 5,
+      parchment: 10,
+      culture: 100,
+    },
+  };
+  const chainRes = tick(readyChain, [
+    { type: 'CRAFT_RECIPE', recipeId: 'craftScaffold' },
+    { type: 'CRAFT_RECIPE', recipeId: 'craftManuscript' },
+    { type: 'CRAFT_RECIPE', recipeId: 'craftMegalith' },
+  ]);
+  assert.equal(chainRes.state.resources.scaffold, 1.12);
+  assert.equal(chainRes.state.resources.manuscript, 1.12);
+  assert.equal(chainRes.state.resources.megalith, 1.12);
+  assert.equal(chainRes.state.resources.beam, 0);
+  assert.equal(chainRes.state.resources.slab, 0);
+  assert.equal(chainRes.state.resources.plate, 0);
+});
+
+test('all 12 Workshop upgrades enforce prerequisites and apply exact scoped effects', () => {
+  const base = createInitialState();
+  const rich = {
+    ...base,
+    resources: {
+      ...base.resources,
+      food: 5000,
+      wood: 5000,
+      minerals: 5000,
+      iron: 2000,
+      science: 10_000,
+      furs: 1000,
+      ivory: 1000,
+      stamina: 500,
+      beam: 100,
+      slab: 100,
+      plate: 100,
+    },
+    buildings: {
+      ...base.buildings,
+      gardenPlot: 4,
+      hut: 2, // 4 settlers (no crowding penalty)
+      library: 2,
+      academy: 8, // 4400 science cap
+      barn: 6, // 350 iron cap + 1750 minerals cap
+      warehouse: 6, // +150 iron cap -> 500 iron cap
+      workshop: 1,
+      mine: 1,
+      smelter: 2,
+      lumberMill: 2,
+    },
+    activeBuildings: {
+      smelter: 2,
+    },
+    jobs: {
+      woodcutter: 1,
+      scholar: 1,
+      farmer: 1,
+      hunter: 1,
+      miner: 0,
+    },
+    technologies: {
+      ...base.technologies,
+      agriculture: true,
+      archery: true,
+      mining: true,
+      metalWorking: true,
+      mathematics: true,
+      construction: true,
+    },
+  };
+
+  // Predecessor gating (ironHoes requires mineralHoes, ironAxe requires mineralAxe, reinforcedBarns requires expandedBarns, huntingArmor requires bolas)
+  assert.equal(isUpgradeUnlocked(rich, 'foodEnrichment'), true);
+  assert.equal(isUpgradeUnlocked(rich, 'mineralHoes'), true);
+  assert.equal(isUpgradeUnlocked(rich, 'ironHoes'), false);
+  assert.equal(isUpgradeUnlocked(rich, 'ironAxe'), false);
+  assert.equal(isUpgradeUnlocked(rich, 'reinforcedBarns'), false);
+  assert.equal(isUpgradeUnlocked(rich, 'huntingArmor'), false);
+  assert.equal(canBuyUpgrade(rich, 'ironHoes'), false);
+
+  const rejectedPre = tick(rich, [{ type: 'BUY_UPGRADE', upgradeId: 'ironHoes' }]);
+  assert.equal(rejectedPre.state.upgrades.ironHoes, false);
+  assert.deepEqual(rejectedPre.events, []);
+
+  // Without workshop = 1, even mineralHoes is locked
+  const noWorkshop = {
+    ...rich,
+    buildings: { ...rich.buildings, workshop: 0 },
+  };
+  assert.equal(isUpgradeUnlocked(noWorkshop, 'mineralHoes'), false);
+
+  // 1. foodEnrichment: halves refineFood input (100 -> 50 food), stacks with workshop craft bonus (1.06)
+  assert.deepEqual(getRecipeInputs(rich, 'refineFood'), { food: 100 });
+  const withFoodEnrich = tick(rich, [{ type: 'BUY_UPGRADE', upgradeId: 'foodEnrichment' }]);
+  assert.equal(isUpgradePurchased(withFoodEnrich.state, 'foodEnrichment'), true);
+  assert.deepEqual(withFoodEnrich.events[0], {
+    type: 'UPGRADE_PURCHASED',
+    upgradeId: 'foodEnrichment',
+    cost: UPGRADES.foodEnrichment.cost,
+    source: 'player',
+  });
+  assert.deepEqual(getRecipeInputs(withFoodEnrich.state, 'refineFood'), { food: 50 });
+  assert.deepEqual(getRecipeOutputs(withFoodEnrich.state, 'refineFood'), { wood: 1.06 });
+
+  // 2. mineralHoes (+50%) & ironHoes (+30% -> 1.8x) boost Farmer only
+  const afterHoes = tick(withFoodEnrich.state, [{ type: 'BUY_UPGRADE', upgradeId: 'mineralHoes' }]);
+  assert.equal(isUpgradeUnlocked(afterHoes.state, 'ironHoes'), true);
+  const afterIronHoes = tick(afterHoes.state, [{ type: 'BUY_UPGRADE', upgradeId: 'ironHoes' }]);
+  assert.equal(getJobMultipliers(afterIronHoes.state).farmer, 1.8);
+  assert.equal(getJobMultipliers(afterIronHoes.state).woodcutter, 1);
+
+  // 3. mineralAxe (+70%) & ironAxe (+50% -> 2.2x) boost Woodcutter only; reinforcedSaw boosts Lumber Mill (+20%: 0.1 -> 0.12 each)
+  const afterAxes = tick(
+    tick(afterIronHoes.state, [{ type: 'BUY_UPGRADE', upgradeId: 'mineralAxe' }]).state,
+    [
+      { type: 'BUY_UPGRADE', upgradeId: 'ironAxe' },
+      { type: 'BUY_UPGRADE', upgradeId: 'reinforcedSaw' },
+    ],
+  );
+  assert.equal(getJobMultipliers(afterAxes.state).woodcutter, 2.2);
+  // 2 lumber mills * 0.10 * 1.20 = +0.24 -> 1.24x wood multiplier
+  assert.equal(getResourceMultipliers(afterAxes.state).wood, 1.24);
+  // 1 woodcutter = 0.2 * 2.2 * 1.2 (morale) * 1.24 = 0.65472 wood/s - 2 smelters (0.2) = 0.45472
+  assert.equal(getResourceRates(afterAxes.state).wood, 0.45472);
+
+  // 4. expandedBarns (+75%) & reinforcedBarns (+80% -> 2.55x) boost BOTH Barn and Warehouse caps & Barn self-expanding max count
+  const beforeBarns = getResourceCaps(afterAxes.state);
+  // Base 200 + 6 barns (1200) + 6 warehouses (900) = 2300 wood; Gold: base 10 + 6 barns (60) + 6 warehouses (60) = 130
+  assert.equal(beforeBarns.wood, 2300);
+  assert.equal(beforeBarns.gold, 130);
+  const maxBarnsBefore = getBuildingMaxCount(afterAxes.state, 'barn');
+
+  const afterExpanded = tick(afterAxes.state, [{ type: 'BUY_UPGRADE', upgradeId: 'expandedBarns' }]);
+  assert.equal(isUpgradeUnlocked(afterExpanded.state, 'reinforcedBarns'), true);
+  const afterReinforced = tick(afterExpanded.state, [
+    { type: 'BUY_UPGRADE', upgradeId: 'reinforcedBarns' },
+  ]);
+  const boostedCaps = getResourceCaps(afterReinforced.state);
+  // Storage mult = 1 + 0.75 + 0.80 = 2.55 -> Barn(6)*200*2.55 (3060) + Warehouse(6)*150*2.55 (2295) + base 200 = 5555 wood
+  assert.equal(boostedCaps.wood, 5555);
+  // Gold: 10 + (60 + 60) * 2.55 = 316
+  assert.equal(boostedCaps.gold, 316);
+  assert.ok(getBuildingMaxCount(afterReinforced.state, 'barn') > maxBarnsBefore);
+
+  // 5. compositeBow (+50% Hunter stamina), bolas (+100%) & huntingArmor (+200% -> 4x all Send Hunters yields)
+  const afterHuntUpgrades = tick(
+    tick(afterReinforced.state, [
+      { type: 'BUY_UPGRADE', upgradeId: 'compositeBow' },
+      { type: 'BUY_UPGRADE', upgradeId: 'bolas' },
+    ]).state,
+    [{ type: 'BUY_UPGRADE', upgradeId: 'huntingArmor' }],
+  );
+  assert.equal(getJobMultipliers(afterHuntUpgrades.state).hunter, 1.5);
+  assert.deepEqual(getExpeditionYields(afterHuntUpgrades.state, 'sendHunters'), {
+    furs: 120,
+    ivory: 40,
+    whiteStags: 0.2,
+  });
+
+  // 6. goldOre adds +0.005 Gold/s per active Smelter and keeps Smelter active while either Iron or Gold has room
+  const afterGoldOre = tick(afterHuntUpgrades.state, [
+    { type: 'BUY_UPGRADE', upgradeId: 'goldOre' },
+  ]);
+  assert.equal(getResourceRates(afterGoldOre.state).gold, 0.01); // 2 smelters * 0.005
+
+  const goldCaps = getResourceCaps(afterGoldOre.state);
+  const ironFullGoldOpen = {
+    ...afterGoldOre.state,
+    resources: { ...afterGoldOre.state.resources, iron: goldCaps.iron, gold: 0 },
+  };
+  assert.equal(hasBuildingOutputRoom(ironFullGoldOpen, 'smelter'), true);
+  assert.equal(getResourceRates(ironFullGoldOpen).gold, 0.01);
+
+  const bothFull = {
+    ...ironFullGoldOpen,
+    resources: { ...ironFullGoldOpen.resources, iron: goldCaps.iron, gold: goldCaps.gold },
+  };
+  assert.equal(hasBuildingOutputRoom(bothFull, 'smelter'), false);
+  assert.equal(getResourceRates(bothFull).wood, 0.65472); // 0.2 * 2.2 * 1.2 * 1.24, no smelter wood burn when paused
+
+  // Autoplay buys unlocked upgrades automatically
+  const autoUpgrade = tick(rich, [], { upgrades: { foodEnrichment: true, mineralHoes: true } });
+  assert.equal(autoUpgrade.state.upgrades.foodEnrichment, true);
+  assert.equal(autoUpgrade.state.upgrades.mineralHoes, true);
+});
+
+test('Warehouse, Writing, Amphitheatre, Overpopulation penalty, Currency, and Tradepost work accurately', () => {
+  const base = createInitialState();
+
+  // Overpopulation penalty: <= 5 free settlers = 0 penalty; > 5 = -2% per extra settler; floored at MIN_MORALE (0.25)
+  assert.equal(OVERPOPULATION_FREE_SETTLERS, 5);
+  assert.equal(MIN_MORALE, 0.25);
+  const fiveSettlers = {
+    ...base,
+    buildings: { ...base.buildings, hut: 2, logHouse: 1 }, // 5 settlers
+  };
+  assert.equal(getMorale(fiveSettlers), BASE_MORALE);
+
+  const eightSettlers = {
+    ...base,
+    buildings: { ...base.buildings, hut: 4 }, // 8 settlers -> 3 over * 0.02 = -0.06
+  };
+  assert.equal(getMorale(eightSettlers), 0.94);
+
+  const hugePop = {
+    ...base,
+    buildings: { ...base.buildings, hut: 30 }, // 60 settlers -> raw 1.0 - 1.1 = -0.1 -> clamped to 0.25
+  };
+  assert.equal(getMorale(hugePop), MIN_MORALE);
+
+  // Writing unlocks Culture, Amphitheatre, Parchment, Manuscript; requires Mathematics
+  const preWriting = {
+    ...base,
+    resources: { ...base.resources, science: 2000, wood: 500, minerals: 500, parchment: 10 },
+    technologies: { ...base.technologies, agriculture: true, mining: true },
+  };
+  assert.equal(isTechUnlocked(preWriting, 'writing'), false);
+  const withMath = { ...preWriting, technologies: { ...preWriting.technologies, mathematics: true } };
+  assert.equal(isTechUnlocked(withMath, 'writing'), true);
+  assert.equal(isBuildingUnlocked(withMath, 'amphitheatre'), false);
+  assert.equal(isBuildingUnlocked(withMath, 'warehouse'), false);
+
+  const afterWriting = tick(withMath, [{ type: 'RESEARCH_TECH', techId: 'writing' }]);
+  assert.equal(afterWriting.state.technologies.writing, true);
+  assert.equal(isBuildingUnlocked(afterWriting.state, 'amphitheatre'), true);
+  assert.equal(isBuildingUnlocked(afterWriting.state, 'warehouse'), false);
+
+  // Amphitheatre produces +0.05 Culture/s, stores +100 Culture, and mitigates crowding (-5% each, soft-capped at 75%)
+  const crowded = {
+    ...afterWriting.state,
+    buildings: {
+      ...afterWriting.state.buildings,
+      hut: 5, // 10 settlers -> -10% base crowding penalty
+      amphitheatre: 4, // 20% reduction -> penalty becomes 0.10 * 0.80 = 0.08 -> morale 0.92
+    },
+  };
+  assert.equal(getMorale(crowded), 0.92);
+  assert.equal(getResourceRates(crowded).culture, 0.2);
+  assert.equal(getResourceCaps(crowded).culture, 400);
+
+  const overSoftCapAmph = {
+    ...crowded,
+    buildings: { ...crowded.buildings, amphitheatre: 20 }, // raw 1.0 -> excess 0.25 -> 0.75 + 0.25*0.25/(0.25+0.25) = 0.875
+  };
+  assert.ok(MORALE_PENALTY_REDUCTION_SOFT_CAP === 0.75);
+  assert.equal(getMorale(overSoftCapAmph), 0.9875); // 1 - 0.10 * (1 - 0.875) = 0.9875
+
+  // Currency requires Writing + Gold Ore upgrade and costs 1400 Science + 2 Manuscript; unlocks Tradepost
+  const readyCurrency = {
+    ...afterWriting.state,
+    resources: { ...afterWriting.state.resources, science: 1400, manuscript: 2, wood: 500, minerals: 500, gold: 20 },
+    buildings: { ...afterWriting.state.buildings, workshop: 1 },
+    technologies: { ...afterWriting.state.technologies, metalWorking: true },
+    upgrades: { ...afterWriting.state.upgrades, goldOre: false },
+  };
+  assert.equal(isTechUnlocked(readyCurrency, 'currency'), false);
+  const withGoldOre = {
+    ...readyCurrency,
+    upgrades: { ...readyCurrency.upgrades, goldOre: true },
+  };
+  assert.equal(isTechUnlocked(withGoldOre, 'currency'), true);
+  const afterCurrency = tick(withGoldOre, [{ type: 'RESEARCH_TECH', techId: 'currency' }]);
+  assert.equal(afterCurrency.state.technologies.currency, true);
+  assert.equal(isBuildingUnlocked(afterCurrency.state, 'tradepost'), true);
+
+  // Tradepost adds +25 Gold cap and soft-capped -4% luxury upkeep reduction
+  const withTradeposts = {
+    ...afterCurrency.state,
+    resources: { ...afterCurrency.state.resources, furs: 50, ivory: 50 },
+    buildings: {
+      ...afterCurrency.state.buildings,
+      hut: 5, // 10 settlers -> base furs -0.2/s, ivory -0.1/s
+      tradepost: 10, // 40% reduction (below 75% soft cap) -> furs -0.12/s, ivory -0.06/s
+    },
+  };
+  assert.equal(LUXURY_UPKEEP_REDUCTION_SOFT_CAP, 0.75);
+  assert.equal(getLuxuryUpkeepReduction(withTradeposts), 0.4);
+  assert.equal(getResourceCaps(withTradeposts).gold, 10 + 250);
+  assert.equal(getResourceRates(withTradeposts).furs, -0.12);
+  assert.equal(getResourceRates(withTradeposts).ivory, -0.06);
+
+  // Warehouse unlocks at Construction and expands wood/minerals/iron/gold storage
+  const withWarehouse = {
+    ...afterCurrency.state,
+    buildings: { ...afterCurrency.state.buildings, warehouse: 2 },
+    technologies: { ...afterCurrency.state.technologies, construction: true },
+  };
+  assert.equal(isBuildingUnlocked(withWarehouse, 'warehouse'), true);
+  const whCaps = getResourceCaps(withWarehouse);
+  assert.equal(whCaps.wood, 500);
+  assert.equal(whCaps.minerals, 650);
+  assert.equal(whCaps.iron, 100);
+  assert.equal(whCaps.gold, 30);
+});
+
+test('consumer-aware auto-craft preserves unlocked building/tech/upgrade reserves and >= 1 luxury reserve, crafting at cap or surplus', () => {
+  const base = createInitialState();
+  // Amphitheatre (writing unlocked) costs 150 wood > Workshop(1) 115 wood > Barn(1) 88 wood
+  // craftBeam input = 100 wood -> threshold = min(capWood, 100 + 150 = 250)
+  const state = {
+    ...base,
+    resources: {
+      ...base.resources,
+      wood: 200, // enough for craftBeam manually (100) and Amphitheatre (150), NOT enough for surplus!
+      furs: 100, // craftParchment needs 100 furs + >= 1 luxury reserve = 101 furs
+      stamina: 0,
+    },
+    buildings: {
+      ...base.buildings,
+      gardenPlot: 2,
+      hut: 1,
+      barn: 1, // wood cap = 400
+      workshop: 1, // next Workshop costs 115 wood
+    },
+    technologies: {
+      ...base.technologies,
+      agriculture: true,
+      writing: true,
+    },
+  };
+
+  assert.equal(getAutoplayRecipeInputReserve(state, 'wood'), 150); // Amphitheatre = 150 wood
+  assert.equal(getAutoplayRecipeInputReserve(state, 'furs'), 1); // luxury floor = 1
+  assert.deepEqual(getAutoplayRecipeThresholdCost(state, 'craftBeam'), { wood: 250 });
+  assert.deepEqual(getAutoplayRecipeThresholdCost(state, 'craftParchment'), { furs: 101 });
+
+  // At 200 wood and 100 furs: NEITHER craftBeam NOR craftParchment auto-crafts!
+  const blocked = tick(state, [], {
+    recipes: { craftBeam: true, craftParchment: true },
+  });
+  assert.equal(blocked.state.resources.beam, 0);
+  assert.equal(blocked.state.resources.parchment, 0);
+  assert.equal(blocked.state.resources.furs, 99.998); // 2 settlers * 0.02/s / 20 ticks = 0.002/tick; luxury preserved!
+
+  // Above threshold (250 wood and 101 furs): both auto-craft cleanly, leaving 1+ furs and >= 150 wood for Amphitheatre
+  const surplus = {
+    ...state,
+    resources: { ...state.resources, wood: 260, furs: 105 },
+  };
+  const crafted = tick(surplus, [], {
+    recipes: { craftBeam: true, craftParchment: true },
+  });
+  assert.equal(crafted.state.resources.beam, 1.06);
+  assert.equal(crafted.state.resources.wood, 160); // >= 150 reserve intact!
+  assert.equal(crafted.state.resources.parchment, 1.06);
+  assert.ok(crafted.state.resources.furs >= 4.9); // >= 1 reserve intact!
+
+  // When an unlocked building/upgrade costs MORE than storage cap (capped at e.g. 200 wood without Barn),
+  // auto-craft triggers at the storage cap itself (min(cap, threshold))!
+  const smallCapState = {
+    ...base,
+    resources: { ...base.resources, wood: 200 },
+    buildings: { ...base.buildings, workshop: 1, barn: 0 }, // wood cap = 200; next Workshop costs 115 (115+100=215 > 200 -> clamped to 200)
+    technologies: { ...base.technologies, agriculture: true },
+  };
+  assert.deepEqual(getAutoplayRecipeThresholdCost(smallCapState, 'craftBeam'), { wood: 200 });
+  const atCap = tick(smallCapState, [], { recipes: { craftBeam: true } });
+  assert.equal(atCap.state.resources.beam, 1.06);
+  assert.equal(atCap.state.resources.wood, 100);
 });

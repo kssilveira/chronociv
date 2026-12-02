@@ -4,24 +4,39 @@ import {
   DAYS_PER_YEAR,
   EXPEDITIONS,
   JOBS,
+  OVERPOPULATION_FREE_SETTLERS,
+  OVERPOPULATION_MORALE_PENALTY_PER_SETTLER,
   RECIPES,
   RESOURCES,
   SETTLER_FOOD_UPKEEP_PER_SECOND,
   TECHNOLOGIES,
+  UPGRADES,
 } from '../engine/definitions.js';
 import {
   canAfford,
+  canBuyUpgrade,
   canResearchTech,
   getActiveLuxuries,
   getAutoplaySummary,
   getBuildingCost,
+  getBuildingEffectMultiplier,
   getBuildingMaxProgress,
+  getBuildingProductionPerSecond,
+  getBuildingStorageMultiplier,
   getCostProgress,
+  getCraftMultiplier,
+  getExpeditionYields,
   getFoodUpkeepReduction,
   getGameClock,
   getIdleSettlers,
+  getJobMultipliers,
+  getLuxuryUpkeepReduction,
   getMorale,
+  getMoralePenaltyReduction,
+  getOverpopulationMoralePenalty,
   getPopulation,
+  getRecipeInputs,
+  getRecipeOutputs,
   getResourceCaps,
   getResourceMultipliers,
   getResourceRates,
@@ -40,6 +55,8 @@ import {
   isRequirementMet,
   isTechResearched,
   isTechUnlocked,
+  isUpgradePurchased,
+  isUpgradeUnlocked,
 } from '../engine/simulation.js';
 import {
   DEFAULT_TIMELINE_SPEED,
@@ -49,12 +66,15 @@ import {
 } from '../runtime/manager.js';
 import {
   COLLAPSIBLE_SECTION_IDS,
+  CRAFT_QUANTITY_OPTIONS,
   DEFAULT_COMPACT_MODE,
+  DEFAULT_CRAFT_QUANTITY,
   DEFAULT_JOB_QUANTITY,
   JOB_QUANTITY_OPTIONS,
   sanitizeCollapsedSections,
   sanitizeCollapsedSectionsByTimeline,
   sanitizeCompactMode,
+  sanitizeCraftQuantity,
   sanitizeHideLockedOrMaxByTimeline,
   sanitizeJobQuantity,
 } from '../runtime/storage.js';
@@ -145,6 +165,9 @@ function isEffectResourceVisible(state, resourceId, rates = null) {
 
 function formatBuildingEffect(def, state = null, rates = null, caps = null) {
   const parts = [];
+  const prodPerSecond = state
+    ? getBuildingProductionPerSecond(state, def.id)
+    : (def.productionPerSecond ?? {});
   if (def.consumptionPerSecond) {
     const visibleConsumption = {};
     for (const [resourceId, perSecond] of Object.entries(def.consumptionPerSecond)) {
@@ -153,7 +176,7 @@ function formatBuildingEffect(def, state = null, rates = null, caps = null) {
       }
     }
     const visibleProd = {};
-    for (const [resourceId, perSecond] of Object.entries(def.productionPerSecond ?? {})) {
+    for (const [resourceId, perSecond] of Object.entries(prodPerSecond)) {
       if (isEffectResourceVisible(state, resourceId, rates)) {
         visibleProd[resourceId] = perSecond;
       }
@@ -167,9 +190,9 @@ function formatBuildingEffect(def, state = null, rates = null, caps = null) {
     } else if (prodStr) {
       parts.push(prodStr);
     }
-  } else if (def.productionPerSecond) {
+  } else if (Object.keys(prodPerSecond).length > 0) {
     const visibleRates = {};
-    for (const [resourceId, perSecond] of Object.entries(def.productionPerSecond)) {
+    for (const [resourceId, perSecond] of Object.entries(prodPerSecond)) {
       if (isEffectResourceVisible(state, resourceId, rates)) {
         visibleRates[resourceId] = perSecond;
       }
@@ -178,22 +201,37 @@ function formatBuildingEffect(def, state = null, rates = null, caps = null) {
     if (prod) parts.push(prod);
   }
   if (def.storageBonus) {
+    const storageMult = state ? getBuildingStorageMultiplier(state, def.id) : 1;
     for (const [resourceId, bonus] of Object.entries(def.storageBonus)) {
       if (!isEffectResourceVisible(state, resourceId, rates)) continue;
       const name = RESOURCES[resourceId]?.name ?? resourceId;
-      parts.push(`+${integerFormatter.format(bonus)} Max ${name}`);
+      parts.push(`+${integerFormatter.format(Math.round(bonus * storageMult))} Max ${name}`);
     }
   }
   if (def.productionMultiplier) {
+    const effectMult = state ? getBuildingEffectMultiplier(state, def.id) : 1;
     for (const [resourceId, bonus] of Object.entries(def.productionMultiplier)) {
       if (!isEffectResourceVisible(state, resourceId, rates)) continue;
       const name = RESOURCES[resourceId]?.name ?? resourceId;
-      parts.push(`+${integerFormatter.format(Math.round(bonus * 100))}% ${name}`);
+      parts.push(`+${integerFormatter.format(Math.round(bonus * effectMult * 100))}% ${name}`);
     }
+  }
+  if (def.craftBonus) {
+    parts.push(`+${integerFormatter.format(Math.round(def.craftBonus * 100))}% Craft output`);
   }
   if (def.foodUpkeepReduction) {
     const foodName = RESOURCES.food?.name ?? 'Food';
     parts.push(`-${preciseAmountFormatter.format(def.foodUpkeepReduction * 100)}% ${foodName} upkeep`);
+  }
+  if (def.moralePenaltyReduction) {
+    parts.push(
+      `-${preciseAmountFormatter.format(def.moralePenaltyReduction * 100)}% Overpopulation penalty`,
+    );
+  }
+  if (def.luxuryUpkeepReduction) {
+    parts.push(
+      `-${preciseAmountFormatter.format(def.luxuryUpkeepReduction * 100)}% Luxury upkeep`,
+    );
   }
   if (def.housing) {
     const label = def.housing === 1 ? 'Settler' : 'Settlers';
@@ -207,7 +245,7 @@ function formatBuildingEffect(def, state = null, rates = null, caps = null) {
     const active = Math.min(owned, state.activeBuildings?.[def.id] ?? 0);
     if (owned > 0 && active > 0) {
       if (!hasBuildingOutputRoom(state, def.id, caps ? { caps } : null)) {
-        const outputNames = Object.keys(def.productionPerSecond ?? {})
+        const outputNames = Object.keys(prodPerSecond)
           .map((resId) => RESOURCES[resId]?.name ?? resId)
           .join(', ');
         parts.push(outputNames ? `Paused (${outputNames} full)` : 'Paused (storage full)');
@@ -219,7 +257,7 @@ function formatBuildingEffect(def, state = null, rates = null, caps = null) {
           }
         }
         const activeProd = {};
-        for (const [resourceId, perSecond] of Object.entries(def.productionPerSecond ?? {})) {
+        for (const [resourceId, perSecond] of Object.entries(prodPerSecond)) {
           if (isEffectResourceVisible(state, resourceId, rates)) {
             activeProd[resourceId] = active * perSecond;
           }
@@ -247,6 +285,10 @@ function formatRequirementParts(requires, parts = []) {
   }
   for (const techId of requires.technologies ?? []) {
     const name = TECHNOLOGIES[techId]?.name ?? techId;
+    parts.push(name);
+  }
+  for (const upgradeId of requires.upgrades ?? []) {
+    const name = UPGRADES[upgradeId]?.name ?? upgradeId;
     parts.push(name);
   }
   for (const [resourceId, minAmount] of Object.entries(requires.resources ?? {})) {
@@ -328,6 +370,7 @@ export function mountUI(
     initialHideLockedOrMaxByTimeline = {},
     initialCollapsedSectionsByTimeline = {},
     initialJobQuantity = DEFAULT_JOB_QUANTITY,
+    initialCraftQuantity = DEFAULT_CRAFT_QUANTITY,
     initialCompactMode = DEFAULT_COMPACT_MODE,
     onBuyBuilding,
     onToggleAutoBuy,
@@ -335,11 +378,14 @@ export function mountUI(
     onToggleAutoActiveBuilding,
     onCraftRecipe,
     onToggleAutoRecipe,
+    onChangeCraftQuantity,
     onAssignJob,
     onToggleAutoJob,
     onChangeJobQuantity,
     onResearchTech,
     onToggleAutoTech,
+    onBuyUpgrade,
+    onToggleAutoUpgrade,
     onLaunchExpedition,
     onToggleAutoExpedition,
     onToggleAllAuto,
@@ -372,6 +418,7 @@ export function mountUI(
   let renderedActivityVersion = -1;
   let renderedActivityFilter = null;
   let jobQuantity = sanitizeJobQuantity(initialJobQuantity);
+  let craftQuantity = sanitizeCraftQuantity(initialCraftQuantity);
   let compactMode = sanitizeCompactMode(initialCompactMode);
 
   function isHideLockedOrMaxEnabled(timelineId = activeTimelineId) {
@@ -1000,17 +1047,58 @@ export function mountUI(
     parentId: 'resourcesPanel',
   });
 
-  // Refining subsection
-  const refiningGroup = el('div', 'control-group');
-  const { heading: refiningHeading, button: refiningCollapseBtn } = createCollapsibleHeader({
-    id: 'refining',
+  // Crafting subsection
+  const craftingGroup = el('div', 'control-group');
+  const { heading: craftingHeading, button: craftingCollapseBtn } = createCollapsibleHeader({
+    id: 'crafting',
     headingTag: 'h3',
     headingClass: 'section-heading',
     titleClass: 'section-subtitle',
-    titleText: 'Refining',
+    titleText: 'Crafting',
     toggleClass: 'section-collapse-toggle',
   });
-  const refiningBody = el('div', 'section-body');
+  const craftingBody = el('div', 'section-body');
+
+  const craftingSummary = el('div', 'crafting-summary');
+  const craftingBonusEl = el('span', 'crafting-bonus', 'Craft output: ×1.00');
+  const craftingQtyGroup = el('div', 'crafting-qty');
+  craftingQtyGroup.setAttribute('role', 'group');
+  craftingQtyGroup.setAttribute('aria-label', 'Craft quantity');
+
+  const craftQtyButtons = new Map();
+  for (const option of CRAFT_QUANTITY_OPTIONS) {
+    const label = option === 'all' ? 'All' : String(option);
+    const btn = el('button', 'qty-btn', label);
+    btn.type = 'button';
+    btn.setAttribute(
+      'aria-label',
+      option === 'all' ? 'Craft max available' : `Craft ${option} per click`,
+    );
+    btn.setAttribute('aria-pressed', 'false');
+    btn.addEventListener('click', () => {
+      craftQuantity = option;
+      syncCraftQuantityUI();
+      onChangeCraftQuantity?.(option);
+    });
+    craftQtyButtons.set(option, btn);
+    craftingQtyGroup.append(btn);
+  }
+
+  function getCraftStepCount() {
+    return craftQuantity === 'all' ? JOB_QUANTITY_ALL_DELTA : craftQuantity;
+  }
+
+  function syncCraftQuantityUI() {
+    for (const [option, btn] of craftQtyButtons.entries()) {
+      const isSelected = option === craftQuantity;
+      btn.classList.toggle('is-active', isSelected);
+      btn.setAttribute('aria-pressed', isSelected ? 'true' : 'false');
+    }
+  }
+  syncCraftQuantityUI();
+
+  craftingSummary.append(craftingBonusEl, craftingQtyGroup);
+
   const recipeList = el('div', 'recipe-list');
   const recipeCards = new Map();
 
@@ -1029,7 +1117,7 @@ export function mountUI(
 
     button.append(cardHeader);
     button.addEventListener('click', () => {
-      onCraftRecipe?.(def.id);
+      onCraftRecipe?.(def.id, getCraftStepCount());
     });
 
     const progressTrack = el('div', 'building-progress-track');
@@ -1039,7 +1127,7 @@ export function mountUI(
 
     const mainRow = el('div', 'card-main-row');
     const { label: autoToggle, checkbox: autoCheckbox } = createAutoToggle(
-      `Auto-refine ${def.name}`,
+      `Auto-craft ${def.name}`,
       (checked) => onToggleAutoRecipe?.(def.id, checked),
     );
     mainRow.append(button, autoToggle);
@@ -1058,13 +1146,13 @@ export function mountUI(
     });
   }
 
-  refiningBody.append(recipeList);
-  refiningGroup.append(refiningHeading, refiningBody);
+  craftingBody.append(craftingSummary, recipeList);
+  craftingGroup.append(craftingHeading, craftingBody);
   registerCollapsibleSection({
-    id: 'refining',
-    root: refiningGroup,
-    button: refiningCollapseBtn,
-    body: refiningBody,
+    id: 'crafting',
+    root: craftingGroup,
+    button: craftingCollapseBtn,
+    body: craftingBody,
     parentId: 'resourcesPanel',
   });
 
@@ -1137,7 +1225,76 @@ export function mountUI(
     parentId: 'resourcesPanel',
   });
 
-  resourcesPanelBody.append(resourcesGroup, refiningGroup, researchGroup);
+  // Upgrades subsection
+  const upgradesGroup = el('div', 'control-group');
+  const { heading: upgradesHeading, button: upgradesCollapseBtn } = createCollapsibleHeader({
+    id: 'upgrades',
+    headingTag: 'h3',
+    headingClass: 'section-heading',
+    titleClass: 'section-subtitle',
+    titleText: 'Upgrades',
+    toggleClass: 'section-collapse-toggle',
+  });
+  const upgradesBody = el('div', 'section-body');
+
+  const upgradeList = el('div', 'upgrade-list');
+  const upgradeCards = new Map();
+
+  for (const def of Object.values(UPGRADES)) {
+    const card = el('div', 'upgrade-card');
+    card.dataset.tooltip = def.description;
+    card.dataset.tooltipEffect = def.effectLabel;
+    card.dataset.tooltipCost = `Cost: ${formatResourceList(def.cost)}`;
+    setTooltipStatus(card, 'Ready in —', 'muted');
+    const button = el('button', 'action-btn building-btn');
+    button.type = 'button';
+
+    const cardHeader = el('div', 'building-header');
+    const cardTitle = el('span', 'btn-title', def.name);
+    cardHeader.append(cardTitle);
+
+    button.append(cardHeader);
+    button.addEventListener('click', () => {
+      onBuyUpgrade?.(def.id);
+    });
+
+    const progressTrack = el('div', 'building-progress-track');
+    progressTrack.setAttribute('aria-hidden', 'true');
+    const progressFill = el('div', 'building-progress-fill');
+    progressTrack.append(progressFill);
+
+    const mainRow = el('div', 'card-main-row');
+    const { label: autoToggle, checkbox: autoCheckbox } = createAutoToggle(
+      `Auto-buy ${def.name}`,
+      (checked) => onToggleAutoUpgrade?.(def.id, checked),
+    );
+    mainRow.append(button, autoToggle);
+
+    card.append(mainRow, progressTrack);
+    upgradeList.append(card);
+
+    upgradeCards.set(def.id, {
+      def,
+      card,
+      button,
+      progressFill,
+      autoToggle,
+      autoCheckbox,
+      hideWhenFiltered: false,
+    });
+  }
+
+  upgradesBody.append(upgradeList);
+  upgradesGroup.append(upgradesHeading, upgradesBody);
+  registerCollapsibleSection({
+    id: 'upgrades',
+    root: upgradesGroup,
+    button: upgradesCollapseBtn,
+    body: upgradesBody,
+    parentId: 'resourcesPanel',
+  });
+
+  resourcesPanelBody.append(resourcesGroup, craftingGroup, researchGroup, upgradesGroup);
   resourcesPanel.append(resourcesHeading, resourcesPanelBody);
 
   // Settlement panel (structures + workforce + expeditions)
@@ -1338,7 +1495,7 @@ export function mountUI(
   workforceStats.tabIndex = 0;
   const initialFoodName = RESOURCES.food?.name ?? 'Food';
   const baseMoralePct = Math.round(BASE_MORALE * 100);
-  workforceStats.dataset.tooltip = `Each settler consumes ${decimalFormatter.format(SETTLER_FOOD_UPKEEP_PER_SECOND)} ${initialFoodName}/s.\nBase ${integerFormatter.format(baseMoralePct)}% morale. Stocked luxuries raise worker output.`;
+  workforceStats.dataset.tooltip = `Each settler consumes ${decimalFormatter.format(SETTLER_FOOD_UPKEEP_PER_SECOND)} ${initialFoodName}/s.\nBase ${integerFormatter.format(baseMoralePct)}% morale (-${integerFormatter.format(Math.round(OVERPOPULATION_MORALE_PENALTY_PER_SETTLER * 100))}% per settler over ${integerFormatter.format(OVERPOPULATION_FREE_SETTLERS)}). Stocked luxuries raise worker output.`;
   workforceStats.dataset.tooltipEffect = `Morale: ${integerFormatter.format(baseMoralePct)}% · Job output ×${twoDecimalFormatter.format(BASE_MORALE)}`;
   setTooltipStatus(workforceStats, `Upkeep: 0.0 ${initialFoodName}/s`, 'muted');
   setTooltipMaxStatus(workforceStats, 'No active luxuries', 'muted');
@@ -1733,8 +1890,9 @@ export function mountUI(
   function syncVisibility() {
     const filterEnabled = isHideLockedOrMaxEnabled();
     syncResourceVisibility(filterEnabled);
-    syncCardGroupVisibility(refiningGroup, recipeCards, filterEnabled);
+    syncCardGroupVisibility(craftingGroup, recipeCards, filterEnabled);
     syncCardGroupVisibility(researchGroup, techCards, filterEnabled);
+    syncCardGroupVisibility(upgradesGroup, upgradeCards, filterEnabled);
     syncCardGroupVisibility(buildingGroup, buildingCards, filterEnabled);
     syncCardGroupVisibility(workforceGroup, jobCards, filterEnabled);
     syncCardGroupVisibility(expeditionGroup, expeditionCards, filterEnabled);
@@ -2008,6 +2166,17 @@ export function mountUI(
       activeDerived?.rates ?? getResourceRates(state, { morale, multipliers, population });
     const frameDerived = { caps, rates };
     const activeLuxuries = getActiveLuxuries(state);
+    const craftMultiplier = getCraftMultiplier(state);
+    const jobMultipliers = getJobMultipliers(state);
+    const luxuryUpkeepReduction = getLuxuryUpkeepReduction(state);
+    const moralePenaltyReduction = getMoralePenaltyReduction(state);
+    const overpopulationPenalty = getOverpopulationMoralePenalty(state, {
+      population,
+      moralePenaltyReduction,
+    });
+
+    craftingBonusEl.textContent = `Craft output: ×${twoDecimalFormatter.format(craftMultiplier)}`;
+    craftingBonusEl.classList.toggle('is-boosted', craftMultiplier > 1 + 1e-6);
 
     for (const [resourceId, card] of resourceCards.entries()) {
       const amount = state.resources?.[resourceId] ?? 0;
@@ -2085,6 +2254,16 @@ export function mountUI(
     for (const [recipeId, card] of recipeCards.entries()) {
       const unlocked = isRecipeUnlocked(state, recipeId);
       const autoEnabled = Boolean(autoplay?.recipes?.[recipeId]);
+      const unitInputs = getRecipeInputs(state, recipeId);
+      const unitOutputs = getRecipeOutputs(state, recipeId, { craftMultiplier });
+      const effectText = `Yields ${formatResourceList(unitOutputs)}`;
+      if (card.card.dataset.tooltipEffect !== effectText) {
+        card.card.dataset.tooltipEffect = effectText;
+      }
+      const costText = `Cost: ${formatResourceList(unitInputs)}`;
+      if (card.card.dataset.tooltipCost !== costText) {
+        card.card.dataset.tooltipCost = costText;
+      }
 
       card.card.classList.toggle('is-locked', !unlocked);
 
@@ -2096,10 +2275,10 @@ export function mountUI(
         card.progressFill.classList.remove('is-ready', 'is-waiting', 'is-capped');
         setTooltipStatus(card.card, formatRequirementText(card.def.requires), 'muted');
       } else {
-        const hasRoom = hasRecipeOutputRoom(state, recipeId, frameDerived);
-        const craftable = hasRoom && canAfford(state, card.def.inputs);
-        const afford = getTimeToAfford(state, card.def.inputs, frameDerived);
-        const progress = getCostProgress(state, card.def.inputs);
+        const hasRoom = hasRecipeOutputRoom(state, recipeId, { caps, craftMultiplier });
+        const craftable = hasRoom && canAfford(state, unitInputs);
+        const afford = getTimeToAfford(state, unitInputs, frameDerived);
+        const progress = getCostProgress(state, unitInputs);
 
         card.hideWhenFiltered = !hasRoom;
         card.button.disabled = !craftable;
@@ -2111,7 +2290,7 @@ export function mountUI(
         card.progressFill.classList.toggle('is-capped', !hasRoom || afford.status === 'capped');
 
         if (!hasRoom) {
-          const outputNames = Object.keys(card.def.outputs)
+          const outputNames = Object.keys(unitOutputs)
             .map((resId) => RESOURCES[resId]?.name ?? resId)
             .join(', ');
           setTooltipStatus(card.card, `${outputNames} full`, 'capped');
@@ -2163,6 +2342,56 @@ export function mountUI(
         card.progressFill.style.width = `${(progress * 100).toFixed(2)}%`;
         card.progressFill.classList.toggle('is-ready', researchable);
         card.progressFill.classList.toggle('is-waiting', !researchable && afford.status === 'waiting');
+        card.progressFill.classList.toggle('is-capped', afford.status === 'capped');
+
+        if (afford.status === 'ready') {
+          setTooltipStatus(card.card, 'Ready', 'ready');
+        } else if (afford.status === 'waiting') {
+          setTooltipStatus(card.card, `Ready in ${formatDuration(afford.seconds / speed)}`, 'waiting');
+        } else if (afford.status === 'capped') {
+          setTooltipStatus(card.card, 'Exceeds cap', 'capped');
+        } else {
+          setTooltipStatus(card.card, 'Ready in —', 'muted');
+        }
+      }
+
+      card.autoCheckbox.checked = autoEnabled;
+      card.autoToggle.classList.toggle('is-auto', autoEnabled);
+      card.card.classList.toggle('is-auto', autoEnabled);
+    }
+
+    for (const [upgradeId, card] of upgradeCards.entries()) {
+      const purchased = isUpgradePurchased(state, upgradeId);
+      const unlocked = isUpgradeUnlocked(state, upgradeId);
+      const buyable = canBuyUpgrade(state, upgradeId);
+      const autoEnabled = Boolean(autoplay?.upgrades?.[upgradeId]);
+
+      card.hideWhenFiltered = purchased || !unlocked;
+      card.card.classList.toggle('is-purchased', purchased);
+      card.card.classList.toggle('is-locked', !purchased && !unlocked);
+
+      if (purchased) {
+        card.button.disabled = true;
+        card.button.classList.remove('is-affordable');
+        card.progressFill.style.width = '100%';
+        card.progressFill.classList.add('is-ready');
+        card.progressFill.classList.remove('is-waiting', 'is-capped');
+        setTooltipStatus(card.card, 'Purchased', 'ready');
+      } else if (!unlocked) {
+        card.button.disabled = true;
+        card.button.classList.remove('is-affordable');
+        card.progressFill.style.width = '0%';
+        card.progressFill.classList.remove('is-ready', 'is-waiting', 'is-capped');
+        setTooltipStatus(card.card, formatRequirementText(card.def.requires), 'muted');
+      } else {
+        const afford = getTimeToAfford(state, card.def.cost, frameDerived);
+        const progress = getCostProgress(state, card.def.cost);
+
+        card.button.disabled = !buyable;
+        card.button.classList.toggle('is-affordable', buyable);
+        card.progressFill.style.width = `${(progress * 100).toFixed(2)}%`;
+        card.progressFill.classList.toggle('is-ready', buyable);
+        card.progressFill.classList.toggle('is-waiting', !buyable && afford.status === 'waiting');
         card.progressFill.classList.toggle('is-capped', afford.status === 'capped');
 
         if (afford.status === 'ready') {
@@ -2314,7 +2543,11 @@ export function mountUI(
     setTooltipStatus(workforceStats, upkeepText, totalUpkeep > 0 ? 'deficit' : 'muted');
 
     const moralePct = Math.round(morale * 100);
-    const moraleEffectText = `Morale: ${integerFormatter.format(moralePct)}% · Job output ×${twoDecimalFormatter.format(morale)}`;
+    const crowdingStr =
+      overpopulationPenalty > 1e-6
+        ? ` (−${preciseAmountFormatter.format(overpopulationPenalty * 100)}% crowding)`
+        : '';
+    const moraleEffectText = `Morale: ${integerFormatter.format(moralePct)}%${crowdingStr} · Job output ×${twoDecimalFormatter.format(morale)}`;
     if (workforceStats.dataset.tooltipEffect !== moraleEffectText) {
       workforceStats.dataset.tooltipEffect = moraleEffectText;
     }
@@ -2322,7 +2555,15 @@ export function mountUI(
       const luxuryBreakdown = activeLuxuries
         .map((def) => `${def.name} +${integerFormatter.format(Math.round((def.moraleBonus ?? 0) * 100))}%`)
         .join(' · ');
-      setTooltipMaxStatus(workforceStats, `Luxuries: ${luxuryBreakdown}`, 'ready');
+      const luxuryReductionSuffix =
+        luxuryUpkeepReduction > 1e-6
+          ? ` (−${preciseAmountFormatter.format(luxuryUpkeepReduction * 100)}% upkeep)`
+          : '';
+      setTooltipMaxStatus(
+        workforceStats,
+        `Luxuries: ${luxuryBreakdown}${luxuryReductionSuffix}`,
+        'ready',
+      );
     } else {
       setTooltipMaxStatus(workforceStats, 'No active luxuries', 'muted');
     }
@@ -2340,8 +2581,9 @@ export function mountUI(
 
       const perWorkerRates = {};
       const totalRates = {};
+      const jobMult = jobMultipliers[jobId] ?? 1;
       for (const [resourceId, perSecond] of Object.entries(card.def.productionPerSecond)) {
-        const effectivePerSecond = perSecond * morale * (multipliers[resourceId] ?? 1);
+        const effectivePerSecond = perSecond * jobMult * morale * (multipliers[resourceId] ?? 1);
         perWorkerRates[resourceId] = effectivePerSecond;
         totalRates[resourceId] = assigned * effectivePerSecond;
       }
@@ -2371,6 +2613,11 @@ export function mountUI(
     for (const [expeditionId, card] of expeditionCards.entries()) {
       const unlocked = isExpeditionUnlocked(state, expeditionId);
       const autoEnabled = Boolean(autoplay?.expeditions?.[expeditionId]);
+      const yields = getExpeditionYields(state, expeditionId);
+      const yieldText = `Yields ${formatResourceList(yields)}`;
+      if (card.card.dataset.tooltipEffect !== yieldText) {
+        card.card.dataset.tooltipEffect = yieldText;
+      }
 
       card.card.classList.toggle('is-locked', !unlocked);
 
@@ -2479,6 +2726,10 @@ export function mountUI(
       for (const techId of entry.technologies ?? []) {
         const name = TECHNOLOGIES[techId]?.name ?? techId;
         actionChips.push(el('span', 'offline-chip is-action', `Researched ${name}`));
+      }
+      for (const upgradeId of entry.upgrades ?? []) {
+        const name = UPGRADES[upgradeId]?.name ?? upgradeId;
+        actionChips.push(el('span', 'offline-chip is-action', `Upgraded ${name}`));
       }
       for (const [jobId, delta] of Object.entries(entry.jobs ?? {})) {
         if (delta !== 0) {

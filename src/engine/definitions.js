@@ -10,6 +10,11 @@ export const DAYS_PER_SEASON = 90;
 export const SETTLER_FOOD_UPKEEP_PER_SECOND = 0.6;
 export const FOOD_UPKEEP_REDUCTION_SOFT_CAP = 0.75;
 export const BASE_MORALE = 1;
+export const OVERPOPULATION_FREE_SETTLERS = 5;
+export const OVERPOPULATION_MORALE_PENALTY_PER_SETTLER = 0.02;
+export const MIN_MORALE = 0.25;
+export const MORALE_PENALTY_REDUCTION_SOFT_CAP = 0.75;
+export const LUXURY_UPKEEP_REDUCTION_SOFT_CAP = 0.75;
 
 function deepFreeze(obj) {
   for (const value of Object.values(obj)) {
@@ -70,12 +75,33 @@ export const RESOURCES = deepFreeze({
       technologies: ['metalWorking'],
     },
   },
+  gold: {
+    id: 'gold',
+    name: 'Gold',
+    description: 'Refined precious metal separated from smelted ore for trade posts and high-value works.',
+    baseCap: 10,
+    initialAmount: 0,
+    displayDecimals: 2,
+    requires: {
+      upgrades: ['goldOre'],
+    },
+  },
   science: {
     id: 'science',
     name: 'Science',
     description: 'Recorded observations and methods used to unlock new technologies.',
     baseCap: 0,
     initialAmount: 0,
+  },
+  culture: {
+    id: 'culture',
+    name: 'Culture',
+    description: 'Civic arts, rhetoric, and recorded traditions cultivated in amphitheatres.',
+    baseCap: 0,
+    initialAmount: 0,
+    requires: {
+      technologies: ['writing'],
+    },
   },
   stamina: {
     id: 'stamina',
@@ -117,6 +143,76 @@ export const RESOURCES = deepFreeze({
     initialAmount: 0,
     displayDecimals: 2,
     hiddenWhenEmpty: true,
+  },
+  beam: {
+    id: 'beam',
+    name: 'Beam',
+    description: 'Squared structural timbers shaped at a workshop for heavy framing.',
+    baseCap: null,
+    initialAmount: 0,
+    displayDecimals: 2,
+    hiddenWhenEmpty: true,
+    crafted: true,
+  },
+  slab: {
+    id: 'slab',
+    name: 'Slab',
+    description: 'Dressed blocks of cut stone prepared for foundations and monuments.',
+    baseCap: null,
+    initialAmount: 0,
+    displayDecimals: 2,
+    hiddenWhenEmpty: true,
+    crafted: true,
+  },
+  plate: {
+    id: 'plate',
+    name: 'Plate',
+    description: 'Hammered iron sheets forged for reinforced framing and heavy gear.',
+    baseCap: null,
+    initialAmount: 0,
+    displayDecimals: 2,
+    hiddenWhenEmpty: true,
+    crafted: true,
+  },
+  scaffold: {
+    id: 'scaffold',
+    name: 'Scaffold',
+    description: 'Interlocking timber trestles assembled from beams for tall construction.',
+    baseCap: null,
+    initialAmount: 0,
+    displayDecimals: 2,
+    hiddenWhenEmpty: true,
+    crafted: true,
+  },
+  parchment: {
+    id: 'parchment',
+    name: 'Parchment',
+    description: 'Scraped and cured pelts prepared for durable writing and records.',
+    baseCap: null,
+    initialAmount: 0,
+    displayDecimals: 2,
+    hiddenWhenEmpty: true,
+    crafted: true,
+  },
+  manuscript: {
+    id: 'manuscript',
+    name: 'Manuscript',
+    description: 'Bound parchment volumes preserving civic culture and scholarship.',
+    baseCap: null,
+    initialAmount: 0,
+    displayDecimals: 2,
+    hiddenWhenEmpty: true,
+    crafted: true,
+  },
+  megalith: {
+    id: 'megalith',
+    name: 'Megalith',
+    description: 'Immense stone blocks bound with timber and iron for monumental works.',
+    baseCap: null,
+    initialAmount: 0,
+    displayDecimals: 2,
+    hiddenWhenEmpty: true,
+    crafted: true,
   },
 });
 
@@ -185,7 +281,21 @@ export const BUILDINGS = deepFreeze({
       wood: 200,
       minerals: 250,
       iron: 50,
+      gold: 10,
     },
+    requires: {
+      technologies: ['agriculture'],
+    },
+  },
+  workshop: {
+    id: 'workshop',
+    name: 'Workshop',
+    description: 'An outfitted craft hall that unlocks tool upgrades, material crafting, and boosts recipe yields.',
+    baseCost: {
+      wood: 100,
+    },
+    costRatio: 1.15,
+    craftBonus: 0.06,
     requires: {
       technologies: ['agriculture'],
     },
@@ -324,6 +434,64 @@ export const BUILDINGS = deepFreeze({
       technologies: ['engineering'],
     },
   },
+  warehouse: {
+    id: 'warehouse',
+    name: 'Warehouse',
+    description: 'A beam-and-stone depot that expands industrial storage capacity for raw and smelted goods.',
+    baseCost: {
+      beam: 15,
+      slab: 20,
+    },
+    costRatio: 1.15,
+    storageBonus: {
+      wood: 150,
+      minerals: 200,
+      iron: 25,
+      gold: 10,
+    },
+    requires: {
+      technologies: ['construction'],
+    },
+  },
+  amphitheatre: {
+    id: 'amphitheatre',
+    name: 'Amphitheatre',
+    description: 'A terraced civic venue that nurtures culture and eases crowding strain in growing settlements.',
+    baseCost: {
+      wood: 150,
+      minerals: 250,
+      parchment: 3,
+    },
+    costRatio: 1.15,
+    productionPerSecond: {
+      culture: 0.05,
+    },
+    storageBonus: {
+      culture: 100,
+    },
+    moralePenaltyReduction: 0.05,
+    requires: {
+      technologies: ['writing'],
+    },
+  },
+  tradepost: {
+    id: 'tradepost',
+    name: 'Tradepost',
+    description: 'A staffed exchange hub that conserves luxury goods and expands settlement gold reserves.',
+    baseCost: {
+      wood: 250,
+      minerals: 300,
+      gold: 5,
+    },
+    costRatio: 1.15,
+    storageBonus: {
+      gold: 25,
+    },
+    luxuryUpkeepReduction: 0.04,
+    requires: {
+      technologies: ['currency'],
+    },
+  },
 });
 
 export const RECIPES = deepFreeze({
@@ -341,6 +509,127 @@ export const RECIPES = deepFreeze({
     },
     outputs: {
       wood: 1,
+    },
+  },
+  craftBeam: {
+    id: 'craftBeam',
+    name: 'Wooden Beam',
+    description: 'Saw and square bulk timber into structural beams.',
+    requires: {
+      buildings: {
+        workshop: 1,
+      },
+    },
+    inputs: {
+      wood: 100,
+    },
+    outputs: {
+      beam: 1,
+    },
+  },
+  craftSlab: {
+    id: 'craftSlab',
+    name: 'Stone Slab',
+    description: 'Dress quarried minerals into flat masonry slabs.',
+    requires: {
+      buildings: {
+        workshop: 1,
+      },
+      technologies: ['mining'],
+    },
+    inputs: {
+      minerals: 150,
+    },
+    outputs: {
+      slab: 1,
+    },
+  },
+  craftPlate: {
+    id: 'craftPlate',
+    name: 'Metal Plate',
+    description: 'Forge smelted iron ingots into heavy metal plates.',
+    requires: {
+      buildings: {
+        workshop: 1,
+      },
+      technologies: ['metalWorking'],
+    },
+    inputs: {
+      iron: 50,
+    },
+    outputs: {
+      plate: 1,
+    },
+  },
+  craftScaffold: {
+    id: 'craftScaffold',
+    name: 'Scaffold',
+    description: 'Join wooden beams into sturdy modular scaffolding.',
+    requires: {
+      buildings: {
+        workshop: 1,
+      },
+      technologies: ['construction'],
+    },
+    inputs: {
+      beam: 25,
+    },
+    outputs: {
+      scaffold: 1,
+    },
+  },
+  craftParchment: {
+    id: 'craftParchment',
+    name: 'Parchment',
+    description: 'Treat and stretch cured furs into smooth writing parchment.',
+    requires: {
+      buildings: {
+        workshop: 1,
+      },
+      technologies: ['writing'],
+    },
+    inputs: {
+      furs: 100,
+    },
+    outputs: {
+      parchment: 1,
+    },
+  },
+  craftManuscript: {
+    id: 'craftManuscript',
+    name: 'Manuscript',
+    description: 'Inscribe cultural works onto bound parchment sheets.',
+    requires: {
+      buildings: {
+        workshop: 1,
+      },
+      technologies: ['writing'],
+    },
+    inputs: {
+      parchment: 10,
+      culture: 100,
+    },
+    outputs: {
+      manuscript: 1,
+    },
+  },
+  craftMegalith: {
+    id: 'craftMegalith',
+    name: 'Megalith',
+    description: 'Bind massive stone slabs with beams and iron plates for grand monuments.',
+    requires: {
+      buildings: {
+        workshop: 1,
+      },
+      technologies: ['engineering'],
+    },
+    inputs: {
+      slab: 25,
+      beam: 15,
+      plate: 5,
+    },
+    outputs: {
+      megalith: 1,
     },
   },
 });
@@ -413,8 +702,8 @@ export const TECHNOLOGIES = deepFreeze({
   agriculture: {
     id: 'agriculture',
     name: 'Agriculture',
-    description: 'Systematic planting, irrigation, and bulk storage techniques that unlock the Farmer job and Barn.',
-    effectLabel: 'Unlocks Farmer, Barn',
+    description: 'Systematic planting, irrigation, and bulk storage techniques that unlock the Farmer job, Barn, and Workshop.',
+    effectLabel: 'Unlocks Farmer, Barn, Workshop',
     cost: {
       science: 100,
     },
@@ -489,8 +778,8 @@ export const TECHNOLOGIES = deepFreeze({
   construction: {
     id: 'construction',
     name: 'Construction',
-    description: 'Joinery, framing, and timber-milling techniques that unlock the Log House and Lumber Mill.',
-    effectLabel: 'Unlocks Log House, Lumber Mill',
+    description: 'Joinery, framing, and timber-milling techniques that unlock the Log House, Lumber Mill, and Warehouse.',
+    effectLabel: 'Unlocks Log House, Lumber Mill, Warehouse',
     cost: {
       science: 1300,
     },
@@ -508,6 +797,281 @@ export const TECHNOLOGIES = deepFreeze({
     },
     requires: {
       technologies: ['construction'],
+    },
+  },
+  writing: {
+    id: 'writing',
+    name: 'Writing',
+    description: 'Standardized script and record-keeping that unlock Culture, Amphitheatre, Parchment, and Manuscript crafting.',
+    effectLabel: 'Unlocks Amphitheatre, Culture, Parchment, Manuscript',
+    cost: {
+      science: 1200,
+    },
+    requires: {
+      technologies: ['mathematics'],
+    },
+  },
+  currency: {
+    id: 'currency',
+    name: 'Currency',
+    description: 'Assayed coinage and exchange ledgers that unlock the Tradepost.',
+    effectLabel: 'Unlocks Tradepost',
+    cost: {
+      science: 1400,
+      manuscript: 2,
+    },
+    requires: {
+      technologies: ['writing'],
+      upgrades: ['goldOre'],
+    },
+  },
+});
+
+export const UPGRADES = deepFreeze({
+  foodEnrichment: {
+    id: 'foodEnrichment',
+    name: 'Food Enrichment',
+    description: 'Thresher sieves and pressing frames that halve the food required to refine wood.',
+    effectLabel: 'Refine Food costs 50% less Food',
+    cost: {
+      food: 600,
+      wood: 120,
+    },
+    recipeInputMultiplier: {
+      refineFood: 0.5,
+    },
+    requires: {
+      buildings: {
+        workshop: 1,
+      },
+      technologies: ['agriculture'],
+    },
+  },
+  mineralHoes: {
+    id: 'mineralHoes',
+    name: 'Mineral Hoes',
+    description: 'Chipped stone blades fitted to sturdy handles that speed up field tillage.',
+    effectLabel: '+50% Farmer output',
+    cost: {
+      minerals: 200,
+      science: 150,
+    },
+    jobMultiplier: {
+      farmer: 0.5,
+    },
+    requires: {
+      buildings: {
+        workshop: 1,
+      },
+      technologies: ['mining'],
+    },
+  },
+  ironHoes: {
+    id: 'ironHoes',
+    name: 'Iron Hoes',
+    description: 'Forged iron hoe heads that hold a clean edge through heavy soil.',
+    effectLabel: '+30% Farmer output',
+    cost: {
+      iron: 30,
+      science: 300,
+    },
+    jobMultiplier: {
+      farmer: 0.3,
+    },
+    requires: {
+      buildings: {
+        workshop: 1,
+      },
+      technologies: ['metalWorking'],
+      upgrades: ['mineralHoes'],
+    },
+  },
+  mineralAxe: {
+    id: 'mineralAxe',
+    name: 'Mineral Axe',
+    description: 'Heavy ground-stone felling axes that improve timber harvesting.',
+    effectLabel: '+70% Woodcutter output',
+    cost: {
+      minerals: 200,
+      science: 150,
+    },
+    jobMultiplier: {
+      woodcutter: 0.7,
+    },
+    requires: {
+      buildings: {
+        workshop: 1,
+      },
+      technologies: ['mining'],
+    },
+  },
+  ironAxe: {
+    id: 'ironAxe',
+    name: 'Iron Axe',
+    description: 'Tempered iron axe blades that bite deep into mature trunks.',
+    effectLabel: '+50% Woodcutter output',
+    cost: {
+      iron: 35,
+      science: 300,
+    },
+    jobMultiplier: {
+      woodcutter: 0.5,
+    },
+    requires: {
+      buildings: {
+        workshop: 1,
+      },
+      technologies: ['metalWorking'],
+      upgrades: ['mineralAxe'],
+    },
+  },
+  expandedBarns: {
+    id: 'expandedBarns',
+    name: 'Expanded Barns',
+    description: 'Raised timber lofts and braced bays that enlarge storage across Barns and Warehouses.',
+    effectLabel: '+75% Barn & Warehouse storage',
+    cost: {
+      wood: 250,
+      minerals: 300,
+      beam: 5,
+      science: 300,
+    },
+    buildingStorageBonus: {
+      barn: 0.75,
+      warehouse: 0.75,
+    },
+    requires: {
+      buildings: {
+        workshop: 1,
+      },
+      technologies: ['agriculture', 'mining'],
+    },
+  },
+  reinforcedBarns: {
+    id: 'reinforcedBarns',
+    name: 'Reinforced Barns',
+    description: 'Stone-buttressed walls and iron tie-plates that support deeper bulk stockpiles.',
+    effectLabel: '+80% Barn & Warehouse storage',
+    cost: {
+      iron: 60,
+      slab: 15,
+      plate: 5,
+      science: 600,
+    },
+    buildingStorageBonus: {
+      barn: 0.8,
+      warehouse: 0.8,
+    },
+    requires: {
+      buildings: {
+        workshop: 1,
+      },
+      technologies: ['construction'],
+      upgrades: ['expandedBarns'],
+    },
+  },
+  compositeBow: {
+    id: 'compositeBow',
+    name: 'Composite Bow',
+    description: 'Laminated horn-and-wood bows that let hunters cover ground with less fatigue.',
+    effectLabel: '+50% Hunter stamina output',
+    cost: {
+      wood: 200,
+      iron: 40,
+      science: 400,
+    },
+    jobMultiplier: {
+      hunter: 0.5,
+    },
+    requires: {
+      buildings: {
+        workshop: 1,
+      },
+      technologies: ['archery', 'construction'],
+    },
+  },
+  bolas: {
+    id: 'bolas',
+    name: 'Bolas',
+    description: 'Weighted throwing cords that double the pelts, ivory, and rare game brought back by hunters.',
+    effectLabel: '+100% Send Hunters yields',
+    cost: {
+      minerals: 250,
+      furs: 60,
+      science: 250,
+    },
+    expeditionYieldMultiplier: {
+      sendHunters: 1.0,
+    },
+    requires: {
+      buildings: {
+        workshop: 1,
+      },
+      technologies: ['archery', 'mining'],
+    },
+  },
+  huntingArmor: {
+    id: 'huntingArmor',
+    name: 'Hunting Armor',
+    description: 'Iron-plated leather brigandines that let hunting parties range deeper into wild territory.',
+    effectLabel: '+200% Send Hunters yields',
+    cost: {
+      iron: 60,
+      plate: 4,
+      furs: 120,
+      science: 500,
+    },
+    expeditionYieldMultiplier: {
+      sendHunters: 2.0,
+    },
+    requires: {
+      buildings: {
+        workshop: 1,
+      },
+      technologies: ['metalWorking'],
+      upgrades: ['bolas'],
+    },
+  },
+  reinforcedSaw: {
+    id: 'reinforcedSaw',
+    name: 'Reinforced Saw',
+    description: 'Hardened iron saw blades that boost each Lumber Mill’s timber bonus.',
+    effectLabel: '+20% Lumber Mill effectiveness',
+    cost: {
+      iron: 50,
+      plate: 3,
+      science: 500,
+    },
+    buildingEffectMultiplier: {
+      lumberMill: 0.2,
+    },
+    requires: {
+      buildings: {
+        workshop: 1,
+      },
+      technologies: ['construction'],
+    },
+  },
+  goldOre: {
+    id: 'goldOre',
+    name: 'Gold Ore',
+    description: 'Cupellation hearths that recover gold trace alongside smelted iron ingots.',
+    effectLabel: 'Smelters also produce +0.005 Gold/s',
+    cost: {
+      minerals: 400,
+      iron: 60,
+      science: 500,
+    },
+    buildingProductionBonus: {
+      smelter: {
+        gold: 0.005,
+      },
+    },
+    requires: {
+      buildings: {
+        workshop: 1,
+      },
+      technologies: ['metalWorking'],
     },
   },
 });

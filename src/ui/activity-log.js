@@ -4,6 +4,7 @@ import {
   JOBS,
   RECIPES,
   TECHNOLOGIES,
+  UPGRADES,
 } from '../engine/definitions.js';
 import { getGameClock } from '../engine/simulation.js';
 import { formatGameDate } from './format.js';
@@ -28,6 +29,8 @@ export function getEventTargetId(event) {
       return typeof event.buildingId === 'string' ? event.buildingId : null;
     case 'TECH_RESEARCHED':
       return typeof event.techId === 'string' ? event.techId : null;
+    case 'UPGRADE_PURCHASED':
+      return typeof event.upgradeId === 'string' ? event.upgradeId : null;
     case 'JOB_ASSIGNED':
       return typeof event.jobId === 'string' ? event.jobId : null;
     case 'RECIPE_CRAFTED':
@@ -46,7 +49,7 @@ function canCoalesceEntry(latest, event, source, targetId) {
   if (latest.type !== event.type || latest.source !== source || latest.targetId !== targetId) {
     return false;
   }
-  if (event.type === 'TECH_RESEARCHED') {
+  if (event.type === 'TECH_RESEARCHED' || event.type === 'UPGRADE_PURCHASED') {
     return false;
   }
   if (event.type === 'JOB_ASSIGNED') {
@@ -109,7 +112,7 @@ export function appendActivityEvents(
 
     const latest = entries[0];
     if (canCoalesceEntry(latest, event, source, targetId)) {
-      latest.repeatCount += 1;
+      latest.repeatCount += event.type === 'RECIPE_CRAFTED' ? (event.count ?? 1) : 1;
       latest.tick = tick;
       if (event.type === 'BUILDING_PURCHASED') {
         latest.count = event.count;
@@ -127,7 +130,7 @@ export function appendActivityEvents(
         source,
         targetId,
         tick,
-        repeatCount: 1,
+        repeatCount: event.type === 'RECIPE_CRAFTED' ? (event.count ?? 1) : 1,
         count: event.count ?? null,
         delta: event.delta ?? null,
         assigned: event.assigned ?? null,
@@ -195,6 +198,11 @@ export function formatActivityEntry(entry) {
     case 'TECH_RESEARCHED': {
       const name = TECHNOLOGIES[entry.targetId]?.name ?? entry.targetId;
       message = `Researched ${name}`;
+      break;
+    }
+    case 'UPGRADE_PURCHASED': {
+      const name = UPGRADES[entry.targetId]?.name ?? entry.targetId;
+      message = `Upgraded ${name}`;
       break;
     }
     case 'JOB_ASSIGNED': {

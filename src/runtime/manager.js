@@ -301,6 +301,7 @@ export function createTimelineManager(initialWorkspace = createInitialWorkspace(
         resourceDeltas,
         buildings: result.summary.buildings,
         technologies: result.summary.technologies,
+        upgrades: result.summary.upgrades,
         jobs: result.summary.jobs,
         recipes: result.summary.recipes,
         expeditions: result.summary.expeditions,
