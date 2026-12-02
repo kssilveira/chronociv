@@ -1,5 +1,5 @@
 const CACHE_PREFIX = 'chronociv-';
-const CACHE_VERSION = 'v1';
+const CACHE_VERSION = 'v2';
 const CACHE_NAME = `${CACHE_PREFIX}${CACHE_VERSION}`;
 
 const PRECACHE_ASSETS = [
@@ -13,16 +13,27 @@ const PRECACHE_ASSETS = [
   './icons/apple-touch-icon.png',
   './src/styles/main.css',
   './src/main.js',
+  './src/engine/actions.js',
+  './src/engine/autoplay.js',
   './src/engine/definitions.js',
+  './src/engine/derived.js',
+  './src/engine/fast-forward.js',
+  './src/engine/math.js',
+  './src/engine/registries.js',
   './src/engine/simulation.js',
   './src/runtime/loop.js',
   './src/runtime/manager.js',
   './src/runtime/storage.js',
+  './src/runtime/tab-guard.js',
   './src/runtime/worker-client.js',
   './src/runtime/worker.js',
+  './src/ui/action-card.js',
   './src/ui/activity-log.js',
+  './src/ui/activity-panel.js',
+  './src/ui/dom.js',
   './src/ui/format.js',
   './src/ui/frame-scheduler.js',
+  './src/ui/offline-banner.js',
   './src/ui/render.js',
   './src/ui/tooltip.js',
 ];

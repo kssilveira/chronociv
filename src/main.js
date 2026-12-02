@@ -8,6 +8,7 @@ import {
   saveTimelinesWorkspace,
   saveUiPreferences,
 } from './runtime/storage.js';
+import { createTabGuard } from './runtime/tab-guard.js';
 import { createWorkerGameLoop } from './runtime/worker-client.js';
 import { createRenderScheduler } from './ui/frame-scheduler.js';
 import { mountUI } from './ui/render.js';
@@ -29,8 +30,27 @@ let uiPreferences = loadUiPreferences() ?? createDefaultUiPreferences();
 let ticksSinceLastSave = 0;
 let pendingOfflineReport = null;
 let loop;
+let ui;
 
-function persistWorkspace(snapshot = loop.getSnapshot()) {
+const tabGuard = createTabGuard({
+  onConflict() {
+    ui?.showTabConflictNotice?.({
+      onTakeOver() {
+        tabGuard.claim();
+        ui?.hideTabConflictNotice?.();
+        persistWorkspace();
+      },
+      onReload() {
+        window.location.reload();
+      },
+    });
+  },
+});
+
+function persistWorkspace(snapshot = loop?.getSnapshot()) {
+  if (!snapshot || tabGuard.isSuperseded()) {
+    return;
+  }
   saveTimelinesWorkspace(snapshot, undefined, Date.now());
   ticksSinceLastSave = 0;
 }
@@ -39,7 +59,7 @@ function updateAutoplayFlag(section, key, enabled) {
   loop.setAutoplayFlag(section, key, enabled);
 }
 
-const ui = mountUI(root, {
+ui = mountUI(root, {
   initialHideLockedOrMaxByTimeline: uiPreferences.hideLockedOrMaxByTimeline,
   initialCollapsedSectionsByTimeline: uiPreferences.collapsedSectionsByTimeline,
   initialJobQuantity: uiPreferences.jobQuantity,
@@ -52,9 +72,6 @@ const ui = mountUI(root, {
     updateAutoplayFlag('buildings', buildingId, enabled);
   },
   onSetBuildingActive(buildingId, delta) {
-    if (loop.getActiveTimeline().autoplay?.activeBuildings?.[buildingId] === true) {
-      updateAutoplayFlag('activeBuildings', buildingId, false);
-    }
     loop.dispatch({ type: 'SET_BUILDING_ACTIVE', buildingId, delta });
   },
   onToggleAutoActiveBuilding(buildingId, enabled) {
@@ -74,9 +91,6 @@ const ui = mountUI(root, {
     saveUiPreferences(uiPreferences);
   },
   onAssignJob(jobId, delta) {
-    if (delta < 0 && loop.getActiveTimeline().autoplay?.jobs?.[jobId] === true) {
-      updateAutoplayFlag('jobs', jobId, false);
-    }
     loop.dispatch({ type: 'ASSIGN_JOB', jobId, delta });
   },
   onToggleAutoJob(jobId, enabled) {
@@ -205,7 +219,8 @@ loop = createWorkerGameLoop({
       immediate: Boolean(immediate || offlineReport || events.length > 0),
     });
     ticksSinceLastSave += ticksRun;
-    if (immediate || offlineReport || events.length > 0 || ticksSinceLastSave >= TICKS_PER_SECOND) {
+    const hasPlayerEvent = events.some((event) => event.source === 'player');
+    if (immediate || offlineReport || hasPlayerEvent || ticksSinceLastSave >= TICKS_PER_SECOND) {
       persistWorkspace(snapshot);
     }
   },

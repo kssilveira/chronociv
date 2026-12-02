@@ -1,0 +1,832 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  BASE_MORALE,
+  BUILDINGS,
+  COMPENDIUM_SCIENCE_CAP_MAX_RATIO,
+  COMPENDIUM_SCIENCE_CAP_PER_UNIT,
+  EXPEDITIONS,
+  FOOD_UPKEEP_REDUCTION_SOFT_CAP,
+  JOBS,
+  LUXURY_UPKEEP_REDUCTION_SOFT_CAP,
+  MIN_MORALE,
+  MORALE_PENALTY_REDUCTION_SOFT_CAP,
+  OVERPOPULATION_FREE_SETTLERS,
+  RECIPES,
+  RESOURCES,
+  SETTLER_FOOD_UPKEEP_PER_SECOND,
+  TECHNOLOGIES,
+  TICKS_PER_SECOND,
+  UPGRADES,
+} from '../src/engine/definitions.js';
+import {
+  canAfford,
+  canBuyUpgrade,
+  canCraftRecipe,
+  canLaunchExpedition,
+  canResearchTech,
+  computeAutoplayActiveBuildingTargets,
+  computeAutoplayJobTargets,
+  createDefaultAutoplay,
+  createInitialState,
+  fastForward,
+  getActiveLuxuries,
+  getAutoplayRecipeInputReserve,
+  getAutoplayRecipeThresholdCost,
+  getAutoplaySummary,
+  getAssignedWorkers,
+  getBuildingCost,
+  getBuildingMaxCount,
+  getBuildingMaxProgress,
+  getBuildingMoraleBonus,
+  getCompendiumScienceCapDetails,
+  getCostProgress,
+  getCraftMultiplier,
+  getExpeditionYields,
+  getFoodUpkeepReduction,
+  getGameClock,
+  getIdleSettlers,
+  getJobMultipliers,
+  getLuxuryUpkeepReduction,
+  getMaxCraftCount,
+  getMaxSustainableActiveBuildings,
+  getMorale,
+  getPopulation,
+  getRecipeInputs,
+  getRecipeOutputs,
+  getResourceCaps,
+  getResourceMultipliers,
+  getResourceRates,
+  getSettlerFoodUpkeepPerSecond,
+  getTimeToAfford,
+  getTimeToCapSeconds,
+  getTimeToEmptySeconds,
+  getTimeToMaxBuilding,
+  hasBuildingOutputRoom,
+  hasExpeditionOutputRoom,
+  hasRecipeOutputRoom,
+  isBuildingUnlocked,
+  isExpeditionUnlocked,
+  isJobUnlocked,
+  isRecipeUnlocked,
+  isTechResearched,
+  isTechUnlocked,
+  isToggleableBuilding,
+  isUpgradePurchased,
+  isUpgradeUnlocked,
+  tick,
+  wouldBuildingMakeRateNegative,
+} from '../src/engine/simulation.js';
+
+
+test('createInitialState starts with enough food to buy the first Garden Plot and round-trips through JSON', () => {
+  const state = createInitialState();
+  assert.deepEqual(state, {
+    version: 1,
+    tick: 0,
+    resources: {
+      food: 12,
+      wood: 0,
+      minerals: 0,
+      iron: 0,
+      gold: 0,
+      coal: 0,
+      science: 0,
+      culture: 0,
+      stamina: 0,
+      furs: 0,
+      ivory: 0,
+      whiteStags: 0,
+      beam: 0,
+      slab: 0,
+      plate: 0,
+      steel: 0,
+      gear: 0,
+      scaffold: 0,
+      parchment: 0,
+      manuscript: 0,
+      compendium: 0,
+      megalith: 0,
+    },
+    buildings: {
+      gardenPlot: 0,
+      hut: 0,
+      library: 0,
+      barn: 0,
+      workshop: 0,
+      pasture: 0,
+      stagPasture: 0,
+      mine: 0,
+      smelter: 0,
+      academy: 0,
+      logHouse: 0,
+      lumberMill: 0,
+      aqueduct: 0,
+      warehouse: 0,
+      amphitheatre: 0,
+      tradepost: 0,
+      temple: 0,
+    },
+    activeBuildings: { smelter: 0 },
+    jobs: { woodcutter: 0, scholar: 0, farmer: 0, hunter: 0, miner: 0 },
+    technologies: {
+      agriculture: false,
+      archery: false,
+      animalHusbandry: false,
+      mining: false,
+      metalWorking: false,
+      mathematics: false,
+      construction: false,
+      engineering: false,
+      machinery: false,
+      writing: false,
+      currency: false,
+      philosophy: false,
+    },
+    upgrades: {
+      foodEnrichment: false,
+      mineralHoes: false,
+      ironHoes: false,
+      mineralAxe: false,
+      ironAxe: false,
+      expandedBarns: false,
+      reinforcedBarns: false,
+      compositeBow: false,
+      bolas: false,
+      huntingArmor: false,
+      reinforcedSaw: false,
+      goldOre: false,
+      deepMining: false,
+      coalFurnace: false,
+      steelAxe: false,
+      crossbow: false,
+      steelArmor: false,
+      reinforcedWarehouses: false,
+      ironwoodHuts: false,
+    },
+  });
+
+  assert.equal(RESOURCES.food.initialAmount, 12);
+  assert.equal(canAfford(state, getBuildingCost('gardenPlot', 0)), true);
+
+  const roundTripped = JSON.parse(JSON.stringify(state));
+  assert.deepEqual(roundTripped, state);
+});
+
+test('getBuildingCost scales exponentially with Math.ceil(12 * 1.15 ** n)', () => {
+  assert.deepEqual(getBuildingCost('gardenPlot', 0), { food: 12 });
+  assert.deepEqual(getBuildingCost('gardenPlot', 1), {
+    food: Math.ceil(12 * Math.pow(1.15, 1)),
+  });
+  assert.deepEqual(getBuildingCost('gardenPlot', 5), {
+    food: Math.ceil(12 * Math.pow(1.15, 5)),
+  });
+  assert.deepEqual(getBuildingCost('gardenPlot', 10), {
+    food: Math.ceil(12 * Math.pow(1.15, 10)),
+  });
+});
+
+test('BUY_BUILDING succeeds from initial state and is rejected when unaffordable', () => {
+  const initial = createInitialState();
+  const bought = tick(initial, [{ type: 'BUY_BUILDING', buildingId: 'gardenPlot' }]);
+
+  assert.equal(bought.state.buildings.gardenPlot, 1);
+  // 12 paid, then 1 tick of production from 1 Garden Plot (+0.04)
+  assert.equal(bought.state.resources.food, 0.04);
+  assert.deepEqual(bought.events, [
+    {
+      type: 'BUILDING_PURCHASED',
+      buildingId: 'gardenPlot',
+      count: 1,
+      cost: { food: 12 },
+      source: 'player',
+    },
+  ]);
+
+  // Second Garden Plot costs 14, only 0.04 available
+  const rejected = tick(bought.state, [{ type: 'BUY_BUILDING', buildingId: 'gardenPlot' }]);
+  assert.equal(rejected.state.buildings.gardenPlot, 1);
+  assert.equal(rejected.state.resources.food, 0.08);
+  assert.deepEqual(rejected.events, []);
+});
+
+test('gardenPlot generates 0.04 food/tick (0.8/sec over 20 ticks) and clamps at cap', () => {
+  let state = {
+    ...createInitialState(),
+    resources: { food: 0, wood: 0 },
+    buildings: { gardenPlot: 1, hut: 0 },
+  };
+
+  assert.deepEqual(getResourceRates(state), {
+    food: BUILDINGS.gardenPlot.productionPerSecond.food,
+    wood: 0,
+    minerals: 0,
+    iron: 0,
+    gold: 0,
+    coal: 0,
+    science: 0,
+    culture: 0,
+    stamina: 0,
+    furs: 0,
+    ivory: 0,
+    whiteStags: 0,
+    beam: 0,
+    slab: 0,
+    plate: 0,
+    steel: 0,
+    gear: 0,
+    scaffold: 0,
+    parchment: 0,
+    manuscript: 0,
+    compendium: 0,
+    megalith: 0,
+  });
+  assert.deepEqual(getResourceCaps(state), {
+    food: 1000,
+    wood: 200,
+    minerals: 250,
+    iron: 50,
+    gold: 10,
+    coal: 60,
+    science: 0,
+    culture: 0,
+    stamina: 100,
+    furs: Infinity,
+    ivory: Infinity,
+    whiteStags: Infinity,
+    beam: Infinity,
+    slab: Infinity,
+    plate: Infinity,
+    steel: Infinity,
+    gear: Infinity,
+    scaffold: Infinity,
+    parchment: Infinity,
+    manuscript: Infinity,
+    compendium: Infinity,
+    megalith: Infinity,
+  });
+
+  state = tick(state).state;
+  assert.equal(state.resources.food, 0.04);
+
+  for (let i = 1; i < TICKS_PER_SECOND; i += 1) {
+    state = tick(state).state;
+  }
+  assert.equal(state.tick, TICKS_PER_SECOND);
+  assert.equal(state.resources.food, 0.8);
+
+  let cappedState = {
+    ...createInitialState(),
+    resources: { food: 999.98 },
+    buildings: { gardenPlot: 1 },
+  };
+  cappedState = tick(cappedState).state;
+  assert.equal(cappedState.resources.food, 1000);
+});
+
+test('350 ticks of 1 Garden Plot yields 14.0 food and permits buying the 2nd Garden Plot cleanly', () => {
+  let state = {
+    ...createInitialState(),
+    resources: { food: 0 },
+    buildings: { gardenPlot: 1 },
+  };
+
+  for (let i = 0; i < 350; i += 1) {
+    state = tick(state).state;
+  }
+
+  assert.equal(state.resources.food, 14);
+  assert.equal(canAfford(state, getBuildingCost('gardenPlot', 1)), true);
+
+  const purchase = tick(state, [{ type: 'BUY_BUILDING', buildingId: 'gardenPlot' }]);
+  assert.equal(purchase.state.buildings.gardenPlot, 2);
+  assert.equal(purchase.state.resources.food, 0.08);
+  assert.deepEqual(purchase.events, [
+    {
+      type: 'BUILDING_PURCHASED',
+      buildingId: 'gardenPlot',
+      count: 2,
+      cost: { food: 14 },
+      source: 'player',
+    },
+  ]);
+});
+
+test('tick is deterministic and does not mutate input state', () => {
+  const input = {
+    version: 1,
+    tick: 5,
+    resources: { food: 15, wood: 10 },
+    buildings: { gardenPlot: 1, hut: 1 },
+    jobs: { woodcutter: 1 },
+  };
+  const snapshot = structuredClone(input);
+  const actions = [
+    { type: 'BUY_BUILDING', buildingId: 'gardenPlot' },
+    { type: 'ASSIGN_JOB', jobId: 'woodcutter', delta: 1 },
+  ];
+
+  const runA = tick(input, actions);
+  const runB = tick(input, actions);
+
+  assert.deepEqual(input, snapshot);
+  assert.deepEqual(runA, runB);
+});
+
+test('getTimeToCapSeconds computes remaining fill duration, 0 when full, and null when rate is 0', () => {
+  const initial = createInitialState();
+  assert.equal(getTimeToCapSeconds(initial, 'food'), null);
+
+  const fullState = {
+    ...initial,
+    resources: { food: 1000 },
+    buildings: { gardenPlot: 0 },
+  };
+  assert.equal(getTimeToCapSeconds(fullState, 'food'), 0);
+
+  const fillingState = {
+    ...initial,
+    resources: { food: 200 },
+    buildings: { gardenPlot: 1 },
+  };
+  // (1000 - 200) / 0.8 = 1000 seconds
+  assert.equal(getTimeToCapSeconds(fillingState, 'food'), 1000);
+});
+
+test('getTimeToAfford reports ready, waiting, stalled, and capped states accurately', () => {
+  const initial = createInitialState();
+  assert.deepEqual(getTimeToAfford(initial, getBuildingCost('gardenPlot', 0)), {
+    status: 'ready',
+    seconds: 0,
+  });
+
+  const waitingState = {
+    ...initial,
+    resources: { food: 2 },
+    buildings: { gardenPlot: 1 },
+  };
+  // cost = 14, deficit = 12, rate = 0.8/s -> 15s
+  assert.deepEqual(getTimeToAfford(waitingState, getBuildingCost('gardenPlot', 1)), {
+    status: 'waiting',
+    seconds: 15,
+  });
+
+  const stalledState = {
+    ...initial,
+    resources: { food: 5 },
+    buildings: { gardenPlot: 0 },
+  };
+  assert.deepEqual(getTimeToAfford(stalledState, getBuildingCost('gardenPlot', 0)), {
+    status: 'stalled',
+    seconds: null,
+  });
+
+  const cappedState = {
+    ...initial,
+    resources: { food: 1000 },
+    buildings: { gardenPlot: 32 },
+  };
+  // 32 owned -> cost ceil(12 * 1.15^32) = 1052 > 1000 cap
+  const highCost = getBuildingCost('gardenPlot', 32);
+  assert.ok(highCost.food > 1000);
+  assert.deepEqual(getTimeToAfford(cappedState, highCost), {
+    status: 'capped',
+    seconds: null,
+  });
+});
+
+test('getCostProgress computes normalized bottleneck progress across resources', () => {
+  const emptyState = {
+    ...createInitialState(),
+    resources: { food: 0 },
+  };
+  assert.equal(getCostProgress(emptyState, { food: 12 }), 0);
+
+  const halfState = {
+    ...emptyState,
+    resources: { food: 7 },
+  };
+  assert.equal(getCostProgress(halfState, { food: 14 }), 0.5);
+
+  const readyState = {
+    ...emptyState,
+    resources: { food: 25 },
+  };
+  assert.equal(getCostProgress(readyState, { food: 12 }), 1);
+
+  const bottleneckState = {
+    ...emptyState,
+    resources: { food: 10 },
+  };
+  assert.equal(getCostProgress(bottleneckState, { food: 10, timber: 10 }), 0);
+
+  const cappedState = {
+    ...emptyState,
+    resources: { food: 1000 },
+  };
+  const highCost = getBuildingCost('gardenPlot', 32);
+  assert.equal(getCostProgress(cappedState, highCost), 1000 / highCost.food);
+});
+
+test('getBuildingMaxCount returns the cap-limited building count and throws for unknown buildings', () => {
+  const initial = createInitialState();
+  assert.equal(getBuildingMaxCount(initial, 'gardenPlot'), 32);
+  assert.throws(() => getBuildingMaxCount(initial, 'unknownBuilding'), /Unknown building/);
+});
+
+test('getTimeToMaxBuilding handles stalled, surplus, maxed-without-full-cap, maxed, and unknown cases', () => {
+  const initial = createInitialState();
+
+  const stalledState = {
+    ...initial,
+    resources: { food: 5 },
+    buildings: { gardenPlot: 0 },
+  };
+  assert.deepEqual(getTimeToMaxBuilding(stalledState, 'gardenPlot'), {
+    status: 'stalled',
+    seconds: null,
+    maxCount: 32,
+  });
+
+  const zeroFoodOnePlot = {
+    ...initial,
+    resources: { food: 0 },
+    buildings: { gardenPlot: 1 },
+  };
+  const surplusState = {
+    ...initial,
+    resources: { food: 50 },
+    buildings: { gardenPlot: 1 },
+  };
+  const baseEstimate = getTimeToMaxBuilding(zeroFoodOnePlot, 'gardenPlot');
+  const surplusEstimate = getTimeToMaxBuilding(surplusState, 'gardenPlot');
+  assert.equal(surplusEstimate.status, 'waiting');
+  assert.equal(surplusEstimate.maxCount, 32);
+  assert.ok(surplusEstimate.seconds < baseEstimate.seconds);
+
+  const maxedWithoutFullFoodState = {
+    ...initial,
+    resources: { food: 200 },
+    buildings: { gardenPlot: 32 },
+  };
+  assert.deepEqual(getTimeToMaxBuilding(maxedWithoutFullFoodState, 'gardenPlot'), {
+    status: 'maxed',
+    seconds: 0,
+    maxCount: 32,
+  });
+
+  const maxedState = {
+    ...initial,
+    resources: { food: 1000 },
+    buildings: { gardenPlot: 32 },
+  };
+  assert.deepEqual(getTimeToMaxBuilding(maxedState, 'gardenPlot'), {
+    status: 'maxed',
+    seconds: 0,
+    maxCount: 32,
+  });
+
+  assert.throws(() => getTimeToMaxBuilding(initial, 'unknownBuilding'), /Unknown building/);
+});
+
+test('getBuildingMaxProgress computes continuous count-based progress toward maxCount', () => {
+  const initial = createInitialState();
+  // owned = 0, food = 12 (next cost = 12), maxCount = 32 -> (0 + 1) / 32
+  assert.equal(getBuildingMaxProgress(initial, 'gardenPlot'), 1 / 32);
+
+  // Continuity immediately after purchasing the 1st plot with 0 leftover food
+  const afterFirstBuy = {
+    ...initial,
+    resources: { food: 0 },
+    buildings: { gardenPlot: 1 },
+  };
+  assert.equal(getBuildingMaxProgress(afterFirstBuy, 'gardenPlot'), 1 / 32);
+
+  // Fractional progress toward the 2nd plot (next cost = 14)
+  const midSecond = {
+    ...initial,
+    resources: { food: 7 },
+    buildings: { gardenPlot: 1 },
+  };
+  assert.equal(getBuildingMaxProgress(midSecond, 'gardenPlot'), 1.5 / 32);
+
+  // Surplus food clamps next-unit progress to 1
+  const surplusState = {
+    ...initial,
+    resources: { food: 100 },
+    buildings: { gardenPlot: 1 },
+  };
+  assert.equal(getBuildingMaxProgress(surplusState, 'gardenPlot'), 2 / 32);
+
+  // Maxed state clamps at 1 without adding progress toward the capped 33rd unit
+  const maxedState = {
+    ...initial,
+    resources: { food: 200 },
+    buildings: { gardenPlot: 32 },
+  };
+  assert.equal(getBuildingMaxProgress(maxedState, 'gardenPlot'), 1);
+
+  assert.throws(() => getBuildingMaxProgress(initial, 'unknownBuilding'), /Unknown building/);
+});
+
+test('getTimeToMaxBuilding estimates Hut max time accurately with Woodcutter production', () => {
+  const stalled = createInitialState();
+  assert.deepEqual(getTimeToMaxBuilding(stalled, 'hut'), {
+    status: 'stalled',
+    seconds: null,
+    maxCount: 6,
+  });
+
+  const activeCamp = {
+    ...createInitialState(),
+    resources: { food: 100, wood: 0 },
+    buildings: { gardenPlot: 2, hut: 1 },
+    jobs: { woodcutter: 2 },
+  };
+  // Remaining huts cost 10 + 20 + 40 + 80 + 160 wood; beyond 5 settlers morale drops (-2%/settler):
+  // hut 1 (2 pop): 10 / 0.4 = 25s
+  // hut 2 (4 pop): 20 / 0.4 = 50s
+  // hut 3 (6 pop, 0.98 morale): 40 / 0.392
+  // hut 4 (8 pop, 0.94 morale): 80 / 0.376
+  // hut 5 (10 pop, 0.90 morale): 160 / 0.36
+  const expectedSeconds =
+    10 / 0.4 + 20 / 0.4 + 40 / (0.4 * 0.98) + 80 / (0.4 * 0.94) + 160 / (0.4 * 0.9);
+  const estimate = getTimeToMaxBuilding(activeCamp, 'hut');
+  assert.equal(estimate.status, 'waiting');
+  assert.equal(estimate.maxCount, 6);
+  assert.ok(Math.abs(estimate.seconds - expectedSeconds) < 1e-9);
+});
+
+test('getGameClock derives deterministic calendar dates, season rollovers, and elapsed seconds from tick', () => {
+  assert.deepEqual(getGameClock(createInitialState()), {
+    tick: 0,
+    elapsedSeconds: 0,
+    totalDays: 0,
+    year: 1,
+    seasonId: 'spring',
+    seasonName: 'Spring',
+    seasonShortName: 'Spr',
+    dayOfSeason: 1,
+    dayOfYear: 1,
+  });
+
+  // 40 ticks = 2 seconds = 1 game day (tick 39 is still Day 1, tick 40 is Day 2)
+  assert.equal(getGameClock({ tick: 39 }).dayOfSeason, 1);
+  assert.equal(getGameClock({ tick: 40 }).dayOfSeason, 2);
+  assert.equal(getGameClock({ tick: 40 }).elapsedSeconds, 2);
+
+  // Season rollovers (90 days/season * 40 ticks/day = 3600 ticks/season)
+  assert.deepEqual(getGameClock({ tick: 3599 }), {
+    tick: 3599,
+    elapsedSeconds: 3599 / 20,
+    totalDays: 89,
+    year: 1,
+    seasonId: 'spring',
+    seasonName: 'Spring',
+    seasonShortName: 'Spr',
+    dayOfSeason: 90,
+    dayOfYear: 90,
+  });
+
+  assert.deepEqual(getGameClock({ tick: 3600 }), {
+    tick: 3600,
+    elapsedSeconds: 180,
+    totalDays: 90,
+    year: 1,
+    seasonId: 'summer',
+    seasonName: 'Summer',
+    seasonShortName: 'Sum',
+    dayOfSeason: 1,
+    dayOfYear: 91,
+  });
+
+  assert.equal(getGameClock({ tick: 7200 }).seasonId, 'autumn');
+  assert.equal(getGameClock({ tick: 10800 }).seasonId, 'winter');
+
+  // Year rollover (360 days * 40 ticks/day = 14400 ticks/year)
+  assert.deepEqual(getGameClock({ tick: 14400 }), {
+    tick: 14400,
+    elapsedSeconds: 720,
+    totalDays: 360,
+    year: 2,
+    seasonId: 'spring',
+    seasonName: 'Spring',
+    seasonShortName: 'Spr',
+    dayOfSeason: 1,
+    dayOfYear: 1,
+  });
+
+  // Invalid / negative / missing ticks clamp safely to tick 0
+  for (const badState of [null, undefined, {}, { tick: -5 }, { tick: NaN }, { tick: Infinity }]) {
+    assert.equal(getGameClock(badState).tick, 0);
+    assert.equal(getGameClock(badState).year, 1);
+    assert.equal(getGameClock(badState).seasonId, 'spring');
+    assert.equal(getGameClock(badState).dayOfSeason, 1);
+  }
+});
+
+test('simulation read helpers match bit-for-bit with and without precomputed derived values', () => {
+  const base = createInitialState();
+  const state = {
+    ...base,
+    tick: 4200,
+    resources: {
+      ...base.resources,
+      food: 450,
+      wood: 120,
+      minerals: 50,
+      iron: 10,
+      science: 150,
+      stamina: 80,
+      furs: 15,
+      ivory: 0,
+      whiteStags: 0.25,
+    },
+    buildings: {
+      ...base.buildings,
+      gardenPlot: 8,
+      hut: 3,
+      library: 2,
+      barn: 1,
+      pasture: 2,
+      stagPasture: 1,
+      mine: 1,
+      smelter: 1,
+    },
+    activeBuildings: {
+      smelter: 1,
+    },
+    jobs: {
+      woodcutter: 1,
+      scholar: 1,
+      farmer: 1,
+      hunter: 1,
+      miner: 1,
+    },
+    technologies: {
+      ...base.technologies,
+      agriculture: true,
+      archery: true,
+      animalHusbandry: true,
+      mining: true,
+      metalWorking: true,
+    },
+  };
+
+  const caps = getResourceCaps(state);
+  const morale = getMorale(state);
+  const multipliers = getResourceMultipliers(state);
+  const population = getPopulation(state);
+  const rates = getResourceRates(state, { morale, multipliers, population });
+  const derived = { caps, rates, morale, multipliers, population };
+
+  assert.deepEqual(rates, getResourceRates(state));
+
+  for (const resourceId of Object.keys(RESOURCES)) {
+    assert.equal(
+      getTimeToCapSeconds(state, resourceId, derived),
+      getTimeToCapSeconds(state, resourceId),
+    );
+    assert.equal(
+      getTimeToEmptySeconds(state, resourceId, derived),
+      getTimeToEmptySeconds(state, resourceId),
+    );
+  }
+
+  for (const recipeId of Object.keys(RECIPES)) {
+    assert.equal(hasRecipeOutputRoom(state, recipeId, derived), hasRecipeOutputRoom(state, recipeId));
+    assert.deepEqual(
+      getTimeToAfford(state, RECIPES[recipeId].inputs, derived),
+      getTimeToAfford(state, RECIPES[recipeId].inputs),
+    );
+  }
+
+  for (const expeditionId of Object.keys(EXPEDITIONS)) {
+    assert.equal(
+      hasExpeditionOutputRoom(state, expeditionId, derived),
+      hasExpeditionOutputRoom(state, expeditionId),
+    );
+    assert.deepEqual(
+      getTimeToAfford(state, EXPEDITIONS[expeditionId].cost, derived),
+      getTimeToAfford(state, EXPEDITIONS[expeditionId].cost),
+    );
+  }
+
+  for (const buildingId of Object.keys(BUILDINGS)) {
+    const owned = state.buildings[buildingId];
+    const nextCost = getBuildingCost(buildingId, owned);
+    const maxCount = getBuildingMaxCount(state, buildingId, derived);
+    assert.equal(maxCount, getBuildingMaxCount(state, buildingId));
+    assert.deepEqual(
+      getTimeToAfford(state, nextCost, derived),
+      getTimeToAfford(state, nextCost),
+    );
+    assert.deepEqual(
+      getTimeToMaxBuilding(state, buildingId, derived),
+      getTimeToMaxBuilding(state, buildingId),
+    );
+    assert.equal(
+      getBuildingMaxProgress(state, buildingId, {
+        caps,
+        maxCount,
+        nextProgress: getCostProgress(state, nextCost),
+      }),
+      getBuildingMaxProgress(state, buildingId),
+    );
+  }
+});
+
+test('getBuildingMaxCount and getTimeToMaxBuilding handle Academy self-raising science cap cleanly', () => {
+  const barnSixState = {
+    ...createInitialState(),
+    buildings: {
+      ...createInitialState().buildings,
+      gardenPlot: 4,
+      hut: 2,
+      library: 29, // 5800 science cap
+      barn: 6, // 1400 wood cap, 1750 minerals cap
+    },
+    jobs: {
+      ...createInitialState().jobs,
+      woodcutter: 2,
+      scholar: 1,
+      miner: 1,
+    },
+    technologies: {
+      ...createInitialState().technologies,
+      agriculture: true,
+      mining: true,
+      mathematics: true,
+    },
+  };
+  // At Barn 6: 24th Academy costs 1245 wood / 1743 minerals <= 1400 / 1750; 25th costs 1432 / 2004 > caps
+  assert.equal(getBuildingMaxCount(barnSixState, 'academy'), 24);
+  const maxEta = getTimeToMaxBuilding(barnSixState, 'academy');
+  assert.equal(maxEta.status, 'waiting');
+  assert.equal(maxEta.maxCount, 24);
+  assert.ok(maxEta.seconds > 0);
+
+  // Even when wood and minerals caps are enormous, science cap (200 + 500*n) is overtaken by 100*1.15^n
+  const scienceBoundedState = {
+    ...barnSixState,
+    buildings: { ...barnSixState.buildings, library: 1, barn: 1000 },
+  };
+  const scienceMax = getBuildingMaxCount(scienceBoundedState, 'academy');
+  assert.ok(Number.isInteger(scienceMax) && scienceMax > 0 && scienceMax < 50);
+  const lastAffordableCost = getBuildingCost('academy', scienceMax - 1).science;
+  const firstBlockedCost = getBuildingCost('academy', scienceMax).science;
+  assert.ok(lastAffordableCost <= 200 + (scienceMax - 1) * 500);
+  assert.ok(firstBlockedCost > 200 + scienceMax * 500);
+});
+
+test('Ironwood Huts halves Hut Wood cost, increases Hut maxCount, and preserves 2-arg getBuildingCost', () => {
+  const base = createInitialState();
+  const state = {
+    ...base,
+    buildings: { ...base.buildings, hut: 4, logHouse: 2 },
+  };
+
+  // Before Ironwood Huts: Hut #4 costs 5 * 2^4 = 80 Wood; maxCount at 200 Wood cap = 6 (320 > 200)
+  assert.deepEqual(getBuildingCost('hut', 4, state), { wood: 80 });
+  assert.equal(getBuildingMaxCount(state, 'hut'), 6);
+  const logHouseCostBefore = getBuildingCost('logHouse', 2, state);
+
+  const withIronwood = {
+    ...state,
+    technologies: { ...state.technologies, machinery: true },
+    upgrades: { ...state.upgrades, ironwoodHuts: true },
+  };
+
+  // With Ironwood Huts: Hut #4 costs 40 Wood; maxCount at 200 Wood cap = 7 (5*2^6*0.5=160 <= 200, #7=320 > 200)
+  assert.deepEqual(getBuildingCost('hut', 4, withIronwood), { wood: 40 });
+  assert.deepEqual(getBuildingCost('hut', 6, withIronwood), { wood: 160 });
+  assert.equal(getBuildingMaxCount(withIronwood, 'hut'), 7);
+  // Log House cost unaffected
+  assert.deepEqual(getBuildingCost('logHouse', 2, withIronwood), logHouseCostBefore);
+  // 2-argument call without state remains backwards-compatible
+  assert.deepEqual(getBuildingCost('hut', 4), { wood: 80 });
+
+  // getTimeToMaxBuilding shrinks with halved Hut cost
+  const withIncome = {
+    ...state,
+    buildings: { ...state.buildings, gardenPlot: 5, hut: 2 },
+    jobs: { ...state.jobs, woodcutter: 4 },
+  };
+  const withIncomeIronwood = {
+    ...withIncome,
+    technologies: { ...withIncome.technologies, machinery: true },
+    upgrades: { ...withIncome.upgrades, ironwoodHuts: true },
+  };
+  const tBefore = getTimeToMaxBuilding(withIncome, 'hut');
+  const tAfter = getTimeToMaxBuilding(withIncomeIronwood, 'hut');
+  assert.equal(tBefore.maxCount, 6);
+  assert.equal(tAfter.maxCount, 7);
+  assert.equal(tAfter.status, 'waiting');
+
+  const tAffordBefore = getTimeToAfford(withIncome, getBuildingCost('hut', 2, withIncome));
+  const tAffordAfter = getTimeToAfford(
+    withIncomeIronwood,
+    getBuildingCost('hut', 2, withIncomeIronwood),
+  );
+  assert.ok(tAffordAfter.seconds < tAffordBefore.seconds);
+});

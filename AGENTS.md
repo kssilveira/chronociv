@@ -3,17 +3,17 @@
 ## 1. Current Repository State & Tooling
 - **Repository:** `/home/kaue/perso/chronociv` (`origin`: `git@github.com:kssilveira/chronociv.git`, branch `main`).
 - **Target Deployment URL:** `https://kssilveira.github.io/chronociv/` (GitHub Pages, served directly from `main` root with `.nojekyll`).
-- **Codebase Status:** Live v0.1 (`Era I · Dawn Camp`), built with zero-build vanilla ES modules (`"type": "module"` in `package.json`, zero external npm dependencies).
+- **Codebase Status:** Live v0.1 (`Era I–IV`, Dawn Camp through Mechanized Age), built with zero-build vanilla ES modules (`"type": "module"` in `package.json`, zero external npm dependencies).
 - **Commands:**
   - Local dev server: `./run.sh` or `npm run dev` (`node scripts/serve.js`, defaults to `http://127.0.0.1:8080/`)
   - Test suite: `node --test` or `npm test` (uses Node's built-in `node:test` runner)
 - **Project Layout:**
   - `index.html`, `manifest.webmanifest`, `sw.js`, `.nojekyll`, `icons/` — Static entry point, PWA assets, and Open Graph banner (`1200×630` `icons/og-image.png`)
-  - `src/engine/` — Pure headless deterministic simulation (`definitions.js`, `simulation.js`)
-  - `src/runtime/` — Multi-timeline manager (`manager.js`), fixed-timestep loop (`loop.js`), Web Worker wrapper/client (`worker.js`, `worker-client.js`), and `localStorage` persistence (`storage.js`)
-  - `src/ui/` — In-place DOM UI (`render.js`), ~10 Hz `requestAnimationFrame` render scheduler (`frame-scheduler.js`), per-timeline activity log (`activity-log.js`), desktop/keyboard/touch tooltip controller (`tooltip.js`), and formatters (`format.js`)
-  - `src/styles/main.css` — Dark theme responsive stylesheet
-  - `test/` — `node:test` unit and integration suites (`activity-log`, `engine`, `format`, `frame-scheduler`, `loop`, `manager`, `pwa`, `render`, `storage`, `tooltip`)
+  - `src/engine/` — Pure headless deterministic simulation (`definitions.js`, `math.js`, `registries.js`, `derived.js`, `autoplay.js`, `actions.js`, `fast-forward.js`, `simulation.js` facade)
+  - `src/runtime/` — Multi-timeline manager (`manager.js`), fixed-timestep loop (`loop.js`), Web Worker wrapper/client (`worker.js`, `worker-client.js`), `localStorage` persistence (`storage.js`), and multi-tab conflict guard (`tab-guard.js`)
+  - `src/ui/` — In-place DOM UI (`render.js`, `dom.js`, `action-card.js`, `offline-banner.js`, `activity-panel.js`), ~10 Hz `requestAnimationFrame` render scheduler (`frame-scheduler.js`), per-timeline activity log (`activity-log.js`), desktop/keyboard/touch tooltip controller (`tooltip.js`), and formatters (`format.js`)
+  - `src/styles/main.css` — Dark theme responsive stylesheet with compact mode
+  - `test/` — `node:test` unit and integration suites (`activity-log`, `definitions`, `engine-autoplay`, `engine-core`, `engine-fast-forward`, `engine-progression`, `format`, `frame-scheduler`, `loop`, `manager`, `pwa`, `render`, `storage`, `tab-guard`, `tooltip`)
 
 ---
 
@@ -54,28 +54,30 @@ All core requirements lock together around a **pure, headless, deterministic sim
 
 1. **Pure Headless Simulation Kernel (`src/engine/`)**
    - Zero DOM/browser APIs, zero global singletons, zero `Date.now()` or `Math.random()`.
-   - Entire run state lives in a single plain, JSON-serializable `GameState` object (`version: 1`, `tick`, `resources`, `buildings`, `jobs`, `technologies`).
+   - Entire run state lives in a single plain, JSON-serializable `GameState` object (`version: 1`, `tick`, `resources`, `buildings`, `activeBuildings`, `jobs`, `technologies`, `upgrades`).
    - Fixed-timestep simulation (`TICKS_PER_SECOND = 20`, `TICK_DURATION_MS = 50`):
      ```js
      tick(state, actions = [], autoplay = null) // -> { state, events }
+     stepTicks(state, count, actions = [], autoplay = null, options) // -> { state, events }
      ```
      Using fixed simulation ticks keeps `1×`, `100×`, and `fastForward()` offline catch-up bit-for-bit identical.
-   - `fastForward(state, totalTicks, autoplay)` accelerates long idle/offline spans via event-jumping plus Case I (constant-rate) and Case II (oscillating-luxury cycle) acceleration.
-   - Declarative registries in `definitions.js`: `RESOURCES` (`food`, `wood`, `science`, `stamina`, `furs`, `ivory`, `whiteStags`), `BUILDINGS` (`gardenPlot`, `hut`, `library`, `barn`), `RECIPES` (`refineFood`), `JOBS` (`woodcutter`, `scholar`, `farmer`, `hunter`), `TECHNOLOGIES` (`agriculture`, `archery`), `EXPEDITIONS` (`sendHunters`), and `SEASONS` (`Spring`, `Summer`, `Autumn`, `Winter`; 90 days/season, 360 days/year at `SECONDS_PER_GAME_DAY = 2`).
-   - `getGameClock(state)` derives elapsed seconds and calendar date purely from `state.tick`.
-   - Read helpers (`getResourceRates`, `getTimeToCapSeconds`, `getTimeToEmptySeconds`, `getTimeToAfford`, `getBuildingMaxCount`, `getTimeToMaxBuilding`, `getBuildingMaxProgress`, `hasRecipeOutputRoom`, `hasExpeditionOutputRoom`) accept an optional trailing `derived` bundle so UI frames reuse precomputed `caps`/`rates`/`morale`/`multipliers`/`population`.
+   - `fastForward(state, totalTicks, autoplay)` accelerates long idle/offline spans via event-jumping, Case I (constant-rate), Case II (oscillating-luxury cycle), and analytical multi-action acceleration.
+   - Declarative registries in `definitions.js`: 22 `RESOURCES`, 17 `BUILDINGS` (including toggleable `smelter`), 11 `RECIPES`, 5 `JOBS`, 12 `TECHNOLOGIES`, 19 `UPGRADES`, 1 `EXPEDITIONS` (`sendHunters`), 4 `ERAS`, and 4 `SEASONS` (`Spring`, `Summer`, `Autumn`, `Winter`; 90 days/season, 360 days/year at `SECONDS_PER_GAME_DAY = 2`).
+   - `getGameClock(state)` derives elapsed seconds and calendar date purely from `state.tick`; `getSettlementEra(state)` derives the current Era badge.
+   - Read helpers (`getResourceRates`, `getTimeToCapSeconds`, `getTimeToEmptySeconds`, `getTimeToAfford`, `getBuildingMaxCount`, `getTimeToMaxBuilding`, `getBuildingMaxProgress`, `hasRecipeOutputRoom`, `hasExpeditionOutputRoom`) accept an optional trailing `derived` bundle so UI frames and `stepTicks` reuse precomputed `caps`/`rates`/`morale`/`multipliers`/`population`.
 
 2. **Multi-Timeline Runtime (`src/runtime/`)**
-   - `createTimelineManager` (`manager.js`) manages concurrent timelines (`{ id, name, state, autoplay, speed }`) with `createTimeline`, `selectTimeline`, `deleteTimeline`, `renameTimeline` (`MAX_TIMELINE_NAME_LENGTH = 40`, `sanitizeTimelineName`), `setTimelineSpeed` (`[1, 2, 5, 10, 100]`), `setAutoplay` / `setAutoplayFlag` / `setAllAutoplay`, `dispatch`, `stepTick`, and `fastForward`.
+   - `createTimelineManager` (`manager.js`) manages concurrent timelines (`{ id, name, state, autoplay, speed }`) with `createTimeline`, `selectTimeline`, `deleteTimeline`, `renameTimeline` (`MAX_TIMELINE_NAME_LENGTH = 40`, `sanitizeTimelineName`), `setTimelineSpeed` (`[1, 2, 5, 10, 100]`), `setAutoplay` / `setAutoplayFlag` / `setAllAutoplay`, `dispatch`, `stepTick` (using `stepTicks` with per-event `tick` stamps), and `fastForward`.
    - `createGameLoop` (`loop.js`) + `worker.js` + `worker-client.js` run active timeline loops inside a module **Web Worker** (with automatic in-thread fallback), batching backgrounded ticks and fast-forwarding wake-from-sleep gaps `>= 60s`.
-   - `storage.js` handles namespaced `localStorage` persistence (`chronociv:timelines`, `chronociv:ui`, and legacy `chronociv:state`/`chronociv:autoplay` migration), payload sanitization, and `COLLAPSIBLE_SECTION_IDS`. *(Planned: IndexedDB migration if save payloads/milestone histories outgrow `localStorage`.)*
+   - `storage.js` handles namespaced `localStorage` persistence (`chronociv:timelines`, `chronociv:ui`, and legacy `chronociv:state`/`chronociv:autoplay` migration), payload sanitization (using shared `roundResource`), and `COLLAPSIBLE_SECTION_IDS`.
+   - `tab-guard.js` uses `BroadcastChannel` + `storage` events to detect competing tabs and prevent stale tabs from overwriting newer saves.
 
-3. **Autoplay Policy Engine (inside `src/engine/simulation.js`)**
-   - Executes inside `tick()` from per-timeline `AutoplayConfig` (`buildings`, `recipes`, `jobs`, `technologies`, `expeditions`) with negative-rate safety (`wouldBuildingMakeRateNegative`) and food-first job rebalancing (`computeAutoplayJobTargets`).
-   - Emits structured events (`BUILDING_PURCHASED`, `TECH_RESEARCHED`, `JOB_ASSIGNED`, `RECIPE_CRAFTED`, `EXPEDITION_LAUNCHED`) tagged with `source: 'player' | 'autoplay'`. *(Note: keep `manager.js` event object shapes backward-compatible with `test/manager.test.js`.)*
+3. **Autoplay Policy Engine (`src/engine/autoplay.js`)**
+   - Executes inside `tick()` / `stepTicks()` from per-timeline `AutoplayConfig` (`buildings`, `activeBuildings`, `recipes`, `jobs`, `technologies`, `upgrades`, `expeditions`) with negative-rate safety (`wouldBuildingMakeRateNegative`), consumer-aware crafting reserves, sustainable converter scaling (`computeAutoplayActiveBuildingTargets`), and food-first job rebalancing (`computeAutoplayJobTargets`).
+   - Emits structured events (`BUILDING_PURCHASED`, `BUILDING_TOGGLED`, `TECH_RESEARCHED`, `UPGRADE_PURCHASED`, `JOB_ASSIGNED`, `RECIPE_CRAFTED`, `EXPEDITION_LAUNCHED`) tagged with `source: 'player' | 'autoplay'`. *(Note: keep `tick()` event shapes backward-compatible; `stepTick()` in `manager.js` includes exact per-event `tick`.)*
 
 4. **Custom UI (`src/ui/`, `src/styles/main.css`, `src/main.js`)**
-   - `mountUI` (`render.js`) builds DOM nodes once and mutates them in place, reusing per-frame derived values computed in `updateTimelineTabs`.
+   - `mountUI` (`render.js`) + `dom.js` + `action-card.js` + `offline-banner.js` + `activity-panel.js` build DOM nodes once and mutate them in place, reusing per-frame derived values computed in `updateTimelineTabs`, supporting compact view, bulk job/craft selectors, and dynamic Era badge updates.
    - `createRenderScheduler` (`frame-scheduler.js`) gates routine snapshot renders to `requestAnimationFrame` at ~10 Hz (`DEFAULT_UI_FRAME_INTERVAL_MS = 100`), flushes interactive/event updates on the next animation frame, and suppresses work while backgrounded.
    - `activity-log.js` maintains an in-memory, coalesced, per-timeline feed (`MAX_ACTIVITY_LOG_ENTRIES = 15`) with `All` / `Auto` / `Manual` filters and clear support.
    - `tooltip.js` provides a shared viewport-clamped floating tooltip supporting mouse hover, keyboard `:focus-visible`, and touch devices (tap-to-toggle on non-interactive/disabled targets; `400ms` long-press with `contextmenu`/click suppression on enabled interactive controls).
@@ -92,7 +94,7 @@ Because `kssilveira.github.io` hosts multiple sibling projects on the same origi
 - **Strict namespacing:**
   - `localStorage` keys: `'chronociv:*'` (`chronociv:timelines`, `chronociv:ui`, legacy `chronociv:state`, `chronociv:autoplay`)
   - IndexedDB database name (when introduced): `'chronociv'`
-  - Service Worker cache prefix: `'chronociv-'` (`CACHE_NAME = 'chronociv-v1'`; `activate` only deletes caches starting with `'chronociv-'`, and `fetch` only intercepts same-origin `GET` requests under `self.registration.scope`, using network-first with cache/`./index.html` fallback).
+  - Service Worker cache prefix: `'chronociv-'` (`CACHE_NAME = 'chronociv-v2'`; `activate` only deletes caches starting with `'chronociv-'`, and `fetch` only intercepts same-origin `GET` requests under `self.registration.scope`, using network-first with cache/`./index.html` fallback).
 - **Unload persistence:** Uses `pagehide` and `visibilitychange` (`hidden`) for urgent flushes (avoiding deprecated `unload` listeners).
 - **Maintenance Invariants (enforced by tests):**
   - Any new `.js` or `.css` file added under `src/` **must** be added to `PRECACHE_ASSETS` in `sw.js` (verified by `test/pwa.test.js`).
@@ -104,13 +106,13 @@ Because `kssilveira.github.io` hosts multiple sibling projects on the same origi
 1. **Phase 1 — Foundation & Deploy Pipeline** `[x]`
    - Zero-build ES module scaffold, deterministic `tick()`, `localStorage` save/load, offline fast-forward catch-up, PWA manifest + icons + `og-image.png` + service worker + `.nojekyll`, GitHub Pages ready UI.
 2. **Phase 2 — Multi-Timeline Runtime** `[~]`
-   - `[x]` Web Worker simulation loop with fallback, multi-timeline creation/switching/deletion, inline timeline rename, `1×`–`100×` speed multipliers, and tab status/clock overview.
-   - `[ ]` Clone/branch existing timeline, pause (`0×`) / `max` speed, save export/import UI, and multi-tab `storage` / `BroadcastChannel` guard.
+   - `[x]` Web Worker simulation loop with fallback, multi-timeline creation/switching/deletion, inline timeline rename, `1×`–`100×` speed multipliers, tab status/clock overview, and multi-tab `storage` / `BroadcastChannel` guard (`tab-guard.js`).
+   - `[ ]` Clone/branch existing timeline, pause (`0×`) / `max` speed, and save export/import UI.
 3. **Phase 3 — Core Civilization Systems** `[~]`
-   - `[x]` Era I (`Dawn Camp`) resources (`Food`, `Wood`, `Science`, `Stamina`, `Furs`, `Ivory`, `White Stags`), storage caps, net rates, ETAs, progressive unlocks, `Hide locked/max`, collapsible sections, exponential building scaling, housing/workforce/morale, early technologies (`Agriculture`, `Archery`), `Refine Food`, `Send Hunters`, and `Year / Season / Day` calendar clock.
-   - `[ ]` Seasonal production modifiers / winter scarcity, bulk refining (`×1 / ×10 / Max`), mobile inline card summaries, Era I completion milestone, and Era II+ buildings/jobs/techs/crafting chains.
+   - `[x]` Era I–IV progression (`Dawn Camp` through `Mechanized Age`): 22 resources (`Food`, `Wood`, `Minerals`, `Iron`, `Gold`, `Coal`, `Science`, `Culture`, `Stamina`, luxuries, crafted goods), 17 buildings (including toggleable `Smelter`), 11 recipes with bulk crafting (`1 / 5 / 25 / All`), 5 jobs with bulk assignment, 12 technologies, 19 Workshop upgrades, storage caps, net rates, ETAs, progressive unlocks, `Hide locked/max`, collapsible sections, compact mode, and `Year / Season / Day` calendar clock.
+   - `[ ]` Seasonal production modifiers / winter scarcity, Era completion milestones, and Era V+ buildings/jobs/techs/crafting chains.
 4. **Phase 4 — Configurable Autoplay** `[~]`
-   - `[x]` Per-item & bulk (`Auto all`) autoplay flags, negative-rate safety, food-first job rebalancing, and coalesced per-timeline `Activity Log` (`All` / `Auto` / `Manual`).
+   - `[x]` Per-item & bulk (`Auto all`) autoplay flags, negative-rate safety, consumer-aware crafting reserves, sustainable toggleable building management, food-first job rebalancing, and coalesced per-timeline `Activity Log` (`All` / `Auto` / `Manual`).
    - `[ ]` Priority/threshold policy rules and custom research/build ordering.
 5. **Phase 5 — Chronological Milestones & Forecaster** `[ ]`
    - Chronological milestone history + Forecast Web Worker comparing **Manual** vs. **Autoplay** ETAs and flagging blocked/unreachable milestones.
@@ -121,4 +123,4 @@ Because `kssilveira.github.io` hosts multiple sibling projects on the same origi
 
 ## 7. Settled Decisions & Testing Notes
 - **Stack:** Zero-build modern ES modules (`type: "module"`), Node `node:test` + `node:assert/strict` (with lightweight DOM stubs in `test/render.test.js` and `test/tooltip.test.js`), custom dark slate/amber/sage UI (`#141619` canvas, `#d4a259` amber, `#6fb98f` sage, `tabular-nums`), and ~10 Hz rAF render gating.
-- **Benchmark Sensitivity:** `test/engine.test.js` includes a wall-clock `< 500ms` `fastForward` performance assertion (`fastForward simulates 365 days at 100x speed...`) that can exceed `500ms` depending on host CPU speed or parallel test execution.
+- **Benchmark Sensitivity:** `test/engine-fast-forward.test.js` includes a wall-clock `< 5000ms` `fastForward` performance assertion (`fastForward simulates 365 days at 100x speed...`) that can vary depending on host CPU speed or parallel test load.

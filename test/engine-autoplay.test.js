@@ -1,0 +1,1215 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  BASE_MORALE,
+  BUILDINGS,
+  COMPENDIUM_SCIENCE_CAP_MAX_RATIO,
+  COMPENDIUM_SCIENCE_CAP_PER_UNIT,
+  EXPEDITIONS,
+  FOOD_UPKEEP_REDUCTION_SOFT_CAP,
+  JOBS,
+  LUXURY_UPKEEP_REDUCTION_SOFT_CAP,
+  MIN_MORALE,
+  MORALE_PENALTY_REDUCTION_SOFT_CAP,
+  OVERPOPULATION_FREE_SETTLERS,
+  RECIPES,
+  RESOURCES,
+  SETTLER_FOOD_UPKEEP_PER_SECOND,
+  TECHNOLOGIES,
+  TICKS_PER_SECOND,
+  UPGRADES,
+} from '../src/engine/definitions.js';
+import {
+  canAfford,
+  canBuyUpgrade,
+  canCraftRecipe,
+  canLaunchExpedition,
+  canResearchTech,
+  computeAutoplayActiveBuildingTargets,
+  computeAutoplayJobTargets,
+  createDefaultAutoplay,
+  createInitialState,
+  fastForward,
+  getActiveLuxuries,
+  getAutoplayRecipeInputReserve,
+  getAutoplayRecipeThresholdCost,
+  getAutoplaySummary,
+  getAssignedWorkers,
+  getBuildingCost,
+  getBuildingMaxCount,
+  getBuildingMaxProgress,
+  getBuildingMoraleBonus,
+  getCompendiumScienceCapDetails,
+  getCostProgress,
+  getCraftMultiplier,
+  getExpeditionYields,
+  getFoodUpkeepReduction,
+  getGameClock,
+  getIdleSettlers,
+  getJobMultipliers,
+  getLuxuryUpkeepReduction,
+  getMaxCraftCount,
+  getMaxSustainableActiveBuildings,
+  getMorale,
+  getPopulation,
+  getRecipeInputs,
+  getRecipeOutputs,
+  getResourceCaps,
+  getResourceMultipliers,
+  getResourceRates,
+  getSettlerFoodUpkeepPerSecond,
+  getTimeToAfford,
+  getTimeToCapSeconds,
+  getTimeToEmptySeconds,
+  getTimeToMaxBuilding,
+  hasBuildingOutputRoom,
+  hasExpeditionOutputRoom,
+  hasRecipeOutputRoom,
+  isBuildingUnlocked,
+  isExpeditionUnlocked,
+  isJobUnlocked,
+  isRecipeUnlocked,
+  isTechResearched,
+  isTechUnlocked,
+  isToggleableBuilding,
+  isUpgradePurchased,
+  isUpgradeUnlocked,
+  tick,
+  wouldBuildingMakeRateNegative,
+} from '../src/engine/simulation.js';
+
+
+test('createDefaultAutoplay defaults all buildings, activeBuildings, recipes, jobs, technologies, upgrades, and expeditions to false', () => {
+  assert.deepEqual(createDefaultAutoplay(), {
+    buildings: {
+      gardenPlot: false,
+      hut: false,
+      library: false,
+      barn: false,
+      workshop: false,
+      pasture: false,
+      stagPasture: false,
+      mine: false,
+      smelter: false,
+      academy: false,
+      logHouse: false,
+      lumberMill: false,
+      aqueduct: false,
+      warehouse: false,
+      amphitheatre: false,
+      tradepost: false,
+      temple: false,
+    },
+    activeBuildings: { smelter: false },
+    recipes: {
+      refineFood: false,
+      craftBeam: false,
+      craftSlab: false,
+      craftPlate: false,
+      craftSteel: false,
+      craftGear: false,
+      craftScaffold: false,
+      craftParchment: false,
+      craftManuscript: false,
+      craftCompendium: false,
+      craftMegalith: false,
+    },
+    jobs: { woodcutter: false, scholar: false, farmer: false, hunter: false, miner: false },
+    technologies: {
+      agriculture: false,
+      archery: false,
+      animalHusbandry: false,
+      mining: false,
+      metalWorking: false,
+      mathematics: false,
+      construction: false,
+      engineering: false,
+      machinery: false,
+      writing: false,
+      currency: false,
+      philosophy: false,
+    },
+    upgrades: {
+      foodEnrichment: false,
+      mineralHoes: false,
+      ironHoes: false,
+      mineralAxe: false,
+      ironAxe: false,
+      expandedBarns: false,
+      reinforcedBarns: false,
+      compositeBow: false,
+      bolas: false,
+      huntingArmor: false,
+      reinforcedSaw: false,
+      goldOre: false,
+      deepMining: false,
+      coalFurnace: false,
+      steelAxe: false,
+      crossbow: false,
+      steelArmor: false,
+      reinforcedWarehouses: false,
+      ironwoodHuts: false,
+    },
+    expeditions: { sendHunters: false },
+  });
+});
+
+test('autoplay automatically buys Garden Plot when enabled and affordable, and does nothing when disabled', () => {
+  const initial = createInitialState();
+
+  // Disabled / omitted autoplay does not auto-buy
+  const disabledResult = tick(initial, [], createDefaultAutoplay());
+  assert.equal(disabledResult.state.buildings.gardenPlot, 0);
+  assert.equal(disabledResult.state.resources.food, 12);
+  assert.deepEqual(disabledResult.events, []);
+
+  // Enabled autoplay buys the 1st Garden Plot immediately on tick 1
+  const autoplay = { buildings: { gardenPlot: true } };
+  let state = initial;
+  const firstTick = tick(state, [], autoplay);
+  assert.equal(firstTick.state.buildings.gardenPlot, 1);
+  assert.equal(firstTick.state.resources.food, 0.04);
+  assert.deepEqual(firstTick.events, [
+    {
+      type: 'BUILDING_PURCHASED',
+      buildingId: 'gardenPlot',
+      count: 1,
+      cost: { food: 12 },
+      source: 'autoplay',
+    },
+  ]);
+
+  // Over 360 total ticks with autoplay enabled, it buys both 1st (12) and 2nd (14) Garden Plot
+  state = firstTick.state;
+  const autoEvents = [...firstTick.events];
+  for (let i = 1; i < 360; i += 1) {
+    const res = tick(state, [], autoplay);
+    state = res.state;
+    autoEvents.push(...res.events);
+  }
+
+  assert.equal(state.buildings.gardenPlot, 2);
+  assert.equal(autoEvents.length, 2);
+  assert.deepEqual(autoEvents[1], {
+    type: 'BUILDING_PURCHASED',
+    buildingId: 'gardenPlot',
+    count: 2,
+    cost: { food: 14 },
+    source: 'autoplay',
+  });
+});
+
+test('getTimeToMaxBuilding estimates total time to max plots and matches autoplay simulation', () => {
+  const initial = createInitialState();
+  const snapshot = structuredClone(initial);
+
+  const estimate = getTimeToMaxBuilding(initial, 'gardenPlot');
+  assert.deepEqual(initial, snapshot);
+  assert.equal(estimate.status, 'waiting');
+  assert.equal(estimate.maxCount, 32);
+  assert.ok(typeof estimate.seconds === 'number' && Number.isFinite(estimate.seconds));
+
+  let sim = initial;
+  const autoplay = { buildings: { gardenPlot: true } };
+  while (sim.buildings.gardenPlot < 32) {
+    sim = tick(sim, [], autoplay).state;
+  }
+
+  const simulatedSeconds = sim.tick / TICKS_PER_SECOND;
+  assert.ok(Math.abs(estimate.seconds - simulatedSeconds) < 1);
+});
+
+test('autoplay handles hut purchase, immediate woodcutter assignment, and food refining', () => {
+  const state = {
+    ...createInitialState(),
+    // Consumer reserve includes next Garden Plot (16 food), so >= 116 food is required before auto-refining
+    resources: { food: 120, wood: 5 },
+    buildings: { gardenPlot: 2, hut: 0 },
+  };
+  const autoplay = {
+    buildings: { gardenPlot: false, hut: true },
+    recipes: { refineFood: true },
+    jobs: { woodcutter: true },
+  };
+
+  const res = tick(state, [], autoplay);
+  // Hut bought (5 wood), 2 settlers arrive & immediately assigned to woodcutter, 100 food refined to 1 wood
+  assert.equal(res.state.buildings.hut, 1);
+  assert.equal(res.state.jobs.woodcutter, 2);
+  assert.equal(getIdleSettlers(res.state), 0);
+  // 1 wood from refineFood + 0.02 wood from 2 woodcutters on the same tick
+  assert.equal(res.state.resources.wood, 1.02);
+  assert.deepEqual(
+    res.events.map((e) => e.type),
+    ['BUILDING_PURCHASED', 'JOB_ASSIGNED', 'RECIPE_CRAFTED'],
+  );
+
+  // When wood is full, autoplay refineFood does not burn food
+  const fullWood = {
+    ...res.state,
+    resources: { food: 200, wood: RESOURCES.wood.baseCap },
+  };
+  const afterFull = tick(fullWood, [], {
+    buildings: { gardenPlot: false, hut: false },
+    recipes: { refineFood: true },
+    jobs: { woodcutter: false },
+  });
+  assert.equal(afterFull.events.some((e) => e.type === 'RECIPE_CRAFTED'), false);
+  assert.ok(afterFull.state.resources.food >= 200);
+});
+
+test('auto-buy skips buildings that make or worsen negative resource production while allowing recovery and manual buys', () => {
+  const hutAutoplay = {
+    buildings: { gardenPlot: false, hut: true },
+    recipes: { refineFood: false },
+    jobs: { woodcutter: false },
+  };
+
+  // 0 or 1 Garden Plot (< 1.2 food/s): buying a Hut would push food rate negative (-1.2/s or -0.4/s)
+  for (const gardenPlot of [0, 1]) {
+    const lowFoodState = {
+      ...createInitialState(),
+      resources: { food: 50, wood: 5 },
+      buildings: { gardenPlot, hut: 0 },
+    };
+    assert.equal(wouldBuildingMakeRateNegative(lowFoodState, 'hut'), true);
+    const autoRes = tick(lowFoodState, [], hutAutoplay);
+    assert.equal(autoRes.state.buildings.hut, 0);
+    assert.deepEqual(autoRes.events, []);
+  }
+
+  // 2 Garden Plots (1.6 food/s): 1st Hut leaves +0.4 food/s (>= 0) so auto-buy succeeds
+  const twoPlots = {
+    ...createInitialState(),
+    resources: { food: 50, wood: 15 },
+    buildings: { gardenPlot: 2, hut: 0 },
+  };
+  assert.equal(wouldBuildingMakeRateNegative(twoPlots, 'hut'), false);
+  const firstAuto = tick(twoPlots, [], hutAutoplay);
+  assert.equal(firstAuto.state.buildings.hut, 1);
+  // 2nd Hut would drop food rate from +0.4 to -0.8, so it is skipped even though 10 wood is affordable
+  assert.equal(wouldBuildingMakeRateNegative(firstAuto.state, 'hut'), true);
+  const secondAuto = tick(firstAuto.state, [], hutAutoplay);
+  assert.equal(secondAuto.state.buildings.hut, 1);
+
+  // 3 Garden Plots (2.4 food/s) and 1 Hut: 2nd Hut breaks even at exactly 0.0 food/s, so auto-buy succeeds
+  const threePlots = {
+    ...createInitialState(),
+    resources: { food: 50, wood: 10 },
+    buildings: { gardenPlot: 3, hut: 1 },
+  };
+  assert.equal(wouldBuildingMakeRateNegative(threePlots, 'hut'), false);
+  const breakEvenAuto = tick(threePlots, [], hutAutoplay);
+  assert.equal(breakEvenAuto.state.buildings.hut, 2);
+  assert.equal(getResourceRates(breakEvenAuto.state).food, 0);
+
+  // Already in a food deficit: auto-buy Hut must not worsen it, while auto-buy Garden Plot is allowed to recover
+  const deficitState = {
+    ...createInitialState(),
+    resources: { food: 20, wood: 10 },
+    buildings: { gardenPlot: 1, hut: 1 }, // 0.8 - 1.2 = -0.4 food/s
+  };
+  assert.equal(wouldBuildingMakeRateNegative(deficitState, 'hut'), true);
+  assert.equal(wouldBuildingMakeRateNegative(deficitState, 'gardenPlot'), false);
+  const recoveryRes = tick(deficitState, [], {
+    buildings: { gardenPlot: true, hut: true },
+    recipes: { refineFood: false },
+    jobs: { woodcutter: false },
+  });
+  assert.equal(recoveryRes.state.buildings.gardenPlot, 2);
+  assert.equal(recoveryRes.state.buildings.hut, 1);
+
+  // Manual player purchase of Hut remains unrestricted even when it causes negative food rate
+  const manualState = {
+    ...createInitialState(),
+    resources: { food: 50, wood: 5 },
+    buildings: { gardenPlot: 0, hut: 0 },
+  };
+  const manualRes = tick(manualState, [{ type: 'BUY_BUILDING', buildingId: 'hut' }], hutAutoplay);
+  assert.equal(manualRes.state.buildings.hut, 1);
+  assert.equal(manualRes.events.length, 1);
+  assert.equal(manualRes.events[0].source, 'player');
+});
+
+test('RESEARCH_TECH agriculture requires Library and 100 Science, unlocks Farmer, and works via autoplay', () => {
+  const lockedState = {
+    ...createInitialState(),
+    resources: { food: 50, wood: 0, science: 150 },
+    buildings: { gardenPlot: 2, hut: 1, library: 0 },
+  };
+  assert.equal(isTechUnlocked(lockedState, 'agriculture'), false);
+  assert.equal(canResearchTech(lockedState, 'agriculture'), false);
+  assert.equal(isTechResearched(lockedState, 'agriculture'), false);
+
+  const rejectedLocked = tick(lockedState, [{ type: 'RESEARCH_TECH', techId: 'agriculture' }]);
+  assert.equal(rejectedLocked.state.technologies.agriculture, false);
+  assert.deepEqual(rejectedLocked.events, []);
+
+  const poorState = {
+    ...lockedState,
+    resources: { food: 50, wood: 0, science: 99 },
+    buildings: { gardenPlot: 2, hut: 1, library: 1 },
+  };
+  assert.equal(isTechUnlocked(poorState, 'agriculture'), true);
+  assert.equal(canResearchTech(poorState, 'agriculture'), false);
+
+  const readyState = {
+    ...poorState,
+    resources: { food: 50, wood: 0, science: 100 },
+  };
+  assert.equal(canResearchTech(readyState, 'agriculture'), true);
+  const researched = tick(readyState, [{ type: 'RESEARCH_TECH', techId: 'agriculture' }]);
+  assert.equal(researched.state.technologies.agriculture, true);
+  assert.equal(researched.state.resources.science, 0);
+  assert.equal(isTechResearched(researched.state, 'agriculture'), true);
+  assert.equal(canResearchTech(researched.state, 'agriculture'), false);
+  assert.equal(isJobUnlocked(researched.state, 'farmer'), true);
+  assert.deepEqual(researched.events, [
+    {
+      type: 'TECH_RESEARCHED',
+      techId: 'agriculture',
+      cost: TECHNOLOGIES.agriculture.cost,
+      source: 'player',
+    },
+  ]);
+
+  // Cannot research a second time
+  const repeat = tick({ ...researched.state, resources: { food: 50, wood: 0, science: 150 } }, [
+    { type: 'RESEARCH_TECH', techId: 'agriculture' },
+  ]);
+  assert.equal(repeat.state.resources.science, 150);
+  assert.deepEqual(repeat.events, []);
+
+  // Autoplay researches Agriculture and immediately unlocks/assigns Farmer on the same tick
+  const autoRes = tick(readyState, [], {
+    technologies: { agriculture: true },
+    jobs: { farmer: true },
+  });
+  assert.equal(autoRes.state.technologies.agriculture, true);
+  assert.equal(autoRes.state.jobs.farmer, 2);
+  assert.deepEqual(
+    autoRes.events.map((e) => e.type),
+    ['TECH_RESEARCHED', 'JOB_ASSIGNED'],
+  );
+});
+
+test('job autoplay assigns Farmers first to cover food deficit, round-robins remaining settlers, and lets Auto-buy Hut expand', () => {
+  // 2 huts = 4 settlers (-2.4 food/s), 0 plots:
+  // Farmer 1 -> -0.9 food/s (still deficit -> assign Farmer 2 -> +0.6 food/s)
+  // Remaining 2 idle settlers round-robin across enabled woodcutter, scholar, farmer:
+  // woodcutter=0, scholar=0, farmer=2 -> picks woodcutter (1), then scholar (1)
+  const deficitState = {
+    ...createInitialState(),
+    resources: { food: 50, wood: 0, science: 0 },
+    buildings: { gardenPlot: 0, hut: 2, library: 1 },
+    technologies: { agriculture: true },
+  };
+  const multiAutoplay = {
+    jobs: { woodcutter: true, scholar: true, farmer: true },
+  };
+  const balanced = tick(deficitState, [], multiAutoplay);
+  assert.deepEqual(balanced.state.jobs, {
+    woodcutter: 1,
+    scholar: 1,
+    farmer: 2,
+    hunter: 0,
+    miner: 0,
+  });
+  assert.ok(getResourceRates(balanced.state).food >= 0);
+
+  // Even distribution when food is already positive (3 huts = 6 settlers, 4 plots = +3.2 food/s vs 3.6 upkeep -> 1 farmer covers, or with 5 plots = +4.0 food/s no deficit -> 2 each)
+  const surplusState = {
+    ...createInitialState(),
+    resources: { food: 50, wood: 0, science: 0 },
+    buildings: { gardenPlot: 5, hut: 3, library: 1 },
+    technologies: { agriculture: true },
+  };
+  const evenSplit = tick(surplusState, [], multiAutoplay);
+  assert.deepEqual(evenSplit.state.jobs, {
+    woodcutter: 2,
+    scholar: 2,
+    farmer: 2,
+    hunter: 0,
+    miner: 0,
+  });
+
+  // Auto-buy Hut succeeds when Auto-assign Farmer is enabled & unlocked because the 2 new settlers cover food upkeep
+  const expandState = {
+    ...createInitialState(),
+    resources: { food: 50, wood: 5, science: 0 },
+    buildings: { gardenPlot: 0, hut: 0, library: 0 },
+    technologies: { agriculture: true },
+  };
+  const expandAutoplay = {
+    buildings: { hut: true },
+    jobs: { woodcutter: true, farmer: true },
+  };
+  assert.equal(wouldBuildingMakeRateNegative(expandState, 'hut'), true);
+  assert.equal(wouldBuildingMakeRateNegative(expandState, 'hut', expandAutoplay), false);
+
+  const expanded = tick(expandState, [], expandAutoplay);
+  assert.equal(expanded.state.buildings.hut, 1);
+  assert.equal(expanded.state.jobs.farmer, 1);
+  assert.equal(expanded.state.jobs.woodcutter, 1);
+  // 1 farmer (+1.5) - 2 settlers (1.2) = +0.3 food/s
+  assert.equal(getResourceRates(expanded.state).food, 0.3);
+});
+
+test('Barn requires Agriculture, blocks manual and autoplay purchase while locked, and unlocks on same tick as Agriculture research', () => {
+  const lockedState = {
+    ...createInitialState(),
+    resources: { food: 50, wood: 100, science: 100 },
+    buildings: { gardenPlot: 2, hut: 1, library: 1, barn: 0 },
+    technologies: { agriculture: false },
+  };
+
+  assert.equal(isBuildingUnlocked(lockedState, 'barn'), false);
+  assert.equal(isBuildingUnlocked(lockedState, 'hut'), true);
+  assert.equal(isBuildingUnlocked(lockedState, 'unknown'), false);
+
+  const manualRejected = tick(lockedState, [{ type: 'BUY_BUILDING', buildingId: 'barn' }]);
+  assert.equal(manualRejected.state.buildings.barn, 0);
+  assert.equal(manualRejected.state.resources.wood, 100);
+  assert.deepEqual(manualRejected.events, []);
+
+  const autoRejected = tick(lockedState, [], { buildings: { barn: true } });
+  assert.equal(autoRejected.state.buildings.barn, 0);
+  assert.equal(autoRejected.state.resources.wood, 100);
+  assert.deepEqual(autoRejected.events, []);
+
+  const unlockedSameTick = tick(lockedState, [], {
+    technologies: { agriculture: true },
+    buildings: { barn: true },
+  });
+  assert.equal(unlockedSameTick.state.technologies.agriculture, true);
+  assert.equal(unlockedSameTick.state.buildings.barn, 1);
+  assert.equal(unlockedSameTick.state.resources.science, 0);
+  assert.equal(unlockedSameTick.state.resources.wood, 50);
+  assert.deepEqual(
+    unlockedSameTick.events.map((e) => e.type),
+    ['TECH_RESEARCHED', 'BUILDING_PURCHASED'],
+  );
+});
+
+test('RESEARCH_TECH archery requires Library and 200 Science, unlocks Hunter and Send Hunters, and works via autoplay', () => {
+  const lockedState = {
+    ...createInitialState(),
+    resources: { ...createInitialState().resources, science: 250 },
+    buildings: { gardenPlot: 2, hut: 1, library: 0, barn: 0 },
+  };
+  assert.equal(isTechUnlocked(lockedState, 'archery'), false);
+  assert.equal(canResearchTech(lockedState, 'archery'), false);
+  assert.equal(isJobUnlocked(lockedState, 'hunter'), false);
+  assert.equal(isExpeditionUnlocked(lockedState, 'sendHunters'), false);
+
+  const rejectedLocked = tick(lockedState, [{ type: 'RESEARCH_TECH', techId: 'archery' }]);
+  assert.equal(rejectedLocked.state.technologies.archery, false);
+  assert.deepEqual(rejectedLocked.events, []);
+
+  const poorState = {
+    ...lockedState,
+    resources: { ...lockedState.resources, science: 199 },
+    buildings: { gardenPlot: 2, hut: 1, library: 1, barn: 0 },
+  };
+  assert.equal(isTechUnlocked(poorState, 'archery'), true);
+  assert.equal(canResearchTech(poorState, 'archery'), false);
+
+  const readyState = {
+    ...poorState,
+    resources: { ...poorState.resources, science: 200 },
+  };
+  assert.equal(canResearchTech(readyState, 'archery'), true);
+  const researched = tick(readyState, [{ type: 'RESEARCH_TECH', techId: 'archery' }]);
+  assert.equal(researched.state.technologies.archery, true);
+  assert.equal(researched.state.resources.science, 0);
+  assert.equal(isTechResearched(researched.state, 'archery'), true);
+  assert.equal(isJobUnlocked(researched.state, 'hunter'), true);
+  assert.equal(isExpeditionUnlocked(researched.state, 'sendHunters'), true);
+  assert.deepEqual(researched.events, [
+    {
+      type: 'TECH_RESEARCHED',
+      techId: 'archery',
+      cost: TECHNOLOGIES.archery.cost,
+      source: 'player',
+    },
+  ]);
+
+  // Autoplay researches Archery and immediately unlocks/assigns Hunter on the same tick
+  const autoRes = tick(readyState, [], {
+    technologies: { archery: true },
+    jobs: { hunter: true },
+  });
+  assert.equal(autoRes.state.technologies.archery, true);
+  assert.equal(autoRes.state.jobs.hunter, 2);
+  assert.deepEqual(
+    autoRes.events.map((e) => e.type),
+    ['TECH_RESEARCHED', 'JOB_ASSIGNED'],
+  );
+});
+
+test('LAUNCH_EXPEDITION sendHunters spends 100 Stamina per click, grants deterministic fractional yields, and works via autoplay', () => {
+  const base = createInitialState();
+  assert.equal(isExpeditionUnlocked(base, 'sendHunters'), false);
+  assert.equal(hasExpeditionOutputRoom(base, 'sendHunters'), true);
+  assert.equal(canLaunchExpedition(base, 'sendHunters'), false);
+
+  const unlockedPoor = {
+    ...base,
+    resources: { ...base.resources, stamina: 99 },
+    technologies: { ...base.technologies, archery: true },
+  };
+  assert.equal(isExpeditionUnlocked(unlockedPoor, 'sendHunters'), true);
+  assert.equal(canLaunchExpedition(unlockedPoor, 'sendHunters'), false);
+  const rejected = tick(unlockedPoor, [{ type: 'LAUNCH_EXPEDITION', expeditionId: 'sendHunters' }]);
+  assert.equal(rejected.state.resources.stamina, 99);
+  assert.equal(rejected.state.resources.furs, 0);
+  assert.deepEqual(rejected.events, []);
+
+  // Even with 250 Stamina (with 3 Huts -> cap 250), one click spends exactly 100 Stamina
+  const richState = {
+    ...unlockedPoor,
+    buildings: { ...unlockedPoor.buildings, hut: 3 },
+    resources: { ...unlockedPoor.resources, food: 50, stamina: 250 },
+  };
+  assert.equal(canLaunchExpedition(richState, 'sendHunters'), true);
+  const hunted = tick(richState, [{ type: 'LAUNCH_EXPEDITION', expeditionId: 'sendHunters' }]);
+  assert.equal(hunted.state.resources.stamina, 150);
+  // 3 Huts (6 settlers) consume 6 * 0.02 / 20 = 0.006 furs and 6 * 0.01 / 20 = 0.003 ivory on the same tick
+  assert.equal(hunted.state.resources.furs, 29.994);
+  assert.equal(hunted.state.resources.ivory, 9.997);
+  assert.equal(hunted.state.resources.whiteStags, 0.05);
+  assert.deepEqual(hunted.events, [
+    {
+      type: 'EXPEDITION_LAUNCHED',
+      expeditionId: 'sendHunters',
+      cost: EXPEDITIONS.sendHunters.cost,
+      yields: EXPEDITIONS.sendHunters.yields,
+      source: 'player',
+    },
+  ]);
+
+  // Accumulating 20 hunts yields exactly 1.00 White Stag without caps
+  let stagState = {
+    ...unlockedPoor,
+    resources: { ...unlockedPoor.resources, stamina: 100 },
+  };
+  for (let i = 0; i < 20; i += 1) {
+    stagState = {
+      ...stagState,
+      resources: { ...stagState.resources, stamina: 100 },
+    };
+    stagState = tick(stagState, [{ type: 'LAUNCH_EXPEDITION', expeditionId: 'sendHunters' }]).state;
+  }
+  assert.equal(stagState.resources.whiteStags, 1);
+  assert.equal(stagState.resources.furs, 600);
+  assert.equal(stagState.resources.ivory, 200);
+
+  // Autoplay sends hunters when stamina >= 100
+  const autoState = {
+    ...unlockedPoor,
+    resources: { ...unlockedPoor.resources, stamina: 100 },
+  };
+  const autoRes = tick(autoState, [], { expeditions: { sendHunters: true } });
+  assert.equal(autoRes.state.resources.stamina, 0);
+  assert.equal(autoRes.state.resources.furs, 30);
+  assert.equal(autoRes.state.resources.ivory, 10);
+  assert.equal(autoRes.state.resources.whiteStags, 0.05);
+  assert.equal(autoRes.events[0].source, 'autoplay');
+});
+
+test('wouldBuildingMakeRateNegative ignores luxury decay so Auto-buy Hut still expands with stocked luxuries', () => {
+  const state = {
+    ...createInitialState(),
+    resources: { ...createInitialState().resources, food: 50, wood: 5, furs: 30, ivory: 10 },
+    buildings: { gardenPlot: 2, hut: 0, library: 0, barn: 0 },
+  };
+
+  assert.equal(wouldBuildingMakeRateNegative(state, 'hut'), false);
+  const res = tick(state, [], {
+    buildings: { hut: true },
+    jobs: { woodcutter: true },
+  });
+  assert.equal(res.state.buildings.hut, 1);
+  assert.equal(res.state.jobs.woodcutter, 2);
+});
+
+test('autoplay rebalances enabled jobs when zero idle settlers exist and is idempotent', () => {
+  const state = {
+    ...createInitialState(),
+    resources: { ...createInitialState().resources, food: 100 },
+    buildings: { gardenPlot: 4, hut: 2, library: 1, barn: 0 }, // 4 settlers
+    jobs: { woodcutter: 4, scholar: 0, farmer: 0, hunter: 0, miner: 0 },
+  };
+  const autoplay = {
+    jobs: { woodcutter: true, scholar: true },
+  };
+
+  assert.deepEqual(computeAutoplayJobTargets(state, autoplay), {
+    woodcutter: 2,
+    scholar: 2,
+    farmer: 0,
+    hunter: 0,
+    miner: 0,
+  });
+
+  const first = tick(state, [], autoplay);
+  assert.deepEqual(first.state.jobs, {
+    woodcutter: 2,
+    scholar: 2,
+    farmer: 0,
+    hunter: 0,
+    miner: 0,
+  });
+  assert.deepEqual(first.events, [
+    { type: 'JOB_ASSIGNED', jobId: 'woodcutter', delta: -2, assigned: 2, source: 'autoplay' },
+    { type: 'JOB_ASSIGNED', jobId: 'scholar', delta: 2, assigned: 2, source: 'autoplay' },
+  ]);
+
+  const second = tick(first.state, [], autoplay);
+  assert.deepEqual(second.state.jobs, first.state.jobs);
+  assert.deepEqual(second.events, []);
+});
+
+test('autoplay rebalances with farmer priority on tech unlock and returns to equal split as plots increase', () => {
+  // 3 huts = 6 settlers (-3.6 food/s), 0 plots, 1 library, 100 science
+  const preTech = {
+    ...createInitialState(),
+    resources: { ...createInitialState().resources, food: 100, science: 100 },
+    buildings: { gardenPlot: 0, hut: 3, library: 1, barn: 0 },
+    jobs: { woodcutter: 3, scholar: 3, farmer: 0, hunter: 0, miner: 0 },
+  };
+  const autoplay = {
+    technologies: { agriculture: true },
+    jobs: { woodcutter: true, scholar: true, farmer: true },
+  };
+
+  // Researches Agriculture and shifts existing workers so 3 Farmers cover -3.6 food/s (6 settlers -> 0.98 morale, 3*1.5*0.98 - 3.6 = +0.81/s)
+  const afterUnlock = tick(preTech, [], autoplay);
+  assert.equal(afterUnlock.state.technologies.agriculture, true);
+  assert.deepEqual(afterUnlock.state.jobs, {
+    woodcutter: 2,
+    scholar: 1,
+    farmer: 3,
+    hunter: 0,
+    miner: 0,
+  });
+  assert.equal(getResourceRates(afterUnlock.state).food, 0.81);
+
+  // With 3 Garden Plots (+2.4 food/s), only 1 Farmer is required so all 3 enabled jobs split 2/2/2
+  const withPlots = {
+    ...afterUnlock.state,
+    buildings: { ...afterUnlock.state.buildings, gardenPlot: 3 },
+  };
+  const recovered = tick(withPlots, [], autoplay);
+  assert.deepEqual(recovered.state.jobs, {
+    woodcutter: 2,
+    scholar: 2,
+    farmer: 2,
+    hunter: 0,
+    miner: 0,
+  });
+});
+
+test('autoplay preserves disabled jobs during rebalancing and caps farmers to the enabled pool', () => {
+  // 3 huts = 6 settlers, 5 garden plots (+4.0 food/s - 3.6 = +0.4/s), scholar disabled
+  const positiveState = {
+    ...createInitialState(),
+    resources: { ...createInitialState().resources, food: 100 },
+    buildings: { gardenPlot: 5, hut: 3, library: 1, barn: 0 },
+    jobs: { woodcutter: 4, scholar: 2, farmer: 0, hunter: 0, miner: 0 },
+    technologies: { agriculture: true },
+  };
+  const autoplay = {
+    jobs: { woodcutter: true, scholar: false, farmer: true },
+  };
+
+  const rebalanced = tick(positiveState, [], autoplay);
+  assert.deepEqual(rebalanced.state.jobs, {
+    woodcutter: 2,
+    scholar: 2,
+    farmer: 2,
+    hunter: 0,
+    miner: 0,
+  });
+
+  // Extreme deficit where total enabled pool (2) < needed farmers (6 huts = 12 settlers -> -7.2 food/s -> needs 5 farmers):
+  // disabled jobs (scholar=6, hunter=4) stay untouched and pool (2) goes completely to farmer.
+  const deficitState = {
+    ...createInitialState(),
+    resources: { ...createInitialState().resources, food: 100 },
+    buildings: { gardenPlot: 0, hut: 6, library: 1, barn: 0 },
+    jobs: { woodcutter: 2, scholar: 6, farmer: 0, hunter: 4, miner: 0 },
+    technologies: { agriculture: true, archery: true },
+  };
+  const capped = tick(deficitState, [], autoplay);
+  assert.deepEqual(capped.state.jobs, {
+    woodcutter: 0,
+    scholar: 6,
+    farmer: 2,
+    hunter: 4,
+    miner: 0,
+  });
+});
+
+test('wouldBuildingMakeRateNegative accounts for rebalancing existing enabled workers into farmers', () => {
+  // 2 huts = 4 settlers (-2.4 food/s), 0 plots, all 4 settlers currently woodcutters (0 idle)
+  // Buying a 3rd hut -> 6 settlers (-3.6 food/s); rebalancing shifts 3 of the enabled woodcutters into farmers (+4.5 - 3.6 = +0.9 >= 0)
+  const state = {
+    ...createInitialState(),
+    resources: { ...createInitialState().resources, food: 100, wood: 20 },
+    buildings: { gardenPlot: 0, hut: 2, library: 0, barn: 0 },
+    jobs: { woodcutter: 4, scholar: 0, farmer: 0, hunter: 0 },
+    technologies: { agriculture: true },
+  };
+
+  assert.equal(
+    wouldBuildingMakeRateNegative(state, 'hut', { jobs: { woodcutter: true, farmer: true } }),
+    false,
+  );
+  assert.equal(
+    wouldBuildingMakeRateNegative(state, 'hut', { jobs: { woodcutter: true, farmer: false } }),
+    true,
+  );
+});
+
+test('createDefaultAutoplay supports defaultEnabled boolean and getAutoplaySummary summarizes all sections', () => {
+  const allOff = createDefaultAutoplay();
+  const explicitOff = createDefaultAutoplay(false);
+  const allOn = createDefaultAutoplay(true);
+
+  assert.deepEqual(explicitOff, allOff);
+  const expectedTotal =
+    Object.keys(BUILDINGS).length +
+    Object.values(BUILDINGS).filter((def) => def.toggleable === true).length +
+    Object.keys(RECIPES).length +
+    Object.keys(JOBS).length +
+    Object.keys(TECHNOLOGIES).length +
+    Object.keys(UPGRADES).length +
+    Object.keys(EXPEDITIONS).length;
+
+  for (const section of [
+    allOn.buildings,
+    allOn.activeBuildings,
+    allOn.recipes,
+    allOn.jobs,
+    allOn.technologies,
+    allOn.upgrades,
+    allOn.expeditions,
+  ]) {
+    assert.ok(Object.values(section).every((v) => v === true));
+  }
+
+  assert.deepEqual(getAutoplaySummary(null), {
+    total: expectedTotal,
+    enabled: 0,
+    anyEnabled: false,
+    allEnabled: false,
+    partial: false,
+  });
+
+  assert.deepEqual(getAutoplaySummary(allOff), {
+    total: expectedTotal,
+    enabled: 0,
+    anyEnabled: false,
+    allEnabled: false,
+    partial: false,
+  });
+
+  assert.deepEqual(getAutoplaySummary(allOn), {
+    total: expectedTotal,
+    enabled: expectedTotal,
+    anyEnabled: true,
+    allEnabled: true,
+    partial: false,
+  });
+
+  // Partial config missing other sections should report partial, never allEnabled
+  assert.deepEqual(getAutoplaySummary({ buildings: { gardenPlot: true, hut: false } }), {
+    total: expectedTotal,
+    enabled: 1,
+    anyEnabled: true,
+    allEnabled: false,
+    partial: true,
+  });
+});
+
+test('autoplay.activeBuildings scales Smelters to sustainable rate and does not toggle while Iron is full', () => {
+  // 2 Woodcutters (+0.4 wood/s -> 4 smelters) + 1 Miner with 1 Mine (+0.6 minerals/s -> 3 smelters) => sustainable = 3
+  const state = {
+    ...createInitialState(),
+    resources: { food: 200, wood: 50, minerals: 50, iron: 0 },
+    buildings: { gardenPlot: 4, hut: 2, library: 0, barn: 0, mine: 1, smelter: 4 },
+    activeBuildings: { smelter: 0 },
+    jobs: { woodcutter: 2, scholar: 0, farmer: 0, hunter: 0, miner: 1 },
+    technologies: { agriculture: true, archery: false, mining: true, metalWorking: true },
+  };
+  const autoplay = {
+    ...createDefaultAutoplay(false),
+    activeBuildings: { smelter: true },
+  };
+
+  assert.deepEqual(computeAutoplayActiveBuildingTargets(state, autoplay), { smelter: 3 });
+  const r1 = tick(state, [], autoplay);
+  assert.equal(r1.state.activeBuildings.smelter, 3);
+  assert.deepEqual(r1.events, [
+    {
+      type: 'BUILDING_TOGGLED',
+      buildingId: 'smelter',
+      delta: 3,
+      active: 3,
+      owned: 4,
+      source: 'autoplay',
+    },
+  ]);
+
+  // Removing Woodcutters drops sustainable Smelters to 0
+  const noWoodcutter = {
+    ...r1.state,
+    jobs: { ...r1.state.jobs, woodcutter: 0 },
+  };
+  const r2 = tick(noWoodcutter, [], autoplay);
+  assert.equal(r2.state.activeBuildings.smelter, 0);
+  assert.deepEqual(r2.events, [
+    {
+      type: 'BUILDING_TOGGLED',
+      buildingId: 'smelter',
+      delta: -3,
+      active: 0,
+      owned: 4,
+      source: 'autoplay',
+    },
+  ]);
+
+  // When Iron is full, autoplay does NOT toggle activeBuildings off/on
+  const fullIron = {
+    ...r1.state,
+    resources: { ...r1.state.resources, iron: 50 },
+  };
+  assert.deepEqual(computeAutoplayActiveBuildingTargets(fullIron, autoplay), { smelter: 3 });
+  const rFull = tick(fullIron, [], autoplay);
+  assert.equal(rFull.state.activeBuildings.smelter, 3);
+  assert.deepEqual(rFull.events, []);
+});
+
+test('Pasture reduces settler food upkeep with soft-capped diminishing returns, allows auto-buy, and lowers auto Farmers', () => {
+  const baseState = {
+    ...createInitialState(),
+    resources: { ...createInitialState().resources, food: 500, wood: 100 },
+    buildings: { ...createInitialState().buildings, hut: 5, library: 1 }, // 10 settlers -> 6.0 food/s base upkeep
+    technologies: { ...createInitialState().technologies, agriculture: true, animalHusbandry: true },
+  };
+
+  assert.equal(getFoodUpkeepReduction(baseState), 0);
+  assert.equal(getSettlerFoodUpkeepPerSecond(baseState), SETTLER_FOOD_UPKEEP_PER_SECOND);
+  assert.equal(getResourceRates(baseState).food, -6);
+  assert.equal(getBuildingMaxCount(baseState, 'pasture'), 17);
+
+  // Cost scaling: 100 food, 10 wood * 1.15^n
+  assert.deepEqual(getBuildingCost('pasture', 0), { food: 100, wood: 10 });
+  assert.deepEqual(getBuildingCost('pasture', 1), {
+    food: Math.ceil(100 * 1.15),
+    wood: Math.ceil(10 * 1.15),
+  });
+
+  // Linear below soft cap (10 pastures -> 5% reduction)
+  const tenPastures = {
+    ...baseState,
+    buildings: { ...baseState.buildings, pasture: 10 },
+  };
+  assert.equal(getFoodUpkeepReduction(tenPastures), 0.05);
+  assert.equal(getSettlerFoodUpkeepPerSecond(tenPastures), 0.57);
+  assert.equal(getResourceRates(tenPastures).food, -5.7);
+
+  // Exact soft cap (150 pastures * 0.005 = 0.75)
+  const softCapState = {
+    ...baseState,
+    buildings: { ...baseState.buildings, pasture: 150 },
+  };
+  assert.equal(getFoodUpkeepReduction(softCapState), FOOD_UPKEEP_REDUCTION_SOFT_CAP);
+
+  // Above soft cap (200 pastures -> raw 1.0, excess 0.25 -> 0.75 + 0.25*0.25/(0.25+0.25) = 0.875)
+  const overSoftCapState = {
+    ...baseState,
+    buildings: { ...baseState.buildings, pasture: 200 },
+  };
+  assert.equal(getFoodUpkeepReduction(overSoftCapState), 0.875);
+  assert.equal(getSettlerFoodUpkeepPerSecond(overSoftCapState), 0.075);
+  assert.equal(getResourceRates(overSoftCapState).food, -0.75);
+
+  // Extreme count stays strictly < 1
+  const extremeState = {
+    ...baseState,
+    buildings: { ...baseState.buildings, pasture: 100_000 },
+  };
+  assert.ok(getFoodUpkeepReduction(extremeState) < 1);
+  assert.ok(getSettlerFoodUpkeepPerSecond(extremeState) > 0);
+
+  // Buying a Pasture reduces negative food rate, so negative-rate guard allows it
+  assert.equal(wouldBuildingMakeRateNegative(baseState, 'pasture'), false);
+
+  // Autoplay job targets: 10 settlers -> -10% crowding (0.9 morale -> 1.35 food/s per farmer):
+  // 6.0/s base upkeep needs 5 Farmers (5 * 1.35 = 6.75);
+  // with 50 Pastures (25% reduction -> 4.5/s upkeep) only 4 Farmers are needed (4 * 1.35 = 5.4)!
+  const jobAuto = { jobs: { farmer: true, woodcutter: true, scholar: true, miner: true } };
+  const withoutPastures = computeAutoplayJobTargets(baseState, jobAuto);
+  assert.equal(withoutPastures.farmer, 5);
+
+  const fiftyPastures = {
+    ...baseState,
+    buildings: { ...baseState.buildings, pasture: 50 },
+  };
+  const withPastures = computeAutoplayJobTargets(fiftyPastures, jobAuto);
+  assert.equal(withPastures.farmer, 4);
+});
+
+test('Log House scales at 1.15x on wood and minerals, grants +1 settler and +50 max stamina, and respects autoplay food-upkeep safety', () => {
+  const lockedState = {
+    ...createInitialState(),
+    resources: { ...createInitialState().resources, food: 50, wood: 500, minerals: 500 },
+    buildings: { ...createInitialState().buildings, gardenPlot: 2, barn: 2 },
+  };
+  assert.equal(isBuildingUnlocked(lockedState, 'logHouse'), false);
+  const blockedBuy = tick(lockedState, [{ type: 'BUY_BUILDING', buildingId: 'logHouse' }]);
+  assert.equal(blockedBuy.state.buildings.logHouse, 0);
+
+  assert.deepEqual(getBuildingCost('logHouse', 0), { wood: 200, minerals: 250 });
+  assert.deepEqual(getBuildingCost('logHouse', 1), {
+    wood: Math.ceil(200 * 1.15),
+    minerals: Math.ceil(250 * 1.15),
+  });
+
+  // Base caps (200 wood / 250 minerals) allow 1 Log House; 6 Barns (1400 wood / 1750 minerals) allow 14
+  assert.equal(getBuildingMaxCount(createInitialState(), 'logHouse'), 1);
+  assert.equal(
+    getBuildingMaxCount(
+      { ...createInitialState(), buildings: { ...createInitialState().buildings, barn: 6 } },
+      'logHouse',
+    ),
+    14,
+  );
+
+  // Food-deficit safety: 1 garden plot (0.8/s) + 1 settler from Log House (0.6/s) = +0.2/s -> safe;
+  // 2nd Log House (1.2/s upkeep > 0.8/s) -> blocked by autoplay when no Farmer is available
+  const lowFoodState = {
+    ...createInitialState(),
+    resources: { ...createInitialState().resources, food: 50, wood: 500, minerals: 600 },
+    buildings: { ...createInitialState().buildings, gardenPlot: 1, barn: 2 },
+    technologies: {
+      ...createInitialState().technologies,
+      mathematics: true,
+      metalWorking: true,
+      construction: true,
+    },
+  };
+  const logHouseAutoplay = {
+    ...createDefaultAutoplay(false),
+    buildings: { logHouse: true },
+  };
+
+  assert.equal(wouldBuildingMakeRateNegative(lowFoodState, 'logHouse', logHouseAutoplay), false);
+  const firstAuto = tick(lowFoodState, [], logHouseAutoplay);
+  assert.equal(firstAuto.state.buildings.logHouse, 1);
+  assert.equal(getPopulation(firstAuto.state), 1);
+  assert.equal(getIdleSettlers(firstAuto.state), 1);
+  assert.equal(getResourceCaps(firstAuto.state).stamina, 150); // 100 base + 50
+  assert.equal(firstAuto.state.resources.wood, 300);
+  assert.equal(firstAuto.state.resources.minerals, 350);
+
+  assert.equal(wouldBuildingMakeRateNegative(firstAuto.state, 'logHouse', logHouseAutoplay), true);
+  const secondAuto = tick(firstAuto.state, [], logHouseAutoplay);
+  assert.equal(secondAuto.state.buildings.logHouse, 1);
+
+  // With Agriculture + Farmer autoplay enabled, a new settler can become a Farmer (+1.5 food/s > 0.6 upkeep)
+  const farmerSupportedState = {
+    ...firstAuto.state,
+    technologies: { ...firstAuto.state.technologies, agriculture: true },
+  };
+  const farmerSupportedAutoplay = {
+    ...logHouseAutoplay,
+    jobs: { farmer: true },
+  };
+  assert.equal(
+    wouldBuildingMakeRateNegative(farmerSupportedState, 'logHouse', farmerSupportedAutoplay),
+    false,
+  );
+  const secondWithFarmer = tick(farmerSupportedState, [], farmerSupportedAutoplay);
+  assert.equal(secondWithFarmer.state.buildings.logHouse, 2);
+  assert.equal(getPopulation(secondWithFarmer.state), 2);
+  assert.equal(getResourceCaps(secondWithFarmer.state).stamina, 200);
+});
+
+test('Aqueduct requires Engineering, scales at 1.12x minerals, boosts Garden Plot and Farmer food output without raising upkeep, and lowers autoplay Farmer needs', () => {
+  const lockedState = {
+    ...createInitialState(),
+    resources: { ...createInitialState().resources, minerals: 200 },
+  };
+  assert.equal(isBuildingUnlocked(lockedState, 'aqueduct'), false);
+  const blockedBuy = tick(lockedState, [{ type: 'BUY_BUILDING', buildingId: 'aqueduct' }]);
+  assert.equal(blockedBuy.state.buildings.aqueduct, 0);
+
+  assert.deepEqual(getBuildingCost('aqueduct', 0), { minerals: 75 });
+  assert.deepEqual(getBuildingCost('aqueduct', 1), {
+    minerals: Math.ceil(75 * 1.12),
+  });
+
+  // Base 250 minerals cap allows 11 Aqueducts (12th costs ceil(75 * 1.12^11) = 261)
+  assert.equal(getBuildingMaxCount(createInitialState(), 'aqueduct'), 11);
+
+  const unlockedState = {
+    ...createInitialState(),
+    resources: { ...createInitialState().resources, food: 500, minerals: 250 },
+    buildings: {
+      ...createInitialState().buildings,
+      gardenPlot: 1, // 0.8 food/s base
+      hut: 2, // 4 settlers -> 2.4 food/s upkeep
+      aqueduct: 0,
+    },
+    jobs: {
+      ...createInitialState().jobs,
+      farmer: 1, // 1.5 food/s base
+      woodcutter: 3,
+    },
+    technologies: {
+      ...createInitialState().technologies,
+      agriculture: true,
+      mining: true,
+      metalWorking: true,
+      mathematics: true,
+      construction: true,
+      engineering: true,
+    },
+  };
+
+  assert.equal(getResourceMultipliers(unlockedState).food, 1);
+  assert.equal(getSettlerFoodUpkeepPerSecond(unlockedState), 0.6);
+  // (0.8 + 1.5) * 1 - 2.4 = -0.1
+  assert.equal(getResourceRates(unlockedState).food, -0.1);
+
+  const afterOne = tick(unlockedState, [{ type: 'BUY_BUILDING', buildingId: 'aqueduct' }]);
+  assert.equal(afterOne.state.buildings.aqueduct, 1);
+  assert.equal(getResourceMultipliers(afterOne.state).food, 1.03);
+  assert.equal(getSettlerFoodUpkeepPerSecond(afterOne.state), 0.6);
+  // (0.8 + 1.5) * 1.03 - 2.4 = 2.369 - 2.4 = -0.031
+  assert.equal(getResourceRates(afterOne.state).food, -0.031);
+
+  const afterTwo = tick(afterOne.state, [{ type: 'BUY_BUILDING', buildingId: 'aqueduct' }]);
+  assert.equal(afterTwo.state.buildings.aqueduct, 2);
+  assert.equal(getResourceMultipliers(afterTwo.state).food, 1.06);
+  assert.equal(getSettlerFoodUpkeepPerSecond(afterTwo.state), 0.6);
+  // (0.8 + 1.5) * 1.06 - 2.4 = 2.438 - 2.4 = +0.038
+  assert.equal(getResourceRates(afterTwo.state).food, 0.038);
+
+  // Autoplay Farmer assignment drops as Aqueducts multiply food output:
+  // 12 settlers (0.86 morale -> 1 farmer = 1.29 food/s) -> 7.2 food/s upkeep; 0 gardenPlots
+  // 2 jobs (6/6): equal split already covers 7.2/s (6 * 1.29 = 7.74 >= 7.2)
+  // 3 jobs (12 / 3 = 4 each): 0 aqueducts -> 4 * 1.29 = 5.16 < 7.2 so minFarmers = 6,
+  // whereas with 20 Aqueducts (+60% food) 4 * (1.29 * 1.6 = 2.064) = 8.256 >= 7.2 so equal share (4) suffices.
+  const jobBaseState = {
+    ...createInitialState(),
+    buildings: {
+      ...createInitialState().buildings,
+      hut: 6, // 12 settlers
+      aqueduct: 0,
+    },
+    technologies: {
+      ...createInitialState().technologies,
+      agriculture: true,
+      mining: true,
+      metalWorking: true,
+      mathematics: true,
+      construction: true,
+      engineering: true,
+    },
+  };
+  const jobAutoplay = {
+    jobs: { farmer: true, woodcutter: true },
+  };
+  const targetsNoAqueduct = computeAutoplayJobTargets(jobBaseState, jobAutoplay);
+  assert.equal(targetsNoAqueduct.farmer, 6);
+
+  const threeJobAutoplay = {
+    jobs: { farmer: true, woodcutter: true, miner: true },
+  };
+  const threeNoAqueduct = computeAutoplayJobTargets(
+    {
+      ...jobBaseState,
+      buildings: { ...jobBaseState.buildings, mine: 1 },
+    },
+    threeJobAutoplay,
+  );
+  const threeWithAqueducts = computeAutoplayJobTargets(
+    {
+      ...jobBaseState,
+      buildings: { ...jobBaseState.buildings, mine: 1, aqueduct: 20 },
+    },
+    threeJobAutoplay,
+  );
+  assert.equal(threeNoAqueduct.farmer, 6);
+  assert.equal(threeWithAqueducts.farmer, 4);
+});
+
+test('consumer-aware auto-craft preserves unlocked building/tech/upgrade reserves and >= 1 luxury reserve, crafting at cap or surplus', () => {
+  const base = createInitialState();
+  // Amphitheatre (writing unlocked) costs 150 wood > Workshop(1) 115 wood > Barn(1) 88 wood
+  // craftBeam input = 100 wood -> threshold = min(capWood, 100 + 150 = 250)
+  const state = {
+    ...base,
+    resources: {
+      ...base.resources,
+      wood: 200, // enough for craftBeam manually (100) and Amphitheatre (150), NOT enough for surplus!
+      furs: 100, // craftParchment needs 100 furs + >= 1 luxury reserve = 101 furs
+      stamina: 0,
+    },
+    buildings: {
+      ...base.buildings,
+      gardenPlot: 2,
+      hut: 1,
+      barn: 1, // wood cap = 400
+      workshop: 1, // next Workshop costs 115 wood
+    },
+    technologies: {
+      ...base.technologies,
+      agriculture: true,
+      writing: true,
+    },
+  };
+
+  assert.equal(getAutoplayRecipeInputReserve(state, 'wood'), 150); // Amphitheatre = 150 wood
+  assert.equal(getAutoplayRecipeInputReserve(state, 'furs'), 1); // luxury floor = 1
+  assert.deepEqual(getAutoplayRecipeThresholdCost(state, 'craftBeam'), { wood: 250 });
+  assert.deepEqual(getAutoplayRecipeThresholdCost(state, 'craftParchment'), { furs: 101 });
+
+  // At 200 wood and 100 furs: NEITHER craftBeam NOR craftParchment auto-crafts!
+  const blocked = tick(state, [], {
+    recipes: { craftBeam: true, craftParchment: true },
+  });
+  assert.equal(blocked.state.resources.beam, 0);
+  assert.equal(blocked.state.resources.parchment, 0);
+  assert.equal(blocked.state.resources.furs, 99.998); // 2 settlers * 0.02/s / 20 ticks = 0.002/tick; luxury preserved!
+
+  // Above threshold (250 wood and 101 furs): both auto-craft cleanly, leaving 1+ furs and >= 150 wood for Amphitheatre
+  const surplus = {
+    ...state,
+    resources: { ...state.resources, wood: 260, furs: 105 },
+  };
+  const crafted = tick(surplus, [], {
+    recipes: { craftBeam: true, craftParchment: true },
+  });
+  assert.equal(crafted.state.resources.beam, 1.06);
+  assert.equal(crafted.state.resources.wood, 160); // >= 150 reserve intact!
+  assert.equal(crafted.state.resources.parchment, 1.06);
+  assert.ok(crafted.state.resources.furs >= 4.9); // >= 1 reserve intact!
+
+  // When an unlocked building/upgrade costs MORE than storage cap (capped at e.g. 200 wood without Barn),
+  // auto-craft triggers at the storage cap itself (min(cap, threshold))!
+  const smallCapState = {
+    ...base,
+    resources: { ...base.resources, wood: 200 },
+    buildings: { ...base.buildings, workshop: 1, barn: 0 }, // wood cap = 200; next Workshop costs 115 (115+100=215 > 200 -> clamped to 200)
+    technologies: { ...base.technologies, agriculture: true },
+  };
+  assert.deepEqual(getAutoplayRecipeThresholdCost(smallCapState, 'craftBeam'), { wood: 200 });
+  const atCap = tick(smallCapState, [], { recipes: { craftBeam: true } });
+  assert.equal(atCap.state.resources.beam, 1.06);
+  assert.equal(atCap.state.resources.wood, 100);
+});

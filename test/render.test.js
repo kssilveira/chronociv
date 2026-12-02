@@ -3495,3 +3495,69 @@ test('workforce job cards align with .card-main-row Auto-toggle layout and locke
     /\.resource-card\.is-locked\s+\.resource-header,\s*\.resource-card\.is-locked\s+\.progress-track,\s*\.crafting-summary\.is-locked\s+\.crafting-bonus,\s*\.workforce-summary\.is-locked\s+\.workforce-stats,\s*\.building-card\.is-locked\s+\.building-active-info,\s*\.building-active-controls:not\(:has\(button:not\(:disabled\)\)\)\s+\.building-active-info\s*\{[^}]*opacity:\s*0\.52\s*;/,
   );
 });
+
+test('era badge progresses dynamically with researched technologies and tab conflict banner toggles cleanly', (t) => {
+  const prevDocument = globalThis.document;
+  const prevWindow = globalThis.window;
+  const { root, documentStub, windowStub } = createDomStub();
+
+  globalThis.document = documentStub;
+  globalThis.window = windowStub;
+  t.after(() => {
+    globalThis.document = prevDocument;
+    globalThis.window = prevWindow;
+  });
+
+  const ui = mountUI(root, {});
+  const eraBadge = findOne(root, (el) => el.classList?.contains('era-badge'));
+  const conflictBanner = findOne(root, (el) => el.classList?.contains('tab-conflict-banner'));
+  assert.ok(eraBadge && conflictBanner);
+  assert.equal(eraBadge.textContent, 'Era I · Dawn Camp');
+  assert.equal(conflictBanner.hidden, true);
+
+  const state = createInitialState();
+  const autoplay = createDefaultAutoplay();
+  const renderState = () =>
+    ui.update({
+      version: 1,
+      activeTimelineId: 'timeline-1',
+      nextNumber: 2,
+      timelines: [{ id: 'timeline-1', name: 'Timeline 1', state, autoplay, speed: 1 }],
+    });
+
+  renderState();
+  assert.equal(eraBadge.textContent, 'Era I · Dawn Camp');
+
+  state.technologies.agriculture = true;
+  renderState();
+  assert.equal(eraBadge.textContent, 'Era II · Settled Craft');
+
+  state.technologies.writing = true;
+  renderState();
+  assert.equal(eraBadge.textContent, 'Era III · Civic & Masonry');
+
+  state.technologies.engineering = true;
+  renderState();
+  assert.equal(eraBadge.textContent, 'Era IV · Mechanized Age');
+
+  let tookOver = 0;
+  let reloaded = 0;
+  ui.showTabConflictNotice({
+    onTakeOver: () => {
+      tookOver += 1;
+    },
+    onReload: () => {
+      reloaded += 1;
+    },
+  });
+  assert.equal(conflictBanner.hidden, false);
+  const takeOverBtn = findOne(conflictBanner, (el) => el.textContent === 'Use this tab');
+  const reloadBtn = findOne(conflictBanner, (el) => el.textContent === 'Reload');
+  takeOverBtn.click();
+  reloadBtn.click();
+  assert.equal(tookOver, 1);
+  assert.equal(reloaded, 1);
+
+  ui.hideTabConflictNotice();
+  assert.equal(conflictBanner.hidden, true);
+});

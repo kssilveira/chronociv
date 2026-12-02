@@ -1,7 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { TICKS_PER_SECOND } from '../src/engine/definitions.js';
-import { createDefaultAutoplay, createInitialState } from '../src/engine/simulation.js';
+import {
+  createDefaultAutoplay,
+  createInitialState,
+  fastForward,
+  stepTicks,
+  tick,
+} from '../src/engine/simulation.js';
 import {
   DEFAULT_TIMELINE_SPEED,
   MAX_TIMELINE_NAME_LENGTH,
@@ -304,6 +310,7 @@ test('queued player actions apply only once during a multi-tick step at high spe
     count: 1,
     cost: { food: 12 },
     source: 'player',
+    tick: 1,
     timelineId: 'timeline-1',
   });
 });
@@ -434,4 +441,42 @@ test('renameTimeline updates active or inactive timeline names while preserving 
   assert.equal(manager.renameTimeline('timeline-1', '   '), false);
   assert.equal(manager.renameTimeline('timeline-1', null), false);
   assert.equal(manager.getSnapshot().timelines[0].name, 'Manual Baseline');
+});
+
+test('stepTick at 100x stamps exact per-event tick numbers across multi-tick steps', () => {
+  const manager = createTimelineManager();
+  manager.setAutoplay({ buildings: { gardenPlot: true } });
+  manager.setTimelineSpeed(100);
+
+  const result = manager.stepTick();
+  assert.equal(result.snapshot.timelines[0].state.tick, 100);
+  assert.ok(result.events.length >= 1);
+  assert.equal(result.events[0].tick, 1);
+
+  const result2 = manager.stepTick();
+  assert.equal(result2.snapshot.timelines[0].state.tick, 200);
+  // First 100 ticks don't buy 2nd plot; 2nd plot happens around tick 351 -> step 4
+  const res3 = manager.stepTick();
+  const res4 = manager.stepTick();
+  const all = [...result.events, ...result2.events, ...res3.events, ...res4.events];
+  const secondPlotEvent = all.find((ev) => ev.type === 'BUILDING_PURCHASED' && ev.count === 2);
+  assert.ok(secondPlotEvent);
+  assert.ok(secondPlotEvent.tick > 300 && secondPlotEvent.tick < 400);
+});
+
+test('stepTicks matches repeated tick() bit-for-bit on late-game state with all autoplay enabled', () => {
+  const autoplay = createDefaultAutoplay(true);
+  const start = fastForward(createInitialState(), 600 * TICKS_PER_SECOND * 100, autoplay).state;
+
+  let refState = start;
+  const refEvents = [];
+  for (let i = 0; i < 100; i += 1) {
+    const res = tick(refState, [], autoplay);
+    refState = res.state;
+    refEvents.push(...res.events);
+  }
+
+  const batched = stepTicks(start, 100, [], autoplay);
+  assert.deepEqual(batched.state, refState);
+  assert.deepEqual(batched.events, refEvents);
 });

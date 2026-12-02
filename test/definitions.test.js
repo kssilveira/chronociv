@@ -1,0 +1,326 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  BUILDINGS,
+  ERAS,
+  EXPEDITIONS,
+  JOBS,
+  RECIPES,
+  RESOURCES,
+  TECHNOLOGIES,
+  UPGRADES,
+} from '../src/engine/definitions.js';
+
+function assertResourceMapValid(map, context) {
+  if (!map) return;
+  for (const [resourceId, value] of Object.entries(map)) {
+    assert.ok(RESOURCES[resourceId], `${context}: unknown resource "${resourceId}"`);
+    assert.equal(typeof value, 'number', `${context}: non-numeric value for "${resourceId}"`);
+    assert.ok(Number.isFinite(value), `${context}: non-finite value for "${resourceId}"`);
+  }
+}
+
+function assertRequiresValid(requires, context) {
+  if (!requires) return;
+  if (requires.buildings) {
+    for (const [buildingId, count] of Object.entries(requires.buildings)) {
+      assert.ok(BUILDINGS[buildingId], `${context}: unknown required building "${buildingId}"`);
+      assert.ok(Number.isInteger(count) && count >= 1, `${context}: invalid building count for "${buildingId}"`);
+    }
+  }
+  if (requires.technologies) {
+    for (const techId of requires.technologies) {
+      assert.ok(TECHNOLOGIES[techId], `${context}: unknown required technology "${techId}"`);
+    }
+  }
+  if (requires.upgrades) {
+    for (const upgradeId of requires.upgrades) {
+      assert.ok(UPGRADES[upgradeId], `${context}: unknown required upgrade "${upgradeId}"`);
+    }
+  }
+  if (requires.resources) {
+    assertResourceMapValid(requires.resources, `${context}.requires.resources`);
+  }
+  if (requires.any) {
+    assert.ok(Array.isArray(requires.any), `${context}: requires.any must be an array`);
+    for (const branch of requires.any) {
+      assertRequiresValid(branch, `${context}.requires.any`);
+    }
+  }
+}
+
+function collectMandatoryEdges(requires, edges) {
+  if (!requires) return;
+  if (requires.buildings) {
+    for (const buildingId of Object.keys(requires.buildings)) {
+      edges.push(`building:${buildingId}`);
+    }
+  }
+  if (requires.technologies) {
+    for (const techId of requires.technologies) {
+      edges.push(`tech:${techId}`);
+    }
+  }
+  if (requires.upgrades) {
+    for (const upgradeId of requires.upgrades) {
+      edges.push(`upgrade:${upgradeId}`);
+    }
+  }
+  if (requires.resources) {
+    for (const resourceId of Object.keys(requires.resources)) {
+      edges.push(`resource:${resourceId}`);
+    }
+  }
+}
+
+function isUnlockSatisfied(requires, unlocked) {
+  if (!requires) return true;
+  if (requires.buildings) {
+    for (const id of Object.keys(requires.buildings)) {
+      if (!unlocked.has(`building:${id}`)) return false;
+    }
+  }
+  if (requires.technologies) {
+    for (const id of requires.technologies) {
+      if (!unlocked.has(`tech:${id}`)) return false;
+    }
+  }
+  if (requires.upgrades) {
+    for (const id of requires.upgrades) {
+      if (!unlocked.has(`upgrade:${id}`)) return false;
+    }
+  }
+  if (requires.resources) {
+    for (const id of Object.keys(requires.resources)) {
+      if (!unlocked.has(`resource:${id}`)) return false;
+    }
+  }
+  if (Array.isArray(requires.any) && requires.any.length > 0) {
+    if (!requires.any.some((branch) => isUnlockSatisfied(branch, unlocked))) {
+      return false;
+    }
+  }
+  return true;
+}
+
+test('definitions cross-references in costs, yields, modifiers, and requires are valid', () => {
+  for (const [id, def] of Object.entries(RESOURCES)) {
+    assert.equal(def.id, id);
+    assertRequiresValid(def.requires, `RESOURCES.${id}`);
+    if (def.capBonus) {
+      assert.ok(RESOURCES[def.capBonus.resource], `RESOURCES.${id}.capBonus: unknown resource "${def.capBonus.resource}"`);
+      assert.ok(def.capBonus.perUnit > 0, `RESOURCES.${id}.capBonus.perUnit must be positive`);
+      assert.ok(def.capBonus.maxRatio > 0, `RESOURCES.${id}.capBonus.maxRatio must be positive`);
+    }
+  }
+
+  for (const [id, def] of Object.entries(BUILDINGS)) {
+    assert.equal(def.id, id);
+    assertResourceMapValid(def.baseCost, `BUILDINGS.${id}.baseCost`);
+    assertResourceMapValid(def.storageBonus, `BUILDINGS.${id}.storageBonus`);
+    assertResourceMapValid(def.productionPerSecond, `BUILDINGS.${id}.productionPerSecond`);
+    assertResourceMapValid(def.consumptionPerSecond, `BUILDINGS.${id}.consumptionPerSecond`);
+    assertResourceMapValid(def.productionMultiplier, `BUILDINGS.${id}.productionMultiplier`);
+    assertRequiresValid(def.requires, `BUILDINGS.${id}`);
+  }
+
+  for (const [id, def] of Object.entries(RECIPES)) {
+    assert.equal(def.id, id);
+    assertResourceMapValid(def.inputs, `RECIPES.${id}.inputs`);
+    assertResourceMapValid(def.outputs, `RECIPES.${id}.outputs`);
+    assertRequiresValid(def.requires, `RECIPES.${id}`);
+  }
+
+  for (const [id, def] of Object.entries(JOBS)) {
+    assert.equal(def.id, id);
+    assertResourceMapValid(def.productionPerSecond, `JOBS.${id}.productionPerSecond`);
+    assertRequiresValid(def.requires, `JOBS.${id}`);
+  }
+
+  for (const [id, def] of Object.entries(TECHNOLOGIES)) {
+    assert.equal(def.id, id);
+    assertResourceMapValid(def.cost, `TECHNOLOGIES.${id}.cost`);
+    assertRequiresValid(def.requires, `TECHNOLOGIES.${id}`);
+  }
+
+  for (const [id, def] of Object.entries(UPGRADES)) {
+    assert.equal(def.id, id);
+    assertResourceMapValid(def.cost, `UPGRADES.${id}.cost`);
+    assertRequiresValid(def.requires, `UPGRADES.${id}`);
+
+    if (def.buildingStorageBonus) {
+      for (const buildingId of Object.keys(def.buildingStorageBonus)) {
+        assert.ok(BUILDINGS[buildingId], `UPGRADES.${id}.buildingStorageBonus: unknown building "${buildingId}"`);
+      }
+    }
+    if (def.buildingEffectMultiplier) {
+      for (const buildingId of Object.keys(def.buildingEffectMultiplier)) {
+        assert.ok(BUILDINGS[buildingId], `UPGRADES.${id}.buildingEffectMultiplier: unknown building "${buildingId}"`);
+      }
+    }
+    if (def.buildingProductionBonus) {
+      for (const [buildingId, resMap] of Object.entries(def.buildingProductionBonus)) {
+        assert.ok(BUILDINGS[buildingId], `UPGRADES.${id}.buildingProductionBonus: unknown building "${buildingId}"`);
+        assertResourceMapValid(resMap, `UPGRADES.${id}.buildingProductionBonus.${buildingId}`);
+      }
+    }
+    if (def.buildingCostMultiplier) {
+      for (const [buildingId, resMap] of Object.entries(def.buildingCostMultiplier)) {
+        assert.ok(BUILDINGS[buildingId], `UPGRADES.${id}.buildingCostMultiplier: unknown building "${buildingId}"`);
+        assertResourceMapValid(resMap, `UPGRADES.${id}.buildingCostMultiplier.${buildingId}`);
+      }
+    }
+    if (def.recipeInputMultiplier) {
+      for (const recipeId of Object.keys(def.recipeInputMultiplier)) {
+        assert.ok(RECIPES[recipeId], `UPGRADES.${id}.recipeInputMultiplier: unknown recipe "${recipeId}"`);
+      }
+    }
+    if (def.jobMultiplier) {
+      for (const jobId of Object.keys(def.jobMultiplier)) {
+        assert.ok(JOBS[jobId], `UPGRADES.${id}.jobMultiplier: unknown job "${jobId}"`);
+      }
+    }
+    if (def.expeditionYieldMultiplier) {
+      for (const expId of Object.keys(def.expeditionYieldMultiplier)) {
+        assert.ok(EXPEDITIONS[expId], `UPGRADES.${id}.expeditionYieldMultiplier: unknown expedition "${expId}"`);
+      }
+    }
+  }
+
+  for (const [id, def] of Object.entries(EXPEDITIONS)) {
+    assert.equal(def.id, id);
+    assertResourceMapValid(def.cost, `EXPEDITIONS.${id}.cost`);
+    assertResourceMapValid(def.yields, `EXPEDITIONS.${id}.yields`);
+    assertRequiresValid(def.requires, `EXPEDITIONS.${id}`);
+  }
+
+  assert.ok(Array.isArray(ERAS) && ERAS.length >= 1);
+  for (const era of ERAS) {
+    assertRequiresValid(era.requires, `ERAS.${era.id}`);
+  }
+});
+
+test('definitions mandatory requires graph is acyclic and every entity is reachable from start', () => {
+  const graph = new Map();
+  const addNodes = (prefix, map) => {
+    for (const [id, def] of Object.entries(map)) {
+      const key = `${prefix}:${id}`;
+      const deps = [];
+      collectMandatoryEdges(def.requires, deps);
+      graph.set(key, deps);
+    }
+  };
+
+  addNodes('resource', RESOURCES);
+  addNodes('building', BUILDINGS);
+  addNodes('recipe', RECIPES);
+  addNodes('job', JOBS);
+  addNodes('tech', TECHNOLOGIES);
+  addNodes('upgrade', UPGRADES);
+  addNodes('expedition', EXPEDITIONS);
+
+  const visiting = new Set();
+  const visited = new Set();
+
+  function dfs(node, stack) {
+    if (visited.has(node)) return;
+    if (visiting.has(node)) {
+      assert.fail(`Cycle detected in mandatory requires graph: ${[...stack, node].join(' -> ')}`);
+    }
+    visiting.add(node);
+    stack.push(node);
+    for (const dep of graph.get(node) ?? []) {
+      dfs(dep, stack);
+    }
+    stack.pop();
+    visiting.delete(node);
+    visited.add(node);
+  }
+
+  for (const node of graph.keys()) {
+    dfs(node, []);
+  }
+
+  // Fixed-point reachability from initial state + unlocked producers
+  const unlocked = new Set();
+  for (const [id, def] of Object.entries(RESOURCES)) {
+    if ((def.initialAmount ?? 0) > 0) unlocked.add(`resource:${id}`);
+  }
+
+  let changed = true;
+  while (changed) {
+    changed = false;
+    const tryUnlock = (key, requires, onUnlock) => {
+      if (!unlocked.has(key) && isUnlockSatisfied(requires, unlocked)) {
+        unlocked.add(key);
+        changed = true;
+      }
+      if (unlocked.has(key) && onUnlock) {
+        onUnlock();
+      }
+    };
+
+    for (const [id, def] of Object.entries(BUILDINGS)) {
+      tryUnlock(`building:${id}`, def.requires, () => {
+        for (const resId of Object.keys(def.productionPerSecond ?? {})) {
+          if (!unlocked.has(`resource:${resId}`)) {
+            unlocked.add(`resource:${resId}`);
+            changed = true;
+          }
+        }
+      });
+    }
+    for (const [id, def] of Object.entries(RECIPES)) {
+      tryUnlock(`recipe:${id}`, def.requires, () => {
+        for (const resId of Object.keys(def.outputs ?? {})) {
+          if (!unlocked.has(`resource:${resId}`)) {
+            unlocked.add(`resource:${resId}`);
+            changed = true;
+          }
+        }
+      });
+    }
+    for (const [id, def] of Object.entries(JOBS)) {
+      tryUnlock(`job:${id}`, def.requires, () => {
+        for (const resId of Object.keys(def.productionPerSecond ?? {})) {
+          if (!unlocked.has(`resource:${resId}`)) {
+            unlocked.add(`resource:${resId}`);
+            changed = true;
+          }
+        }
+      });
+    }
+    for (const [id, def] of Object.entries(TECHNOLOGIES)) {
+      tryUnlock(`tech:${id}`, def.requires);
+    }
+    for (const [id, def] of Object.entries(UPGRADES)) {
+      tryUnlock(`upgrade:${id}`, def.requires, () => {
+        for (const resMap of Object.values(def.buildingProductionBonus ?? {})) {
+          for (const resId of Object.keys(resMap ?? {})) {
+            if (!unlocked.has(`resource:${resId}`)) {
+              unlocked.add(`resource:${resId}`);
+              changed = true;
+            }
+          }
+        }
+      });
+    }
+    for (const [id, def] of Object.entries(EXPEDITIONS)) {
+      tryUnlock(`expedition:${id}`, def.requires, () => {
+        for (const resId of Object.keys(def.yields ?? {})) {
+          if (!unlocked.has(`resource:${resId}`)) {
+            unlocked.add(`resource:${resId}`);
+            changed = true;
+          }
+        }
+      });
+    }
+    for (const [id, def] of Object.entries(RESOURCES)) {
+      tryUnlock(`resource:${id}`, def.requires);
+    }
+  }
+
+  for (const node of graph.keys()) {
+    assert.ok(unlocked.has(node), `Entity ${node} is unreachable from initial state`);
+  }
+});

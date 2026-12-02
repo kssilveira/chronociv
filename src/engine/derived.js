@@ -1,0 +1,1381 @@
+import {
+  BASE_MORALE,
+  BUILDINGS,
+  COMPENDIUM_SCIENCE_CAP_MAX_RATIO,
+  COMPENDIUM_SCIENCE_CAP_PER_UNIT,
+  DAYS_PER_SEASON,
+  DAYS_PER_YEAR,
+  ERAS,
+  EXPEDITIONS,
+  FOOD_UPKEEP_REDUCTION_SOFT_CAP,
+  JOBS,
+  LUXURY_UPKEEP_REDUCTION_SOFT_CAP,
+  MIN_MORALE,
+  MORALE_PENALTY_REDUCTION_SOFT_CAP,
+  OVERPOPULATION_FREE_SETTLERS,
+  OVERPOPULATION_MORALE_PENALTY_PER_SETTLER,
+  RECIPES,
+  RESOURCES,
+  SEASONS,
+  SECONDS_PER_GAME_DAY,
+  SETTLER_FOOD_UPKEEP_PER_SECOND,
+  TECHNOLOGIES,
+  TICKS_PER_SECOND,
+  UPGRADES,
+} from './definitions.js';
+import { EPSILON, clamp, roundResource } from './math.js';
+import {
+  BUILDING_BASE_COST_ENTRIES,
+  BUILDING_CONSUMPTION_ENTRIES,
+  BUILDING_COST_UPGRADES_BY_BUILDING,
+  BUILDING_EFFECT_UPGRADES,
+  BUILDING_IDS,
+  BUILDING_PRODUCTION_ENTRIES,
+  BUILDING_PROD_UPGRADES,
+  CAP_BONUS_RESOURCES,
+  CRAFT_BONUS_BUILDINGS,
+  EXPEDITION_YIELD_ENTRIES,
+  EXPEDITION_YIELD_UPGRADES,
+  FOOD_UPKEEP_BUILDINGS,
+  HOUSING_BUILDINGS,
+  JOB_ENTRIES,
+  JOB_IDS,
+  JOB_MULT_UPGRADES,
+  LUXURY_RESOURCES,
+  LUXURY_UPKEEP_BUILDINGS,
+  MORALE_BONUS_BUILDINGS,
+  MORALE_PENALTY_BUILDINGS,
+  MULTIPLIER_BUILDINGS,
+  RECIPE_INPUT_ENTRIES,
+  RECIPE_INPUT_UPGRADES,
+  RECIPE_OUTPUT_ENTRIES,
+  RESOURCE_ENTRIES,
+  RESOURCE_IDS,
+  STATIC_PROD_BUILDINGS,
+  STORAGE_BUILDINGS,
+  STORAGE_BONUS_UPGRADES,
+  TOGGLEABLE_BUILDING_IDS,
+} from './registries.js';
+
+/**
+ * Create a fresh, JSON-serializable initial GameState.
+ */
+export function createInitialState() {
+  const resources = {};
+  for (let i = 0; i < RESOURCE_ENTRIES.length; i += 1) {
+    const [id, def] = RESOURCE_ENTRIES[i];
+    resources[id] = def.initialAmount ?? 0;
+  }
+
+  const buildings = {};
+  const activeBuildings = {};
+  for (let i = 0; i < BUILDING_IDS.length; i += 1) {
+    const id = BUILDING_IDS[i];
+    buildings[id] = 0;
+    if (BUILDINGS[id].toggleable === true) {
+      activeBuildings[id] = 0;
+    }
+  }
+
+  const jobs = {};
+  for (let i = 0; i < JOB_IDS.length; i += 1) {
+    jobs[JOB_IDS[i]] = 0;
+  }
+
+  const technologies = {};
+  for (const id in TECHNOLOGIES) {
+    technologies[id] = false;
+  }
+
+  const upgrades = {};
+  for (const id in UPGRADES) {
+    upgrades[id] = false;
+  }
+
+  return {
+    version: 1,
+    tick: 0,
+    resources,
+    buildings,
+    activeBuildings,
+    jobs,
+    technologies,
+    upgrades,
+  };
+}
+
+/**
+ * Create a shallow-per-bucket clone of a GameState.
+ */
+export function cloneState(state) {
+  return {
+    version: state.version,
+    tick: state.tick,
+    resources: { ...state.resources },
+    buildings: { ...state.buildings },
+    activeBuildings: { ...state.activeBuildings },
+    jobs: { ...state.jobs },
+    technologies: { ...state.technologies },
+    upgrades: { ...state.upgrades },
+  };
+}
+
+/**
+ * Derive deterministic elapsed simulation time and in-game calendar date from `state.tick`.
+ */
+export function getGameClock(state) {
+  const rawTick = state?.tick;
+  const tick =
+    typeof rawTick === 'number' && Number.isFinite(rawTick) && rawTick >= 0
+      ? Math.floor(rawTick)
+      : 0;
+  const elapsedSeconds = tick / TICKS_PER_SECOND;
+  const totalDays = Math.floor(elapsedSeconds / SECONDS_PER_GAME_DAY);
+  const year = Math.floor(totalDays / DAYS_PER_YEAR) + 1;
+  const dayOfYear = totalDays % DAYS_PER_YEAR;
+  const seasonIndex = Math.floor(dayOfYear / DAYS_PER_SEASON);
+  const season = SEASONS[seasonIndex];
+  const dayOfSeason = (dayOfYear % DAYS_PER_SEASON) + 1;
+
+  return {
+    tick,
+    elapsedSeconds,
+    totalDays,
+    year,
+    seasonId: season.id,
+    seasonName: season.name,
+    seasonShortName: season.shortName,
+    dayOfSeason,
+    dayOfYear: dayOfYear + 1,
+  };
+}
+
+/**
+ * Check whether all building, technology, upgrade, resource, and alternative requirements in `requires` are met.
+ */
+export function isRequirementMet(state, requires) {
+  if (!requires) {
+    return true;
+  }
+
+  if (requires.buildings) {
+    for (const buildingId in requires.buildings) {
+      if ((state.buildings?.[buildingId] ?? 0) < requires.buildings[buildingId]) {
+        return false;
+      }
+    }
+  }
+
+  if (requires.technologies) {
+    for (let i = 0; i < requires.technologies.length; i += 1) {
+      if (state.technologies?.[requires.technologies[i]] !== true) {
+        return false;
+      }
+    }
+  }
+
+  if (requires.upgrades) {
+    for (let i = 0; i < requires.upgrades.length; i += 1) {
+      if (state.upgrades?.[requires.upgrades[i]] !== true) {
+        return false;
+      }
+    }
+  }
+
+  if (requires.resources) {
+    for (const resourceId in requires.resources) {
+      if ((state.resources?.[resourceId] ?? 0) + EPSILON < requires.resources[resourceId]) {
+        return false;
+      }
+    }
+  }
+
+  if (Array.isArray(requires.any) && requires.any.length > 0) {
+    let matched = false;
+    for (let i = 0; i < requires.any.length; i += 1) {
+      if (isRequirementMet(state, requires.any[i])) {
+        matched = true;
+        break;
+      }
+    }
+    if (!matched) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
+/**
+ * Derive the highest unlocked settlement Era definition from `state`.
+ */
+export function getSettlementEra(state) {
+  let current = ERAS[0];
+  for (let i = 1; i < ERAS.length; i += 1) {
+    if (isRequirementMet(state, ERAS[i].requires)) {
+      current = ERAS[i];
+    }
+  }
+  return current;
+}
+
+/**
+ * Check whether `buildingId` is unlocked in the given state.
+ */
+export function isBuildingUnlocked(state, buildingId) {
+  const building = BUILDINGS[buildingId];
+  if (!building) return false;
+  return isRequirementMet(state, building.requires);
+}
+
+/**
+ * Check whether `jobId` is unlocked in the given state.
+ */
+export function isJobUnlocked(state, jobId) {
+  const job = JOBS[jobId];
+  if (!job) return false;
+  return isRequirementMet(state, job.requires);
+}
+
+/**
+ * Check whether `techId` has already been researched.
+ */
+export function isTechResearched(state, techId) {
+  const tech = TECHNOLOGIES[techId];
+  if (!tech) return false;
+  return state.technologies?.[techId] === true;
+}
+
+/**
+ * Check whether `techId` has met its unlock prerequisites.
+ */
+export function isTechUnlocked(state, techId) {
+  const tech = TECHNOLOGIES[techId];
+  if (!tech) return false;
+  return isRequirementMet(state, tech.requires);
+}
+
+/**
+ * Check whether `techId` is unlocked, not yet researched, and affordable.
+ */
+export function canResearchTech(state, techId) {
+  const tech = TECHNOLOGIES[techId];
+  if (!tech) return false;
+  return !isTechResearched(state, techId) && isTechUnlocked(state, techId) && canAfford(state, tech.cost);
+}
+
+/**
+ * Check whether `upgradeId` has already been purchased.
+ */
+export function isUpgradePurchased(state, upgradeId) {
+  const upgrade = UPGRADES[upgradeId];
+  if (!upgrade) return false;
+  return state.upgrades?.[upgradeId] === true;
+}
+
+/**
+ * Check whether `upgradeId` has met its unlock prerequisites.
+ */
+export function isUpgradeUnlocked(state, upgradeId) {
+  const upgrade = UPGRADES[upgradeId];
+  if (!upgrade) return false;
+  return isRequirementMet(state, upgrade.requires);
+}
+
+/**
+ * Check whether `upgradeId` is unlocked, not yet purchased, and affordable.
+ */
+export function canBuyUpgrade(state, upgradeId) {
+  const upgrade = UPGRADES[upgradeId];
+  if (!upgrade) return false;
+  return (
+    !isUpgradePurchased(state, upgradeId) &&
+    isUpgradeUnlocked(state, upgradeId) &&
+    canAfford(state, upgrade.cost)
+  );
+}
+
+/**
+ * Compute total settlement population granted by housing buildings.
+ */
+export function getPopulation(state) {
+  let total = 0;
+  for (let i = 0; i < HOUSING_BUILDINGS.length; i += 1) {
+    const [buildingId, def] = HOUSING_BUILDINGS[i];
+    total += (state.buildings?.[buildingId] ?? 0) * def.housing;
+  }
+  return total;
+}
+
+/**
+ * Compute total number of settlers currently assigned to jobs.
+ */
+export function getAssignedWorkers(state) {
+  let assigned = 0;
+  for (let i = 0; i < JOB_IDS.length; i += 1) {
+    assigned += state.jobs?.[JOB_IDS[i]] ?? 0;
+  }
+  return assigned;
+}
+
+/**
+ * Compute number of unassigned settlers available for job assignment.
+ */
+export function getIdleSettlers(state) {
+  return Math.max(0, getPopulation(state) - getAssignedWorkers(state));
+}
+
+/**
+ * Compute cost multiplier for `resourceId` when building `buildingId` from purchased upgrades.
+ */
+export function getBuildingCostMultiplier(state, buildingId, resourceId) {
+  if (!state?.upgrades) return 1;
+  const list = BUILDING_COST_UPGRADES_BY_BUILDING[buildingId];
+  if (!list) return 1;
+  let mult = 1;
+  for (let i = 0; i < list.length; i += 1) {
+    const [upgradeId, resourceMap] = list[i];
+    if (state.upgrades[upgradeId] !== true) continue;
+    const factor = resourceMap?.[resourceId];
+    if (typeof factor === 'number' && Number.isFinite(factor) && factor > 0) {
+      mult *= factor;
+    }
+  }
+  return roundResource(mult);
+}
+
+/**
+ * Compute the scaled resource cost for the next unit of a building.
+ */
+export function getBuildingCost(buildingId, count, state = null) {
+  const building = BUILDINGS[buildingId];
+  if (!building) {
+    throw new Error(`Unknown building: ${buildingId}`);
+  }
+  if (!Number.isInteger(count) || count < 0) {
+    throw new Error(`Invalid building count for ${buildingId}: ${count}`);
+  }
+
+  const cost = {};
+  const multiplier = Math.pow(building.costRatio, count);
+  const baseEntries = BUILDING_BASE_COST_ENTRIES[buildingId];
+  for (let i = 0; i < baseEntries.length; i += 1) {
+    const [resourceId, baseAmount] = baseEntries[i];
+    const costMult = state ? getBuildingCostMultiplier(state, buildingId, resourceId) : 1;
+    cost[resourceId] = Math.ceil(baseAmount * multiplier * costMult);
+  }
+  return cost;
+}
+
+function applySoftCap(raw, softCap) {
+  if (raw <= 0) return 0;
+  if (raw <= softCap) {
+    return roundResource(raw);
+  }
+  const remaining = 1 - softCap;
+  const excess = raw - softCap;
+  return roundResource(softCap + (remaining * excess) / (remaining + excess));
+}
+
+/**
+ * Compute storage multiplier for `buildingId` from purchased upgrades.
+ */
+export function getBuildingStorageMultiplier(state, buildingId) {
+  let mult = 1;
+  for (let i = 0; i < STORAGE_BONUS_UPGRADES.length; i += 1) {
+    const [upgradeId, def] = STORAGE_BONUS_UPGRADES[i];
+    if (state.upgrades?.[upgradeId] !== true) continue;
+    const bonus = def.buildingStorageBonus?.[buildingId] ?? 0;
+    if (bonus !== 0) {
+      mult += bonus;
+    }
+  }
+  return roundResource(mult);
+}
+
+/**
+ * Compute effect multiplier for `buildingId` from purchased upgrades.
+ */
+export function getBuildingEffectMultiplier(state, buildingId) {
+  let mult = 1;
+  for (let i = 0; i < BUILDING_EFFECT_UPGRADES.length; i += 1) {
+    const [upgradeId, def] = BUILDING_EFFECT_UPGRADES[i];
+    if (state.upgrades?.[upgradeId] !== true) continue;
+    const bonus = def.buildingEffectMultiplier?.[buildingId] ?? 0;
+    if (bonus !== 0) {
+      mult += bonus;
+    }
+  }
+  return roundResource(mult);
+}
+
+/**
+ * Compute effective per-second production map for `buildingId`, including upgrade bonuses.
+ */
+export function getBuildingProductionPerSecond(state, buildingId) {
+  const building = BUILDINGS[buildingId];
+  if (!building) return {};
+
+  const result = {};
+  const prodEntries = BUILDING_PRODUCTION_ENTRIES[buildingId];
+  for (let i = 0; i < prodEntries.length; i += 1) {
+    result[prodEntries[i][0]] = prodEntries[i][1];
+  }
+
+  for (let i = 0; i < BUILDING_PROD_UPGRADES.length; i += 1) {
+    const [upgradeId, def] = BUILDING_PROD_UPGRADES[i];
+    if (state.upgrades?.[upgradeId] !== true) continue;
+    const extra = def.buildingProductionBonus?.[buildingId];
+    if (!extra) continue;
+    for (const resourceId in extra) {
+      result[resourceId] = roundResource((result[resourceId] ?? 0) + extra[resourceId]);
+    }
+  }
+
+  return result;
+}
+
+/**
+ * Compute additive craft output multiplier from Workshops and similar buildings.
+ */
+export function getCraftMultiplier(state) {
+  let mult = 1;
+  for (let i = 0; i < CRAFT_BONUS_BUILDINGS.length; i += 1) {
+    const [buildingId, def] = CRAFT_BONUS_BUILDINGS[i];
+    const count = state.buildings?.[buildingId] ?? 0;
+    if (count > 0) {
+      mult += count * def.craftBonus;
+    }
+  }
+  return roundResource(mult);
+}
+
+/**
+ * Compute effective recipe input costs after purchased upgrade modifiers.
+ */
+export function getRecipeInputs(state, recipeId) {
+  const recipe = RECIPES[recipeId];
+  if (!recipe) return {};
+
+  let factor = 1;
+  for (let i = 0; i < RECIPE_INPUT_UPGRADES.length; i += 1) {
+    const [upgradeId, def] = RECIPE_INPUT_UPGRADES[i];
+    if (state.upgrades?.[upgradeId] !== true) continue;
+    const mult = def.recipeInputMultiplier?.[recipeId];
+    if (typeof mult === 'number' && Number.isFinite(mult) && mult > 0) {
+      factor *= mult;
+    }
+  }
+
+  const inputs = {};
+  const entries = RECIPE_INPUT_ENTRIES[recipeId];
+  for (let i = 0; i < entries.length; i += 1) {
+    inputs[entries[i][0]] = roundResource(entries[i][1] * factor);
+  }
+  return inputs;
+}
+
+/**
+ * Compute effective recipe outputs after craft effectiveness multipliers.
+ */
+export function getRecipeOutputs(state, recipeId, derived = null) {
+  const recipe = RECIPES[recipeId];
+  if (!recipe) return {};
+
+  const craftMultiplier = derived?.craftMultiplier ?? getCraftMultiplier(state);
+  const outputs = {};
+  const entries = RECIPE_OUTPUT_ENTRIES[recipeId];
+  for (let i = 0; i < entries.length; i += 1) {
+    outputs[entries[i][0]] = roundResource(entries[i][1] * craftMultiplier);
+  }
+  return outputs;
+}
+
+/**
+ * Compute per-job output multipliers from purchased upgrades.
+ */
+export function getJobMultipliers(state) {
+  const multipliers = {};
+  for (let i = 0; i < JOB_IDS.length; i += 1) {
+    multipliers[JOB_IDS[i]] = 1;
+  }
+
+  for (let i = 0; i < JOB_MULT_UPGRADES.length; i += 1) {
+    const [upgradeId, def] = JOB_MULT_UPGRADES[i];
+    if (state.upgrades?.[upgradeId] !== true) continue;
+    const map = def.jobMultiplier;
+    for (const jobId in map) {
+      multipliers[jobId] = roundResource((multipliers[jobId] ?? 1) + map[jobId]);
+    }
+  }
+
+  return multipliers;
+}
+
+/**
+ * Compute effective yields for `expeditionId` after purchased upgrade modifiers.
+ */
+export function getExpeditionYields(state, expeditionId) {
+  const expedition = EXPEDITIONS[expeditionId];
+  if (!expedition) return {};
+
+  let mult = 1;
+  for (let i = 0; i < EXPEDITION_YIELD_UPGRADES.length; i += 1) {
+    const [upgradeId, def] = EXPEDITION_YIELD_UPGRADES[i];
+    if (state.upgrades?.[upgradeId] !== true) continue;
+    const bonus = def.expeditionYieldMultiplier?.[expeditionId] ?? 0;
+    if (bonus !== 0) {
+      mult += bonus;
+    }
+  }
+  mult = roundResource(mult);
+
+  const yields = {};
+  const entries = EXPEDITION_YIELD_ENTRIES[expeditionId];
+  for (let i = 0; i < entries.length; i += 1) {
+    yields[entries[i][0]] = roundResource(entries[i][1] * mult);
+  }
+  return yields;
+}
+
+/**
+ * Compute passive cap bonus details for a cap-bonus resource (such as Compendiums -> Science).
+ */
+export function getResourceCapBonusDetails(state, sourceResourceId, baseTargetCap = null) {
+  const def = RESOURCES[sourceResourceId];
+  const targetResource = def?.capBonus?.resource ?? 'science';
+  const perUnit = def?.capBonus?.perUnit ?? def?.scienceCapBonusPerUnit ?? COMPENDIUM_SCIENCE_CAP_PER_UNIT;
+  const maxRatio = def?.capBonus?.maxRatio ?? COMPENDIUM_SCIENCE_CAP_MAX_RATIO;
+
+  let resolvedTargetCap = baseTargetCap;
+  if (resolvedTargetCap === null || resolvedTargetCap === undefined) {
+    resolvedTargetCap = RESOURCES[targetResource]?.baseCap ?? 0;
+    for (let i = 0; i < STORAGE_BUILDINGS.length; i += 1) {
+      const [buildingId, entries] = STORAGE_BUILDINGS[i];
+      const count = state.buildings?.[buildingId] ?? 0;
+      if (count <= 0) continue;
+      const storageMult = getBuildingStorageMultiplier(state, buildingId);
+      for (let j = 0; j < entries.length; j += 1) {
+        if (entries[j][0] === targetResource) {
+          resolvedTargetCap = roundResource(resolvedTargetCap + count * entries[j][1] * storageMult);
+        }
+      }
+    }
+  }
+
+  const wholeUnits = Math.floor(Math.max(0, state.resources?.[sourceResourceId] ?? 0) + EPSILON);
+  const rawBonus = roundResource(wholeUnits * perUnit);
+  const maxBonus = roundResource(Math.max(0, resolvedTargetCap) * maxRatio);
+  const bonus = Math.min(rawBonus, maxBonus);
+  return { count: wholeUnits, rawBonus, maxBonus, bonus, targetResource, perUnit, maxRatio };
+}
+
+/**
+ * Compute Compendium passive Science storage cap details.
+ * Grants +10 Max Science per whole Compendium, capped at +100% of building Science cap.
+ */
+export function getCompendiumScienceCapDetails(state, buildingScienceCap = null) {
+  const { count, rawBonus, maxBonus, bonus } = getResourceCapBonusDetails(
+    state,
+    'compendium',
+    buildingScienceCap,
+  );
+  return { count, rawBonus, maxBonus, bonus };
+}
+
+/**
+ * Compute storage caps for all defined resources.
+ */
+export function getResourceCaps(state) {
+  const caps = {};
+  for (let i = 0; i < RESOURCE_ENTRIES.length; i += 1) {
+    const [id, def] = RESOURCE_ENTRIES[i];
+    caps[id] = def.baseCap === null || def.baseCap === undefined ? Infinity : def.baseCap;
+  }
+
+  for (let i = 0; i < STORAGE_BUILDINGS.length; i += 1) {
+    const [buildingId, entries] = STORAGE_BUILDINGS[i];
+    const count = state.buildings?.[buildingId] ?? 0;
+    if (count <= 0) continue;
+    const storageMult = getBuildingStorageMultiplier(state, buildingId);
+
+    for (let j = 0; j < entries.length; j += 1) {
+      const [resourceId, bonus] = entries[j];
+      if (Number.isFinite(caps[resourceId])) {
+        caps[resourceId] = roundResource(caps[resourceId] + count * bonus * storageMult);
+      }
+    }
+  }
+
+  for (let i = 0; i < CAP_BONUS_RESOURCES.length; i += 1) {
+    const entry = CAP_BONUS_RESOURCES[i];
+    const baseTargetCap = caps[entry.targetResource];
+    if (!Number.isFinite(baseTargetCap)) continue;
+    const bonus = getResourceCapBonusDetails(state, entry.id, baseTargetCap).bonus;
+    if (bonus > 0) {
+      caps[entry.targetResource] = roundResource(caps[entry.targetResource] + bonus);
+    }
+  }
+
+  return caps;
+}
+
+/**
+ * Return active luxury resource definitions currently stocked in `state`.
+ */
+export function getActiveLuxuries(state) {
+  const active = [];
+  for (let i = 0; i < LUXURY_RESOURCES.length; i += 1) {
+    const def = LUXURY_RESOURCES[i];
+    if ((state.resources?.[def.id] ?? 0) > EPSILON) {
+      active.push(def);
+    }
+  }
+  return active;
+}
+
+/**
+ * Return a compact string key identifying which luxury resources are currently active.
+ */
+export function getActiveLuxuryMask(state) {
+  let mask = '';
+  for (let i = 0; i < LUXURY_RESOURCES.length; i += 1) {
+    const id = LUXURY_RESOURCES[i].id;
+    if ((state.resources?.[id] ?? 0) > EPSILON) {
+      mask += `${id},`;
+    }
+  }
+  return mask;
+}
+
+/**
+ * Compute fractional reduction in overpopulation morale penalty from civic buildings,
+ * soft-capped at MORALE_PENALTY_REDUCTION_SOFT_CAP.
+ */
+export function getMoralePenaltyReduction(state) {
+  let raw = 0;
+  for (let i = 0; i < MORALE_PENALTY_BUILDINGS.length; i += 1) {
+    const [buildingId, def] = MORALE_PENALTY_BUILDINGS[i];
+    const count = state.buildings?.[buildingId] ?? 0;
+    if (count > 0) {
+      raw += count * def.moralePenaltyReduction;
+    }
+  }
+  return applySoftCap(raw, MORALE_PENALTY_REDUCTION_SOFT_CAP);
+}
+
+/**
+ * Compute overpopulation morale penalty above OVERPOPULATION_FREE_SETTLERS.
+ */
+export function getOverpopulationMoralePenalty(state, derived = null) {
+  const population = derived?.population ?? getPopulation(state);
+  const extra = Math.max(0, population - OVERPOPULATION_FREE_SETTLERS);
+  if (extra <= 0) return 0;
+
+  const reduction = derived?.moralePenaltyReduction ?? getMoralePenaltyReduction(state);
+  return roundResource(extra * OVERPOPULATION_MORALE_PENALTY_PER_SETTLER * (1 - reduction));
+}
+
+/**
+ * Compute flat morale bonus from civic buildings such as Temples.
+ */
+export function getBuildingMoraleBonus(state) {
+  let bonus = 0;
+  for (let i = 0; i < MORALE_BONUS_BUILDINGS.length; i += 1) {
+    const [buildingId, def] = MORALE_BONUS_BUILDINGS[i];
+    const count = state.buildings?.[buildingId] ?? 0;
+    if (count > 0) {
+      bonus += count * def.moraleBonus;
+    }
+  }
+  return roundResource(bonus);
+}
+
+/**
+ * Compute current settlement morale multiplier from base morale, stocked luxuries,
+ * civic morale buildings, and mitigated overpopulation penalty, clamped at MIN_MORALE.
+ */
+export function getMorale(state, derived = null) {
+  let morale = BASE_MORALE;
+  for (let i = 0; i < LUXURY_RESOURCES.length; i += 1) {
+    const def = LUXURY_RESOURCES[i];
+    if ((state.resources?.[def.id] ?? 0) > EPSILON) {
+      morale += def.moraleBonus ?? 0;
+    }
+  }
+  morale += derived?.buildingMoraleBonus ?? getBuildingMoraleBonus(state);
+  const penalty = getOverpopulationMoralePenalty(state, derived);
+  return Math.max(MIN_MORALE, roundResource(morale - penalty));
+}
+
+/**
+ * Compute additive production multipliers for all defined resources.
+ */
+export function getResourceMultipliers(state) {
+  const multipliers = {};
+  for (let i = 0; i < RESOURCE_IDS.length; i += 1) {
+    multipliers[RESOURCE_IDS[i]] = 1;
+  }
+
+  for (let i = 0; i < MULTIPLIER_BUILDINGS.length; i += 1) {
+    const [buildingId, entries] = MULTIPLIER_BUILDINGS[i];
+    const count = state.buildings?.[buildingId] ?? 0;
+    if (count <= 0) continue;
+    const effectMult = getBuildingEffectMultiplier(state, buildingId);
+
+    for (let j = 0; j < entries.length; j += 1) {
+      const [resourceId, bonus] = entries[j];
+      multipliers[resourceId] = roundResource(
+        (multipliers[resourceId] ?? 1) + count * bonus * effectMult,
+      );
+    }
+  }
+
+  return multipliers;
+}
+
+/**
+ * Compute fractional reduction in settler food upkeep from grazing buildings,
+ * scaling linearly up to FOOD_UPKEEP_REDUCTION_SOFT_CAP and asymptotically toward 1 beyond it.
+ */
+export function getFoodUpkeepReduction(state) {
+  let raw = 0;
+  for (let i = 0; i < FOOD_UPKEEP_BUILDINGS.length; i += 1) {
+    const [buildingId, def] = FOOD_UPKEEP_BUILDINGS[i];
+    const count = state.buildings?.[buildingId] ?? 0;
+    if (count > 0) {
+      raw += count * def.foodUpkeepReduction;
+    }
+  }
+  return applySoftCap(raw, FOOD_UPKEEP_REDUCTION_SOFT_CAP);
+}
+
+/**
+ * Compute fractional reduction in settler luxury upkeep from trade buildings,
+ * soft-capped at LUXURY_UPKEEP_REDUCTION_SOFT_CAP.
+ */
+export function getLuxuryUpkeepReduction(state) {
+  let raw = 0;
+  for (let i = 0; i < LUXURY_UPKEEP_BUILDINGS.length; i += 1) {
+    const [buildingId, def] = LUXURY_UPKEEP_BUILDINGS[i];
+    const count = state.buildings?.[buildingId] ?? 0;
+    if (count > 0) {
+      raw += count * def.luxuryUpkeepReduction;
+    }
+  }
+  return applySoftCap(raw, LUXURY_UPKEEP_REDUCTION_SOFT_CAP);
+}
+
+/**
+ * Compute effective per-settler food upkeep per second after applying building reductions.
+ */
+export function getSettlerFoodUpkeepPerSecond(state, derived = null) {
+  const reduction = derived?.foodUpkeepReduction ?? getFoodUpkeepReduction(state);
+  return roundResource(SETTLER_FOOD_UPKEEP_PER_SECOND * (1 - reduction));
+}
+
+/**
+ * Return true if `buildingId` supports toggling active units on/off.
+ */
+export function isToggleableBuilding(buildingId) {
+  return BUILDINGS[buildingId]?.toggleable === true;
+}
+
+/**
+ * Check whether `buildingId` has room under resource caps (or negative base rate)
+ * for at least one of its positive outputs.
+ */
+export function hasBuildingOutputRoom(state, buildingId, derived = null) {
+  const production =
+    derived?.buildingProd?.[buildingId] ?? getBuildingProductionPerSecond(state, buildingId);
+
+  let hasPositive = false;
+  const caps = derived?.caps ?? getResourceCaps(state);
+  const baseRates = derived?.baseRates ?? null;
+  for (const resourceId in production) {
+    const gain = production[resourceId];
+    if (gain <= 0) continue;
+    hasPositive = true;
+    const cap = caps[resourceId] ?? Infinity;
+    if (!Number.isFinite(cap)) {
+      return true;
+    }
+    const current = state.resources?.[resourceId] ?? 0;
+    if (current < cap - EPSILON) {
+      return true;
+    }
+    if (baseRates && (baseRates[resourceId] ?? 0) < -EPSILON) {
+      return true;
+    }
+  }
+  return hasPositive ? false : false;
+}
+
+export function getBaseResourceRates(state, derived = null) {
+  const buildingProd = {};
+  const jobProd = {};
+  for (let i = 0; i < RESOURCE_IDS.length; i += 1) {
+    const id = RESOURCE_IDS[i];
+    buildingProd[id] = 0;
+    jobProd[id] = 0;
+  }
+
+  for (let i = 0; i < STATIC_PROD_BUILDINGS.length; i += 1) {
+    const [buildingId] = STATIC_PROD_BUILDINGS[i];
+    const count = state.buildings?.[buildingId] ?? 0;
+    if (count <= 0) continue;
+
+    const prodMap =
+      derived?.buildingProd?.[buildingId] ?? getBuildingProductionPerSecond(state, buildingId);
+    for (const resourceId in prodMap) {
+      buildingProd[resourceId] = roundResource(
+        (buildingProd[resourceId] ?? 0) + count * prodMap[resourceId],
+      );
+    }
+  }
+
+  const jobMultipliers = derived?.jobMultipliers ?? getJobMultipliers(state);
+  for (let i = 0; i < JOB_ENTRIES.length; i += 1) {
+    const [jobId, prodEntries] = JOB_ENTRIES[i];
+    const count = state.jobs?.[jobId] ?? 0;
+    if (count <= 0) continue;
+    const jobMult = jobMultipliers[jobId] ?? 1;
+
+    for (let j = 0; j < prodEntries.length; j += 1) {
+      const [resourceId, perSecond] = prodEntries[j];
+      jobProd[resourceId] = roundResource(
+        (jobProd[resourceId] ?? 0) + count * perSecond * jobMult,
+      );
+    }
+  }
+
+  const population = derived?.population ?? getPopulation(state);
+  const morale = derived?.morale ?? getMorale(state, { population });
+  const multipliers = derived?.multipliers ?? getResourceMultipliers(state);
+  const rates = {};
+  for (let i = 0; i < RESOURCE_IDS.length; i += 1) {
+    const id = RESOURCE_IDS[i];
+    const combined = (buildingProd[id] ?? 0) + (jobProd[id] ?? 0) * morale;
+    rates[id] = roundResource(combined * (multipliers[id] ?? 1));
+  }
+
+  if (population > 0) {
+    const foodUpkeepPerSettler = getSettlerFoodUpkeepPerSecond(state, derived);
+    rates.food = roundResource((rates.food ?? 0) - population * foodUpkeepPerSettler);
+
+    const luxuryReduction = derived?.luxuryUpkeepReduction ?? getLuxuryUpkeepReduction(state);
+    for (let i = 0; i < LUXURY_RESOURCES.length; i += 1) {
+      const def = LUXURY_RESOURCES[i];
+      if (
+        (def.upkeepPerSettlerPerSecond ?? 0) > 0 &&
+        (state.resources?.[def.id] ?? 0) > EPSILON
+      ) {
+        rates[def.id] = roundResource(
+          (rates[def.id] ?? 0) - population * def.upkeepPerSettlerPerSecond * (1 - luxuryReduction),
+        );
+      }
+    }
+  }
+
+  return rates;
+}
+
+/**
+ * Compute the maximum number of active units of `buildingId` sustainable
+ * solely from pre-converter net input production rates.
+ */
+export function getMaxSustainableActiveBuildings(state, buildingId, baseRates = null) {
+  const building = BUILDINGS[buildingId];
+  if (!building || building.toggleable !== true) return 0;
+
+  const owned = Math.max(0, state.buildings?.[buildingId] ?? 0);
+  if (owned <= 0) return 0;
+
+  const rates = baseRates ?? getBaseResourceRates(state);
+  let maxUnits = owned;
+  const consEntries = BUILDING_CONSUMPTION_ENTRIES[buildingId];
+  for (let i = 0; i < consEntries.length; i += 1) {
+    const [resourceId, perUnit] = consEntries[i];
+    if (perUnit <= 0) continue;
+    const availRate = rates[resourceId] ?? 0;
+    if (availRate < -EPSILON) {
+      return 0;
+    }
+    maxUnits = Math.min(maxUnits, Math.floor((availRate + EPSILON) / perUnit));
+  }
+  return Math.max(0, maxUnits);
+}
+
+export function isConverterStarving(state, def, active, rates) {
+  const consEntries = BUILDING_CONSUMPTION_ENTRIES[def.id];
+  for (let i = 0; i < consEntries.length; i += 1) {
+    const [resourceId, perUnit] = consEntries[i];
+    if (perUnit <= 0) continue;
+    const netPerTick = ((rates[resourceId] ?? 0) - active * perUnit) / TICKS_PER_SECOND;
+    if ((state.resources?.[resourceId] ?? 0) + netPerTick < -EPSILON) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function applyConverterRates(rates, def, units, multipliers, prodMap = null) {
+  const consEntries = BUILDING_CONSUMPTION_ENTRIES[def.id];
+  for (let i = 0; i < consEntries.length; i += 1) {
+    const [resourceId, perUnit] = consEntries[i];
+    if (perUnit <= 0) continue;
+    rates[resourceId] = roundResource((rates[resourceId] ?? 0) - units * perUnit);
+  }
+  const prod = prodMap ?? def.productionPerSecond;
+  if (prod) {
+    for (const resourceId in prod) {
+      const perSecond = prod[resourceId];
+      if (perSecond <= 0) continue;
+      rates[resourceId] = roundResource(
+        (rates[resourceId] ?? 0) + units * perSecond * (multipliers[resourceId] ?? 1),
+      );
+    }
+  }
+}
+
+/**
+ * Compute net per-second production rates for all defined resources.
+ */
+export function getResourceRates(state, derived = null) {
+  const rates = derived?.baseRates
+    ? { ...derived.baseRates }
+    : getBaseResourceRates(state, derived);
+  if (TOGGLEABLE_BUILDING_IDS.length === 0) {
+    return rates;
+  }
+
+  const caps = derived?.caps ?? getResourceCaps(state);
+  const multipliers = derived?.multipliers ?? getResourceMultipliers(state);
+  const buildingProdCache = derived?.buildingProd ?? null;
+
+  for (let i = 0; i < TOGGLEABLE_BUILDING_IDS.length; i += 1) {
+    const buildingId = TOGGLEABLE_BUILDING_IDS[i];
+    const def = BUILDINGS[buildingId];
+    const owned = Math.max(0, state.buildings?.[buildingId] ?? 0);
+    const active = clamp(state.activeBuildings?.[buildingId] ?? 0, 0, owned);
+    if (active <= 0) continue;
+    if (!hasBuildingOutputRoom(state, buildingId, { caps, baseRates: rates, buildingProd: buildingProdCache })) {
+      continue;
+    }
+
+    const effectiveActive = isConverterStarving(state, def, active, rates)
+      ? Math.min(active, getMaxSustainableActiveBuildings(state, buildingId, rates))
+      : active;
+    if (effectiveActive <= 0) continue;
+
+    applyConverterRates(
+      rates,
+      def,
+      effectiveActive,
+      multipliers,
+      buildingProdCache?.[buildingId] ?? getBuildingProductionPerSecond(state, buildingId),
+    );
+  }
+
+  return rates;
+}
+
+/**
+ * Compute seconds remaining until a resource reaches its storage cap,
+ * returning 0 if full or null if the resource has no finite positive cap or positive rate.
+ */
+export function getTimeToCapSeconds(state, resourceId, derived = null) {
+  const amount = state.resources?.[resourceId] ?? 0;
+  const cap = (derived?.caps ?? getResourceCaps(state))[resourceId];
+  const rate = (derived?.rates ?? getResourceRates(state))[resourceId] ?? 0;
+
+  if (!Number.isFinite(cap) || cap <= 0) {
+    return null;
+  }
+
+  const remaining = cap - amount;
+  if (remaining <= 1e-6) {
+    return 0;
+  }
+  if (rate <= 0) {
+    return null;
+  }
+
+  return remaining / rate;
+}
+
+/**
+ * Compute seconds remaining until a resource is depleted under a negative rate,
+ * returning 0 if already empty or null if the rate is non-negative.
+ */
+export function getTimeToEmptySeconds(state, resourceId, derived = null) {
+  const amount = state.resources?.[resourceId] ?? 0;
+  const rate = (derived?.rates ?? getResourceRates(state))[resourceId] ?? 0;
+
+  if (rate >= 0) {
+    return null;
+  }
+  if (amount <= 1e-6) {
+    return 0;
+  }
+
+  return amount / -rate;
+}
+
+/**
+ * Compute time remaining until `cost` is affordable given current caps and rates.
+ * Returns { status: 'ready' | 'waiting' | 'stalled' | 'capped', seconds: number | null }.
+ */
+export function getTimeToAfford(state, cost, derived = null) {
+  const caps = derived?.caps ?? getResourceCaps(state);
+  const rates = derived?.rates ?? getResourceRates(state);
+
+  let maxSeconds = 0;
+  let capped = false;
+  let stalled = false;
+
+  for (const resourceId in cost) {
+    const required = cost[resourceId];
+    const available = state.resources?.[resourceId] ?? 0;
+    const deficit = required - available;
+    if (deficit <= EPSILON) continue;
+
+    const cap = caps[resourceId];
+    if (Number.isFinite(cap) && required > cap + EPSILON) {
+      capped = true;
+      continue;
+    }
+
+    const rate = rates[resourceId] ?? 0;
+    if (rate <= 0) {
+      stalled = true;
+      continue;
+    }
+
+    maxSeconds = Math.max(maxSeconds, deficit / rate);
+  }
+
+  if (capped) {
+    return { status: 'capped', seconds: null };
+  }
+  if (stalled) {
+    return { status: 'stalled', seconds: null };
+  }
+  if (maxSeconds === 0) {
+    return { status: 'ready', seconds: 0 };
+  }
+  return { status: 'waiting', seconds: maxSeconds };
+}
+
+/**
+ * Compute the maximum number of units of `buildingId` purchasable under current resource caps,
+ * or null if the building cost is not bounded by any finite resource cap.
+ */
+export function getBuildingMaxCount(state, buildingId, derived = null) {
+  const building = BUILDINGS[buildingId];
+  if (!building) {
+    throw new Error(`Unknown building: ${buildingId}`);
+  }
+
+  const currentCaps = derived?.caps ?? getResourceCaps(state);
+  const baseEntries = BUILDING_BASE_COST_ENTRIES[buildingId];
+  let hasBoundedCost = false;
+  for (let i = 0; i < baseEntries.length; i += 1) {
+    const [resourceId, baseAmount] = baseEntries[i];
+    if (baseAmount > 0 && Number.isFinite(currentCaps[resourceId])) {
+      hasBoundedCost = true;
+      break;
+    }
+  }
+  if (!hasBoundedCost) {
+    return null;
+  }
+
+  const owned = state.buildings?.[buildingId] ?? 0;
+  const storageMult = getBuildingStorageMultiplier(state, buildingId);
+  const baseCapsWithoutSelf = {};
+  for (let i = 0; i < baseEntries.length; i += 1) {
+    const resourceId = baseEntries[i][0];
+    const currentCap = currentCaps[resourceId];
+    if (!Number.isFinite(currentCap)) {
+      baseCapsWithoutSelf[resourceId] = Infinity;
+    } else {
+      const selfBonus = (building.storageBonus?.[resourceId] ?? 0) * storageMult;
+      baseCapsWithoutSelf[resourceId] = Math.max(0, roundResource(currentCap - owned * selfBonus));
+    }
+  }
+
+  for (let count = 0; ; count += 1) {
+    const cost = getBuildingCost(buildingId, count, state);
+    for (const resourceId in cost) {
+      const required = cost[resourceId];
+      const baseCap = baseCapsWithoutSelf[resourceId];
+      if (Number.isFinite(baseCap)) {
+        const selfBonus = (building.storageBonus?.[resourceId] ?? 0) * storageMult;
+        const capAtCount = Math.max(0, roundResource(baseCap + count * selfBonus));
+        if (required > capAtCount + EPSILON) {
+          return count;
+        }
+      }
+    }
+    if (building.costRatio <= 1) {
+      return null;
+    }
+  }
+}
+
+/**
+ * Compute total time remaining to reach the cap-limited maximum count of `buildingId`.
+ * Returns { status: 'waiting' | 'maxed' | 'stalled' | 'unbounded', seconds: number | null, maxCount: number | null }.
+ */
+export function getTimeToMaxBuilding(state, buildingId, derived = null) {
+  const building = BUILDINGS[buildingId];
+  if (!building) {
+    throw new Error(`Unknown building: ${buildingId}`);
+  }
+
+  const maxCount =
+    derived?.maxCount !== undefined
+      ? derived.maxCount
+      : getBuildingMaxCount(state, buildingId, derived);
+  if (maxCount === null) {
+    return { status: 'unbounded', seconds: null, maxCount: null };
+  }
+
+  const initialOwned = state.buildings?.[buildingId] ?? 0;
+  const simState = cloneState(state);
+  let totalSeconds = 0;
+
+  while ((simState.buildings[buildingId] ?? 0) < maxCount) {
+    const owned = simState.buildings[buildingId] ?? 0;
+    const cost = getBuildingCost(buildingId, owned, simState);
+    const isInitial = totalSeconds === 0 && owned === initialOwned;
+    const simCaps = isInitial && derived?.caps ? derived.caps : getResourceCaps(simState);
+    const simRates = isInitial && derived?.rates ? derived.rates : getResourceRates(simState);
+    const afford = getTimeToAfford(simState, cost, { caps: simCaps, rates: simRates });
+
+    if (afford.status === 'capped') {
+      break;
+    }
+    if (afford.status === 'stalled') {
+      return { status: 'stalled', seconds: null, maxCount };
+    }
+    if (afford.status === 'waiting' && afford.seconds > 0) {
+      for (const resourceId in simRates) {
+        const rate = simRates[resourceId];
+        const before = simState.resources[resourceId] ?? 0;
+        const cap = simCaps[resourceId] ?? Infinity;
+        simState.resources[resourceId] = clamp(before + rate * afford.seconds, 0, cap);
+      }
+      totalSeconds += afford.seconds;
+    }
+
+    for (const resourceId in cost) {
+      const before = simState.resources[resourceId] ?? 0;
+      simState.resources[resourceId] = Math.max(0, before - cost[resourceId]);
+    }
+    simState.buildings[buildingId] = owned + 1;
+  }
+
+  if (totalSeconds <= EPSILON) {
+    return { status: 'maxed', seconds: 0, maxCount };
+  }
+  return { status: 'waiting', seconds: totalSeconds, maxCount };
+}
+
+/**
+ * Compute normalized bottleneck affordability progress in [0, 1] for `cost`.
+ */
+export function getCostProgress(state, cost) {
+  let minRatio = 1;
+  for (const resourceId in cost) {
+    const required = cost[resourceId];
+    if (required <= 0) continue;
+    const available = state.resources?.[resourceId] ?? 0;
+    minRatio = Math.min(minRatio, clamp(available / required, 0, 1));
+  }
+  return minRatio;
+}
+
+/**
+ * Compute count-based progress in [0, 1] toward the cap-limited maximum of `buildingId`,
+ * incorporating fractional affordability progress toward the next unit, or null if unbounded.
+ */
+export function getBuildingMaxProgress(state, buildingId, derived = null) {
+  const building = BUILDINGS[buildingId];
+  if (!building) {
+    throw new Error(`Unknown building: ${buildingId}`);
+  }
+
+  const maxCount =
+    derived?.maxCount !== undefined
+      ? derived.maxCount
+      : getBuildingMaxCount(state, buildingId, derived);
+  if (maxCount === null) {
+    return null;
+  }
+
+  const owned = state.buildings?.[buildingId] ?? 0;
+  if (maxCount <= 0 || owned >= maxCount) {
+    return 1;
+  }
+
+  const nextProgress =
+    derived?.nextProgress !== undefined
+      ? derived.nextProgress
+      : getCostProgress(state, getBuildingCost(buildingId, owned, state));
+  return clamp((owned + nextProgress) / maxCount, 0, 1);
+}
+
+/**
+ * Check whether the current state has enough resources to pay `cost`.
+ */
+export function canAfford(state, cost) {
+  for (const resourceId in cost) {
+    const available = state.resources?.[resourceId] ?? 0;
+    if (available + EPSILON < cost[resourceId]) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Check whether `recipeId` has room under resource caps for at least one output.
+ */
+export function hasRecipeOutputRoom(state, recipeId, derived = null) {
+  const recipe = RECIPES[recipeId];
+  if (!recipe) return false;
+
+  const caps = derived?.caps ?? getResourceCaps(state);
+  const outputs = derived?.recipeOutputs?.[recipeId] ?? getRecipeOutputs(state, recipeId, derived);
+  for (const resourceId in outputs) {
+    if (outputs[resourceId] <= 0) continue;
+    const current = state.resources?.[resourceId] ?? 0;
+    const cap = caps[resourceId] ?? Infinity;
+    if (current < cap - EPSILON) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Check whether `recipeId` is unlocked in the given state.
+ */
+export function isRecipeUnlocked(state, recipeId) {
+  const recipe = RECIPES[recipeId];
+  if (!recipe) return false;
+  return isRequirementMet(state, recipe.requires);
+}
+
+/**
+ * Compute maximum number of times `recipeId` can currently be crafted in bulk.
+ */
+export function getMaxCraftCount(state, recipeId, derived = null) {
+  const recipe = RECIPES[recipeId];
+  if (!recipe || !isRecipeUnlocked(state, recipeId)) return 0;
+
+  const caps = derived?.caps ?? getResourceCaps(state);
+  if (
+    !hasRecipeOutputRoom(state, recipeId, {
+      caps,
+      recipeOutputs: derived?.recipeOutputs,
+      craftMultiplier: derived?.craftMultiplier,
+    })
+  ) {
+    return 0;
+  }
+
+  const inputs = derived?.recipeInputs?.[recipeId] ?? getRecipeInputs(state, recipeId);
+  let maxByInputs = Infinity;
+  for (const resourceId in inputs) {
+    const required = inputs[resourceId];
+    if (required <= 0) continue;
+    const available = state.resources?.[resourceId] ?? 0;
+    maxByInputs = Math.min(maxByInputs, Math.floor((available + EPSILON) / required));
+  }
+  if (!Number.isFinite(maxByInputs) || maxByInputs <= 0) {
+    return 0;
+  }
+
+  const outputs = derived?.recipeOutputs?.[recipeId] ?? getRecipeOutputs(state, recipeId, derived);
+  let allOutputsCapped = true;
+  let maxByRoom = 0;
+  for (const resourceId in outputs) {
+    const gain = outputs[resourceId];
+    if (gain <= 0) continue;
+    const cap = caps[resourceId] ?? Infinity;
+    if (!Number.isFinite(cap)) {
+      allOutputsCapped = false;
+      break;
+    }
+    const current = state.resources?.[resourceId] ?? 0;
+    const room = Math.max(0, cap - current - EPSILON);
+    if (room > 0) {
+      maxByRoom = Math.max(maxByRoom, Math.ceil(room / gain));
+    }
+  }
+
+  return allOutputsCapped ? Math.min(maxByInputs, maxByRoom) : maxByInputs;
+}
+
+/**
+ * Check whether `recipeId` can be crafted with current unlock status, resources, and storage room.
+ */
+export function canCraftRecipe(state, recipeId, derived = null) {
+  const recipe = RECIPES[recipeId];
+  if (!recipe) return false;
+  const inputs = derived?.recipeInputs?.[recipeId] ?? getRecipeInputs(state, recipeId);
+  return (
+    isRecipeUnlocked(state, recipeId) &&
+    canAfford(state, inputs) &&
+    hasRecipeOutputRoom(state, recipeId, derived)
+  );
+}
+
+/**
+ * Check whether `expeditionId` is unlocked in the given state.
+ */
+export function isExpeditionUnlocked(state, expeditionId) {
+  const expedition = EXPEDITIONS[expeditionId];
+  if (!expedition) return false;
+  return isRequirementMet(state, expedition.requires);
+}
+
+/**
+ * Check whether `expeditionId` has room under resource caps for at least one yield.
+ */
+export function hasExpeditionOutputRoom(state, expeditionId, derived = null) {
+  const expedition = EXPEDITIONS[expeditionId];
+  if (!expedition) return false;
+
+  const caps = derived?.caps ?? getResourceCaps(state);
+  const yields = EXPEDITION_YIELD_ENTRIES[expeditionId];
+  for (let i = 0; i < yields.length; i += 1) {
+    const [resourceId, gain] = yields[i];
+    if (gain <= 0) continue;
+    const cap = caps[resourceId] ?? Infinity;
+    if (!Number.isFinite(cap)) {
+      return true;
+    }
+    const current = state.resources?.[resourceId] ?? 0;
+    if (current < cap - EPSILON) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Check whether `expeditionId` is unlocked, affordable, and has storage room for yields.
+ */
+export function canLaunchExpedition(state, expeditionId, derived = null) {
+  const expedition = EXPEDITIONS[expeditionId];
+  if (!expedition) return false;
+  return (
+    isExpeditionUnlocked(state, expeditionId) &&
+    canAfford(state, expedition.cost) &&
+    hasExpeditionOutputRoom(state, expeditionId, derived)
+  );
+}

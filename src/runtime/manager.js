@@ -1,5 +1,11 @@
 import { RESOURCES, TICK_DURATION_MS, TICKS_PER_SECOND } from '../engine/definitions.js';
-import { createDefaultAutoplay, createInitialState, fastForward as fastForwardState, tick } from '../engine/simulation.js';
+import { roundResource } from '../engine/math.js';
+import {
+  createDefaultAutoplay,
+  createInitialState,
+  fastForward as fastForwardState,
+  stepTicks,
+} from '../engine/simulation.js';
 
 export const DEFAULT_TIMELINE_SPEED = 1;
 export const TIMELINE_SPEED_OPTIONS = Object.freeze([1, 2, 5, 10, 100]);
@@ -240,16 +246,15 @@ export function createTimelineManager(initialWorkspace = createInitialWorkspace(
         pendingActionsByTimeline.delete(timeline.id);
       }
 
-      for (let step = 0; step < timeline.speed; step += 1) {
-        const stepActions = step === 0 ? queuedActions : [];
-        const result = tick(timeline.state, stepActions, timeline.autoplay);
-        timeline.state = result.state;
-        for (const event of result.events) {
-          events.push({
-            ...event,
-            timelineId: timeline.id,
-          });
-        }
+      const result = stepTicks(timeline.state, timeline.speed, queuedActions, timeline.autoplay, {
+        includeTick: true,
+      });
+      timeline.state = result.state;
+      for (const event of result.events) {
+        events.push({
+          ...event,
+          timelineId: timeline.id,
+        });
       }
     }
 
@@ -282,10 +287,7 @@ export function createTimelineManager(initialWorkspace = createInitialWorkspace(
         const after = timeline.state.resources?.[resourceId] ?? 0;
         const rawDelta = after - before;
         if (Math.abs(rawDelta) > 1e-6) {
-          const rounded =
-            Math.abs(rawDelta) >= 1e9
-              ? Math.round(rawDelta * 1e3) / 1e3
-              : Math.round(rawDelta * 1e6) / 1e6;
+          const rounded = roundResource(rawDelta);
           if (rounded !== 0) {
             resourceDeltas[resourceId] = rounded;
           }

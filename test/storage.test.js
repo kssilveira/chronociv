@@ -1595,3 +1595,23 @@ test('sanitizeState and sanitizeAutoplayConfig migrate pre-Machinery saves, stri
   assert.equal(auto.upgrades.deepMining, true);
   assert.equal(auto.upgrades.ironwoodHuts, false);
 });
+
+test('sanitizeState preserves precision safely for large resources (> 1e9) and preserves resource-gated unlocks', () => {
+  const large = sanitizeState({
+    version: 1,
+    tick: 100,
+    resources: { furs: 12345678901.123456, wood: 10 },
+    buildings: { hut: 1 },
+  });
+  assert.equal(large.resources.furs, 12345678901.123);
+  assert.equal(large.buildings.hut, 1);
+
+  // Resource-gated hut when wood >= 1 is preserved on load
+  const gatedHut = sanitizeState({
+    version: 1,
+    tick: 5,
+    resources: { wood: 1 },
+    buildings: { hut: 1 },
+  });
+  assert.equal(gatedHut.buildings.hut, 1);
+});

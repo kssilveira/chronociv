@@ -163,6 +163,61 @@ body {
   display: none;
 }
 
+.tab-conflict-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.65rem 1rem;
+  background: var(--accent-danger-dim);
+  border: 1px solid rgba(217, 107, 107, 0.45);
+  border-radius: var(--radius-md);
+  padding: 0.7rem 1rem;
+}
+
+.tab-conflict-banner[hidden] {
+  display: none;
+}
+
+.tab-conflict-text {
+  font-size: 0.84rem;
+  font-weight: 500;
+  color: var(--text-primary);
+}
+
+.tab-conflict-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.tab-conflict-btn {
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  padding: 0.3rem 0.65rem;
+  cursor: pointer;
+}
+
+.tab-conflict-btn.is-primary {
+  color: var(--bg-canvas);
+  background: var(--accent-amber);
+  border-color: var(--accent-amber);
+}
+
+.tab-conflict-btn:hover {
+  filter: brightness(1.08);
+}
+
+.tab-conflict-btn:focus-visible {
+  outline: 2px solid var(--accent-amber);
+  outline-offset: 2px;
+}
+
 .offline-banner-header {
   display: flex;
   align-items: center;

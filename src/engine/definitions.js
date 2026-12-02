@@ -247,6 +247,11 @@ export const RESOURCES = deepFreeze({
     hiddenWhenEmpty: true,
     crafted: true,
     scienceCapBonusPerUnit: COMPENDIUM_SCIENCE_CAP_PER_UNIT,
+    capBonus: {
+      resource: 'science',
+      perUnit: COMPENDIUM_SCIENCE_CAP_PER_UNIT,
+      maxRatio: COMPENDIUM_SCIENCE_CAP_MAX_RATIO,
+    },
   },
   megalith: {
     id: 'megalith',
@@ -634,6 +639,7 @@ export const RECIPES = deepFreeze({
     id: 'craftSteel',
     name: 'Steel',
     description: 'Smelt iron ingots with coal to forge hardened steel bars.',
+    autoplayPriority: 1,
     requires: {
       buildings: {
         workshop: 1,
@@ -1396,3 +1402,52 @@ export const EXPEDITIONS = deepFreeze({
     },
   },
 });
+
+export const ERAS = deepFreeze([
+  {
+    id: 'era1',
+    roman: 'I',
+    name: 'Dawn Camp',
+    label: 'Era I · Dawn Camp',
+    requires: null,
+  },
+  {
+    id: 'era2',
+    roman: 'II',
+    name: 'Settled Craft',
+    label: 'Era II · Settled Craft',
+    requires: {
+      any: [
+        { technologies: ['agriculture'] },
+        { technologies: ['mining'] },
+        { technologies: ['metalWorking'] },
+      ],
+    },
+  },
+  {
+    id: 'era3',
+    roman: 'III',
+    name: 'Civic & Masonry',
+    label: 'Era III · Civic & Masonry',
+    requires: {
+      any: [
+        { technologies: ['construction'] },
+        { technologies: ['writing'] },
+        { technologies: ['currency'] },
+      ],
+    },
+  },
+  {
+    id: 'era4',
+    roman: 'IV',
+    name: 'Mechanized Age',
+    label: 'Era IV · Mechanized Age',
+    requires: {
+      any: [
+        { technologies: ['engineering'] },
+        { technologies: ['philosophy'] },
+        { technologies: ['machinery'] },
+      ],
+    },
+  },
+]);

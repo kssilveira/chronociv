@@ -7,6 +7,7 @@ import {
   TECHNOLOGIES,
   UPGRADES,
 } from '../engine/definitions.js';
+import { roundResource } from '../engine/math.js';
 import {
   createDefaultAutoplay,
   createInitialState,
@@ -65,12 +66,6 @@ export function sanitizeCraftQuantity(value) {
  */
 export function sanitizeCompactMode(value) {
   return value === true;
-}
-
-const RESOURCE_PRECISION = 1e6;
-
-function roundResource(value) {
-  return Math.round(value * RESOURCE_PRECISION) / RESOURCE_PRECISION;
 }
 
 function getDefaultStorage() {
@@ -146,7 +141,15 @@ export function sanitizeState(raw) {
     buildings[id] = Number.isInteger(count) && count >= 0 ? count : 0;
   }
 
-  const unlockedContext = { ...base, buildings, technologies, upgrades };
+  const rawResources = { ...base.resources };
+  for (const [id] of Object.entries(RESOURCES)) {
+    const value = raw.resources?.[id];
+    if (typeof value === 'number' && Number.isFinite(value)) {
+      rawResources[id] = roundResource(Math.max(0, value));
+    }
+  }
+
+  const unlockedContext = { ...base, resources: rawResources, buildings, technologies, upgrades };
   let changed = true;
   while (changed) {
     changed = false;

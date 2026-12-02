@@ -1,7 +1,6 @@
 import {
   BASE_MORALE,
   BUILDINGS,
-  COMPENDIUM_SCIENCE_CAP_PER_UNIT,
   DAYS_PER_YEAR,
   EXPEDITIONS,
   JOBS,
@@ -20,12 +19,8 @@ import {
   getActiveLuxuries,
   getAutoplaySummary,
   getBuildingCost,
-  getBuildingEffectMultiplier,
   getBuildingMaxProgress,
   getBuildingMoraleBonus,
-  getBuildingProductionPerSecond,
-  getBuildingStorageMultiplier,
-  getCompendiumScienceCapDetails,
   getCostProgress,
   getCraftMultiplier,
   getExpeditionYields,
@@ -40,10 +35,12 @@ import {
   getPopulation,
   getRecipeInputs,
   getRecipeOutputs,
+  getResourceCapBonusDetails,
   getResourceCaps,
   getResourceMultipliers,
   getResourceRates,
   getSettlerFoodUpkeepPerSecond,
+  getSettlementEra,
   getTimeToAfford,
   getTimeToCapSeconds,
   getTimeToEmptySeconds,
@@ -55,7 +52,6 @@ import {
   isExpeditionUnlocked,
   isJobUnlocked,
   isRecipeUnlocked,
-  isRequirementMet,
   isTechResearched,
   isTechUnlocked,
   isUpgradePurchased,
@@ -81,304 +77,35 @@ import {
   sanitizeHideLockedOrMaxByTimeline,
   sanitizeJobQuantity,
 } from '../runtime/storage.js';
+import { createActionCard, updateActionCard } from './action-card.js';
+import { createActivityPanel } from './activity-panel.js';
 import {
-  ACTIVITY_FILTER_OPTIONS,
-  appendActivityEvents,
-  filterActivityEntries,
-  formatActivityEntry,
-} from './activity-log.js';
+  createAutoToggle,
+  decimalFormatter,
+  el,
+  formatAmount,
+  formatBuildingEffect,
+  formatRate,
+  formatRateMap,
+  formatRequirementText,
+  formatResourceList,
+  integerFormatter,
+  isResourceVisible,
+  preciseAmountFormatter,
+  setTooltipMaxStatus,
+  setTooltipStatus,
+  twoDecimalFormatter,
+  upkeepFormatter,
+} from './dom.js';
 import { formatCompact, formatDuration, formatElapsed, formatGameDate } from './format.js';
+import { createOfflineBanner } from './offline-banner.js';
 import { createTooltipController } from './tooltip.js';
 
 const JOB_QUANTITY_ALL_DELTA = Number.MAX_SAFE_INTEGER;
 
-const integerFormatter = new Intl.NumberFormat('en-US', {
-  maximumFractionDigits: 0,
-});
-
-const decimalFormatter = new Intl.NumberFormat('en-US', {
-  minimumFractionDigits: 1,
-  maximumFractionDigits: 1,
-});
-
-const twoDecimalFormatter = new Intl.NumberFormat('en-US', {
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 2,
-});
-
-const preciseAmountFormatter = new Intl.NumberFormat('en-US', {
-  maximumFractionDigits: 2,
-});
-
-const rateFormatter = new Intl.NumberFormat('en-US', {
-  minimumFractionDigits: 1,
-  maximumFractionDigits: 3,
-});
-
-const upkeepFormatter = new Intl.NumberFormat('en-US', {
-  minimumFractionDigits: 1,
-  maximumFractionDigits: 2,
-});
-
-function formatAmount(value, rate, decimals = 1) {
-  const isWhole = Math.abs(value - Math.round(value)) < 1e-6;
-  if (isWhole && rate === 0) {
-    return integerFormatter.format(Math.round(value));
-  }
-  if (decimals >= 2) {
-    return twoDecimalFormatter.format(value);
-  }
-  return decimalFormatter.format(value);
-}
-
-function formatRate(rate) {
-  const sign = rate >= 0 ? '+' : '';
-  return `${sign}${rateFormatter.format(rate)}/s`;
-}
-
-function formatResourceList(amounts) {
-  return Object.entries(amounts)
-    .map(([resourceId, amount]) => {
-      const name = RESOURCES[resourceId]?.name ?? resourceId;
-      return `${preciseAmountFormatter.format(amount)} ${name}`;
-    })
-    .join(', ');
-}
-
-function formatRateMap(rates) {
-  return Object.entries(rates)
-    .map(([resourceId, perSecond]) => {
-      const name = RESOURCES[resourceId]?.name ?? resourceId;
-      const sign = perSecond >= 0 ? '+' : '';
-      return `${sign}${rateFormatter.format(perSecond)} ${name}/s`;
-    })
-    .join(', ');
-}
-
-function isEffectResourceVisible(state, resourceId, rates = null, hideLocked = true) {
-  if (!state || !hideLocked) return true;
-  const resDef = RESOURCES[resourceId];
-  if (!resDef?.requires) return true;
-  return (
-    isRequirementMet(state, resDef.requires) ||
-    (state.resources?.[resourceId] ?? 0) > 1e-6 ||
-    (rates?.[resourceId] ?? 0) !== 0
-  );
-}
-
-function formatBuildingEffect(def, state = null, rates = null, caps = null, hideLocked = true) {
-  const parts = [];
-  const prodPerSecond = state
-    ? getBuildingProductionPerSecond(state, def.id)
-    : (def.productionPerSecond ?? {});
-  if (def.consumptionPerSecond) {
-    const visibleConsumption = {};
-    for (const [resourceId, perSecond] of Object.entries(def.consumptionPerSecond)) {
-      if (perSecond > 0 && isEffectResourceVisible(state, resourceId, rates, hideLocked)) {
-        visibleConsumption[resourceId] = -perSecond;
-      }
-    }
-    const visibleProd = {};
-    for (const [resourceId, perSecond] of Object.entries(prodPerSecond)) {
-      if (isEffectResourceVisible(state, resourceId, rates, hideLocked)) {
-        visibleProd[resourceId] = perSecond;
-      }
-    }
-    const consStr = formatRateMap(visibleConsumption);
-    const prodStr = formatRateMap(visibleProd);
-    if (consStr && prodStr) {
-      parts.push(`${consStr} → ${prodStr}`);
-    } else if (consStr) {
-      parts.push(consStr);
-    } else if (prodStr) {
-      parts.push(prodStr);
-    }
-  } else if (Object.keys(prodPerSecond).length > 0) {
-    const visibleRates = {};
-    for (const [resourceId, perSecond] of Object.entries(prodPerSecond)) {
-      if (isEffectResourceVisible(state, resourceId, rates, hideLocked)) {
-        visibleRates[resourceId] = perSecond;
-      }
-    }
-    const prod = formatRateMap(visibleRates);
-    if (prod) parts.push(prod);
-  }
-  if (def.storageBonus) {
-    const storageMult = state ? getBuildingStorageMultiplier(state, def.id) : 1;
-    for (const [resourceId, bonus] of Object.entries(def.storageBonus)) {
-      if (!isEffectResourceVisible(state, resourceId, rates, hideLocked)) continue;
-      const name = RESOURCES[resourceId]?.name ?? resourceId;
-      parts.push(`+${integerFormatter.format(Math.round(bonus * storageMult))} Max ${name}`);
-    }
-  }
-  if (def.productionMultiplier) {
-    const effectMult = state ? getBuildingEffectMultiplier(state, def.id) : 1;
-    for (const [resourceId, bonus] of Object.entries(def.productionMultiplier)) {
-      if (!isEffectResourceVisible(state, resourceId, rates, hideLocked)) continue;
-      const name = RESOURCES[resourceId]?.name ?? resourceId;
-      parts.push(`+${integerFormatter.format(Math.round(bonus * effectMult * 100))}% ${name}`);
-    }
-  }
-  if (def.craftBonus) {
-    parts.push(`+${integerFormatter.format(Math.round(def.craftBonus * 100))}% Craft output`);
-  }
-  if (def.foodUpkeepReduction) {
-    const foodName = RESOURCES.food?.name ?? 'Food';
-    parts.push(`-${preciseAmountFormatter.format(def.foodUpkeepReduction * 100)}% ${foodName} upkeep`);
-  }
-  if (def.moralePenaltyReduction) {
-    parts.push(
-      `-${preciseAmountFormatter.format(def.moralePenaltyReduction * 100)}% Overpopulation penalty`,
-    );
-  }
-  if (def.luxuryUpkeepReduction) {
-    parts.push(
-      `-${preciseAmountFormatter.format(def.luxuryUpkeepReduction * 100)}% Luxury upkeep`,
-    );
-  }
-  if (def.moraleBonus) {
-    parts.push(`+${preciseAmountFormatter.format(def.moraleBonus * 100)}% Morale`);
-  }
-  if (def.housing) {
-    const label = def.housing === 1 ? 'Settler' : 'Settlers';
-    const perSettler = state ? getSettlerFoodUpkeepPerSecond(state) : SETTLER_FOOD_UPKEEP_PER_SECOND;
-    const upkeep = def.housing * perSettler;
-    const foodName = RESOURCES.food?.name ?? 'Food';
-    parts.push(`+${integerFormatter.format(def.housing)} ${label} (-${upkeepFormatter.format(upkeep)} ${foodName}/s)`);
-  }
-  if (def.toggleable && state) {
-    const owned = Math.max(0, state.buildings?.[def.id] ?? 0);
-    const active = Math.min(owned, state.activeBuildings?.[def.id] ?? 0);
-    if (owned > 0 && active > 0) {
-      if (!hasBuildingOutputRoom(state, def.id, caps ? { caps } : null)) {
-        const outputNames = Object.keys(prodPerSecond)
-          .map((resId) => RESOURCES[resId]?.name ?? resId)
-          .join(', ');
-        parts.push(outputNames ? `Paused (${outputNames} full)` : 'Paused (storage full)');
-      } else {
-        const activeCons = {};
-        for (const [resourceId, perSecond] of Object.entries(def.consumptionPerSecond ?? {})) {
-          if (perSecond > 0 && isEffectResourceVisible(state, resourceId, rates, hideLocked)) {
-            activeCons[resourceId] = -active * perSecond;
-          }
-        }
-        const activeProd = {};
-        for (const [resourceId, perSecond] of Object.entries(prodPerSecond)) {
-          if (isEffectResourceVisible(state, resourceId, rates, hideLocked)) {
-            activeProd[resourceId] = active * perSecond;
-          }
-        }
-        const consStr = formatRateMap(activeCons);
-        const prodStr = formatRateMap(activeProd);
-        const totalStr = consStr && prodStr ? `${consStr} → ${prodStr}` : consStr || prodStr;
-        if (totalStr) {
-          parts.push(`Active (${integerFormatter.format(active)}/${integerFormatter.format(owned)}): ${totalStr}`);
-        }
-      }
-    }
-  }
-  return parts.join(' · ');
-}
-
-function isSelfBuildingBranch(branch, selfBuildingId) {
-  if (!selfBuildingId || !branch || typeof branch !== 'object') return false;
-  const keys = Object.keys(branch);
-  if (keys.length !== 1 || keys[0] !== 'buildings') return false;
-  const bKeys = Object.keys(branch.buildings ?? {});
-  return bKeys.length === 1 && bKeys[0] === selfBuildingId;
-}
-
-function formatRequirementParts(requires, parts = [], selfBuildingId = null) {
-  if (!requires) return parts;
-  for (const [buildingId, minCount] of Object.entries(requires.buildings ?? {})) {
-    const name = BUILDINGS[buildingId]?.name ?? buildingId;
-    parts.push(`${integerFormatter.format(minCount)} ${name}`);
-  }
-  for (const techId of requires.technologies ?? []) {
-    const name = TECHNOLOGIES[techId]?.name ?? techId;
-    parts.push(name);
-  }
-  for (const upgradeId of requires.upgrades ?? []) {
-    const name = UPGRADES[upgradeId]?.name ?? upgradeId;
-    parts.push(name);
-  }
-  for (const [resourceId, minAmount] of Object.entries(requires.resources ?? {})) {
-    const name = RESOURCES[resourceId]?.name ?? resourceId;
-    parts.push(`${integerFormatter.format(minAmount)} ${name}`);
-  }
-  if (Array.isArray(requires.any) && requires.any.length > 0) {
-    const branches = requires.any
-      .filter((branch) => !isSelfBuildingBranch(branch, selfBuildingId))
-      .map((branch) => formatRequirementParts(branch, [], selfBuildingId).join(', '))
-      .filter(Boolean);
-    if (branches.length > 0) {
-      parts.push(branches.join(' or '));
-    }
-  }
-  return parts;
-}
-
-function formatRequirementText(requires, selfBuildingId = null) {
-  const parts = formatRequirementParts(requires, [], selfBuildingId);
-  return parts.length > 0 ? `Requires ${parts.join(', ')}` : '';
-}
-
-function el(tag, className, text) {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  if (text !== undefined) node.textContent = text;
-  return node;
-}
-
-function setTooltipField(target, textKey, toneKey, text, tone = '') {
-  if (target.dataset[textKey] !== text) {
-    target.dataset[textKey] = text;
-  }
-  if ((target.dataset[toneKey] ?? '') !== tone) {
-    if (tone) {
-      target.dataset[toneKey] = tone;
-    } else {
-      delete target.dataset[toneKey];
-    }
-  }
-}
-
-function setTooltipStatus(target, text, tone = '') {
-  setTooltipField(target, 'tooltipStatus', 'tooltipStatusTone', text, tone);
-}
-
-function setTooltipMaxStatus(target, text, tone = '') {
-  setTooltipField(target, 'tooltipMax', 'tooltipMaxTone', text, tone);
-}
-
-function isResourceVisible(state, def, amount, cap, rate) {
-  if (def.hiddenWhenEmpty) {
-    return !(amount <= 1e-6 && rate === 0);
-  }
-  if (def.requires) {
-    return isRequirementMet(state, def.requires) || amount > 1e-6 || rate !== 0;
-  }
-  return !((def.baseCap ?? 0) <= 0 && cap <= 0 && amount <= 1e-6);
-}
-
-function createAutoToggle(ariaLabel, onChange) {
-  const label = el('label', 'auto-buy-toggle');
-  label.title = ariaLabel;
-  const checkbox = document.createElement('input');
-  checkbox.type = 'checkbox';
-  checkbox.className = 'auto-buy-checkbox';
-  checkbox.setAttribute('aria-label', ariaLabel);
-
-  const toggleSwitch = el('span', 'toggle-switch');
-  toggleSwitch.setAttribute('aria-hidden', 'true');
-
-  checkbox.addEventListener('change', () => {
-    onChange?.(checkbox.checked);
-  });
-
-  label.append(checkbox, toggleSwitch);
-  return { label, checkbox };
-}
+const CAP_BONUS_RESOURCES = Object.values(RESOURCES).filter(
+  (def) => def.capBonus || (def.scienceCapBonusPerUnit ?? 0) > 0,
+);
 
 /**
  * Mount the ChronoCiv UI once into `root` and return an `update(snapshot)` handle
@@ -426,20 +153,16 @@ export function mountUI(
     initialCollapsedSectionsByTimeline,
   );
   const collapsibleSections = new Map();
-  const activityLogsByTimeline = new Map();
-  const activityLogVersionByTimeline = new Map();
   let activeTimelineId = null;
   let activeTimelineName = 'Timeline 1';
   let renamingTimelineId = null;
   let renamingOriginalName = '';
   let pendingRenameTimelineId = null;
-  let activityFilter = 'all';
-  let renderedActivityTimelineId = null;
-  let renderedActivityVersion = -1;
-  let renderedActivityFilter = null;
   let jobQuantity = sanitizeJobQuantity(initialJobQuantity);
   let craftQuantity = sanitizeCraftQuantity(initialCraftQuantity);
   let compactMode = sanitizeCompactMode(initialCompactMode);
+  let latestBuildingContext = null;
+  let lastFormattedBuildingFilter = null;
 
   function isHideLockedOrMaxEnabled(timelineId = activeTimelineId) {
     if (!timelineId) return true;
@@ -605,33 +328,41 @@ export function mountUI(
   topBarActions.append(compactToggleBtn, collapseAllBtn, newTimelineBtn);
   header.append(titleGroup, topBarActions);
 
-  // Offline progress summary banner
-  const offlineBanner = el('section', 'offline-banner');
-  offlineBanner.setAttribute('role', 'status');
-  offlineBanner.setAttribute('aria-live', 'polite');
-  offlineBanner.setAttribute('aria-label', 'Offline progress summary');
-  offlineBanner.hidden = true;
+  // Multi-tab conflict notice banner (hidden by default)
+  const tabConflictBanner = el('section', 'tab-conflict-banner');
+  tabConflictBanner.setAttribute('role', 'alert');
+  tabConflictBanner.hidden = true;
+  const tabConflictText = el(
+    'span',
+    'tab-conflict-text',
+    'Another tab took over ChronoCiv. Auto-saving is paused in this tab to avoid overwriting newer progress.',
+  );
+  const tabConflictActions = el('div', 'tab-conflict-actions');
+  const tabConflictTakeOverBtn = el('button', 'tab-conflict-btn is-primary', 'Use this tab');
+  tabConflictTakeOverBtn.type = 'button';
+  const tabConflictReloadBtn = el('button', 'tab-conflict-btn', 'Reload');
+  tabConflictReloadBtn.type = 'button';
+  let tabConflictHandlers = {};
+  tabConflictTakeOverBtn.addEventListener('click', () => {
+    tabConflictHandlers.onTakeOver?.();
+  });
+  tabConflictReloadBtn.addEventListener('click', () => {
+    tabConflictHandlers.onReload?.();
+  });
+  tabConflictActions.append(tabConflictTakeOverBtn, tabConflictReloadBtn);
+  tabConflictBanner.append(tabConflictText, tabConflictActions);
 
-  const offlineHeader = el('div', 'offline-banner-header');
-  const offlineTitleGroup = el('div', 'offline-banner-title-group');
-  const offlineTitle = el('h2', 'offline-banner-title', 'Welcome back');
-  const offlineDurationEl = el('span', 'offline-banner-duration', '');
-  offlineTitleGroup.append(offlineTitle, offlineDurationEl);
-
-  const offlineDismissBtn = el('button', 'offline-banner-dismiss', 'Dismiss');
-  offlineDismissBtn.type = 'button';
-  offlineDismissBtn.setAttribute('aria-label', 'Dismiss offline summary');
-
-  offlineHeader.append(offlineTitleGroup, offlineDismissBtn);
-
-  const offlineTimelineList = el('div', 'offline-timeline-list');
-  offlineBanner.append(offlineHeader, offlineTimelineList);
-
-  function hideOfflineSummary() {
-    offlineBanner.hidden = true;
+  function showTabConflictNotice(handlers = {}) {
+    tabConflictHandlers = handlers;
+    tabConflictBanner.hidden = false;
   }
 
-  offlineDismissBtn.addEventListener('click', hideOfflineSummary);
+  function hideTabConflictNotice() {
+    tabConflictBanner.hidden = true;
+  }
+
+  // Offline progress summary banner
+  const offlineBannerApi = createOfflineBanner();
 
   // Parallel timelines switcher bar
   const timelineSection = el('section', 'timeline-section');
@@ -688,8 +419,8 @@ export function mountUI(
       if (pendingDeleteId !== null) {
         setPendingDelete(null);
       }
-      if (!offlineBanner.hidden) {
-        hideOfflineSummary();
+      if (offlineBannerApi.isOpen()) {
+        offlineBannerApi.hideOfflineSummary();
       }
     }
   });
@@ -970,7 +701,7 @@ export function mountUI(
   // Main two-column grid
   const main = el('main', 'workspace');
 
-  // Resources panel (stockpile + refining + research)
+  // Resources panel (stockpile + crafting + research + upgrades)
   const resourcesPanel = el('section', 'panel resources-panel');
   resourcesPanel.setAttribute('aria-labelledby', 'resources-heading');
   const { heading: resourcesHeading, button: resourcesPanelCollapseBtn } = createCollapsibleHeader({
@@ -1122,47 +853,17 @@ export function mountUI(
   const recipeCards = new Map();
 
   for (const def of Object.values(RECIPES)) {
-    const card = el('div', 'recipe-card');
-    card.dataset.tooltip = def.description;
-    card.dataset.tooltipEffect = `Yields ${formatResourceList(def.outputs)}`;
-    card.dataset.tooltipCost = `Cost: ${formatResourceList(def.inputs)}`;
-    setTooltipStatus(card, 'Ready in —', 'muted');
-    const button = el('button', 'action-btn building-btn');
-    button.type = 'button';
-
-    const cardHeader = el('div', 'building-header');
-    const cardTitle = el('span', 'btn-title', def.name);
-    cardHeader.append(cardTitle);
-
-    button.append(cardHeader);
-    button.addEventListener('click', () => {
-      onCraftRecipe?.(def.id, getCraftStepCount());
-    });
-
-    const progressTrack = el('div', 'building-progress-track');
-    progressTrack.setAttribute('aria-hidden', 'true');
-    const progressFill = el('div', 'building-progress-fill');
-    progressTrack.append(progressFill);
-
-    const mainRow = el('div', 'card-main-row');
-    const { label: autoToggle, checkbox: autoCheckbox } = createAutoToggle(
-      `Auto-craft ${def.name}`,
-      (checked) => onToggleAutoRecipe?.(def.id, checked),
-    );
-    mainRow.append(button, autoToggle);
-
-    card.append(mainRow, progressTrack);
-    recipeList.append(card);
-
-    recipeCards.set(def.id, {
+    const card = createActionCard({
       def,
-      card,
-      button,
-      progressFill,
-      autoToggle,
-      autoCheckbox,
-      hideWhenFiltered: false,
+      cardClass: 'recipe-card',
+      effectText: `Yields ${formatResourceList(def.outputs)}`,
+      costText: `Cost: ${formatResourceList(def.inputs)}`,
+      autoAriaLabel: `Auto-craft ${def.name}`,
+      onAction: (id) => onCraftRecipe?.(id, getCraftStepCount()),
+      onToggleAuto: onToggleAutoRecipe,
     });
+    recipeList.append(card.card);
+    recipeCards.set(def.id, card);
   }
 
   craftingBody.append(craftingSummary, recipeList);
@@ -1191,50 +892,19 @@ export function mountUI(
   const techCards = new Map();
 
   for (const def of Object.values(TECHNOLOGIES)) {
-    const card = el('div', 'tech-card');
-    card.dataset.tooltip = def.description;
-    card.dataset.tooltipEffect = def.effectLabel;
-    card.dataset.tooltipCost = `Cost: ${formatResourceList(def.cost)}`;
-    setTooltipStatus(card, 'Ready in —', 'muted');
-    const button = el('button', 'action-btn building-btn');
-    button.type = 'button';
-
-    const cardHeader = el('div', 'building-header');
-    const cardTitle = el('span', 'btn-title', def.name);
-    const statusBadge = el('span', 'status-pill status-complete', 'Researched');
-    statusBadge.hidden = true;
-    cardHeader.append(cardTitle, statusBadge);
-
-    button.append(cardHeader);
-    button.addEventListener('click', () => {
-      onResearchTech?.(def.id);
-    });
-
-    const progressTrack = el('div', 'building-progress-track');
-    progressTrack.setAttribute('aria-hidden', 'true');
-    const progressFill = el('div', 'building-progress-fill');
-    progressTrack.append(progressFill);
-
-    const mainRow = el('div', 'card-main-row');
-    const { label: autoToggle, checkbox: autoCheckbox } = createAutoToggle(
-      `Auto-research ${def.name}`,
-      (checked) => onToggleAutoTech?.(def.id, checked),
-    );
-    mainRow.append(button, autoToggle);
-
-    card.append(mainRow, progressTrack);
-    techList.append(card);
-
-    techCards.set(def.id, {
+    const card = createActionCard({
       def,
-      card,
-      button,
-      statusBadge,
-      progressFill,
-      autoToggle,
-      autoCheckbox,
-      hideWhenFiltered: false,
+      cardClass: 'tech-card',
+      effectText: def.effectLabel,
+      costText: `Cost: ${formatResourceList(def.cost)}`,
+      autoAriaLabel: `Auto-research ${def.name}`,
+      statusBadgeText: 'Researched',
+      completedClass: 'is-researched',
+      onAction: onResearchTech,
+      onToggleAuto: onToggleAutoTech,
     });
+    techList.append(card.card);
+    techCards.set(def.id, card);
   }
 
   researchBody.append(techList);
@@ -1263,50 +933,20 @@ export function mountUI(
   const upgradeCards = new Map();
 
   for (const def of Object.values(UPGRADES)) {
-    const card = el('div', 'upgrade-card');
-    card.dataset.tooltip = def.description;
-    card.dataset.tooltipEffect = def.effectLabel;
-    card.dataset.tooltipCost = `Cost: ${formatResourceList(def.cost)}`;
-    setTooltipStatus(card, 'Ready in —', 'muted');
-    const button = el('button', 'action-btn building-btn');
-    button.type = 'button';
-
-    const cardHeader = el('div', 'building-header');
-    const cardTitle = el('span', 'btn-title', def.name);
-    const statusBadge = el('span', 'status-pill status-complete', 'Upgraded');
-    statusBadge.hidden = true;
-    cardHeader.append(cardTitle, statusBadge);
-
-    button.append(cardHeader);
-    button.addEventListener('click', () => {
-      onBuyUpgrade?.(def.id);
-    });
-
-    const progressTrack = el('div', 'building-progress-track');
-    progressTrack.setAttribute('aria-hidden', 'true');
-    const progressFill = el('div', 'building-progress-fill');
-    progressTrack.append(progressFill);
-
-    const mainRow = el('div', 'card-main-row');
-    const { label: autoToggle, checkbox: autoCheckbox } = createAutoToggle(
-      `Auto-buy ${def.name}`,
-      (checked) => onToggleAutoUpgrade?.(def.id, checked),
-    );
-    mainRow.append(button, autoToggle);
-
-    card.append(mainRow, progressTrack);
-    upgradeList.append(card);
-
-    upgradeCards.set(def.id, {
+    const card = createActionCard({
       def,
-      card,
-      button,
-      statusBadge,
-      progressFill,
-      autoToggle,
-      autoCheckbox,
-      hideWhenFiltered: false,
+      cardClass: 'upgrade-card',
+      effectText: def.effectLabel,
+      costText: `Cost: ${formatResourceList(def.cost)}`,
+      autoAriaLabel: `Auto-buy ${def.name}`,
+      statusBadgeText: 'Upgraded',
+      completedStatusText: 'Purchased',
+      completedClass: 'is-purchased',
+      onAction: onBuyUpgrade,
+      onToggleAuto: onToggleAutoUpgrade,
     });
+    upgradeList.append(card.card);
+    upgradeCards.set(def.id, card);
   }
 
   upgradesBody.append(upgradeList);
@@ -1489,8 +1129,6 @@ export function mountUI(
       allBtn,
       autoActiveToggle,
       autoActiveCheckbox,
-      effectTextFiltered: card.dataset.tooltipEffect,
-      effectTextAll: card.dataset.tooltipEffect,
       hideActiveRowWhenFiltered: def.toggleable === true,
       hideWhenFiltered: false,
     });
@@ -1678,48 +1316,17 @@ export function mountUI(
   const expeditionCards = new Map();
 
   for (const def of Object.values(EXPEDITIONS)) {
-    const card = el('div', 'expedition-card');
-    card.dataset.tooltip = def.description;
-    card.dataset.tooltipEffect = `Yields ${formatResourceList(def.yields)}`;
-    card.dataset.tooltipCost = `Cost: ${formatResourceList(def.cost)}`;
-    setTooltipStatus(card, 'Ready in —', 'muted');
-
-    const button = el('button', 'action-btn building-btn');
-    button.type = 'button';
-
-    const cardHeader = el('div', 'building-header');
-    const cardTitle = el('span', 'btn-title', def.name);
-    cardHeader.append(cardTitle);
-
-    button.append(cardHeader);
-    button.addEventListener('click', () => {
-      onLaunchExpedition?.(def.id);
-    });
-
-    const progressTrack = el('div', 'building-progress-track');
-    progressTrack.setAttribute('aria-hidden', 'true');
-    const progressFill = el('div', 'building-progress-fill');
-    progressTrack.append(progressFill);
-
-    const mainRow = el('div', 'card-main-row');
-    const { label: autoToggle, checkbox: autoCheckbox } = createAutoToggle(
-      `Auto-send ${def.name}`,
-      (checked) => onToggleAutoExpedition?.(def.id, checked),
-    );
-    mainRow.append(button, autoToggle);
-
-    card.append(mainRow, progressTrack);
-    expeditionList.append(card);
-
-    expeditionCards.set(def.id, {
+    const card = createActionCard({
       def,
-      card,
-      button,
-      progressFill,
-      autoToggle,
-      autoCheckbox,
-      hideWhenFiltered: false,
+      cardClass: 'expedition-card',
+      effectText: `Yields ${formatResourceList(def.yields)}`,
+      costText: `Cost: ${formatResourceList(def.cost)}`,
+      autoAriaLabel: `Auto-send ${def.name}`,
+      onAction: onLaunchExpedition,
+      onToggleAuto: onToggleAutoExpedition,
     });
+    expeditionList.append(card.card);
+    expeditionCards.set(def.id, card);
   }
 
   expeditionBody.append(expeditionList);
@@ -1738,157 +1345,23 @@ export function mountUI(
   main.append(resourcesPanel, settlementPanel);
 
   // Activity Log panel
-  const activitySection = el('section', 'panel activity-panel');
-  activitySection.setAttribute('aria-labelledby', 'activity-heading');
-  const { heading: activityHeading, button: activityCollapseBtn } = createCollapsibleHeader({
-    id: 'activityLog',
-    headingTag: 'h2',
-    headingClass: 'panel-heading',
-    headingId: 'activity-heading',
-    titleClass: 'panel-title',
-    titleText: 'Activity Log',
-    toggleClass: 'panel-collapse-toggle',
-  });
-  const activityBody = el('div', 'panel-body activity-body');
-  registerCollapsibleSection({
-    id: 'activityLog',
-    root: activitySection,
-    button: activityCollapseBtn,
-    body: activityBody,
+  const activityPanel = createActivityPanel({
+    createCollapsibleHeader,
+    registerCollapsibleSection,
   });
 
-  const activityToolbar = el('div', 'activity-toolbar');
-  const activityFiltersGroup = el('div', 'activity-filters');
-  activityFiltersGroup.setAttribute('role', 'group');
-  activityFiltersGroup.setAttribute('aria-label', 'Filter activity log');
-
-  const ACTIVITY_FILTER_LABELS = {
-    all: 'All',
-    autoplay: 'Auto',
-    player: 'Manual',
-  };
-  const activityFilterButtons = new Map();
-  for (const option of ACTIVITY_FILTER_OPTIONS) {
-    const btn = el('button', 'activity-filter-btn', ACTIVITY_FILTER_LABELS[option] ?? option);
-    btn.type = 'button';
-    btn.setAttribute('aria-pressed', option === activityFilter ? 'true' : 'false');
-    if (option === activityFilter) {
-      btn.classList.add('is-active');
-    }
-    btn.addEventListener('click', () => {
-      if (activityFilter === option) return;
-      activityFilter = option;
-      renderActivityLog(true);
-    });
-    activityFilterButtons.set(option, btn);
-    activityFiltersGroup.append(btn);
-  }
-
-  const activityClearBtn = el('button', 'activity-clear-btn', 'Clear');
-  activityClearBtn.type = 'button';
-  activityClearBtn.setAttribute('aria-label', 'Clear activity log');
-  activityClearBtn.disabled = true;
-  activityClearBtn.addEventListener('click', () => {
-    if (!activeTimelineId) return;
-    activityLogsByTimeline.delete(activeTimelineId);
-    activityLogVersionByTimeline.set(
-      activeTimelineId,
-      (activityLogVersionByTimeline.get(activeTimelineId) ?? 0) + 1,
-    );
-    renderActivityLog(true);
-  });
-
-  activityToolbar.append(activityFiltersGroup, activityClearBtn);
-
-  const activityList = el('ul', 'activity-list');
-  activityList.setAttribute('role', 'log');
-  activityList.setAttribute('aria-live', 'off');
-  activityList.setAttribute('aria-label', 'Recent timeline events');
-  activityList.hidden = true;
-
-  const activityEmpty = el(
-    'p',
-    'activity-empty',
-    'No activity yet — take an action or enable Auto to see events here.',
+  shell.append(
+    header,
+    tabConflictBanner,
+    offlineBannerApi.element,
+    timelineSection,
+    timelineControls,
+    main,
+    activityPanel.element,
   );
-
-  activityBody.append(activityToolbar, activityList, activityEmpty);
-  activitySection.append(activityHeading, activityBody);
-
-  shell.append(header, offlineBanner, timelineSection, timelineControls, main, activitySection);
   const tooltip = createTooltipController(shell);
   root.replaceChildren(shell);
   syncCollapseUI();
-
-  function recordEvents(events, snapshot) {
-    if (!Array.isArray(events) || events.length === 0) {
-      return;
-    }
-    const changedIds = appendActivityEvents(activityLogsByTimeline, events, snapshot);
-    for (const id of changedIds) {
-      activityLogVersionByTimeline.set(id, (activityLogVersionByTimeline.get(id) ?? 0) + 1);
-    }
-  }
-
-  function renderActivityLog(force = false) {
-    const currentVersion = activityLogVersionByTimeline.get(activeTimelineId) ?? 0;
-    if (
-      !force &&
-      renderedActivityTimelineId === activeTimelineId &&
-      renderedActivityVersion === currentVersion &&
-      renderedActivityFilter === activityFilter
-    ) {
-      return;
-    }
-
-    renderedActivityTimelineId = activeTimelineId;
-    renderedActivityVersion = currentVersion;
-    renderedActivityFilter = activityFilter;
-
-    for (const [option, btn] of activityFilterButtons.entries()) {
-      const isSelected = option === activityFilter;
-      btn.classList.toggle('is-active', isSelected);
-      btn.setAttribute('aria-pressed', isSelected ? 'true' : 'false');
-    }
-
-    const allEntries = activityLogsByTimeline.get(activeTimelineId) ?? [];
-    activityClearBtn.disabled = allEntries.length === 0;
-
-    const visibleEntries = filterActivityEntries(allEntries, activityFilter);
-    if (visibleEntries.length === 0) {
-      activityList.replaceChildren();
-      activityList.hidden = true;
-      activityEmpty.hidden = false;
-      if (activityFilter === 'autoplay') {
-        activityEmpty.textContent = 'No autoplay activity yet.';
-      } else if (activityFilter === 'player') {
-        activityEmpty.textContent = 'No manual activity yet.';
-      } else {
-        activityEmpty.textContent =
-          'No activity yet — take an action or enable Auto to see events here.';
-      }
-      return;
-    }
-
-    const items = [];
-    for (const entry of visibleEntries) {
-      const formatted = formatActivityEntry(entry);
-      const item = el('li', 'activity-item');
-      const timeEl = el('span', 'activity-time', formatted.dateText);
-      const sourceEl = el(
-        'span',
-        `activity-source is-${formatted.source}`,
-        formatted.sourceLabel,
-      );
-      const textEl = el('span', 'activity-text', formatted.message);
-      item.append(timeEl, sourceEl, textEl);
-      items.push(item);
-    }
-
-    activityList.replaceChildren(...items);
-    activityList.hidden = false;
-    activityEmpty.hidden = true;
-  }
 
   function syncCardGroupVisibility(groupEl, cardsMap, filterEnabled) {
     let visibleCount = 0;
@@ -1917,6 +1390,8 @@ export function mountUI(
   }
 
   function syncBuildingVisibility(filterEnabled) {
+    const needsEffectRefresh =
+      latestBuildingContext !== null && lastFormattedBuildingFilter !== filterEnabled;
     let visibleCount = 0;
     for (const card of buildingCards.values()) {
       const isHidden = filterEnabled && Boolean(card.hideWhenFiltered);
@@ -1924,13 +1399,24 @@ export function mountUI(
       if (!isHidden) {
         visibleCount += 1;
       }
-      const effectText = filterEnabled ? card.effectTextFiltered : card.effectTextAll;
-      if (card.card.dataset.tooltipEffect !== effectText) {
-        card.card.dataset.tooltipEffect = effectText;
+      if (needsEffectRefresh) {
+        const effectText = formatBuildingEffect(
+          card.def,
+          latestBuildingContext.state,
+          latestBuildingContext.rates,
+          latestBuildingContext.caps,
+          filterEnabled,
+        );
+        if (card.card.dataset.tooltipEffect !== effectText) {
+          card.card.dataset.tooltipEffect = effectText;
+        }
       }
       if (card.activeRow) {
         card.activeRow.hidden = filterEnabled && Boolean(card.hideActiveRowWhenFiltered);
       }
+    }
+    if (needsEffectRefresh) {
+      lastFormattedBuildingFilter = filterEnabled;
     }
     buildingGroup.hidden = filterEnabled && visibleCount === 0;
   }
@@ -2118,8 +1604,7 @@ export function mountUI(
         timelineTabs.delete(id);
         delete hideLockedOrMaxByTimeline[id];
         delete collapsedSectionsByTimeline[id];
-        activityLogsByTimeline.delete(id);
-        activityLogVersionByTimeline.delete(id);
+        activityPanel.deleteTimeline(id);
       }
     }
 
@@ -2128,7 +1613,7 @@ export function mountUI(
 
   function update(snapshot, events = []) {
     if (Array.isArray(events) && events.length > 0) {
-      recordEvents(events, snapshot);
+      activityPanel.recordEvents(events, snapshot);
     }
     const derivedByTimelineId = updateTimelineTabs(snapshot);
 
@@ -2147,6 +1632,12 @@ export function mountUI(
     const state = activeTimeline.state;
     const autoplay = activeTimeline.autoplay ?? null;
     const speed = activeTimeline.speed ?? DEFAULT_TIMELINE_SPEED;
+    const filterEnabled = isHideLockedOrMaxEnabled();
+
+    const era = getSettlementEra(state);
+    if (eraBadge.textContent !== era.label) {
+      eraBadge.textContent = era.label;
+    }
 
     activeTimelineLabel.textContent = activeTimeline.name;
     timelineRenameBtn.setAttribute('aria-label', `Rename ${activeTimeline.name}`);
@@ -2215,7 +1706,6 @@ export function mountUI(
     const frameDerived = { caps, rates };
     const activeLuxuries = getActiveLuxuries(state);
     const buildingMoraleBonus = getBuildingMoraleBonus(state);
-    const compendiumCapDetails = getCompendiumScienceCapDetails(state);
     const craftMultiplier = getCraftMultiplier(state);
     const jobMultipliers = getJobMultipliers(state);
     const luxuryUpkeepReduction = getLuxuryUpkeepReduction(state);
@@ -2224,6 +1714,18 @@ export function mountUI(
       population,
       moralePenaltyReduction,
     });
+
+    const capBonusBySource = new Map();
+    const capBonusByTarget = new Map();
+    for (const capDef of CAP_BONUS_RESOURCES) {
+      const details = getResourceCapBonusDetails(state, capDef.id);
+      capBonusBySource.set(capDef.id, details);
+      if (details.bonus > 0) {
+        const list = capBonusByTarget.get(details.targetResource) ?? [];
+        list.push({ sourceDef: capDef, details });
+        capBonusByTarget.set(details.targetResource, list);
+      }
+    }
 
     craftingBonusEl.textContent = `Craft output: ×${twoDecimalFormatter.format(craftMultiplier)}`;
     craftingBonusEl.classList.toggle('is-boosted', craftMultiplier > 1 + 1e-6);
@@ -2263,26 +1765,26 @@ export function mountUI(
         if (card.card.dataset.tooltipEffect !== luxuryEffectText) {
           card.card.dataset.tooltipEffect = luxuryEffectText;
         }
-      } else if (resourceId === 'compendium') {
-        const compendiumEffectText =
-          compendiumCapDetails.maxBonus > 0
-            ? `+${integerFormatter.format(compendiumCapDetails.bonus)} / +${integerFormatter.format(compendiumCapDetails.maxBonus)} Max Science (+${integerFormatter.format(COMPENDIUM_SCIENCE_CAP_PER_UNIT)} each)`
-            : `+${integerFormatter.format(COMPENDIUM_SCIENCE_CAP_PER_UNIT)} Max Science each (capped at +100% building cap)`;
-        if (card.card.dataset.tooltipEffect !== compendiumEffectText) {
-          card.card.dataset.tooltipEffect = compendiumEffectText;
+      } else if (capBonusBySource.has(resourceId)) {
+        const details = capBonusBySource.get(resourceId);
+        const targetName = RESOURCES[details.targetResource]?.name ?? details.targetResource;
+        const capBonusEffectText =
+          details.maxBonus > 0
+            ? `+${integerFormatter.format(details.bonus)} / +${integerFormatter.format(details.maxBonus)} Max ${targetName} (+${integerFormatter.format(details.perUnit)} each)`
+            : `+${integerFormatter.format(details.perUnit)} Max ${targetName} each (capped at +${integerFormatter.format(Math.round(details.maxRatio * 100))}% building cap)`;
+        if (card.card.dataset.tooltipEffect !== capBonusEffectText) {
+          card.card.dataset.tooltipEffect = capBonusEffectText;
         }
-      } else if (resourceId === 'science') {
-        const scienceEffectText =
-          compendiumCapDetails.bonus > 0
-            ? `Includes +${integerFormatter.format(compendiumCapDetails.bonus)} from Compendiums`
-            : '';
-        if ((card.card.dataset.tooltipEffect ?? '') !== scienceEffectText) {
-          if (scienceEffectText) {
-            card.card.dataset.tooltipEffect = scienceEffectText;
-          } else {
-            delete card.card.dataset.tooltipEffect;
-          }
+      } else if (capBonusByTarget.has(resourceId)) {
+        const entries = capBonusByTarget.get(resourceId);
+        const targetEffectText = entries
+          .map(({ sourceDef, details }) => `Includes +${integerFormatter.format(details.bonus)} from ${sourceDef.name}s`)
+          .join(' · ');
+        if ((card.card.dataset.tooltipEffect ?? '') !== targetEffectText) {
+          card.card.dataset.tooltipEffect = targetEffectText;
         }
+      } else if (card.card.dataset.tooltipEffect && !card.def.luxury) {
+        delete card.card.dataset.tooltipEffect;
       }
 
       card.progressTrack.hidden = isUncapped;
@@ -2339,49 +1841,29 @@ export function mountUI(
         card.card.dataset.tooltipCost = costText;
       }
 
-      card.card.classList.toggle('is-locked', !unlocked);
-
       if (!unlocked) {
-        card.hideWhenFiltered = true;
-        card.button.disabled = true;
-        card.button.classList.remove('is-affordable');
-        card.progressFill.style.width = '0%';
-        card.progressFill.classList.remove('is-ready', 'is-waiting', 'is-capped');
-        setTooltipStatus(card.card, formatRequirementText(card.def.requires), 'muted');
+        updateActionCard(card, { unlocked: false, autoEnabled });
       } else {
         const hasRoom = hasRecipeOutputRoom(state, recipeId, { caps, craftMultiplier });
         const craftable = hasRoom && canAfford(state, unitInputs);
         const afford = getTimeToAfford(state, unitInputs, frameDerived);
         const progress = getCostProgress(state, unitInputs);
-
-        card.hideWhenFiltered = !hasRoom;
-        card.button.disabled = !craftable;
-        card.button.classList.toggle('is-affordable', craftable);
-
-        card.progressFill.style.width = `${(progress * 100).toFixed(2)}%`;
-        card.progressFill.classList.toggle('is-ready', craftable);
-        card.progressFill.classList.toggle('is-waiting', !craftable && afford.status === 'waiting');
-        card.progressFill.classList.toggle('is-capped', !hasRoom || afford.status === 'capped');
-
-        if (!hasRoom) {
-          const outputNames = Object.keys(unitOutputs)
-            .map((resId) => RESOURCES[resId]?.name ?? resId)
-            .join(', ');
-          setTooltipStatus(card.card, `${outputNames} full`, 'capped');
-        } else if (afford.status === 'ready') {
-          setTooltipStatus(card.card, 'Ready', 'ready');
-        } else if (afford.status === 'waiting') {
-          setTooltipStatus(card.card, `Ready in ${formatDuration(afford.seconds / speed)}`, 'waiting');
-        } else if (afford.status === 'capped') {
-          setTooltipStatus(card.card, 'Exceeds cap', 'capped');
-        } else {
-          setTooltipStatus(card.card, 'Ready in —', 'muted');
-        }
+        const outputNames = !hasRoom
+          ? Object.keys(unitOutputs)
+              .map((resId) => RESOURCES[resId]?.name ?? resId)
+              .join(', ')
+          : '';
+        updateActionCard(card, {
+          unlocked: true,
+          actionable: craftable,
+          hasRoom,
+          fullLabel: `${outputNames} full`,
+          afford,
+          progress,
+          speed,
+          autoEnabled,
+        });
       }
-
-      card.autoCheckbox.checked = autoEnabled;
-      card.autoToggle.classList.toggle('is-auto', autoEnabled);
-      card.card.classList.toggle('is-auto', autoEnabled);
     }
     craftingSummary.classList.toggle('is-locked', !anyRecipeUnlocked);
 
@@ -2390,49 +1872,19 @@ export function mountUI(
       const unlocked = isTechUnlocked(state, techId);
       const researchable = canResearchTech(state, techId);
       const autoEnabled = Boolean(autoplay?.technologies?.[techId]);
+      const afford = !researched && unlocked ? getTimeToAfford(state, card.def.cost, frameDerived) : null;
+      const progress = !researched && unlocked ? getCostProgress(state, card.def.cost) : 0;
 
-      card.hideWhenFiltered = researched || !unlocked;
-      card.statusBadge.hidden = !researched;
-      card.card.classList.toggle('is-researched', researched);
-      card.card.classList.toggle('is-locked', !researched && !unlocked);
-
-      if (researched) {
-        card.button.disabled = true;
-        card.button.classList.remove('is-affordable');
-        card.progressFill.style.width = '0%';
-        card.progressFill.classList.remove('is-ready', 'is-waiting', 'is-capped');
-        setTooltipStatus(card.card, 'Researched', 'ready');
-      } else if (!unlocked) {
-        card.button.disabled = true;
-        card.button.classList.remove('is-affordable');
-        card.progressFill.style.width = '0%';
-        card.progressFill.classList.remove('is-ready', 'is-waiting', 'is-capped');
-        setTooltipStatus(card.card, formatRequirementText(card.def.requires), 'muted');
-      } else {
-        const afford = getTimeToAfford(state, card.def.cost, frameDerived);
-        const progress = getCostProgress(state, card.def.cost);
-
-        card.button.disabled = !researchable;
-        card.button.classList.toggle('is-affordable', researchable);
-        card.progressFill.style.width = `${(progress * 100).toFixed(2)}%`;
-        card.progressFill.classList.toggle('is-ready', researchable);
-        card.progressFill.classList.toggle('is-waiting', !researchable && afford.status === 'waiting');
-        card.progressFill.classList.toggle('is-capped', afford.status === 'capped');
-
-        if (afford.status === 'ready') {
-          setTooltipStatus(card.card, 'Ready', 'ready');
-        } else if (afford.status === 'waiting') {
-          setTooltipStatus(card.card, `Ready in ${formatDuration(afford.seconds / speed)}`, 'waiting');
-        } else if (afford.status === 'capped') {
-          setTooltipStatus(card.card, 'Exceeds cap', 'capped');
-        } else {
-          setTooltipStatus(card.card, 'Ready in —', 'muted');
-        }
-      }
-
-      card.autoCheckbox.checked = autoEnabled;
-      card.autoToggle.classList.toggle('is-auto', autoEnabled);
-      card.card.classList.toggle('is-auto', autoEnabled);
+      updateActionCard(card, {
+        unlocked,
+        completed: researched,
+        actionable: researchable,
+        hasRoom: true,
+        afford,
+        progress,
+        speed,
+        autoEnabled,
+      });
     }
 
     for (const [upgradeId, card] of upgradeCards.entries()) {
@@ -2440,50 +1892,23 @@ export function mountUI(
       const unlocked = isUpgradeUnlocked(state, upgradeId);
       const buyable = canBuyUpgrade(state, upgradeId);
       const autoEnabled = Boolean(autoplay?.upgrades?.[upgradeId]);
+      const afford = !purchased && unlocked ? getTimeToAfford(state, card.def.cost, frameDerived) : null;
+      const progress = !purchased && unlocked ? getCostProgress(state, card.def.cost) : 0;
 
-      card.hideWhenFiltered = purchased || !unlocked;
-      card.statusBadge.hidden = !purchased;
-      card.card.classList.toggle('is-purchased', purchased);
-      card.card.classList.toggle('is-locked', !purchased && !unlocked);
-
-      if (purchased) {
-        card.button.disabled = true;
-        card.button.classList.remove('is-affordable');
-        card.progressFill.style.width = '0%';
-        card.progressFill.classList.remove('is-ready', 'is-waiting', 'is-capped');
-        setTooltipStatus(card.card, 'Purchased', 'ready');
-      } else if (!unlocked) {
-        card.button.disabled = true;
-        card.button.classList.remove('is-affordable');
-        card.progressFill.style.width = '0%';
-        card.progressFill.classList.remove('is-ready', 'is-waiting', 'is-capped');
-        setTooltipStatus(card.card, formatRequirementText(card.def.requires), 'muted');
-      } else {
-        const afford = getTimeToAfford(state, card.def.cost, frameDerived);
-        const progress = getCostProgress(state, card.def.cost);
-
-        card.button.disabled = !buyable;
-        card.button.classList.toggle('is-affordable', buyable);
-        card.progressFill.style.width = `${(progress * 100).toFixed(2)}%`;
-        card.progressFill.classList.toggle('is-ready', buyable);
-        card.progressFill.classList.toggle('is-waiting', !buyable && afford.status === 'waiting');
-        card.progressFill.classList.toggle('is-capped', afford.status === 'capped');
-
-        if (afford.status === 'ready') {
-          setTooltipStatus(card.card, 'Ready', 'ready');
-        } else if (afford.status === 'waiting') {
-          setTooltipStatus(card.card, `Ready in ${formatDuration(afford.seconds / speed)}`, 'waiting');
-        } else if (afford.status === 'capped') {
-          setTooltipStatus(card.card, 'Exceeds cap', 'capped');
-        } else {
-          setTooltipStatus(card.card, 'Ready in —', 'muted');
-        }
-      }
-
-      card.autoCheckbox.checked = autoEnabled;
-      card.autoToggle.classList.toggle('is-auto', autoEnabled);
-      card.card.classList.toggle('is-auto', autoEnabled);
+      updateActionCard(card, {
+        unlocked,
+        completed: purchased,
+        actionable: buyable,
+        hasRoom: true,
+        afford,
+        progress,
+        speed,
+        autoEnabled,
+      });
     }
+
+    latestBuildingContext = { state, rates, caps };
+    lastFormattedBuildingFilter = filterEnabled;
 
     for (const [buildingId, card] of buildingCards.entries()) {
       const owned = state.buildings?.[buildingId] ?? 0;
@@ -2495,8 +1920,10 @@ export function mountUI(
         : false;
 
       card.card.classList.toggle('is-locked', !unlocked);
-      card.effectTextFiltered = formatBuildingEffect(card.def, state, rates, caps, true);
-      card.effectTextAll = formatBuildingEffect(card.def, state, rates, caps, false);
+      const effectText = formatBuildingEffect(card.def, state, rates, caps, filterEnabled);
+      if (card.card.dataset.tooltipEffect !== effectText) {
+        card.card.dataset.tooltipEffect = effectText;
+      }
       const costText = `Cost: ${formatResourceList(nextCost)}`;
       if (card.card.dataset.tooltipCost !== costText) {
         card.card.dataset.tooltipCost = costText;
@@ -2699,160 +2126,36 @@ export function mountUI(
         card.card.dataset.tooltipEffect = yieldText;
       }
 
-      card.card.classList.toggle('is-locked', !unlocked);
-
       if (!unlocked) {
-        card.hideWhenFiltered = true;
-        card.button.disabled = true;
-        card.button.classList.remove('is-affordable');
-        card.progressFill.style.width = '0%';
-        card.progressFill.classList.remove('is-ready', 'is-waiting', 'is-capped');
-        setTooltipStatus(card.card, formatRequirementText(card.def.requires), 'muted');
+        updateActionCard(card, { unlocked: false, autoEnabled });
       } else {
         const hasRoom = hasExpeditionOutputRoom(state, expeditionId, frameDerived);
         const launchable = hasRoom && canAfford(state, card.def.cost);
         const afford = getTimeToAfford(state, card.def.cost, frameDerived);
         const progress = getCostProgress(state, card.def.cost);
-
-        card.hideWhenFiltered = !hasRoom;
-
-        card.button.disabled = !launchable;
-        card.button.classList.toggle('is-affordable', launchable);
-        card.progressFill.style.width = `${(progress * 100).toFixed(2)}%`;
-        card.progressFill.classList.toggle('is-ready', launchable);
-        card.progressFill.classList.toggle('is-waiting', !launchable && afford.status === 'waiting');
-        card.progressFill.classList.toggle('is-capped', !hasRoom || afford.status === 'capped');
-
-        if (!hasRoom) {
-          setTooltipStatus(card.card, 'Storage full', 'capped');
-        } else if (afford.status === 'ready') {
-          setTooltipStatus(card.card, 'Ready', 'ready');
-        } else if (afford.status === 'waiting') {
-          setTooltipStatus(card.card, `Ready in ${formatDuration(afford.seconds / speed)}`, 'waiting');
-        } else if (afford.status === 'capped') {
-          setTooltipStatus(card.card, 'Exceeds cap', 'capped');
-        } else {
-          setTooltipStatus(card.card, 'Ready in —', 'muted');
-        }
+        updateActionCard(card, {
+          unlocked: true,
+          actionable: launchable,
+          hasRoom,
+          fullLabel: 'Storage full',
+          afford,
+          progress,
+          speed,
+          autoEnabled,
+        });
       }
-
-      card.autoCheckbox.checked = autoEnabled;
-      card.autoToggle.classList.toggle('is-auto', autoEnabled);
-      card.card.classList.toggle('is-auto', autoEnabled);
     }
 
     syncVisibility();
-    renderActivityLog();
+    activityPanel.render(activeTimeline.id);
   }
 
-  function formatSignedDelta(delta, def) {
-    const sign = delta >= 0 ? '+' : '−';
-    const abs = Math.abs(delta);
-    const formatter = (def?.displayDecimals ?? 0) >= 2 ? twoDecimalFormatter : preciseAmountFormatter;
-    return `${sign}${formatter.format(abs)} ${def?.name ?? ''}`.trim();
-  }
-
-  function showOfflineSummary(report) {
-    if (!report || !Array.isArray(report.timelines) || report.timelines.length === 0) {
-      return;
-    }
-
-    offlineDurationEl.textContent = `Away for ${formatDuration(report.elapsedSeconds)}`;
-
-    const items = [];
-    for (const entry of report.timelines) {
-      const item = el('div', 'offline-timeline-item');
-      if (entry.id === report.activeTimelineId) {
-        item.classList.add('is-active');
-      }
-
-      const itemHeader = el('div', 'offline-timeline-header');
-      const itemName = el('span', 'offline-timeline-name', entry.name);
-      const speed = entry.speed ?? DEFAULT_TIMELINE_SPEED;
-      const simText =
-        speed > 1
-          ? `${speed}× · ${formatDuration(entry.simulatedSeconds)} simulated`
-          : `${formatDuration(entry.simulatedSeconds)} simulated`;
-      const itemMeta = el('span', 'offline-timeline-meta', simText);
-      itemHeader.append(itemName, itemMeta);
-      item.append(itemHeader);
-
-      const resourceChips = [];
-      for (const resourceId of Object.keys(RESOURCES)) {
-        const delta = entry.resourceDeltas?.[resourceId] ?? 0;
-        if (Math.abs(delta) <= 1e-6) continue;
-        const def = RESOURCES[resourceId];
-        const chip = el(
-          'span',
-          `offline-chip ${delta >= 0 ? 'is-positive' : 'is-negative'}`,
-          formatSignedDelta(delta, def),
-        );
-        resourceChips.push(chip);
-      }
-
-      if (resourceChips.length > 0) {
-        const resRow = el('div', 'offline-chip-row');
-        resRow.append(...resourceChips);
-        item.append(resRow);
-      }
-
-      const actionChips = [];
-      for (const [buildingId, count] of Object.entries(entry.buildings ?? {})) {
-        if (count > 0) {
-          const name = BUILDINGS[buildingId]?.name ?? buildingId;
-          actionChips.push(el('span', 'offline-chip is-action', `+${integerFormatter.format(count)} ${name}`));
-        }
-      }
-      for (const techId of entry.technologies ?? []) {
-        const name = TECHNOLOGIES[techId]?.name ?? techId;
-        actionChips.push(el('span', 'offline-chip is-action', `Researched ${name}`));
-      }
-      for (const upgradeId of entry.upgrades ?? []) {
-        const name = UPGRADES[upgradeId]?.name ?? upgradeId;
-        actionChips.push(el('span', 'offline-chip is-action', `Upgraded ${name}`));
-      }
-      for (const [jobId, delta] of Object.entries(entry.jobs ?? {})) {
-        if (delta !== 0) {
-          const name = JOBS[jobId]?.name ?? jobId;
-          const sign = delta > 0 ? '+' : '−';
-          actionChips.push(
-            el('span', 'offline-chip is-action', `${sign}${integerFormatter.format(Math.abs(delta))} ${name}`),
-          );
-        }
-      }
-      for (const [recipeId, count] of Object.entries(entry.recipes ?? {})) {
-        if (count > 0) {
-          const name = RECIPES[recipeId]?.name ?? recipeId;
-          actionChips.push(
-            el('span', 'offline-chip is-action', `${name} ×${integerFormatter.format(count)}`),
-          );
-        }
-      }
-      for (const [expeditionId, count] of Object.entries(entry.expeditions ?? {})) {
-        if (count > 0) {
-          const name = EXPEDITIONS[expeditionId]?.name ?? expeditionId;
-          actionChips.push(
-            el('span', 'offline-chip is-action', `${name} ×${integerFormatter.format(count)}`),
-          );
-        }
-      }
-
-      if (actionChips.length > 0) {
-        const actionRow = el('div', 'offline-chip-row offline-actions-row');
-        actionRow.append(...actionChips);
-        item.append(actionRow);
-      }
-
-      if (resourceChips.length === 0 && actionChips.length === 0) {
-        item.append(el('p', 'offline-empty', 'No changes while away'));
-      }
-
-      items.push(item);
-    }
-
-    offlineTimelineList.replaceChildren(...items);
-    offlineBanner.hidden = false;
-  }
-
-  return { update, recordEvents, showOfflineSummary, hideOfflineSummary };
+  return {
+    update,
+    recordEvents: activityPanel.recordEvents,
+    showOfflineSummary: offlineBannerApi.showOfflineSummary,
+    hideOfflineSummary: offlineBannerApi.hideOfflineSummary,
+    showTabConflictNotice,
+    hideTabConflictNotice,
+  };
 }

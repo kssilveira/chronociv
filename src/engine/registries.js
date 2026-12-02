@@ -1,0 +1,242 @@
+import {
+  BUILDINGS,
+  EXPEDITIONS,
+  JOBS,
+  RECIPES,
+  RESOURCES,
+  TECHNOLOGIES,
+  UPGRADES,
+} from './definitions.js';
+
+function hasResourceRequirement(requires) {
+  if (!requires) return false;
+  if (requires.resources && Object.keys(requires.resources).length > 0) {
+    return true;
+  }
+  if (Array.isArray(requires.any)) {
+    return requires.any.some((branch) => hasResourceRequirement(branch));
+  }
+  return false;
+}
+
+export const RESOURCE_IDS = Object.freeze(Object.keys(RESOURCES));
+export const RESOURCE_ENTRIES = Object.freeze(Object.entries(RESOURCES));
+export const LUXURY_RESOURCES = Object.freeze(
+  Object.values(RESOURCES).filter((def) => def.luxury === true),
+);
+export const CAP_BONUS_RESOURCES = Object.freeze(
+  Object.values(RESOURCES)
+    .filter((def) => def.capBonus || (def.scienceCapBonusPerUnit ?? 0) > 0)
+    .map((def) => ({
+      id: def.id,
+      def,
+      targetResource: def.capBonus?.resource ?? 'science',
+      perUnit: def.capBonus?.perUnit ?? def.scienceCapBonusPerUnit,
+      maxRatio: def.capBonus?.maxRatio ?? 1,
+    })),
+);
+const CAP_BONUS_RESOURCE_ID_SET = new Set(CAP_BONUS_RESOURCES.map((entry) => entry.id));
+
+export const BUILDING_IDS = Object.freeze(Object.keys(BUILDINGS));
+export const BUILDING_ENTRIES = Object.freeze(Object.entries(BUILDINGS));
+export const TOGGLEABLE_BUILDINGS = Object.freeze(
+  Object.fromEntries(BUILDING_ENTRIES.filter(([, def]) => def.toggleable === true)),
+);
+export const TOGGLEABLE_BUILDING_IDS = Object.freeze(Object.keys(TOGGLEABLE_BUILDINGS));
+
+export const HOUSING_BUILDINGS = Object.freeze(
+  BUILDING_ENTRIES.filter(([, def]) => (def.housing ?? 0) > 0),
+);
+export const STORAGE_BUILDINGS = Object.freeze(
+  BUILDING_ENTRIES
+    .filter(([, def]) => def.storageBonus && Object.keys(def.storageBonus).length > 0)
+    .map(([id, def]) => [id, Object.entries(def.storageBonus)]),
+);
+export const MULTIPLIER_BUILDINGS = Object.freeze(
+  BUILDING_ENTRIES
+    .filter(([, def]) => def.productionMultiplier && Object.keys(def.productionMultiplier).length > 0)
+    .map(([id, def]) => [id, Object.entries(def.productionMultiplier)]),
+);
+export const CRAFT_BONUS_BUILDINGS = Object.freeze(
+  BUILDING_ENTRIES.filter(([, def]) => (def.craftBonus ?? 0) > 0),
+);
+export const FOOD_UPKEEP_BUILDINGS = Object.freeze(
+  BUILDING_ENTRIES.filter(([, def]) => (def.foodUpkeepReduction ?? 0) > 0),
+);
+export const MORALE_PENALTY_BUILDINGS = Object.freeze(
+  BUILDING_ENTRIES.filter(([, def]) => (def.moralePenaltyReduction ?? 0) > 0),
+);
+export const MORALE_BONUS_BUILDINGS = Object.freeze(
+  BUILDING_ENTRIES.filter(([, def]) => (def.moraleBonus ?? 0) > 0),
+);
+export const LUXURY_UPKEEP_BUILDINGS = Object.freeze(
+  BUILDING_ENTRIES.filter(([, def]) => (def.luxuryUpkeepReduction ?? 0) > 0),
+);
+export const RESOURCE_GATED_BUILDINGS = Object.freeze(
+  BUILDING_ENTRIES.filter(([, def]) => hasResourceRequirement(def.requires)).map(([id]) => id),
+);
+
+export const BUILDING_BASE_COST_ENTRIES = Object.freeze(
+  Object.fromEntries(BUILDING_ENTRIES.map(([id, def]) => [id, Object.entries(def.baseCost ?? {})])),
+);
+export const BUILDING_CONSUMPTION_ENTRIES = Object.freeze(
+  Object.fromEntries(
+    BUILDING_ENTRIES.map(([id, def]) => [id, Object.entries(def.consumptionPerSecond ?? {})]),
+  ),
+);
+export const BUILDING_PRODUCTION_ENTRIES = Object.freeze(
+  Object.fromEntries(
+    BUILDING_ENTRIES.map(([id, def]) => [id, Object.entries(def.productionPerSecond ?? {})]),
+  ),
+);
+
+export const JOB_IDS = Object.freeze(Object.keys(JOBS));
+export const JOB_ENTRIES = Object.freeze(
+  Object.entries(JOBS).map(([id, def]) => [id, Object.entries(def.productionPerSecond ?? {})]),
+);
+
+export const RECIPE_IDS = Object.freeze(Object.keys(RECIPES));
+export const AUTOPLAY_RECIPE_IDS = Object.freeze(
+  [...RECIPE_IDS].sort((a, b) => (RECIPES[b].autoplayPriority ?? 0) - (RECIPES[a].autoplayPriority ?? 0)),
+);
+export const CAP_BONUS_RECIPE_IDS = new Set(
+  RECIPE_IDS.filter((id) =>
+    Object.keys(RECIPES[id].outputs ?? {}).some((resId) => CAP_BONUS_RESOURCE_ID_SET.has(resId)),
+  ),
+);
+export const RECIPE_INPUT_ENTRIES = Object.freeze(
+  Object.fromEntries(RECIPE_IDS.map((id) => [id, Object.entries(RECIPES[id].inputs ?? {})])),
+);
+export const RECIPE_OUTPUT_ENTRIES = Object.freeze(
+  Object.fromEntries(RECIPE_IDS.map((id) => [id, Object.entries(RECIPES[id].outputs ?? {})])),
+);
+
+export const TECH_IDS = Object.freeze(Object.keys(TECHNOLOGIES));
+export const TECH_ENTRIES = Object.freeze(Object.entries(TECHNOLOGIES));
+export const TECH_COST_ENTRIES = Object.freeze(
+  Object.fromEntries(TECH_ENTRIES.map(([id, def]) => [id, Object.entries(def.cost ?? {})])),
+);
+
+export const UPGRADE_IDS = Object.freeze(Object.keys(UPGRADES));
+export const UPGRADE_ENTRIES = Object.freeze(Object.entries(UPGRADES));
+export const UPGRADE_COST_ENTRIES = Object.freeze(
+  Object.fromEntries(UPGRADE_ENTRIES.map(([id, def]) => [id, Object.entries(def.cost ?? {})])),
+);
+
+export const EXPEDITION_IDS = Object.freeze(Object.keys(EXPEDITIONS));
+export const EXPEDITION_ENTRIES = Object.freeze(Object.entries(EXPEDITIONS));
+export const EXPEDITION_COST_ENTRIES = Object.freeze(
+  Object.fromEntries(EXPEDITION_ENTRIES.map(([id, def]) => [id, Object.entries(def.cost ?? {})])),
+);
+export const EXPEDITION_YIELD_ENTRIES = Object.freeze(
+  Object.fromEntries(EXPEDITION_ENTRIES.map(([id, def]) => [id, Object.entries(def.yields ?? {})])),
+);
+
+export const STORAGE_BONUS_UPGRADES = Object.freeze(
+  UPGRADE_ENTRIES.filter(([, def]) => def.buildingStorageBonus),
+);
+export const BUILDING_EFFECT_UPGRADES = Object.freeze(
+  UPGRADE_ENTRIES.filter(([, def]) => def.buildingEffectMultiplier),
+);
+export const BUILDING_PROD_UPGRADES = Object.freeze(
+  UPGRADE_ENTRIES.filter(([, def]) => def.buildingProductionBonus),
+);
+export const BUILDING_COST_UPGRADES = Object.freeze(
+  UPGRADE_ENTRIES.filter(([, def]) => def.buildingCostMultiplier),
+);
+export const BUILDING_COST_UPGRADES_BY_BUILDING = Object.freeze(
+  (() => {
+    const byBuilding = {};
+    for (let i = 0; i < BUILDING_COST_UPGRADES.length; i += 1) {
+      const [upgradeId, def] = BUILDING_COST_UPGRADES[i];
+      for (const [buildingId, resourceMap] of Object.entries(def.buildingCostMultiplier)) {
+        if (!byBuilding[buildingId]) {
+          byBuilding[buildingId] = [];
+        }
+        byBuilding[buildingId].push([upgradeId, resourceMap]);
+      }
+    }
+    return byBuilding;
+  })(),
+);
+
+export const HIGHER_PRIORITY_SHARED_INPUT_RECIPES = Object.freeze(
+  (() => {
+    const byRecipe = {};
+    for (let i = 0; i < AUTOPLAY_RECIPE_IDS.length; i += 1) {
+      const recipeId = AUTOPLAY_RECIPE_IDS[i];
+      const inputKeys = Object.keys(RECIPES[recipeId].inputs ?? {});
+      if (inputKeys.length === 0) continue;
+      const shared = [];
+      for (let j = 0; j < i; j += 1) {
+        const otherId = AUTOPLAY_RECIPE_IDS[j];
+        const otherInputs = RECIPES[otherId].inputs ?? {};
+        if (inputKeys.some((r) => (otherInputs[r] ?? 0) > 0)) {
+          shared.push(otherId);
+        }
+      }
+      if (shared.length > 0) {
+        byRecipe[recipeId] = shared;
+      }
+    }
+    return byRecipe;
+  })(),
+);
+
+export const RECIPE_INPUT_UPGRADES = Object.freeze(
+  UPGRADE_ENTRIES.filter(([, def]) => def.recipeInputMultiplier),
+);
+export const JOB_MULT_UPGRADES = Object.freeze(
+  UPGRADE_ENTRIES.filter(([, def]) => def.jobMultiplier),
+);
+export const EXPEDITION_YIELD_UPGRADES = Object.freeze(
+  UPGRADE_ENTRIES.filter(([, def]) => def.expeditionYieldMultiplier),
+);
+export const STATIC_PROD_BUILDINGS = Object.freeze(
+  BUILDING_ENTRIES.filter(
+    ([id, def]) =>
+      def.toggleable !== true &&
+      (Boolean(def.productionPerSecond && Object.keys(def.productionPerSecond).length > 0) ||
+        BUILDING_PROD_UPGRADES.some(([, upDef]) => Boolean(upDef.buildingProductionBonus?.[id]))),
+  ),
+);
+
+export const REPEATABLE_TOPO_ORDER = Object.freeze(
+  (() => {
+    const nodes = [
+      ...AUTOPLAY_RECIPE_IDS.map((id) => `R:${id}`),
+      ...EXPEDITION_IDS.map((id) => `E:${id}`),
+    ];
+    const getInputs = (key) =>
+      key.startsWith('R:') ? RECIPES[key.slice(2)].inputs : EXPEDITIONS[key.slice(2)].cost;
+    const getOutputs = (key) =>
+      key.startsWith('R:') ? RECIPES[key.slice(2)].outputs : EXPEDITIONS[key.slice(2)].yields;
+    const inDegree = new Map(nodes.map((n) => [n, 0]));
+    const adj = new Map(nodes.map((n) => [n, []]));
+    for (const u of nodes) {
+      const outs = Object.keys(getOutputs(u));
+      for (const v of nodes) {
+        if (u === v) continue;
+        const ins = getInputs(v);
+        if (outs.some((r) => (ins[r] ?? 0) > 0)) {
+          adj.get(u).push(v);
+          inDegree.set(v, inDegree.get(v) + 1);
+        }
+      }
+    }
+    const order = [];
+    const queue = nodes.filter((n) => inDegree.get(n) === 0);
+    while (queue.length > 0) {
+      const u = queue.shift();
+      order.push(u);
+      for (const v of adj.get(u)) {
+        inDegree.set(v, inDegree.get(v) - 1);
+        if (inDegree.get(v) === 0) queue.push(v);
+      }
+    }
+    for (const n of nodes) {
+      if (!order.includes(n)) order.push(n);
+    }
+    return order;
+  })(),
+);
