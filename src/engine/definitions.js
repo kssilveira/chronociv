@@ -309,6 +309,21 @@ export const BUILDINGS = deepFreeze({
       technologies: ['construction'],
     },
   },
+  aqueduct: {
+    id: 'aqueduct',
+    name: 'Aqueduct',
+    description: 'Elevated stone channels that carry fresh water to fields, boosting food production.',
+    baseCost: {
+      minerals: 75,
+    },
+    costRatio: 1.12,
+    productionMultiplier: {
+      food: 0.03,
+    },
+    requires: {
+      technologies: ['engineering'],
+    },
+  },
 });
 
 export const RECIPES = deepFreeze({
@@ -481,6 +496,18 @@ export const TECHNOLOGIES = deepFreeze({
     },
     requires: {
       technologies: ['mathematics', 'metalWorking'],
+    },
+  },
+  engineering: {
+    id: 'engineering',
+    name: 'Engineering',
+    description: 'Hydraulics, stone masonry, and channel-building methods that unlock the Aqueduct.',
+    effectLabel: 'Unlocks Aqueduct',
+    cost: {
+      science: 1500,
+    },
+    requires: {
+      technologies: ['construction'],
     },
   },
 });

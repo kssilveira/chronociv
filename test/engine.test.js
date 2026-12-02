@@ -73,10 +73,10 @@ test('createInitialState starts with enough food to buy the first Garden Plot an
       ivory: 0,
       whiteStags: 0,
     },
-    buildings: { gardenPlot: 0, hut: 0, library: 0, barn: 0, pasture: 0, stagPasture: 0, mine: 0, smelter: 0, academy: 0, logHouse: 0, lumberMill: 0 },
+    buildings: { gardenPlot: 0, hut: 0, library: 0, barn: 0, pasture: 0, stagPasture: 0, mine: 0, smelter: 0, academy: 0, logHouse: 0, lumberMill: 0, aqueduct: 0 },
     activeBuildings: { smelter: 0 },
     jobs: { woodcutter: 0, scholar: 0, farmer: 0, hunter: 0, miner: 0 },
-    technologies: { agriculture: false, archery: false, animalHusbandry: false, mining: false, metalWorking: false, mathematics: false, construction: false },
+    technologies: { agriculture: false, archery: false, animalHusbandry: false, mining: false, metalWorking: false, mathematics: false, construction: false, engineering: false },
   });
 
   assert.equal(RESOURCES.food.initialAmount, 12);
@@ -222,11 +222,11 @@ test('tick is deterministic and does not mutate input state', () => {
 
 test('createDefaultAutoplay defaults all buildings, activeBuildings, recipes, jobs, technologies, and expeditions to false', () => {
   assert.deepEqual(createDefaultAutoplay(), {
-    buildings: { gardenPlot: false, hut: false, library: false, barn: false, pasture: false, stagPasture: false, mine: false, smelter: false, academy: false, logHouse: false, lumberMill: false },
+    buildings: { gardenPlot: false, hut: false, library: false, barn: false, pasture: false, stagPasture: false, mine: false, smelter: false, academy: false, logHouse: false, lumberMill: false, aqueduct: false },
     activeBuildings: { smelter: false },
     recipes: { refineFood: false },
     jobs: { woodcutter: false, scholar: false, farmer: false, hunter: false, miner: false },
-    technologies: { agriculture: false, archery: false, animalHusbandry: false, mining: false, metalWorking: false, mathematics: false, construction: false },
+    technologies: { agriculture: false, archery: false, animalHusbandry: false, mining: false, metalWorking: false, mathematics: false, construction: false, engineering: false },
     expeditions: { sendHunters: false },
   });
 });
@@ -1602,6 +1602,8 @@ test('fastForward simulates 365 days at 100x speed with all autoplay enabled qui
   assert.equal(ff.state.technologies.construction, true);
   assert.ok(ff.state.buildings.logHouse >= 1);
   assert.ok(ff.state.buildings.lumberMill >= 1);
+  assert.equal(ff.state.technologies.engineering, true);
+  assert.ok(ff.state.buildings.aqueduct >= 1);
   assert.ok(ff.summary.expeditions.sendHunters > 1_000_000);
   assert.ok(Number.isFinite(ff.state.resources.whiteStags) && ff.state.resources.whiteStags >= 0);
   assert.ok(Number.isFinite(ff.state.resources.furs) && ff.state.resources.furs >= 0);
@@ -1946,6 +1948,7 @@ test('simulation read helpers match bit-for-bit with and without precomputed der
       academy: 0,
       logHouse: 0,
       lumberMill: 0,
+      aqueduct: 0,
     },
     activeBuildings: {
       smelter: 1,
@@ -1965,6 +1968,7 @@ test('simulation read helpers match bit-for-bit with and without precomputed der
       metalWorking: true,
       mathematics: false,
       construction: false,
+      engineering: false,
     },
   };
 
@@ -3224,6 +3228,232 @@ test('fastForward matches tick-by-tick simulation with Construction, Log House, 
     assert.ok(
       Math.abs((ff.state.resources[r] ?? 0) - (ref.resources[r] ?? 0)) <= 1e-4,
       `auto construction ${r}: ff=${ff.state.resources[r]} vs ref=${ref.resources[r]}`,
+    );
+  }
+});
+
+test('Engineering technology requires Construction, costs 1500 science, and unlocks Aqueduct', () => {
+  const base = createInitialState();
+  const lockedState = {
+    ...base,
+    resources: { ...base.resources, science: 2000 },
+    buildings: { ...base.buildings, library: 8 },
+    technologies: {
+      ...base.technologies,
+      agriculture: true,
+      mining: true,
+      mathematics: true,
+      metalWorking: true,
+      construction: false,
+    },
+  };
+  assert.equal(isTechUnlocked(lockedState, 'engineering'), false);
+  assert.equal(canResearchTech(lockedState, 'engineering'), false);
+  assert.equal(isBuildingUnlocked(lockedState, 'aqueduct'), false);
+
+  const blocked = tick(lockedState, [{ type: 'RESEARCH_TECH', techId: 'engineering' }]);
+  assert.equal(blocked.state.technologies.engineering, false);
+  assert.deepEqual(blocked.events, []);
+
+  const poorState = {
+    ...lockedState,
+    resources: { ...lockedState.resources, science: 1499 },
+    technologies: { ...lockedState.technologies, construction: true },
+  };
+  assert.equal(isTechUnlocked(poorState, 'engineering'), true);
+  assert.equal(canResearchTech(poorState, 'engineering'), false);
+
+  const readyState = {
+    ...poorState,
+    resources: { ...poorState.resources, science: 1500 },
+  };
+  assert.equal(canResearchTech(readyState, 'engineering'), true);
+  const researched = tick(readyState, [{ type: 'RESEARCH_TECH', techId: 'engineering' }]);
+  assert.equal(researched.state.technologies.engineering, true);
+  assert.equal(researched.state.resources.science, 0);
+  assert.equal(isTechResearched(researched.state, 'engineering'), true);
+  assert.equal(isBuildingUnlocked(researched.state, 'aqueduct'), true);
+  assert.deepEqual(researched.events, [
+    {
+      type: 'TECH_RESEARCHED',
+      techId: 'engineering',
+      cost: TECHNOLOGIES.engineering.cost,
+      source: 'player',
+    },
+  ]);
+});
+
+test('Aqueduct requires Engineering, scales at 1.12x minerals, boosts Garden Plot and Farmer food output without raising upkeep, and lowers autoplay Farmer needs', () => {
+  const lockedState = {
+    ...createInitialState(),
+    resources: { ...createInitialState().resources, minerals: 200 },
+  };
+  assert.equal(isBuildingUnlocked(lockedState, 'aqueduct'), false);
+  const blockedBuy = tick(lockedState, [{ type: 'BUY_BUILDING', buildingId: 'aqueduct' }]);
+  assert.equal(blockedBuy.state.buildings.aqueduct, 0);
+
+  assert.deepEqual(getBuildingCost('aqueduct', 0), { minerals: 75 });
+  assert.deepEqual(getBuildingCost('aqueduct', 1), {
+    minerals: Math.ceil(75 * 1.12),
+  });
+
+  // Base 250 minerals cap allows 11 Aqueducts (12th costs ceil(75 * 1.12^11) = 261)
+  assert.equal(getBuildingMaxCount(createInitialState(), 'aqueduct'), 11);
+
+  const unlockedState = {
+    ...createInitialState(),
+    resources: { ...createInitialState().resources, food: 500, minerals: 250 },
+    buildings: {
+      ...createInitialState().buildings,
+      gardenPlot: 1, // 0.8 food/s base
+      hut: 2, // 4 settlers -> 2.4 food/s upkeep
+      aqueduct: 0,
+    },
+    jobs: {
+      ...createInitialState().jobs,
+      farmer: 1, // 1.5 food/s base
+      woodcutter: 3,
+    },
+    technologies: {
+      ...createInitialState().technologies,
+      agriculture: true,
+      mining: true,
+      metalWorking: true,
+      mathematics: true,
+      construction: true,
+      engineering: true,
+    },
+  };
+
+  assert.equal(getResourceMultipliers(unlockedState).food, 1);
+  assert.equal(getSettlerFoodUpkeepPerSecond(unlockedState), 0.6);
+  // (0.8 + 1.5) * 1 - 2.4 = -0.1
+  assert.equal(getResourceRates(unlockedState).food, -0.1);
+
+  const afterOne = tick(unlockedState, [{ type: 'BUY_BUILDING', buildingId: 'aqueduct' }]);
+  assert.equal(afterOne.state.buildings.aqueduct, 1);
+  assert.equal(getResourceMultipliers(afterOne.state).food, 1.03);
+  assert.equal(getSettlerFoodUpkeepPerSecond(afterOne.state), 0.6);
+  // (0.8 + 1.5) * 1.03 - 2.4 = 2.369 - 2.4 = -0.031
+  assert.equal(getResourceRates(afterOne.state).food, -0.031);
+
+  const afterTwo = tick(afterOne.state, [{ type: 'BUY_BUILDING', buildingId: 'aqueduct' }]);
+  assert.equal(afterTwo.state.buildings.aqueduct, 2);
+  assert.equal(getResourceMultipliers(afterTwo.state).food, 1.06);
+  assert.equal(getSettlerFoodUpkeepPerSecond(afterTwo.state), 0.6);
+  // (0.8 + 1.5) * 1.06 - 2.4 = 2.438 - 2.4 = +0.038
+  assert.equal(getResourceRates(afterTwo.state).food, 0.038);
+
+  // Autoplay Farmer assignment drops as Aqueducts multiply food output:
+  // 42 settlers -> 25.2 food/s upkeep; 0 gardenPlots; 1 farmer = 1.5 food/s
+  // 0 aqueducts: ceil(25.2 / 1.5) = 17 farmers -> 25 woodcutters
+  // 20 aqueducts (+60% food): 1 farmer = 2.4 food/s -> ceil(25.2 / 2.4) = 11 farmers -> 31 woodcutters
+  const jobBaseState = {
+    ...createInitialState(),
+    buildings: {
+      ...createInitialState().buildings,
+      hut: 21, // 42 settlers
+      aqueduct: 0,
+    },
+    technologies: {
+      ...createInitialState().technologies,
+      agriculture: true,
+      mining: true,
+      metalWorking: true,
+      mathematics: true,
+      construction: true,
+      engineering: true,
+    },
+  };
+  const jobAutoplay = {
+    jobs: { farmer: true, woodcutter: true },
+  };
+  const targetsNoAqueduct = computeAutoplayJobTargets(jobBaseState, jobAutoplay);
+  assert.equal(targetsNoAqueduct.farmer, 21); // equal split (21/21) already covers 25.2/s
+
+  // With 3 jobs enabled (42 / 3 = 14 each), 14 farmers * 1.5 = 21 < 25.2 so minFarmers = 17,
+  // whereas with 20 Aqueducts (1.6x) 14 farmers * 2.4 = 33.6 >= 25.2 so equal share (14) suffices.
+  const threeJobAutoplay = {
+    jobs: { farmer: true, woodcutter: true, miner: true },
+  };
+  const threeNoAqueduct = computeAutoplayJobTargets(
+    {
+      ...jobBaseState,
+      buildings: { ...jobBaseState.buildings, mine: 1 },
+    },
+    threeJobAutoplay,
+  );
+  const threeWithAqueducts = computeAutoplayJobTargets(
+    {
+      ...jobBaseState,
+      buildings: { ...jobBaseState.buildings, mine: 1, aqueduct: 20 },
+    },
+    threeJobAutoplay,
+  );
+  assert.equal(threeNoAqueduct.farmer, 17);
+  assert.equal(threeWithAqueducts.farmer, 14);
+});
+
+test('fastForward matches tick-by-tick simulation with Engineering and Aqueduct autoplay enabled', () => {
+  const start = {
+    ...createInitialState(),
+    resources: {
+      ...createInitialState().resources,
+      food: 500,
+      wood: 200,
+      minerals: 200,
+      science: 1490,
+    },
+    buildings: {
+      ...createInitialState().buildings,
+      gardenPlot: 6,
+      hut: 2, // 4 settlers
+      library: 6,
+      academy: 1, // 1200 + 500 = 1700 science cap
+      barn: 1, // 450 minerals cap
+      mine: 2,
+    },
+    jobs: {
+      woodcutter: 1,
+      scholar: 1,
+      farmer: 1,
+      hunter: 0,
+      miner: 1,
+    },
+    technologies: {
+      ...createInitialState().technologies,
+      agriculture: true,
+      mining: true,
+      metalWorking: true,
+      mathematics: true,
+      construction: true,
+      engineering: false,
+    },
+  };
+  const autoplay = {
+    ...createDefaultAutoplay(false),
+    buildings: { aqueduct: true },
+    jobs: { woodcutter: true, scholar: true, farmer: true, miner: true },
+    technologies: { engineering: true },
+  };
+
+  let ref = start;
+  for (let i = 0; i < 6_000; i += 1) {
+    ref = tick(ref, [], autoplay).state;
+  }
+  const ff = fastForward(start, 6_000, autoplay);
+
+  assert.equal(ff.state.tick, ref.tick);
+  assert.deepEqual(ff.state.technologies, ref.technologies);
+  assert.deepEqual(ff.state.buildings, ref.buildings);
+  assert.deepEqual(ff.state.activeBuildings, ref.activeBuildings);
+  assert.deepEqual(ff.state.jobs, ref.jobs);
+  assert.equal(ff.state.technologies.engineering, true);
+  assert.ok(ff.state.buildings.aqueduct >= 1);
+  for (const r of Object.keys(RESOURCES)) {
+    assert.ok(
+      Math.abs((ff.state.resources[r] ?? 0) - (ref.resources[r] ?? 0)) <= 1e-4,
+      `auto engineering ${r}: ff=${ff.state.resources[r]} vs ref=${ref.resources[r]}`,
     );
   }
 });
