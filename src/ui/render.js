@@ -2317,8 +2317,10 @@ export function mountUI(
       }
     }
 
+    let anyRecipeUnlocked = false;
     for (const [recipeId, card] of recipeCards.entries()) {
       const unlocked = isRecipeUnlocked(state, recipeId);
+      if (unlocked) anyRecipeUnlocked = true;
       const autoEnabled = Boolean(autoplay?.recipes?.[recipeId]);
       const unitInputs = getRecipeInputs(state, recipeId);
       const unitOutputs = getRecipeOutputs(state, recipeId, { craftMultiplier });
@@ -2375,6 +2377,7 @@ export function mountUI(
       card.autoToggle.classList.toggle('is-auto', autoEnabled);
       card.card.classList.toggle('is-auto', autoEnabled);
     }
+    craftingSummary.classList.toggle('is-locked', !anyRecipeUnlocked);
 
     for (const [techId, card] of techCards.entries()) {
       const researched = isTechResearched(state, techId);
@@ -2636,9 +2639,11 @@ export function mountUI(
       setTooltipMaxStatus(workforceStats, 'No active luxuries', 'muted');
     }
 
+    let anyJobUnlocked = false;
     for (const [jobId, card] of jobCards.entries()) {
       const assigned = state.jobs?.[jobId] ?? 0;
       const unlocked = isJobUnlocked(state, jobId);
+      if (unlocked) anyJobUnlocked = true;
       const autoEnabled = Boolean(autoplay?.jobs?.[jobId]);
 
       card.hideWhenFiltered = !unlocked;
@@ -2677,6 +2682,7 @@ export function mountUI(
       card.autoToggle.classList.toggle('is-auto', autoEnabled);
       card.card.classList.toggle('is-auto', autoEnabled);
     }
+    workforceSummary.classList.toggle('is-locked', !anyJobUnlocked && population <= 0);
 
     for (const [expeditionId, card] of expeditionCards.entries()) {
       const unlocked = isExpeditionUnlocked(state, expeditionId);

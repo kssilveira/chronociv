@@ -3345,7 +3345,7 @@ test('workforce job cards align with .card-main-row Auto-toggle layout and locke
     globalThis.window = prevWindow;
   });
 
-  mountUI(root, {});
+  const ui = mountUI(root, {});
 
   const jobCards = findAll(root, (el) => el.classList?.contains('job-card'));
   assert.ok(jobCards.length > 0, 'Expected job cards to be mounted');
@@ -3368,6 +3368,34 @@ test('workforce job cards align with .card-main-row Auto-toggle layout and locke
     );
   }
 
+  const craftingSummary = findOne(root, (el) => el.classList?.contains('crafting-summary'));
+  const workforceSummary = findOne(root, (el) => el.classList?.contains('workforce-summary'));
+  assert.ok(craftingSummary && workforceSummary);
+
+  const state = createInitialState();
+  const autoplay = createDefaultAutoplay();
+  const renderState = () =>
+    ui.update({
+      version: 1,
+      activeTimelineId: 'timeline-1',
+      nextNumber: 2,
+      timelines: [{ id: 'timeline-1', name: 'Timeline 1', state, autoplay, speed: 1 }],
+    });
+
+  renderState();
+  assert.equal(craftingSummary.classList.contains('is-locked'), true);
+  assert.equal(workforceSummary.classList.contains('is-locked'), true);
+
+  state.buildings.gardenPlot = 1;
+  renderState();
+  assert.equal(craftingSummary.classList.contains('is-locked'), false);
+  assert.equal(workforceSummary.classList.contains('is-locked'), true);
+
+  state.buildings.hut = 1;
+  renderState();
+  assert.equal(craftingSummary.classList.contains('is-locked'), false);
+  assert.equal(workforceSummary.classList.contains('is-locked'), false);
+
   const css = await readFile(new URL('../src/styles/main.css', import.meta.url), 'utf8');
   assert.match(
     css,
@@ -3379,6 +3407,10 @@ test('workforce job cards align with .card-main-row Auto-toggle layout and locke
   );
   assert.match(
     css,
-    /\.resource-card\.is-locked\s+\.resource-header,\s*\.resource-card\.is-locked\s+\.progress-track\s*\{[^}]*opacity:\s*0\.52\s*;/,
+    /\.crafting-summary\.is-locked,\s*\.workforce-summary\.is-locked\s*\{[^}]*opacity:\s*0\.78\s*;/,
+  );
+  assert.match(
+    css,
+    /\.resource-card\.is-locked\s+\.resource-header,\s*\.resource-card\.is-locked\s+\.progress-track,\s*\.crafting-summary\.is-locked\s+\.crafting-bonus,\s*\.workforce-summary\.is-locked\s+\.workforce-stats,\s*\.building-card\.is-locked\s+\.building-active-info,\s*\.building-active-controls:not\(:has\(button:not\(:disabled\)\)\)\s+\.building-active-info\s*\{[^}]*opacity:\s*0\.52\s*;/,
   );
 });

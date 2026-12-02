@@ -1157,12 +1157,18 @@ body {
 .tech-card.is-locked,
 .upgrade-card.is-locked,
 .job-card.is-locked,
-.expedition-card.is-locked {
+.expedition-card.is-locked,
+.crafting-summary.is-locked,
+.workforce-summary.is-locked {
   opacity: 0.78;
 }
 
 .resource-card.is-locked .resource-header,
-.resource-card.is-locked .progress-track {
+.resource-card.is-locked .progress-track,
+.crafting-summary.is-locked .crafting-bonus,
+.workforce-summary.is-locked .workforce-stats,
+.building-card.is-locked .building-active-info,
+.building-active-controls:not(:has(button:not(:disabled))) .building-active-info {
   opacity: 0.52;
 }
 
@@ -1194,6 +1200,7 @@ body {
 .crafting-bonus {
   color: var(--text-secondary);
   font-weight: 600;
+  transition: opacity 120ms ease;
 }
 
 .crafting-bonus.is-boosted {
@@ -1206,6 +1213,7 @@ body {
   flex-wrap: wrap;
   gap: 0.85rem;
   border-radius: 4px;
+  transition: opacity 120ms ease;
 }
 
 .workforce-stats:focus-visible {
@@ -1418,6 +1426,7 @@ body {
   align-items: center;
   gap: 0.45rem;
   min-width: 0;
+  transition: opacity 120ms ease;
 }
 
 .building-active-label {
