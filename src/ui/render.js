@@ -1606,7 +1606,6 @@ export function mountUI(
     plusBtn.type = 'button';
     plusBtn.setAttribute('aria-label', `Assign ${def.name}`);
 
-    const jobActions = el('div', 'job-actions');
     const { label: autoToggle, checkbox: autoCheckbox } = createAutoToggle(
       `Auto-assign ${def.name}`,
       (checked) => onToggleAutoJob?.(def.id, checked),
@@ -1624,12 +1623,14 @@ export function mountUI(
     });
 
     stepper.append(minusBtn, plusBtn);
-    jobActions.append(stepper, autoToggle);
-    jobHeader.append(jobTitleGroup, jobActions);
+    jobHeader.append(jobTitleGroup, stepper);
 
     mainEl.append(jobHeader);
 
-    card.append(mainEl);
+    const mainRow = el('div', 'card-main-row');
+    mainRow.append(mainEl, autoToggle);
+
+    card.append(mainRow);
     jobList.append(card);
 
     jobCards.set(def.id, {

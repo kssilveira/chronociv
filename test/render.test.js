@@ -3332,3 +3332,49 @@ test('when Hide locked/max is false at tick 0, every existing feature, resource,
   assert.equal(hutCard.dataset.tooltipEffect, '+50 Max Stamina · +2 Settlers (-1.2 Food/s)');
   assert.equal(smelterCard.dataset.tooltipEffect, '-0.1 Wood/s, -0.2 Minerals/s → +0.05 Iron/s');
 });
+
+test('workforce job cards align with .card-main-row Auto-toggle layout and locked/disabled dimming styles', async (t) => {
+  const prevDocument = globalThis.document;
+  const prevWindow = globalThis.window;
+  const { root, documentStub, windowStub } = createDomStub();
+
+  globalThis.document = documentStub;
+  globalThis.window = windowStub;
+  t.after(() => {
+    globalThis.document = prevDocument;
+    globalThis.window = prevWindow;
+  });
+
+  mountUI(root, {});
+
+  const jobCards = findAll(root, (el) => el.classList?.contains('job-card'));
+  assert.ok(jobCards.length > 0, 'Expected job cards to be mounted');
+
+  for (const card of jobCards) {
+    assert.equal(
+      findOne(card, (el) => el.classList?.contains('job-actions')),
+      null,
+      'Job card should not use .job-actions wrapper',
+    );
+    const mainRow = card.children.find((child) => child.classList?.contains('card-main-row'));
+    assert.ok(mainRow, 'Job card should contain a .card-main-row child');
+    assert.ok(
+      mainRow.children.some((child) => child.classList?.contains('job-main')),
+      '.card-main-row should contain .job-main',
+    );
+    assert.ok(
+      mainRow.children.some((child) => child.classList?.contains('auto-buy-toggle')),
+      '.card-main-row should contain .auto-buy-toggle',
+    );
+  }
+
+  const css = await readFile(new URL('../src/styles/main.css', import.meta.url), 'utf8');
+  assert.match(
+    css,
+    /\.card-main-row\s*>\s*\.building-btn,\s*\.card-main-row\s*>\s*\.job-main\s*\{[^}]*flex:\s*1\s*;/,
+  );
+  assert.match(
+    css,
+    /\.job-card\.is-locked\s+\.job-title-group,\s*\.job-header:not\(:has\(\.job-step-btn:not\(:disabled\)\)\)\s+\.job-title-group\s*\{[^}]*opacity:\s*0\.52\s*;/,
+  );
+});
