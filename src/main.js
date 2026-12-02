@@ -43,6 +43,7 @@ const ui = mountUI(root, {
   initialHideLockedOrMaxByTimeline: uiPreferences.hideLockedOrMaxByTimeline,
   initialCollapsedSectionsByTimeline: uiPreferences.collapsedSectionsByTimeline,
   initialJobQuantity: uiPreferences.jobQuantity,
+  initialCompactMode: uiPreferences.compactMode,
   onBuyBuilding(buildingId) {
     loop.dispatch({ type: 'BUY_BUILDING', buildingId });
   },
@@ -121,6 +122,13 @@ const ui = mountUI(root, {
     uiPreferences = {
       ...uiPreferences,
       collapsedSectionsByTimeline: nextMap,
+    };
+    saveUiPreferences(uiPreferences);
+  },
+  onToggleCompactMode(enabled) {
+    uiPreferences = {
+      ...uiPreferences,
+      compactMode: enabled === true,
     };
     saveUiPreferences(uiPreferences);
   },

@@ -21,6 +21,7 @@ import {
   sanitizeAutoplayConfig,
   sanitizeCollapsedSections,
   sanitizeCollapsedSectionsByTimeline,
+  sanitizeCompactMode,
   sanitizeHideLockedOrMaxByTimeline,
   sanitizeJobQuantity,
   sanitizeState,
@@ -662,6 +663,7 @@ test('saveUiPreferences writes under chronociv:ui and round-trips safely', () =>
     hideLockedOrMaxByTimeline: {},
     collapsedSectionsByTimeline: {},
     jobQuantity: 1,
+    compactMode: false,
   });
 
   assert.equal(
@@ -673,6 +675,7 @@ test('saveUiPreferences writes under chronociv:ui and round-trips safely', () =>
           'timeline-2': { timelines: true },
         },
         jobQuantity: 5,
+        compactMode: true,
       },
       storage,
     ),
@@ -686,6 +689,7 @@ test('saveUiPreferences writes under chronociv:ui and round-trips safely', () =>
       'timeline-2': { timelines: true },
     },
     jobQuantity: 5,
+    compactMode: true,
   });
 
   assert.equal(
@@ -696,6 +700,7 @@ test('saveUiPreferences writes under chronociv:ui and round-trips safely', () =>
     hideLockedOrMaxByTimeline: {},
     collapsedSectionsByTimeline: {},
     jobQuantity: 'all',
+    compactMode: false,
   });
 
   assert.equal(
@@ -706,6 +711,7 @@ test('saveUiPreferences writes under chronociv:ui and round-trips safely', () =>
     hideLockedOrMaxByTimeline: {},
     collapsedSectionsByTimeline: {},
     jobQuantity: 1,
+    compactMode: false,
   });
 
   assert.equal(clearUiPreferences(storage), true);
@@ -725,6 +731,12 @@ test('sanitizeUiPreferences and loadUiPreferences normalize invalid inputs and f
   assert.equal(sanitizeJobQuantity(10), 1);
   assert.equal(sanitizeJobQuantity('5'), 1);
   assert.equal(sanitizeJobQuantity(null), 1);
+
+  assert.equal(sanitizeCompactMode(true), true);
+  assert.equal(sanitizeCompactMode(false), false);
+  for (const invalidCompact of ['true', 1, 0, null, undefined]) {
+    assert.equal(sanitizeCompactMode(invalidCompact), false);
+  }
 
   assert.deepEqual(sanitizeHideLockedOrMaxByTimeline(null), {});
   assert.deepEqual(sanitizeHideLockedOrMaxByTimeline([]), {});
@@ -776,6 +788,7 @@ test('sanitizeUiPreferences and loadUiPreferences normalize invalid inputs and f
     hideLockedOrMaxByTimeline: {},
     collapsedSectionsByTimeline: {},
     jobQuantity: 1,
+    compactMode: false,
   });
   assert.deepEqual(
     sanitizeUiPreferences({
@@ -786,11 +799,13 @@ test('sanitizeUiPreferences and loadUiPreferences normalize invalid inputs and f
         'timeline-2': { settlementPanel: true, bogus: true },
       },
       jobQuantity: 99,
+      compactMode: 'true',
     }),
     {
       hideLockedOrMaxByTimeline: { 'timeline-2': false },
       collapsedSectionsByTimeline: { 'timeline-2': { settlementPanel: true } },
       jobQuantity: 1,
+      compactMode: false,
     },
   );
   assert.deepEqual(
@@ -798,11 +813,13 @@ test('sanitizeUiPreferences and loadUiPreferences normalize invalid inputs and f
       hideLockedOrMaxByTimeline: ['timeline-1'],
       collapsedSectionsByTimeline: ['timeline-1'],
       jobQuantity: 'all',
+      compactMode: true,
     }),
     {
       hideLockedOrMaxByTimeline: {},
       collapsedSectionsByTimeline: {},
       jobQuantity: 'all',
+      compactMode: true,
     },
   );
   assert.deepEqual(
@@ -810,12 +827,14 @@ test('sanitizeUiPreferences and loadUiPreferences normalize invalid inputs and f
       hideLockedOrMaxByTimeline: { 'timeline-1': true, 'timeline-2': false, '': true },
       collapsedSectionsByTimeline: { 'timeline-1': { timelines: true } },
       jobQuantity: 5,
+      compactMode: 1,
       extra: 'ignored',
     }),
     {
       hideLockedOrMaxByTimeline: { 'timeline-1': true, 'timeline-2': false },
       collapsedSectionsByTimeline: { 'timeline-1': { timelines: true } },
       jobQuantity: 5,
+      compactMode: false,
     },
   );
   assert.deepEqual(
@@ -824,6 +843,7 @@ test('sanitizeUiPreferences and loadUiPreferences normalize invalid inputs and f
       hideLockedOrMaxByTimeline: { 'timeline-2': false },
       collapsedSectionsByTimeline: {},
       jobQuantity: 1,
+      compactMode: false,
     },
   );
 

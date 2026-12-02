@@ -25,6 +25,7 @@ export const AUTOPLAY_STORAGE_KEY = 'chronociv:autoplay';
 export const TIMELINES_STORAGE_KEY = 'chronociv:timelines';
 export const UI_PREFS_STORAGE_KEY = 'chronociv:ui';
 export const DEFAULT_JOB_QUANTITY = 1;
+export const DEFAULT_COMPACT_MODE = false;
 export const JOB_QUANTITY_OPTIONS = Object.freeze([1, 5, 'all']);
 export const COLLAPSIBLE_SECTION_IDS = Object.freeze([
   'timelines',
@@ -45,6 +46,13 @@ export const COLLAPSIBLE_SECTION_IDS = Object.freeze([
  */
 export function sanitizeJobQuantity(value) {
   return JOB_QUANTITY_OPTIONS.includes(value) ? value : DEFAULT_JOB_QUANTITY;
+}
+
+/**
+ * Normalize a compact-mode preference flag to a strict boolean.
+ */
+export function sanitizeCompactMode(value) {
+  return value === true;
 }
 
 const RESOURCE_PRECISION = 1e6;
@@ -453,6 +461,7 @@ export function createDefaultUiPreferences() {
     hideLockedOrMaxByTimeline: {},
     collapsedSectionsByTimeline: {},
     jobQuantity: DEFAULT_JOB_QUANTITY,
+    compactMode: DEFAULT_COMPACT_MODE,
   };
 }
 
@@ -469,6 +478,7 @@ export function sanitizeUiPreferences(raw) {
       raw.collapsedSectionsByTimeline,
     ),
     jobQuantity: sanitizeJobQuantity(raw.jobQuantity),
+    compactMode: sanitizeCompactMode(raw.compactMode),
   };
 }
 

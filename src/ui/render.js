@@ -47,10 +47,12 @@ import {
 } from '../runtime/manager.js';
 import {
   COLLAPSIBLE_SECTION_IDS,
+  DEFAULT_COMPACT_MODE,
   DEFAULT_JOB_QUANTITY,
   JOB_QUANTITY_OPTIONS,
   sanitizeCollapsedSections,
   sanitizeCollapsedSectionsByTimeline,
+  sanitizeCompactMode,
   sanitizeHideLockedOrMaxByTimeline,
   sanitizeJobQuantity,
 } from '../runtime/storage.js';
@@ -314,6 +316,7 @@ export function mountUI(
     initialHideLockedOrMaxByTimeline = {},
     initialCollapsedSectionsByTimeline = {},
     initialJobQuantity = DEFAULT_JOB_QUANTITY,
+    initialCompactMode = DEFAULT_COMPACT_MODE,
     onBuyBuilding,
     onToggleAutoBuy,
     onSetBuildingActive,
@@ -330,6 +333,7 @@ export function mountUI(
     onToggleAllAuto,
     onToggleHideLockedOrMax,
     onSetCollapsedSections,
+    onToggleCompactMode,
     onNewTimeline,
     onSelectTimeline,
     onDeleteTimeline,
@@ -356,6 +360,7 @@ export function mountUI(
   let renderedActivityVersion = -1;
   let renderedActivityFilter = null;
   let jobQuantity = sanitizeJobQuantity(initialJobQuantity);
+  let compactMode = sanitizeCompactMode(initialCompactMode);
 
   function isHideLockedOrMaxEnabled(timelineId = activeTimelineId) {
     if (!timelineId) return true;
@@ -471,6 +476,29 @@ export function mountUI(
   titleGroup.append(title, eraBadge);
 
   const topBarActions = el('div', 'top-bar-actions');
+  const compactToggleBtn = el('button', 'compact-toggle-btn', 'Compact');
+  compactToggleBtn.type = 'button';
+
+  function syncCompactModeUI() {
+    shell.classList.toggle('is-compact', compactMode);
+    compactToggleBtn.classList.toggle('is-active', compactMode);
+    compactToggleBtn.setAttribute('aria-pressed', compactMode ? 'true' : 'false');
+    compactToggleBtn.setAttribute(
+      'aria-label',
+      compactMode ? 'Disable compact view' : 'Enable compact view',
+    );
+    compactToggleBtn.dataset.tooltip = compactMode
+      ? 'Switch back to comfortable spacing'
+      : 'Reduce spacing to fit more on screen';
+  }
+
+  compactToggleBtn.addEventListener('click', () => {
+    compactMode = !compactMode;
+    syncCompactModeUI();
+    onToggleCompactMode?.(compactMode);
+  });
+  syncCompactModeUI();
+
   const collapseAllBtn = el('button', 'collapse-all-btn', 'Collapse all');
   collapseAllBtn.type = 'button';
   collapseAllBtn.setAttribute('aria-pressed', 'false');
@@ -495,7 +523,7 @@ export function mountUI(
     onNewTimeline?.();
   });
 
-  topBarActions.append(collapseAllBtn, newTimelineBtn);
+  topBarActions.append(compactToggleBtn, collapseAllBtn, newTimelineBtn);
   header.append(titleGroup, topBarActions);
 
   // Offline progress summary banner

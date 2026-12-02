@@ -2262,3 +2262,75 @@ test('Metal Working, Smelter active controls, two Auto toggles, Paused badge, an
   const css = await readFile(new URL('../src/styles/main.css', import.meta.url), 'utf8');
   assert.match(css, /\.building-active-row\[hidden\]\s*\{[^}]*display:\s*none\s*;/);
 });
+
+test('Compact toggle mounts in top bar, toggles .app-shell.is-compact, hydrates, and persists across timelines', async (t) => {
+  const prevDocument = globalThis.document;
+  const prevWindow = globalThis.window;
+  const { root, documentStub, windowStub } = createDomStub();
+
+  globalThis.document = documentStub;
+  globalThis.window = windowStub;
+  t.after(() => {
+    globalThis.document = prevDocument;
+    globalThis.window = prevWindow;
+  });
+
+  const toggleCalls = [];
+  const ui = mountUI(root, {
+    onToggleCompactMode(enabled) {
+      toggleCalls.push(enabled);
+    },
+  });
+
+  const shell = findOne(root, (el) => el.classList?.contains('app-shell'));
+  const topBarActions = findOne(root, (el) => el.classList?.contains('top-bar-actions'));
+  const compactBtn = findOne(root, (el) => el.classList?.contains('compact-toggle-btn'));
+  assert.ok(shell && topBarActions && compactBtn);
+  assert.equal(compactBtn.parentNode, topBarActions);
+  assert.equal(compactBtn.textContent, 'Compact');
+  assert.equal(shell.classList.contains('is-compact'), false);
+  assert.equal(compactBtn.classList.contains('is-active'), false);
+  assert.equal(compactBtn.getAttribute('aria-pressed'), 'false');
+  assert.equal(compactBtn.getAttribute('aria-label'), 'Enable compact view');
+  assert.equal(compactBtn.dataset.tooltip, 'Reduce spacing to fit more on screen');
+
+  compactBtn.click();
+  assert.equal(shell.classList.contains('is-compact'), true);
+  assert.equal(compactBtn.classList.contains('is-active'), true);
+  assert.equal(compactBtn.getAttribute('aria-pressed'), 'true');
+  assert.equal(compactBtn.getAttribute('aria-label'), 'Disable compact view');
+  assert.equal(compactBtn.dataset.tooltip, 'Switch back to comfortable spacing');
+
+  compactBtn.click();
+  assert.equal(shell.classList.contains('is-compact'), false);
+  assert.equal(compactBtn.classList.contains('is-active'), false);
+  assert.equal(compactBtn.getAttribute('aria-pressed'), 'false');
+  assert.deepEqual(toggleCalls, [true, false]);
+
+  // Hydrated compact mode starts active and stays active across timeline switches
+  const { root: hydratedRoot, documentStub: doc2, windowStub: win2 } = createDomStub();
+  globalThis.document = doc2;
+  globalThis.window = win2;
+  const hydratedUi = mountUI(hydratedRoot, { initialCompactMode: true });
+  const hydratedShell = findOne(hydratedRoot, (el) => el.classList?.contains('app-shell'));
+  const hydratedBtn = findOne(hydratedRoot, (el) => el.classList?.contains('compact-toggle-btn'));
+  assert.equal(hydratedShell.classList.contains('is-compact'), true);
+  assert.equal(hydratedBtn.classList.contains('is-active'), true);
+  assert.equal(hydratedBtn.getAttribute('aria-pressed'), 'true');
+
+  const timelines = [
+    { id: 't1', name: 'Timeline 1', state: createInitialState(), autoplay: createDefaultAutoplay(), speed: 1 },
+    { id: 't2', name: 'Timeline 2', state: createInitialState(), autoplay: createDefaultAutoplay(), speed: 1 },
+  ];
+  hydratedUi.update({ version: 1, activeTimelineId: 't1', nextNumber: 3, timelines });
+  hydratedUi.update({ version: 1, activeTimelineId: 't2', nextNumber: 3, timelines });
+  assert.equal(hydratedShell.classList.contains('is-compact'), true);
+  assert.equal(hydratedBtn.getAttribute('aria-pressed'), 'true');
+
+  const css = await readFile(new URL('../src/styles/main.css', import.meta.url), 'utf8');
+  assert.match(css, /\.app-shell\.is-compact\s*\{/);
+  assert.match(css, /\.app-shell\.is-compact\s+\.panel\.is-collapsed\s*\{[^}]*gap:\s*0\s*;/);
+  assert.match(css, /\.app-shell\.is-compact\s+\.timeline-section\.is-collapsed\s*\{[^}]*gap:\s*0\s*;/);
+  assert.match(css, /\.app-shell\.is-compact\s+\.timeline-controls\.is-collapsed\s*\{[^}]*gap:\s*0\s*;/);
+  assert.match(css, /@media\s*\(max-width:\s*720px\)[\s\S]*\.app-shell\.is-compact\s+\.timeline-bar\s*\{[^}]*flex-wrap:\s*nowrap\s*;/);
+});
