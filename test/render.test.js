@@ -350,7 +350,7 @@ test('Barn card renders locked until Agriculture is researched, unlocks with max
   const countEl = findOne(barnCard, (el) => el.classList?.contains('building-count'));
   const maxTrack = findOne(barnCard, (el) => el.classList?.contains('building-max-progress-track'));
 
-  // Locked state
+  // Locked state (timeline-1 has Hide locked/max = false, so all storage effects are visible)
   assert.equal(barnCard.classList.contains('is-locked'), true);
   assert.equal(button.disabled, true);
   assert.equal(button.classList.contains('is-affordable'), false);
@@ -358,9 +358,12 @@ test('Barn card renders locked until Agriculture is researched, unlocks with max
   assert.equal(maxTrack.hidden, true);
   assert.equal(barnCard.dataset.tooltipStatus, 'Requires Agriculture');
   assert.equal(barnCard.dataset.tooltipMax, '');
-  assert.equal(barnCard.dataset.tooltipEffect, '+2,500 Max Food · +200 Max Wood');
+  assert.equal(
+    barnCard.dataset.tooltipEffect,
+    '+2,500 Max Food · +200 Max Wood · +250 Max Minerals · +50 Max Iron · +10 Max Gold · +50 Max Coal',
+  );
 
-  // Switch to unlocked timeline
+  // Switch to unlocked timeline (timeline-2 has default Hide locked/max = true, filtering locked resources)
   ui.update({ version: 1, activeTimelineId: 'timeline-2', nextNumber: 3, timelines });
 
   assert.equal(barnCard.classList.contains('is-locked'), false);
@@ -369,6 +372,7 @@ test('Barn card renders locked until Agriculture is researched, unlocks with max
   assert.equal(countEl.textContent, '0 / 6');
   assert.equal(maxTrack.hidden, false);
   assert.equal(barnCard.dataset.tooltipStatus, 'Ready');
+  assert.equal(barnCard.dataset.tooltipEffect, '+2,500 Max Food · +200 Max Wood');
   assert.ok(barnCard.dataset.tooltipMax.length > 0);
 
   // Switch back to locked timeline
@@ -1541,7 +1545,7 @@ test('early-game unlock ladder reveals only Food and Garden Plot at tick 0 and u
   assert.equal(expeditionsGroup.hidden, true);
 });
 
-test('Hide locked/max collapses empty resource-list when all revealed resources are full without revealing locked resources', (t) => {
+test('Hide locked/max collapses empty resource-list when all revealed resources are full, and shows all resources when disabled', (t) => {
   const prevDocument = globalThis.document;
   const prevWindow = globalThis.window;
   const { root, documentStub, windowStub } = createDomStub();
@@ -1585,22 +1589,26 @@ test('Hide locked/max collapses empty resource-list when all revealed resources 
   assert.equal(scienceCard.hidden, true);
   assert.equal(resourceList.hidden, true);
 
-  // Toggling OFF reveals full Food and shows resourceList, without exposing unrevealed Wood/Science
+  // Toggling OFF reveals full Food and all unrevealed resources (with locked styling on unrevealed)
   hideCheckbox.checked = false;
   for (const fn of hideCheckbox.listeners.get('change') ?? []) {
     fn({ target: hideCheckbox });
   }
   assert.equal(resourceList.hidden, false);
   assert.equal(foodCard.hidden, false);
-  assert.equal(woodCard.hidden, true);
-  assert.equal(scienceCard.hidden, true);
+  assert.equal(woodCard.hidden, false);
+  assert.equal(woodCard.classList.contains('is-locked'), true);
+  assert.equal(scienceCard.hidden, false);
+  assert.equal(scienceCard.classList.contains('is-locked'), true);
 
-  // Toggling back ON hides full Food and collapses resourceList again
+  // Toggling back ON hides full Food and unrevealed resources and collapses resourceList again
   hideCheckbox.checked = true;
   for (const fn of hideCheckbox.listeners.get('change') ?? []) {
     fn({ target: hideCheckbox });
   }
   assert.equal(foodCard.hidden, true);
+  assert.equal(woodCard.hidden, true);
+  assert.equal(scienceCard.hidden, true);
   assert.equal(resourceList.hidden, true);
 });
 
@@ -2144,39 +2152,75 @@ test('Mining, Mine, Miner, Minerals, and locked-resource building effect filteri
   const mineCard = findCard('building-card', 'btn-title', 'Mine');
   const miningTechCard = findCard('tech-card', 'btn-title', 'Mining');
   const minerCard = findCard('job-card', 'btn-title', 'Miner');
+  const hideCheckbox = findOne(root, (el) =>
+    el.getAttribute?.('aria-label') === 'Hide locked/max',
+  );
 
-  assert.ok(mineralsCard && hutCard && barnCard && mineCard && miningTechCard && minerCard);
-  assert.equal(mineralsCard.hidden, true);
-  assert.equal(hutCard.dataset.tooltipEffect, '+2 Settlers (-1.2 Food/s)');
-  assert.equal(barnCard.dataset.tooltipEffect, '+2,500 Max Food · +200 Max Wood');
-  assert.equal(mineCard.dataset.tooltipEffect, '');
+  const toggleHideLocked = (enabled) => {
+    hideCheckbox.checked = enabled;
+    for (const fn of hideCheckbox.listeners.get('change') ?? []) {
+      fn({ target: hideCheckbox });
+    }
+  };
+
+  assert.ok(mineralsCard && hutCard && barnCard && mineCard && miningTechCard && minerCard && hideCheckbox);
+  // With Hide locked/max = false, Minerals is visible (marked locked) and building tooltips show full effects
+  assert.equal(mineralsCard.hidden, false);
+  assert.equal(mineralsCard.classList.contains('is-locked'), true);
+  assert.equal(mineralsCard.dataset.tooltipStatus, 'Requires Mining');
+  assert.equal(hutCard.dataset.tooltipEffect, '+50 Max Stamina · +2 Settlers (-1.2 Food/s)');
+  assert.equal(
+    barnCard.dataset.tooltipEffect,
+    '+2,500 Max Food · +200 Max Wood · +250 Max Minerals · +50 Max Iron · +10 Max Gold · +50 Max Coal',
+  );
+  assert.equal(mineCard.dataset.tooltipEffect, '+20% Minerals');
   assert.equal(mineCard.classList.contains('is-locked'), true);
   assert.equal(miningTechCard.classList.contains('is-locked'), true);
   assert.equal(miningTechCard.dataset.tooltipStatus, 'Requires Agriculture');
   assert.equal(minerCard.classList.contains('is-locked'), true);
   assert.equal(minerCard.dataset.tooltipStatus, 'Requires 1 Mine');
 
-  // Stage 2: Archery + Agriculture unlocked (Mining unlocked to research, Stamina shown on Hut, Minerals still hidden)
+  // With Hide locked/max = true, Minerals and locked-resource effects filter out until unlocked
+  toggleHideLocked(true);
+  assert.equal(mineralsCard.hidden, true);
+  assert.equal(hutCard.dataset.tooltipEffect, '+2 Settlers (-1.2 Food/s)');
+  assert.equal(barnCard.dataset.tooltipEffect, '+2,500 Max Food · +200 Max Wood');
+  assert.equal(mineCard.dataset.tooltipEffect, '');
+  toggleHideLocked(false);
+
+  // Stage 2: Archery + Agriculture unlocked (Mining unlocked to research, Stamina shown on Hut, Minerals still locked)
   stage1.technologies.archery = true;
   stage1.technologies.agriculture = true;
   ui.update({ version: 1, activeTimelineId: 't1', nextNumber: 2, timelines });
 
-  assert.equal(mineralsCard.hidden, true);
+  assert.equal(mineralsCard.hidden, false);
+  assert.equal(mineralsCard.classList.contains('is-locked'), true);
   assert.equal(hutCard.dataset.tooltipEffect, '+50 Max Stamina · +2 Settlers (-1.2 Food/s)');
-  assert.equal(barnCard.dataset.tooltipEffect, '+2,500 Max Food · +200 Max Wood');
   assert.equal(miningTechCard.classList.contains('is-locked'), false);
   assert.equal(mineCard.classList.contains('is-locked'), true);
 
-  // Stage 3: Mining researched (Minerals visible, Barn shows +250 Max Minerals, Mine unlocked with +20% Minerals, Miner still locked)
+  toggleHideLocked(true);
+  assert.equal(mineralsCard.hidden, true);
+  assert.equal(hutCard.dataset.tooltipEffect, '+50 Max Stamina · +2 Settlers (-1.2 Food/s)');
+  assert.equal(barnCard.dataset.tooltipEffect, '+2,500 Max Food · +200 Max Wood');
+  toggleHideLocked(false);
+
+  // Stage 3: Mining researched (Minerals unlocked, Barn shows +250 Max Minerals under Hide locked/max, Mine unlocked, Miner still locked)
   stage1.technologies.mining = true;
   ui.update({ version: 1, activeTimelineId: 't1', nextNumber: 2, timelines });
 
   assert.equal(mineralsCard.hidden, false);
-  assert.equal(barnCard.dataset.tooltipEffect, '+2,500 Max Food · +200 Max Wood · +250 Max Minerals');
+  assert.equal(mineralsCard.classList.contains('is-locked'), false);
   assert.equal(mineCard.classList.contains('is-locked'), false);
   assert.equal(mineCard.dataset.tooltipEffect, '+20% Minerals');
   assert.equal(minerCard.classList.contains('is-locked'), true);
   assert.equal(minerCard.dataset.tooltipStatus, 'Requires 1 Mine');
+
+  toggleHideLocked(true);
+  assert.equal(mineralsCard.hidden, false);
+  assert.equal(barnCard.dataset.tooltipEffect, '+2,500 Max Food · +200 Max Wood · +250 Max Minerals');
+  assert.equal(mineCard.dataset.tooltipEffect, '+20% Minerals');
+  toggleHideLocked(false);
 
   // Stage 4: 1 Mine built + 1 Miner assigned (Miner unlocked and shows +0.6 Minerals/s each)
   stage1.buildings.mine = 1;
@@ -2248,23 +2292,55 @@ test('Metal Working, Smelter active controls, two Auto toggles, Paused badge, an
   const allBtn = findOne(smelterCard, (el) => el.getAttribute?.('aria-label') === 'Turn on all Smelters');
   const autoBuyCheckbox = findOne(smelterCard, (el) => el.getAttribute?.('aria-label') === 'Auto-buy Smelter');
   const autoRunCheckbox = findOne(smelterCard, (el) => el.getAttribute?.('aria-label') === 'Auto-run Smelter');
-  assert.ok(activeRow && activeCountEl && pausedBadge && offBtn && minusBtn && plusBtn && allBtn && autoBuyCheckbox && autoRunCheckbox);
+  const hideCheckbox = findOne(root, (el) => el.getAttribute?.('aria-label') === 'Hide locked/max');
+  assert.ok(activeRow && activeCountEl && pausedBadge && offBtn && minusBtn && plusBtn && allBtn && autoBuyCheckbox && autoRunCheckbox && hideCheckbox);
 
-  // Before Metal Working: Iron hidden, Barn hides +50 Max Iron, Smelter locked & active row hidden
-  assert.equal(ironCard.hidden, true);
-  assert.equal(barnCard.dataset.tooltipEffect, '+2,500 Max Food · +200 Max Wood · +250 Max Minerals');
+  const toggleHideLocked = (enabled) => {
+    hideCheckbox.checked = enabled;
+    for (const fn of hideCheckbox.listeners.get('change') ?? []) {
+      fn({ target: hideCheckbox });
+    }
+  };
+
+  // Before Metal Working with Hide locked/max = false: Iron visible (locked), Barn shows all caps, Smelter shows full effect & 0/0 activeRow
+  assert.equal(ironCard.hidden, false);
+  assert.equal(ironCard.classList.contains('is-locked'), true);
+  assert.equal(ironCard.dataset.tooltipStatus, 'Requires Metal Working');
+  assert.equal(
+    barnCard.dataset.tooltipEffect,
+    '+2,500 Max Food · +200 Max Wood · +250 Max Minerals · +50 Max Iron · +10 Max Gold · +50 Max Coal',
+  );
   assert.equal(metalTechCard.classList.contains('is-locked'), false);
   assert.equal(smelterCard.classList.contains('is-locked'), true);
-  assert.equal(activeRow.hidden, true);
+  assert.equal(smelterCard.dataset.tooltipEffect, '-0.1 Wood/s, -0.2 Minerals/s → +0.05 Iron/s');
+  assert.equal(activeRow.hidden, false);
+  assert.equal(activeCountEl.textContent, '0 / 0');
+  assert.equal(offBtn.disabled, true);
+  assert.equal(minusBtn.disabled, true);
+  assert.equal(plusBtn.disabled, true);
+  assert.equal(allBtn.disabled, true);
 
-  // Research Metal Working (0 Smelters owned): Iron visible, Barn shows +50 Max Iron, Smelter unlocked, active row still hidden
+  // With Hide locked/max = true before Metal Working: Iron hidden, Barn hides locked caps, activeRow hidden
+  toggleHideLocked(true);
+  assert.equal(ironCard.hidden, true);
+  assert.equal(barnCard.dataset.tooltipEffect, '+2,500 Max Food · +200 Max Wood · +250 Max Minerals');
+  assert.equal(activeRow.hidden, true);
+  toggleHideLocked(false);
+
+  // Research Metal Working (0 Smelters owned): Iron unlocked, Smelter unlocked, activeRow visible under false and hidden under true
   state.technologies.metalWorking = true;
   ui.update({ version: 1, activeTimelineId: 't1', nextNumber: 2, timelines });
   assert.equal(ironCard.hidden, false);
-  assert.equal(barnCard.dataset.tooltipEffect, '+2,500 Max Food · +200 Max Wood · +250 Max Minerals · +50 Max Iron');
+  assert.equal(ironCard.classList.contains('is-locked'), false);
   assert.equal(smelterCard.classList.contains('is-locked'), false);
   assert.equal(smelterCard.dataset.tooltipEffect, '-0.1 Wood/s, -0.2 Minerals/s → +0.05 Iron/s');
+  assert.equal(activeRow.hidden, false);
+  assert.equal(activeCountEl.textContent, '0 / 0');
+
+  toggleHideLocked(true);
+  assert.equal(barnCard.dataset.tooltipEffect, '+2,500 Max Food · +200 Max Wood · +250 Max Minerals · +50 Max Iron');
   assert.equal(activeRow.hidden, true);
+  toggleHideLocked(false);
 
   // Build 3 Smelters, 2 active, Auto-run enabled, Iron has room
   state.buildings.smelter = 3;
@@ -2774,11 +2850,13 @@ test('render Crafting bulk selector, Upgrades section, crafted Stockpile visibil
     { recipeId: 'craftBeam', count: Number.MAX_SAFE_INTEGER },
   ]);
 
-  // 2. Crafted Stockpile visibility: Beam = 0 -> hidden, Slab = 3.5 -> visible
+  // 2. Crafted Stockpile visibility: with Hide locked/max = false, Beam = 0 is visible (locked), Slab = 3.5 is unlocked
   const beamResourceCard = findCard('resource-card', 'resource-name', 'Beam');
   const slabResourceCard = findCard('resource-card', 'resource-name', 'Slab');
-  assert.equal(beamResourceCard.hidden, true);
+  assert.equal(beamResourceCard.hidden, false);
+  assert.equal(beamResourceCard.classList.contains('is-locked'), true);
   assert.equal(slabResourceCard.hidden, false);
+  assert.equal(slabResourceCard.classList.contains('is-locked'), false);
 
   // 3. Upgrades section rendered below Research, supports Buy, Auto-buy, Purchased, and Hide locked/max
   const mineralHoesCard = findCard('upgrade-card', 'btn-title', 'Mineral Hoes');
@@ -2824,7 +2902,7 @@ test('render Crafting bulk selector, Upgrades section, crafted Stockpile visibil
   assert.equal(sendHuntersCard.dataset.tooltipEffect, 'Yields 60 Furs, 20 Ivory, 0.1 White Stags');
   assert.match(workforceStats.dataset.tooltipEffect, /−5\.4% crowding/);
 
-  // Hide locked/max ON hides purchased Upgrades
+  // Hide locked/max ON hides purchased Upgrades and empty crafted resources
   const hideCheckbox = findOne(root, (el) =>
     el.getAttribute?.('aria-label') === 'Hide locked/max',
   );
@@ -2834,6 +2912,8 @@ test('render Crafting bulk selector, Upgrades section, crafted Stockpile visibil
   }
   assert.equal(foodEnrichCard.hidden, true);
   assert.equal(mineralHoesCard.hidden, false);
+  assert.equal(beamResourceCard.hidden, true);
+  assert.equal(slabResourceCard.hidden, false);
 
   // 5. Offline summary displays Upgraded chips
   ui.showOfflineSummary({
@@ -2919,7 +2999,8 @@ test('render mounts Philosophy, Compendium crafting & tooltips, and Temple moral
   assert.equal(philosophyCard.classList.contains('is-locked'), false);
   assert.equal(philosophyCard.dataset.tooltipCost, 'Cost: 1,600 Science, 10 Manuscript');
   assert.equal(compendiumRecipeCard.classList.contains('is-locked'), true);
-  assert.equal(compendiumResourceCard.hidden, true);
+  assert.equal(compendiumResourceCard.hidden, false);
+  assert.equal(compendiumResourceCard.classList.contains('is-locked'), true);
   assert.equal(templeCard.classList.contains('is-locked'), true);
   assert.equal(templeCard.dataset.tooltipStatus, 'Requires Philosophy, Gold Ore');
 
@@ -2939,6 +3020,7 @@ test('render mounts Philosophy, Compendium crafting & tooltips, and Temple moral
   assert.equal(compendiumRecipeCard.dataset.tooltipCost, 'Cost: 10 Manuscript, 1,000 Science');
   assert.equal(compendiumRecipeCard.dataset.tooltipEffect, 'Yields 1.06 Compendium');
   assert.equal(compendiumResourceCard.hidden, false);
+  assert.equal(compendiumResourceCard.classList.contains('is-locked'), false);
   assert.equal(
     compendiumResourceCard.dataset.tooltipEffect,
     '+30 / +400 Max Science (+10 each)',
@@ -3090,4 +3172,163 @@ test('render mounts Coal, Steel, Gear, Machinery, Coal upgrades, Reinforced Ware
   const hutCountEl = findOne(hutCard, (el) => el.classList?.contains('building-count'));
   // At 1*200*2.55 (Barn) + 1*150*3.55 (Warehouse) + 200 (base) = 1242.5 Wood cap -> 5*2^8*0.5 = 640 <= 1242.5, #9 = 1280 > 1242.5 -> max 9
   assert.equal(hutCountEl.textContent, '2 / 9');
+});
+
+test('when Hide locked/max is false at tick 0, every existing feature, resource, card, active row, and building effect is visible', (t) => {
+  const prevDocument = globalThis.document;
+  const prevWindow = globalThis.window;
+  const { root, documentStub, windowStub } = createDomStub();
+
+  globalThis.document = documentStub;
+  globalThis.window = windowStub;
+  t.after(() => {
+    globalThis.document = prevDocument;
+    globalThis.window = prevWindow;
+  });
+
+  const ui = mountUI(root, {
+    initialHideLockedOrMaxByTimeline: { t1: false },
+  });
+
+  const freshState = createInitialState();
+  ui.update({
+    version: 1,
+    activeTimelineId: 't1',
+    nextNumber: 2,
+    timelines: [
+      { id: 't1', name: 'T1', state: freshState, autoplay: createDefaultAutoplay(), speed: 1 },
+    ],
+  });
+
+  const findControlGroup = (subtitle) =>
+    findAll(root, (el) => el.classList?.contains('control-group')).find((group) =>
+      findOne(group, (el) => el.classList?.contains('section-subtitle') && el.textContent === subtitle),
+    );
+  const findCard = (cardClass, titleClass, title) =>
+    findAll(root, (el) => el.classList?.contains(cardClass)).find((card) =>
+      findOne(card, (el) => el.classList?.contains(titleClass) && el.textContent === title),
+    );
+
+  const resourceList = findOne(root, (el) => el.classList?.contains('resource-list'));
+  assert.equal(resourceList.hidden, false);
+
+  for (const subtitle of [
+    'Stockpile',
+    'Crafting',
+    'Research',
+    'Upgrades',
+    'Structures',
+    'Workforce',
+    'Expeditions',
+  ]) {
+    const group = findControlGroup(subtitle);
+    assert.ok(group, `Expected ${subtitle} section`);
+    assert.equal(group.hidden, false, `${subtitle} section should be visible`);
+  }
+
+  for (const cardClass of [
+    'resource-card',
+    'recipe-card',
+    'tech-card',
+    'upgrade-card',
+    'building-card',
+    'job-card',
+    'expedition-card',
+  ]) {
+    const cards = findAll(root, (el) => el.classList?.contains(cardClass));
+    assert.ok(cards.length > 0, `Expected cards for .${cardClass}`);
+    for (const card of cards) {
+      assert.equal(card.hidden, false, `Expected .${cardClass} to be visible when Hide locked/max is false`);
+    }
+  }
+
+  const activeRows = findAll(root, (el) => el.classList?.contains('building-active-row'));
+  assert.ok(activeRows.length > 0, 'Expected toggleable building active rows');
+  for (const activeRow of activeRows) {
+    assert.equal(activeRow.hidden, false, 'Toggleable building active row should be visible when Hide locked/max is false');
+  }
+
+  const hutCard = findCard('building-card', 'btn-title', 'Hut');
+  const barnCard = findCard('building-card', 'btn-title', 'Barn');
+  const mineCard = findCard('building-card', 'btn-title', 'Mine');
+  const smelterCard = findCard('building-card', 'btn-title', 'Smelter');
+  const amphitheatreCard = findCard('building-card', 'btn-title', 'Amphitheatre');
+  const tradepostCard = findCard('building-card', 'btn-title', 'Tradepost');
+  const templeCard = findCard('building-card', 'btn-title', 'Temple');
+  const warehouseCard = findCard('building-card', 'btn-title', 'Warehouse');
+
+  assert.equal(hutCard.dataset.tooltipEffect, '+50 Max Stamina · +2 Settlers (-1.2 Food/s)');
+  assert.equal(
+    barnCard.dataset.tooltipEffect,
+    '+2,500 Max Food · +200 Max Wood · +250 Max Minerals · +50 Max Iron · +10 Max Gold · +50 Max Coal',
+  );
+  assert.equal(mineCard.dataset.tooltipEffect, '+20% Minerals');
+  assert.equal(smelterCard.dataset.tooltipEffect, '-0.1 Wood/s, -0.2 Minerals/s → +0.05 Iron/s');
+  assert.equal(amphitheatreCard.dataset.tooltipEffect, '+0.05 Culture/s · +100 Max Culture · -5% Overpopulation penalty');
+  assert.equal(tradepostCard.dataset.tooltipEffect, '+25 Max Gold · -4% Luxury upkeep');
+  assert.equal(templeCard.dataset.tooltipEffect, '+0.1 Culture/s · +200 Max Culture · +2% Morale');
+  assert.equal(
+    warehouseCard.dataset.tooltipEffect,
+    '+150 Max Wood · +200 Max Minerals · +25 Max Iron · +10 Max Gold · +30 Max Coal',
+  );
+
+  // Toggling Hide locked/max ON immediately filters back to tick-0 defaults
+  const hideCheckbox = findOne(root, (el) =>
+    el.getAttribute?.('aria-label') === 'Hide locked/max',
+  );
+  const toggleHideLocked = (enabled) => {
+    hideCheckbox.checked = enabled;
+    for (const fn of hideCheckbox.listeners.get('change') ?? []) {
+      fn({ target: hideCheckbox });
+    }
+  };
+
+  toggleHideLocked(true);
+  assert.equal(findCard('resource-card', 'resource-name', 'Food').hidden, false);
+  assert.equal(findCard('resource-card', 'resource-name', 'Wood').hidden, true);
+  assert.equal(findCard('resource-card', 'resource-name', 'Minerals').hidden, true);
+  assert.equal(findControlGroup('Crafting').hidden, true);
+  assert.equal(findControlGroup('Research').hidden, true);
+  assert.equal(findControlGroup('Upgrades').hidden, true);
+  assert.equal(findControlGroup('Workforce').hidden, true);
+  assert.equal(findControlGroup('Expeditions').hidden, true);
+  assert.equal(hutCard.hidden, true);
+  assert.equal(hutCard.dataset.tooltipEffect, '+2 Settlers (-1.2 Food/s)');
+  assert.equal(barnCard.dataset.tooltipEffect, '+2,500 Max Food');
+  assert.equal(smelterCard.dataset.tooltipEffect, '');
+  for (const activeRow of activeRows) {
+    assert.equal(activeRow.hidden, true);
+  }
+
+  // Toggling Hide locked/max OFF immediately restores everything
+  toggleHideLocked(false);
+  for (const subtitle of [
+    'Stockpile',
+    'Crafting',
+    'Research',
+    'Upgrades',
+    'Structures',
+    'Workforce',
+    'Expeditions',
+  ]) {
+    assert.equal(findControlGroup(subtitle).hidden, false);
+  }
+  for (const cardClass of [
+    'resource-card',
+    'recipe-card',
+    'tech-card',
+    'upgrade-card',
+    'building-card',
+    'job-card',
+    'expedition-card',
+  ]) {
+    for (const card of findAll(root, (el) => el.classList?.contains(cardClass))) {
+      assert.equal(card.hidden, false);
+    }
+  }
+  for (const activeRow of activeRows) {
+    assert.equal(activeRow.hidden, false);
+  }
+  assert.equal(hutCard.dataset.tooltipEffect, '+50 Max Stamina · +2 Settlers (-1.2 Food/s)');
+  assert.equal(smelterCard.dataset.tooltipEffect, '-0.1 Wood/s, -0.2 Minerals/s → +0.05 Iron/s');
 });

@@ -155,8 +155,8 @@ function formatRateMap(rates) {
     .join(', ');
 }
 
-function isEffectResourceVisible(state, resourceId, rates = null) {
-  if (!state) return true;
+function isEffectResourceVisible(state, resourceId, rates = null, hideLocked = true) {
+  if (!state || !hideLocked) return true;
   const resDef = RESOURCES[resourceId];
   if (!resDef?.requires) return true;
   return (
@@ -166,7 +166,7 @@ function isEffectResourceVisible(state, resourceId, rates = null) {
   );
 }
 
-function formatBuildingEffect(def, state = null, rates = null, caps = null) {
+function formatBuildingEffect(def, state = null, rates = null, caps = null, hideLocked = true) {
   const parts = [];
   const prodPerSecond = state
     ? getBuildingProductionPerSecond(state, def.id)
@@ -174,13 +174,13 @@ function formatBuildingEffect(def, state = null, rates = null, caps = null) {
   if (def.consumptionPerSecond) {
     const visibleConsumption = {};
     for (const [resourceId, perSecond] of Object.entries(def.consumptionPerSecond)) {
-      if (perSecond > 0 && isEffectResourceVisible(state, resourceId, rates)) {
+      if (perSecond > 0 && isEffectResourceVisible(state, resourceId, rates, hideLocked)) {
         visibleConsumption[resourceId] = -perSecond;
       }
     }
     const visibleProd = {};
     for (const [resourceId, perSecond] of Object.entries(prodPerSecond)) {
-      if (isEffectResourceVisible(state, resourceId, rates)) {
+      if (isEffectResourceVisible(state, resourceId, rates, hideLocked)) {
         visibleProd[resourceId] = perSecond;
       }
     }
@@ -196,7 +196,7 @@ function formatBuildingEffect(def, state = null, rates = null, caps = null) {
   } else if (Object.keys(prodPerSecond).length > 0) {
     const visibleRates = {};
     for (const [resourceId, perSecond] of Object.entries(prodPerSecond)) {
-      if (isEffectResourceVisible(state, resourceId, rates)) {
+      if (isEffectResourceVisible(state, resourceId, rates, hideLocked)) {
         visibleRates[resourceId] = perSecond;
       }
     }
@@ -206,7 +206,7 @@ function formatBuildingEffect(def, state = null, rates = null, caps = null) {
   if (def.storageBonus) {
     const storageMult = state ? getBuildingStorageMultiplier(state, def.id) : 1;
     for (const [resourceId, bonus] of Object.entries(def.storageBonus)) {
-      if (!isEffectResourceVisible(state, resourceId, rates)) continue;
+      if (!isEffectResourceVisible(state, resourceId, rates, hideLocked)) continue;
       const name = RESOURCES[resourceId]?.name ?? resourceId;
       parts.push(`+${integerFormatter.format(Math.round(bonus * storageMult))} Max ${name}`);
     }
@@ -214,7 +214,7 @@ function formatBuildingEffect(def, state = null, rates = null, caps = null) {
   if (def.productionMultiplier) {
     const effectMult = state ? getBuildingEffectMultiplier(state, def.id) : 1;
     for (const [resourceId, bonus] of Object.entries(def.productionMultiplier)) {
-      if (!isEffectResourceVisible(state, resourceId, rates)) continue;
+      if (!isEffectResourceVisible(state, resourceId, rates, hideLocked)) continue;
       const name = RESOURCES[resourceId]?.name ?? resourceId;
       parts.push(`+${integerFormatter.format(Math.round(bonus * effectMult * 100))}% ${name}`);
     }
@@ -258,13 +258,13 @@ function formatBuildingEffect(def, state = null, rates = null, caps = null) {
       } else {
         const activeCons = {};
         for (const [resourceId, perSecond] of Object.entries(def.consumptionPerSecond ?? {})) {
-          if (perSecond > 0 && isEffectResourceVisible(state, resourceId, rates)) {
+          if (perSecond > 0 && isEffectResourceVisible(state, resourceId, rates, hideLocked)) {
             activeCons[resourceId] = -active * perSecond;
           }
         }
         const activeProd = {};
         for (const [resourceId, perSecond] of Object.entries(prodPerSecond)) {
-          if (isEffectResourceVisible(state, resourceId, rates)) {
+          if (isEffectResourceVisible(state, resourceId, rates, hideLocked)) {
             activeProd[resourceId] = active * perSecond;
           }
         }
@@ -1052,7 +1052,6 @@ export function mountUI(
       rateEl,
       progressTrack,
       progressFill,
-      isVisible: false,
       hideWhenFiltered: false,
     });
   }
@@ -1484,6 +1483,9 @@ export function mountUI(
       allBtn,
       autoActiveToggle,
       autoActiveCheckbox,
+      effectTextFiltered: card.dataset.tooltipEffect,
+      effectTextAll: card.dataset.tooltipEffect,
+      hideActiveRowWhenFiltered: def.toggleable === true,
       hideWhenFiltered: false,
     });
   }
@@ -1896,7 +1898,7 @@ export function mountUI(
   function syncResourceVisibility(filterEnabled) {
     let visibleCount = 0;
     for (const card of resourceCards.values()) {
-      const isHidden = !card.isVisible || (filterEnabled && Boolean(card.hideWhenFiltered));
+      const isHidden = filterEnabled && Boolean(card.hideWhenFiltered);
       card.card.hidden = isHidden;
       if (!isHidden) {
         visibleCount += 1;
@@ -1907,13 +1909,32 @@ export function mountUI(
     resourcesGroup.hidden = isEmptyFiltered;
   }
 
+  function syncBuildingVisibility(filterEnabled) {
+    let visibleCount = 0;
+    for (const card of buildingCards.values()) {
+      const isHidden = filterEnabled && Boolean(card.hideWhenFiltered);
+      card.card.hidden = isHidden;
+      if (!isHidden) {
+        visibleCount += 1;
+      }
+      const effectText = filterEnabled ? card.effectTextFiltered : card.effectTextAll;
+      if (card.card.dataset.tooltipEffect !== effectText) {
+        card.card.dataset.tooltipEffect = effectText;
+      }
+      if (card.activeRow) {
+        card.activeRow.hidden = filterEnabled && Boolean(card.hideActiveRowWhenFiltered);
+      }
+    }
+    buildingGroup.hidden = filterEnabled && visibleCount === 0;
+  }
+
   function syncVisibility() {
     const filterEnabled = isHideLockedOrMaxEnabled();
     syncResourceVisibility(filterEnabled);
     syncCardGroupVisibility(craftingGroup, recipeCards, filterEnabled);
     syncCardGroupVisibility(researchGroup, techCards, filterEnabled);
     syncCardGroupVisibility(upgradesGroup, upgradeCards, filterEnabled);
-    syncCardGroupVisibility(buildingGroup, buildingCards, filterEnabled);
+    syncBuildingVisibility(filterEnabled);
     syncCardGroupVisibility(workforceGroup, jobCards, filterEnabled);
     syncCardGroupVisibility(expeditionGroup, expeditionCards, filterEnabled);
     syncCollapseUI();
@@ -2204,7 +2225,7 @@ export function mountUI(
       const amount = state.resources?.[resourceId] ?? 0;
       const cap = caps[resourceId] ?? Infinity;
       const rate = rates[resourceId] ?? 0;
-      const isVisible = isResourceVisible(state, card.def, amount, cap, rate);
+      const isRevealed = isResourceVisible(state, card.def, amount, cap, rate);
 
       const isUncapped = !Number.isFinite(cap);
       const isFull = !isUncapped && cap > 0 && amount >= cap - 1e-6;
@@ -2214,8 +2235,8 @@ export function mountUI(
       const fillPct = !isUncapped && cap > 0 ? Math.min(100, Math.max(0, (amount / cap) * 100)) : 0;
       const decimals = card.def.displayDecimals ?? 1;
 
-      card.isVisible = isVisible;
-      card.hideWhenFiltered = isFull && !isDeficit;
+      card.hideWhenFiltered = !isRevealed || (isFull && !isDeficit);
+      card.card.classList.toggle('is-locked', !isRevealed);
 
       card.amountEl.textContent = isUncapped
         ? formatAmount(amount, rate, decimals)
@@ -2262,7 +2283,9 @@ export function mountUI(
       card.progressTrack.setAttribute('aria-valuemax', String(isUncapped ? 0 : cap));
       card.progressTrack.setAttribute('aria-valuenow', String(Math.round(amount * 100) / 100));
 
-      if (isUncapped) {
+      if (!isRevealed && card.def.requires) {
+        setTooltipStatus(card.card, formatRequirementText(card.def.requires), 'muted');
+      } else if (isUncapped) {
         if (isDeficit) {
           const timeToEmpty = getTimeToEmptySeconds(state, resourceId, frameDerived);
           const tone = isLuxury && isLuxuryActive ? 'waiting' : 'deficit';
@@ -2462,10 +2485,8 @@ export function mountUI(
         : false;
 
       card.card.classList.toggle('is-locked', !unlocked);
-      const effectText = formatBuildingEffect(card.def, state, rates, caps);
-      if (card.card.dataset.tooltipEffect !== effectText) {
-        card.card.dataset.tooltipEffect = effectText;
-      }
+      card.effectTextFiltered = formatBuildingEffect(card.def, state, rates, caps, true);
+      card.effectTextAll = formatBuildingEffect(card.def, state, rates, caps, false);
       const costText = `Cost: ${formatResourceList(nextCost)}`;
       if (card.card.dataset.tooltipCost !== costText) {
         card.card.dataset.tooltipCost = costText;
@@ -2481,11 +2502,6 @@ export function mountUI(
         setTooltipStatus(card.card, formatRequirementText(card.def.requires, buildingId), 'muted');
         setTooltipMaxStatus(card.card, '', '');
         card.maxProgressTrack.hidden = true;
-        if (card.activeRow) {
-          card.activeRow.hidden = true;
-          card.pausedBadge.hidden = true;
-          card.card.classList.remove('is-paused');
-        }
       } else {
         const affordable = canAfford(state, nextCost);
         const afford = getTimeToAfford(state, nextCost, frameDerived);
@@ -2539,24 +2555,29 @@ export function mountUI(
           card.maxProgressTrack.setAttribute('aria-valuemax', String(maxTime.maxCount));
           card.maxProgressTrack.setAttribute('aria-valuenow', String(owned));
         }
+      }
 
-        if (card.activeRow) {
-          if (owned <= 0) {
-            card.activeRow.hidden = true;
-            card.pausedBadge.hidden = true;
-            card.card.classList.remove('is-paused');
-          } else {
-            const active = Math.min(owned, state.activeBuildings?.[buildingId] ?? 0);
-            const isPaused = active > 0 && !hasBuildingOutputRoom(state, buildingId, frameDerived);
-            card.activeRow.hidden = false;
-            card.activeCountEl.textContent = `${integerFormatter.format(active)} / ${integerFormatter.format(owned)}`;
-            card.pausedBadge.hidden = !isPaused;
-            card.card.classList.toggle('is-paused', isPaused);
-            card.offBtn.disabled = active <= 0;
-            card.minusBtn.disabled = active <= 0;
-            card.plusBtn.disabled = active >= owned;
-            card.allBtn.disabled = active >= owned;
-          }
+      if (card.activeRow) {
+        const hasOwned = unlocked && owned > 0;
+        card.hideActiveRowWhenFiltered = !hasOwned;
+        if (!hasOwned) {
+          card.activeCountEl.textContent = '0 / 0';
+          card.pausedBadge.hidden = true;
+          card.card.classList.remove('is-paused');
+          card.offBtn.disabled = true;
+          card.minusBtn.disabled = true;
+          card.plusBtn.disabled = true;
+          card.allBtn.disabled = true;
+        } else {
+          const active = Math.min(owned, state.activeBuildings?.[buildingId] ?? 0);
+          const isPaused = active > 0 && !hasBuildingOutputRoom(state, buildingId, frameDerived);
+          card.activeCountEl.textContent = `${integerFormatter.format(active)} / ${integerFormatter.format(owned)}`;
+          card.pausedBadge.hidden = !isPaused;
+          card.card.classList.toggle('is-paused', isPaused);
+          card.offBtn.disabled = active <= 0;
+          card.minusBtn.disabled = active <= 0;
+          card.plusBtn.disabled = active >= owned;
+          card.allBtn.disabled = active >= owned;
         }
       }
 

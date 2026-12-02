@@ -1148,6 +1148,7 @@ body {
   border-color: rgba(111, 185, 143, 0.45);
 }
 
+.resource-card.is-locked,
 .building-card.is-locked,
 .recipe-card.is-locked,
 .tech-card.is-locked,
