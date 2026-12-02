@@ -8,6 +8,7 @@ export const TICK_DURATION_MS = 1000 / TICKS_PER_SECOND;
 export const SECONDS_PER_GAME_DAY = 2;
 export const DAYS_PER_SEASON = 90;
 export const SETTLER_FOOD_UPKEEP_PER_SECOND = 0.6;
+export const FOOD_UPKEEP_REDUCTION_SOFT_CAP = 0.75;
 export const BASE_MORALE = 1;
 
 function deepFreeze(obj) {
@@ -111,7 +112,7 @@ export const RESOURCES = deepFreeze({
   whiteStags: {
     id: 'whiteStags',
     name: 'White Stags',
-    description: 'Rare white stags tracked on distant hunts. Accumulates fractionally toward whole stags for future pastures.',
+    description: 'Rare white stags tracked on distant hunts and bred in stag pastures.',
     baseCap: null,
     initialAmount: 0,
     displayDecimals: 2,
@@ -187,6 +188,36 @@ export const BUILDINGS = deepFreeze({
     },
     requires: {
       technologies: ['agriculture'],
+    },
+  },
+  pasture: {
+    id: 'pasture',
+    name: 'Pasture',
+    description: 'Fenced grazing meadows that reduce settler food consumption.',
+    baseCost: {
+      food: 100,
+      wood: 10,
+    },
+    costRatio: 1.15,
+    foodUpkeepReduction: 0.005,
+    requires: {
+      technologies: ['animalHusbandry'],
+    },
+  },
+  stagPasture: {
+    id: 'stagPasture',
+    name: 'Stag Pasture',
+    description: 'Secluded woodland paddock that breeds white stags and eases settlement food upkeep.',
+    baseCost: {
+      whiteStags: 2,
+    },
+    costRatio: 1.75,
+    productionPerSecond: {
+      whiteStags: 0.005,
+    },
+    foodUpkeepReduction: 0.0015,
+    requires: {
+      technologies: ['animalHusbandry', 'archery'],
     },
   },
   mine: {
@@ -336,6 +367,18 @@ export const TECHNOLOGIES = deepFreeze({
       buildings: {
         library: 1,
       },
+    },
+  },
+  animalHusbandry: {
+    id: 'animalHusbandry',
+    name: 'Animal Husbandry',
+    description: 'Domestication and grazing practices that unlock pastures to reduce food upkeep and breed white stags.',
+    effectLabel: 'Unlocks Pasture, Stag Pasture',
+    cost: {
+      science: 300,
+    },
+    requires: {
+      technologies: ['agriculture'],
     },
   },
   mining: {

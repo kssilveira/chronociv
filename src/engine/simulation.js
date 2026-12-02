@@ -4,6 +4,7 @@ import {
   DAYS_PER_SEASON,
   DAYS_PER_YEAR,
   EXPEDITIONS,
+  FOOD_UPKEEP_REDUCTION_SOFT_CAP,
   JOBS,
   RECIPES,
   RESOURCES,
@@ -320,6 +321,41 @@ export function getResourceMultipliers(state) {
 }
 
 /**
+ * Compute fractional reduction in settler food upkeep from grazing buildings,
+ * scaling linearly up to FOOD_UPKEEP_REDUCTION_SOFT_CAP and asymptotically toward 1 beyond it.
+ */
+export function getFoodUpkeepReduction(state) {
+  let raw = 0;
+  for (const [buildingId, def] of Object.entries(BUILDINGS)) {
+    const perUnit = def.foodUpkeepReduction ?? 0;
+    if (perUnit <= 0) continue;
+    const count = state.buildings?.[buildingId] ?? 0;
+    if (count > 0) {
+      raw += count * perUnit;
+    }
+  }
+
+  if (raw <= 0) return 0;
+  if (raw <= FOOD_UPKEEP_REDUCTION_SOFT_CAP) {
+    return roundResource(raw);
+  }
+
+  const remaining = 1 - FOOD_UPKEEP_REDUCTION_SOFT_CAP;
+  const excess = raw - FOOD_UPKEEP_REDUCTION_SOFT_CAP;
+  return roundResource(
+    FOOD_UPKEEP_REDUCTION_SOFT_CAP + (remaining * excess) / (remaining + excess),
+  );
+}
+
+/**
+ * Compute effective per-settler food upkeep per second after applying building reductions.
+ */
+export function getSettlerFoodUpkeepPerSecond(state, derived = null) {
+  const reduction = derived?.foodUpkeepReduction ?? getFoodUpkeepReduction(state);
+  return roundResource(SETTLER_FOOD_UPKEEP_PER_SECOND * (1 - reduction));
+}
+
+/**
  * Return true if `buildingId` supports toggling active units on/off.
  */
 export function isToggleableBuilding(buildingId) {
@@ -390,7 +426,8 @@ function getBaseResourceRates(state, derived = null) {
 
   const population = derived?.population ?? getPopulation(state);
   if (population > 0) {
-    rates.food = roundResource((rates.food ?? 0) - population * SETTLER_FOOD_UPKEEP_PER_SECOND);
+    const foodUpkeepPerSettler = getSettlerFoodUpkeepPerSecond(state, derived);
+    rates.food = roundResource((rates.food ?? 0) - population * foodUpkeepPerSettler);
 
     for (const [id, def] of Object.entries(RESOURCES)) {
       if (

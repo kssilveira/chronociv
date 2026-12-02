@@ -4,6 +4,7 @@ import {
   BASE_MORALE,
   BUILDINGS,
   EXPEDITIONS,
+  FOOD_UPKEEP_REDUCTION_SOFT_CAP,
   JOBS,
   RECIPES,
   RESOURCES,
@@ -28,6 +29,7 @@ import {
   getBuildingMaxCount,
   getBuildingMaxProgress,
   getCostProgress,
+  getFoodUpkeepReduction,
   getGameClock,
   getIdleSettlers,
   getMaxSustainableActiveBuildings,
@@ -36,6 +38,7 @@ import {
   getResourceCaps,
   getResourceMultipliers,
   getResourceRates,
+  getSettlerFoodUpkeepPerSecond,
   getTimeToAfford,
   getTimeToCapSeconds,
   getTimeToEmptySeconds,
@@ -70,10 +73,10 @@ test('createInitialState starts with enough food to buy the first Garden Plot an
       ivory: 0,
       whiteStags: 0,
     },
-    buildings: { gardenPlot: 0, hut: 0, library: 0, barn: 0, mine: 0, smelter: 0 },
+    buildings: { gardenPlot: 0, hut: 0, library: 0, barn: 0, pasture: 0, stagPasture: 0, mine: 0, smelter: 0 },
     activeBuildings: { smelter: 0 },
     jobs: { woodcutter: 0, scholar: 0, farmer: 0, hunter: 0, miner: 0 },
-    technologies: { agriculture: false, archery: false, mining: false, metalWorking: false },
+    technologies: { agriculture: false, archery: false, animalHusbandry: false, mining: false, metalWorking: false },
   });
 
   assert.equal(RESOURCES.food.initialAmount, 12);
@@ -219,11 +222,11 @@ test('tick is deterministic and does not mutate input state', () => {
 
 test('createDefaultAutoplay defaults all buildings, activeBuildings, recipes, jobs, technologies, and expeditions to false', () => {
   assert.deepEqual(createDefaultAutoplay(), {
-    buildings: { gardenPlot: false, hut: false, library: false, barn: false, mine: false, smelter: false },
+    buildings: { gardenPlot: false, hut: false, library: false, barn: false, pasture: false, stagPasture: false, mine: false, smelter: false },
     activeBuildings: { smelter: false },
     recipes: { refineFood: false },
     jobs: { woodcutter: false, scholar: false, farmer: false, hunter: false, miner: false },
-    technologies: { agriculture: false, archery: false, mining: false, metalWorking: false },
+    technologies: { agriculture: false, archery: false, animalHusbandry: false, mining: false, metalWorking: false },
     expeditions: { sendHunters: false },
   });
 });
@@ -1585,6 +1588,9 @@ test('fastForward simulates 365 days at 100x speed with all autoplay enabled qui
   assert.ok(elapsedMs < 5000, `expected < 5000ms, took ${elapsedMs.toFixed(1)}ms`);
   assert.equal(ff.state.technologies.agriculture, true);
   assert.equal(ff.state.technologies.archery, true);
+  assert.equal(ff.state.technologies.animalHusbandry, true);
+  assert.ok(ff.state.buildings.pasture >= 1);
+  assert.ok(ff.state.buildings.stagPasture >= 1);
   assert.equal(ff.state.technologies.mining, true);
   assert.ok(ff.state.buildings.mine >= 1);
   assert.ok(ff.state.resources.minerals > 0);
@@ -1592,7 +1598,7 @@ test('fastForward simulates 365 days at 100x speed with all autoplay enabled qui
   assert.ok(ff.state.buildings.smelter >= 1);
   assert.ok(ff.state.resources.iron > 0);
   assert.ok(ff.summary.expeditions.sendHunters > 1_000_000);
-  assert.ok(Number.isFinite(ff.state.resources.whiteStags) && ff.state.resources.whiteStags > 50_000);
+  assert.ok(Number.isFinite(ff.state.resources.whiteStags) && ff.state.resources.whiteStags >= 0);
   assert.ok(Number.isFinite(ff.state.resources.furs) && ff.state.resources.furs >= 0);
 });
 
@@ -1928,6 +1934,8 @@ test('simulation read helpers match bit-for-bit with and without precomputed der
       hut: 3,
       library: 2,
       barn: 1,
+      pasture: 2,
+      stagPasture: 1,
       mine: 1,
       smelter: 1,
     },
@@ -1944,6 +1952,7 @@ test('simulation read helpers match bit-for-bit with and without precomputed der
     technologies: {
       agriculture: true,
       archery: true,
+      animalHusbandry: true,
       mining: true,
       metalWorking: true,
     },
@@ -2498,6 +2507,231 @@ test('fastForward matches tick-by-tick simulation across manual starvation, Iron
     assert.ok(
       Math.abs((ffAuto.state.resources[r] ?? 0) - (refAuto.resources[r] ?? 0)) <= 1e-3,
       `auto metalWorking ${r}: ff=${ffAuto.state.resources[r]} vs ref=${refAuto.resources[r]}`,
+    );
+  }
+});
+
+test('Animal Husbandry requires Agriculture and 300 Science, and unlocks Pasture', () => {
+  const withoutAgri = {
+    ...createInitialState(),
+    resources: { ...createInitialState().resources, food: 300, wood: 100, science: 300 },
+    buildings: { ...createInitialState().buildings, library: 2 },
+  };
+  assert.equal(isTechUnlocked(withoutAgri, 'animalHusbandry'), false);
+  assert.equal(canResearchTech(withoutAgri, 'animalHusbandry'), false);
+  assert.equal(isBuildingUnlocked(withoutAgri, 'pasture'), false);
+
+  const blocked = tick(withoutAgri, [{ type: 'RESEARCH_TECH', techId: 'animalHusbandry' }]);
+  assert.equal(blocked.state.technologies.animalHusbandry, false);
+  assert.deepEqual(blocked.events, []);
+
+  const withAgriPoor = {
+    ...withoutAgri,
+    resources: { ...withoutAgri.resources, science: 299 },
+    technologies: { ...withoutAgri.technologies, agriculture: true },
+  };
+  assert.equal(isTechUnlocked(withAgriPoor, 'animalHusbandry'), true);
+  assert.equal(canResearchTech(withAgriPoor, 'animalHusbandry'), false);
+
+  const withAgriReady = {
+    ...withAgriPoor,
+    resources: { ...withAgriPoor.resources, science: 300 },
+  };
+  assert.equal(canResearchTech(withAgriReady, 'animalHusbandry'), true);
+  const researched = tick(withAgriReady, [{ type: 'RESEARCH_TECH', techId: 'animalHusbandry' }]);
+  assert.equal(researched.state.technologies.animalHusbandry, true);
+  assert.equal(researched.state.resources.science, 0);
+  assert.equal(isBuildingUnlocked(researched.state, 'pasture'), true);
+  assert.equal(isBuildingUnlocked(researched.state, 'stagPasture'), false);
+  assert.deepEqual(researched.events, [
+    {
+      type: 'TECH_RESEARCHED',
+      techId: 'animalHusbandry',
+      cost: TECHNOLOGIES.animalHusbandry.cost,
+      source: 'player',
+    },
+  ]);
+});
+
+test('Pasture reduces settler food upkeep with soft-capped diminishing returns, allows auto-buy, and lowers auto Farmers', () => {
+  const baseState = {
+    ...createInitialState(),
+    resources: { ...createInitialState().resources, food: 500, wood: 100 },
+    buildings: { ...createInitialState().buildings, hut: 5, library: 1 }, // 10 settlers -> 6.0 food/s base upkeep
+    technologies: { ...createInitialState().technologies, agriculture: true, animalHusbandry: true },
+  };
+
+  assert.equal(getFoodUpkeepReduction(baseState), 0);
+  assert.equal(getSettlerFoodUpkeepPerSecond(baseState), SETTLER_FOOD_UPKEEP_PER_SECOND);
+  assert.equal(getResourceRates(baseState).food, -6);
+  assert.equal(getBuildingMaxCount(baseState, 'pasture'), 17);
+
+  // Cost scaling: 100 food, 10 wood * 1.15^n
+  assert.deepEqual(getBuildingCost('pasture', 0), { food: 100, wood: 10 });
+  assert.deepEqual(getBuildingCost('pasture', 1), {
+    food: Math.ceil(100 * 1.15),
+    wood: Math.ceil(10 * 1.15),
+  });
+
+  // Linear below soft cap (10 pastures -> 5% reduction)
+  const tenPastures = {
+    ...baseState,
+    buildings: { ...baseState.buildings, pasture: 10 },
+  };
+  assert.equal(getFoodUpkeepReduction(tenPastures), 0.05);
+  assert.equal(getSettlerFoodUpkeepPerSecond(tenPastures), 0.57);
+  assert.equal(getResourceRates(tenPastures).food, -5.7);
+
+  // Exact soft cap (150 pastures * 0.005 = 0.75)
+  const softCapState = {
+    ...baseState,
+    buildings: { ...baseState.buildings, pasture: 150 },
+  };
+  assert.equal(getFoodUpkeepReduction(softCapState), FOOD_UPKEEP_REDUCTION_SOFT_CAP);
+
+  // Above soft cap (200 pastures -> raw 1.0, excess 0.25 -> 0.75 + 0.25*0.25/(0.25+0.25) = 0.875)
+  const overSoftCapState = {
+    ...baseState,
+    buildings: { ...baseState.buildings, pasture: 200 },
+  };
+  assert.equal(getFoodUpkeepReduction(overSoftCapState), 0.875);
+  assert.equal(getSettlerFoodUpkeepPerSecond(overSoftCapState), 0.075);
+  assert.equal(getResourceRates(overSoftCapState).food, -0.75);
+
+  // Extreme count stays strictly < 1
+  const extremeState = {
+    ...baseState,
+    buildings: { ...baseState.buildings, pasture: 100_000 },
+  };
+  assert.ok(getFoodUpkeepReduction(extremeState) < 1);
+  assert.ok(getSettlerFoodUpkeepPerSecond(extremeState) > 0);
+
+  // Buying a Pasture reduces negative food rate, so negative-rate guard allows it
+  assert.equal(wouldBuildingMakeRateNegative(baseState, 'pasture'), false);
+
+  // Autoplay job targets: 10 settlers -> 6.0/s base upkeep needs 4 Farmers (4 * 1.5 = 6.0);
+  // with 50 Pastures (25% reduction -> 4.5/s upkeep) only 3 Farmers are needed!
+  const jobAuto = { jobs: { farmer: true, woodcutter: true, scholar: true, miner: true } };
+  const withoutPastures = computeAutoplayJobTargets(baseState, jobAuto);
+  assert.equal(withoutPastures.farmer, 4);
+
+  const fiftyPastures = {
+    ...baseState,
+    buildings: { ...baseState.buildings, pasture: 50 },
+  };
+  const withPastures = computeAutoplayJobTargets(fiftyPastures, jobAuto);
+  assert.equal(withPastures.farmer, 3);
+});
+
+test('Stag Pasture unlocks with Animal Husbandry + Archery, breeds whiteStags, reduces upkeep, and is unbounded', () => {
+  const onlyAnimalHusbandry = {
+    ...createInitialState(),
+    resources: { ...createInitialState().resources, whiteStags: 5 },
+    technologies: { ...createInitialState().technologies, animalHusbandry: true },
+  };
+  assert.equal(isBuildingUnlocked(onlyAnimalHusbandry, 'stagPasture'), false);
+
+  const unlocked = {
+    ...onlyAnimalHusbandry,
+    technologies: { ...onlyAnimalHusbandry.technologies, archery: true },
+  };
+  assert.equal(isBuildingUnlocked(unlocked, 'stagPasture'), true);
+  assert.equal(getBuildingMaxCount(unlocked, 'stagPasture'), null);
+  assert.deepEqual(getBuildingCost('stagPasture', 0), { whiteStags: 2 });
+  assert.deepEqual(getBuildingCost('stagPasture', 1), { whiteStags: Math.ceil(2 * 1.75) });
+  assert.deepEqual(getTimeToMaxBuilding(unlocked, 'stagPasture'), {
+    status: 'unbounded',
+    seconds: null,
+    maxCount: null,
+  });
+
+  // With 0 Stag Pastures and 1 whiteStags, afford ETA is stalled (0 whiteStags/s)
+  const oneStag = {
+    ...unlocked,
+    resources: { ...unlocked.resources, whiteStags: 1 },
+  };
+  assert.deepEqual(getTimeToAfford(oneStag, getBuildingCost('stagPasture', 0)), {
+    status: 'stalled',
+    seconds: null,
+  });
+
+  // Buying 1 Stag Pasture costs 2 whiteStags and yields 0.005 whiteStags/s + 0.15% upkeep reduction
+  const bought = tick(unlocked, [{ type: 'BUY_BUILDING', buildingId: 'stagPasture' }]);
+  assert.equal(bought.state.buildings.stagPasture, 1);
+  assert.equal(bought.state.resources.whiteStags, 3 + 0.005 / TICKS_PER_SECOND);
+  assert.equal(getResourceRates(bought.state).whiteStags, 0.005);
+  assert.equal(getFoodUpkeepReduction(bought.state), 0.0015);
+
+  // Combined reduction with Pasture
+  const combined = {
+    ...bought.state,
+    buildings: { ...bought.state.buildings, pasture: 4, stagPasture: 2 },
+  };
+  assert.equal(getFoodUpkeepReduction(combined), 4 * 0.005 + 2 * 0.0015);
+
+  // Next Stag Pasture (costs 4) is now waiting instead of stalled
+  const affordNext = getTimeToAfford(bought.state, getBuildingCost('stagPasture', 1));
+  assert.equal(affordNext.status, 'waiting');
+  assert.ok(affordNext.seconds > 0);
+});
+
+test('fastForward matches tick-by-tick simulation with Animal Husbandry, Pasture, Stag Pasture, and Send Hunters autoplay', () => {
+  const start = {
+    ...createInitialState(),
+    resources: {
+      ...createInitialState().resources,
+      food: 600,
+      wood: 150,
+      science: 300,
+      stamina: 50,
+      whiteStags: 1.9,
+    },
+    buildings: {
+      ...createInitialState().buildings,
+      gardenPlot: 6,
+      hut: 3, // 6 settlers, 250 max stamina
+      library: 2,
+      barn: 1,
+    },
+    jobs: {
+      woodcutter: 2,
+      scholar: 1,
+      farmer: 2,
+      hunter: 1,
+      miner: 0,
+    },
+    technologies: {
+      ...createInitialState().technologies,
+      agriculture: true,
+      archery: true,
+      animalHusbandry: false,
+    },
+  };
+  const autoplay = {
+    ...createDefaultAutoplay(false),
+    buildings: { pasture: true, stagPasture: true },
+    jobs: { woodcutter: true, scholar: true, farmer: true, hunter: true },
+    technologies: { animalHusbandry: true },
+    expeditions: { sendHunters: true },
+  };
+
+  let ref = start;
+  for (let i = 0; i < 20_000; i += 1) {
+    ref = tick(ref, [], autoplay).state;
+  }
+  const ff = fastForward(start, 20_000, autoplay);
+
+  assert.equal(ff.state.tick, ref.tick);
+  assert.deepEqual(ff.state.technologies, ref.technologies);
+  assert.deepEqual(ff.state.buildings, ref.buildings);
+  assert.deepEqual(ff.state.jobs, ref.jobs);
+  assert.equal(ff.state.technologies.animalHusbandry, true);
+  assert.ok(ff.state.buildings.pasture >= 1);
+  assert.ok(ff.state.buildings.stagPasture >= 1);
+  for (const r of Object.keys(RESOURCES)) {
+    assert.ok(
+      Math.abs((ff.state.resources[r] ?? 0) - (ref.resources[r] ?? 0)) <= 1e-3,
+      `auto animalHusbandry ${r}: ff=${ff.state.resources[r]} vs ref=${ref.resources[r]}`,
     );
   }
 });

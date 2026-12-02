@@ -17,6 +17,7 @@ import {
   getBuildingCost,
   getBuildingMaxProgress,
   getCostProgress,
+  getFoodUpkeepReduction,
   getGameClock,
   getIdleSettlers,
   getMorale,
@@ -24,6 +25,7 @@ import {
   getResourceCaps,
   getResourceMultipliers,
   getResourceRates,
+  getSettlerFoodUpkeepPerSecond,
   getTimeToAfford,
   getTimeToCapSeconds,
   getTimeToEmptySeconds,
@@ -86,6 +88,11 @@ const preciseAmountFormatter = new Intl.NumberFormat('en-US', {
 });
 
 const rateFormatter = new Intl.NumberFormat('en-US', {
+  minimumFractionDigits: 1,
+  maximumFractionDigits: 3,
+});
+
+const upkeepFormatter = new Intl.NumberFormat('en-US', {
   minimumFractionDigits: 1,
   maximumFractionDigits: 2,
 });
@@ -184,11 +191,16 @@ function formatBuildingEffect(def, state = null, rates = null, caps = null) {
       parts.push(`+${integerFormatter.format(Math.round(bonus * 100))}% ${name}`);
     }
   }
+  if (def.foodUpkeepReduction) {
+    const foodName = RESOURCES.food?.name ?? 'Food';
+    parts.push(`-${preciseAmountFormatter.format(def.foodUpkeepReduction * 100)}% ${foodName} upkeep`);
+  }
   if (def.housing) {
     const label = def.housing === 1 ? 'Settler' : 'Settlers';
-    const upkeep = def.housing * SETTLER_FOOD_UPKEEP_PER_SECOND;
+    const perSettler = state ? getSettlerFoodUpkeepPerSecond(state) : SETTLER_FOOD_UPKEEP_PER_SECOND;
+    const upkeep = def.housing * perSettler;
     const foodName = RESOURCES.food?.name ?? 'Food';
-    parts.push(`+${integerFormatter.format(def.housing)} ${label} (-${decimalFormatter.format(upkeep)} ${foodName}/s)`);
+    parts.push(`+${integerFormatter.format(def.housing)} ${label} (-${upkeepFormatter.format(upkeep)} ${foodName}/s)`);
   }
   if (def.toggleable && state) {
     const owned = Math.max(0, state.buildings?.[def.id] ?? 0);
@@ -2286,7 +2298,8 @@ export function mountUI(
       card.card.classList.toggle('is-auto', autoEnabled || autoActiveEnabled);
     }
 
-    const totalUpkeep = population * SETTLER_FOOD_UPKEEP_PER_SECOND;
+    const foodUpkeepReduction = getFoodUpkeepReduction(state);
+    const totalUpkeep = population * getSettlerFoodUpkeepPerSecond(state, { foodUpkeepReduction });
     const foodName = RESOURCES.food?.name ?? 'Food';
 
     popStatEl.textContent = `Settlers: ${integerFormatter.format(population)}`;
@@ -2294,7 +2307,9 @@ export function mountUI(
     idleStatEl.classList.toggle('has-idle', idleSettlers > 0);
     const upkeepText =
       totalUpkeep > 0
-        ? `Upkeep: -${decimalFormatter.format(totalUpkeep)} ${foodName}/s`
+        ? foodUpkeepReduction > 1e-6
+          ? `Upkeep: -${upkeepFormatter.format(totalUpkeep)} ${foodName}/s (-${preciseAmountFormatter.format(foodUpkeepReduction * 100)}%)`
+          : `Upkeep: -${decimalFormatter.format(totalUpkeep)} ${foodName}/s`
         : `Upkeep: 0.0 ${foodName}/s`;
     setTooltipStatus(workforceStats, upkeepText, totalUpkeep > 0 ? 'deficit' : 'muted');
 
