@@ -172,9 +172,20 @@ export function sanitizeState(raw) {
     activeBuildings[id] = Math.min(valid, buildings[id]);
   }
 
-  const caps = getResourceCaps(unlockedContext);
   const resources = {};
-  for (const id of Object.keys(RESOURCES)) {
+  for (const [id, def] of Object.entries(RESOURCES)) {
+    if (def.baseCap !== null && def.baseCap !== undefined) continue;
+    const value = raw.resources?.[id];
+    if (typeof value === 'number' && Number.isFinite(value)) {
+      resources[id] = roundResource(Math.max(0, value));
+    } else {
+      resources[id] = base.resources[id];
+    }
+  }
+
+  const caps = getResourceCaps({ ...unlockedContext, resources });
+  for (const [id, def] of Object.entries(RESOURCES)) {
+    if (def.baseCap === null || def.baseCap === undefined) continue;
     const value = raw.resources?.[id];
     const cap = caps[id] ?? Infinity;
     if (typeof value === 'number' && Number.isFinite(value)) {

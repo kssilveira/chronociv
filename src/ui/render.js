@@ -1,6 +1,7 @@
 import {
   BASE_MORALE,
   BUILDINGS,
+  COMPENDIUM_SCIENCE_CAP_PER_UNIT,
   DAYS_PER_YEAR,
   EXPEDITIONS,
   JOBS,
@@ -21,8 +22,10 @@ import {
   getBuildingCost,
   getBuildingEffectMultiplier,
   getBuildingMaxProgress,
+  getBuildingMoraleBonus,
   getBuildingProductionPerSecond,
   getBuildingStorageMultiplier,
+  getCompendiumScienceCapDetails,
   getCostProgress,
   getCraftMultiplier,
   getExpeditionYields,
@@ -232,6 +235,9 @@ function formatBuildingEffect(def, state = null, rates = null, caps = null) {
     parts.push(
       `-${preciseAmountFormatter.format(def.luxuryUpkeepReduction * 100)}% Luxury upkeep`,
     );
+  }
+  if (def.moraleBonus) {
+    parts.push(`+${preciseAmountFormatter.format(def.moraleBonus * 100)}% Morale`);
   }
   if (def.housing) {
     const label = def.housing === 1 ? 'Settler' : 'Settlers';
@@ -2166,6 +2172,8 @@ export function mountUI(
       activeDerived?.rates ?? getResourceRates(state, { morale, multipliers, population });
     const frameDerived = { caps, rates };
     const activeLuxuries = getActiveLuxuries(state);
+    const buildingMoraleBonus = getBuildingMoraleBonus(state);
+    const compendiumCapDetails = getCompendiumScienceCapDetails(state);
     const craftMultiplier = getCraftMultiplier(state);
     const jobMultipliers = getJobMultipliers(state);
     const luxuryUpkeepReduction = getLuxuryUpkeepReduction(state);
@@ -2212,6 +2220,26 @@ export function mountUI(
           : `+${integerFormatter.format(bonusPct)}% Morale while in stock`;
         if (card.card.dataset.tooltipEffect !== luxuryEffectText) {
           card.card.dataset.tooltipEffect = luxuryEffectText;
+        }
+      } else if (resourceId === 'compendium') {
+        const compendiumEffectText =
+          compendiumCapDetails.maxBonus > 0
+            ? `+${integerFormatter.format(compendiumCapDetails.bonus)} / +${integerFormatter.format(compendiumCapDetails.maxBonus)} Max Science (+${integerFormatter.format(COMPENDIUM_SCIENCE_CAP_PER_UNIT)} each)`
+            : `+${integerFormatter.format(COMPENDIUM_SCIENCE_CAP_PER_UNIT)} Max Science each (capped at +100% building cap)`;
+        if (card.card.dataset.tooltipEffect !== compendiumEffectText) {
+          card.card.dataset.tooltipEffect = compendiumEffectText;
+        }
+      } else if (resourceId === 'science') {
+        const scienceEffectText =
+          compendiumCapDetails.bonus > 0
+            ? `Includes +${integerFormatter.format(compendiumCapDetails.bonus)} from Compendiums`
+            : '';
+        if ((card.card.dataset.tooltipEffect ?? '') !== scienceEffectText) {
+          if (scienceEffectText) {
+            card.card.dataset.tooltipEffect = scienceEffectText;
+          } else {
+            delete card.card.dataset.tooltipEffect;
+          }
         }
       }
 
@@ -2543,11 +2571,15 @@ export function mountUI(
     setTooltipStatus(workforceStats, upkeepText, totalUpkeep > 0 ? 'deficit' : 'muted');
 
     const moralePct = Math.round(morale * 100);
-    const crowdingStr =
-      overpopulationPenalty > 1e-6
-        ? ` (−${preciseAmountFormatter.format(overpopulationPenalty * 100)}% crowding)`
-        : '';
-    const moraleEffectText = `Morale: ${integerFormatter.format(moralePct)}%${crowdingStr} · Job output ×${twoDecimalFormatter.format(morale)}`;
+    const moraleModifiers = [];
+    if (buildingMoraleBonus > 1e-6) {
+      moraleModifiers.push(`+${preciseAmountFormatter.format(buildingMoraleBonus * 100)}% buildings`);
+    }
+    if (overpopulationPenalty > 1e-6) {
+      moraleModifiers.push(`−${preciseAmountFormatter.format(overpopulationPenalty * 100)}% crowding`);
+    }
+    const moraleModStr = moraleModifiers.length > 0 ? ` (${moraleModifiers.join(', ')})` : '';
+    const moraleEffectText = `Morale: ${integerFormatter.format(moralePct)}%${moraleModStr} · Job output ×${twoDecimalFormatter.format(morale)}`;
     if (workforceStats.dataset.tooltipEffect !== moraleEffectText) {
       workforceStats.dataset.tooltipEffect = moraleEffectText;
     }

@@ -55,6 +55,7 @@ function makeResources(overrides = {}) {
     scaffold: 0,
     parchment: 0,
     manuscript: 0,
+    compendium: 0,
     megalith: 0,
     ...overrides,
   };
@@ -78,6 +79,7 @@ function makeBuildings(overrides = {}) {
     warehouse: 0,
     amphitheatre: 0,
     tradepost: 0,
+    temple: 0,
     ...overrides,
   };
 }
@@ -94,6 +96,7 @@ function makeTechnologies(overrides = {}) {
     engineering: false,
     writing: false,
     currency: false,
+    philosophy: false,
     ...overrides,
   };
 }
@@ -135,6 +138,7 @@ function makeAutoplayConfig(overrides = {}) {
       warehouse: false,
       amphitheatre: false,
       tradepost: false,
+      temple: false,
       ...overrides.buildings,
     },
     activeBuildings: {
@@ -149,6 +153,7 @@ function makeAutoplayConfig(overrides = {}) {
       craftScaffold: false,
       craftParchment: false,
       craftManuscript: false,
+      craftCompendium: false,
       craftMegalith: false,
       ...overrides.recipes,
     },
@@ -1476,4 +1481,43 @@ test('sanitizeState and sanitizeAutoplayConfig migrate saves missing upgrades, w
   assert.equal(legacyAuto.upgrades.mineralHoes, true);
   assert.equal(legacyAuto.upgrades.ironHoes, false);
   assert.equal('unknownUpgrade' in legacyAuto.upgrades, false);
+});
+
+test('sanitizeState preserves Philosophy, Temple, Compendium, and Compendium-boosted Science cap across save/load', () => {
+  const prePhilosophySave = {
+    version: 1,
+    tick: 2400,
+    resources: { food: 300, science: 500, compendium: 10 },
+    buildings: { hut: 1, library: 2, workshop: 1, temple: 3 },
+    technologies: { agriculture: true, mining: true, metalWorking: true, mathematics: true, writing: true },
+    upgrades: { goldOre: true },
+  };
+
+  // Missing philosophy tech -> philosophy defaults to false and locked temple is stripped
+  const lockedTemple = sanitizeState(prePhilosophySave);
+  assert.equal(lockedTemple.technologies.philosophy, false);
+  assert.equal(lockedTemple.buildings.temple, 0);
+  // 2 Libraries = 400 Science cap; 10 Compendiums = +100 -> total 500 Science preserved
+  assert.equal(lockedTemple.resources.science, 500);
+  assert.equal(lockedTemple.resources.compendium, 10);
+
+  // Missing goldOre upgrade -> locked temple is still stripped even with philosophy: true
+  const missingGoldOre = sanitizeState({
+    ...prePhilosophySave,
+    technologies: { ...prePhilosophySave.technologies, philosophy: true },
+    upgrades: { goldOre: false },
+  });
+  assert.equal(missingGoldOre.technologies.philosophy, true);
+  assert.equal(missingGoldOre.buildings.temple, 0);
+
+  // Both philosophy and goldOre present -> temple count preserved; science clamped at buildingCap + compendiumBonus
+  // 2 Libraries = 400 building Science cap; 100 Compendiums raw = +1000, capped at +100% (+400) -> max 800
+  const boostedSave = sanitizeState({
+    ...prePhilosophySave,
+    resources: { ...prePhilosophySave.resources, science: 950, compendium: 100 },
+    technologies: { ...prePhilosophySave.technologies, philosophy: true },
+  });
+  assert.equal(boostedSave.buildings.temple, 3);
+  assert.equal(boostedSave.resources.compendium, 100);
+  assert.equal(boostedSave.resources.science, 800);
 });

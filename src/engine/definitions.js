@@ -15,6 +15,8 @@ export const OVERPOPULATION_MORALE_PENALTY_PER_SETTLER = 0.02;
 export const MIN_MORALE = 0.25;
 export const MORALE_PENALTY_REDUCTION_SOFT_CAP = 0.75;
 export const LUXURY_UPKEEP_REDUCTION_SOFT_CAP = 0.75;
+export const COMPENDIUM_SCIENCE_CAP_PER_UNIT = 10;
+export const COMPENDIUM_SCIENCE_CAP_MAX_RATIO = 1;
 
 function deepFreeze(obj) {
   for (const value of Object.values(obj)) {
@@ -203,6 +205,17 @@ export const RESOURCES = deepFreeze({
     displayDecimals: 2,
     hiddenWhenEmpty: true,
     crafted: true,
+  },
+  compendium: {
+    id: 'compendium',
+    name: 'Compendium',
+    description: 'Compiled treatises of natural philosophy that expand settlement science storage.',
+    baseCap: null,
+    initialAmount: 0,
+    displayDecimals: 2,
+    hiddenWhenEmpty: true,
+    crafted: true,
+    scienceCapBonusPerUnit: COMPENDIUM_SCIENCE_CAP_PER_UNIT,
   },
   megalith: {
     id: 'megalith',
@@ -492,6 +505,29 @@ export const BUILDINGS = deepFreeze({
       technologies: ['currency'],
     },
   },
+  temple: {
+    id: 'temple',
+    name: 'Temple',
+    description: 'A monumental sanctuary that inspires settlement morale and expands civic culture.',
+    baseCost: {
+      slab: 15,
+      plate: 8,
+      gold: 10,
+      manuscript: 5,
+    },
+    costRatio: 1.15,
+    productionPerSecond: {
+      culture: 0.1,
+    },
+    storageBonus: {
+      culture: 200,
+    },
+    moraleBonus: 0.02,
+    requires: {
+      technologies: ['philosophy'],
+      upgrades: ['goldOre'],
+    },
+  },
 });
 
 export const RECIPES = deepFreeze({
@@ -611,6 +647,24 @@ export const RECIPES = deepFreeze({
     },
     outputs: {
       manuscript: 1,
+    },
+  },
+  craftCompendium: {
+    id: 'craftCompendium',
+    name: 'Compendium',
+    description: 'Compile bound manuscripts and recorded research into an authoritative compendium.',
+    requires: {
+      buildings: {
+        workshop: 1,
+      },
+      technologies: ['philosophy'],
+    },
+    inputs: {
+      manuscript: 10,
+      science: 1000,
+    },
+    outputs: {
+      compendium: 1,
     },
   },
   craftMegalith: {
@@ -823,6 +877,19 @@ export const TECHNOLOGIES = deepFreeze({
     requires: {
       technologies: ['writing'],
       upgrades: ['goldOre'],
+    },
+  },
+  philosophy: {
+    id: 'philosophy',
+    name: 'Philosophy',
+    description: 'Structured inquiry and civic ethics that unlock Compendium crafting and grand Temples.',
+    effectLabel: 'Unlocks Compendium, Temple',
+    cost: {
+      science: 1600,
+      manuscript: 10,
+    },
+    requires: {
+      technologies: ['writing'],
     },
   },
 });

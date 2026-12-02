@@ -890,7 +890,7 @@ test('timeline tabs render compact 2-item summaries, full hover tooltips, and no
   oneTechDeficitState.resources.wood = 50;
   oneTechDeficitState.resources.science = 20;
 
-  // 6. 10/10 Techs researched + luxury decay only (no non-luxury deficit)
+  // 6. 11/11 Techs researched + luxury decay only (no non-luxury deficit)
   const allTechsLuxuryDecayState = createInitialState();
   allTechsLuxuryDecayState.buildings.gardenPlot = 5; // +4.0 Food/s > 2.4 Food/s upkeep
   allTechsLuxuryDecayState.buildings.hut = 2; // 4 settlers
@@ -905,6 +905,7 @@ test('timeline tabs render compact 2-item summaries, full hover tooltips, and no
   allTechsLuxuryDecayState.technologies.engineering = true;
   allTechsLuxuryDecayState.technologies.writing = true;
   allTechsLuxuryDecayState.technologies.currency = true;
+  allTechsLuxuryDecayState.technologies.philosophy = true;
   allTechsLuxuryDecayState.resources.food = 600;
   allTechsLuxuryDecayState.resources.wood = 80;
   allTechsLuxuryDecayState.resources.furs = 25; // decays at -0.08/s, luxury only!
@@ -937,33 +938,33 @@ test('timeline tabs render compact 2-item summaries, full hover tooltips, and no
   assert.equal(t2.metaEl.textContent, '250 Food · 5 Wood');
   assert.equal(t3.metaEl.textContent, '2 Pop · 18 Wood');
   assert.equal(t4.metaEl.textContent, '2 Pop · 1.5K Sci');
-  assert.equal(t5.metaEl.textContent, '4 Pop · 1/10 Techs');
-  assert.equal(t6.metaEl.textContent, '4 Pop · 10/10 Techs');
+  assert.equal(t5.metaEl.textContent, '4 Pop · 1/11 Techs');
+  assert.equal(t6.metaEl.textContent, '4 Pop · 11/11 Techs');
 
   // Tooltip datasets live on selectBtn (never tab root)
   assert.equal(t1.tab.dataset.tooltip, undefined);
   assert.equal(t1.selectBtn.dataset.tooltip, 'Food: 12');
   assert.equal(t1.selectBtn.dataset.tooltipEffect, '0 Garden Plots');
-  assert.equal(t1.selectBtn.dataset.tooltipStatus, 'Techs: 0/10');
+  assert.equal(t1.selectBtn.dataset.tooltipStatus, 'Techs: 0/11');
   assert.equal(t1.selectBtn.dataset.tooltipStatusTone, 'muted');
   assert.equal(t1.selectBtn.dataset.tooltipMax, '');
 
-  assert.equal(t4.selectBtn.dataset.tooltipStatus, 'Techs: 0/10');
+  assert.equal(t4.selectBtn.dataset.tooltipStatus, 'Techs: 0/11');
   assert.match(t4.selectBtn.dataset.tooltip, /Science: 1\.5K \(\+0\.72\/s\)/);
   assert.equal(t4.selectBtn.dataset.tooltipEffect, '2 Settlers (1 idle) · Morale 100%');
 
   // Non-luxury Food deficit triggers badge, .is-deficit, and tooltipMax alert
   assert.equal(t5.deficitBadge.hidden, false);
   assert.equal(t5.tab.classList.contains('is-deficit'), true);
-  assert.equal(t5.selectBtn.dataset.tooltipStatus, 'Techs: 1/10');
+  assert.equal(t5.selectBtn.dataset.tooltipStatus, 'Techs: 1/11');
   assert.equal(t5.selectBtn.dataset.tooltipStatusTone, 'active');
   assert.equal(t5.selectBtn.dataset.tooltipMax, 'Deficit: Food (-2.4/s)');
   assert.equal(t5.selectBtn.dataset.tooltipMaxTone, 'deficit');
 
-  // Luxury-only decay (Furs) does NOT trigger deficit badge or .is-deficit, and 10/10 techs has ready tone
+  // Luxury-only decay (Furs) does NOT trigger deficit badge or .is-deficit, and 11/11 techs has ready tone
   assert.equal(t6.deficitBadge.hidden, true);
   assert.equal(t6.tab.classList.contains('is-deficit'), false);
-  assert.equal(t6.selectBtn.dataset.tooltipStatus, 'Techs: 10/10');
+  assert.equal(t6.selectBtn.dataset.tooltipStatus, 'Techs: 11/11');
   assert.equal(t6.selectBtn.dataset.tooltipStatusTone, 'ready');
   assert.equal(t6.selectBtn.dataset.tooltipEffect, '4 Settlers (4 idle) · Morale 110%');
   assert.equal(t6.selectBtn.dataset.tooltipMax, '');
@@ -1188,6 +1189,7 @@ test('Hide locked/max timeline toggle replaces Hide researched, filters per time
   maxedState.technologies.engineering = true;
   maxedState.technologies.writing = true;
   maxedState.technologies.currency = true;
+  maxedState.technologies.philosophy = true;
   maxedState.buildings.barn = 6; // maxed at 1400 wood cap (7th costs 1437)
   maxedState.buildings.workshop = 20; // maxed at 1400 wood cap (21st costs 1637)
   maxedState.buildings.gardenPlot = 52; // maxed at 16000 food cap (53rd costs 17245)
@@ -2855,4 +2857,94 @@ test('render Crafting bulk selector, Upgrades section, crafted Stockpile visibil
   );
   assert.ok(chipTexts.includes('Upgraded Gold Ore'));
   assert.ok(chipTexts.includes('Upgraded Expanded Barns'));
+});
+
+test('render mounts Philosophy, Compendium crafting & tooltips, and Temple morale/culture UI cleanly', (t) => {
+  const prevDocument = globalThis.document;
+  const prevWindow = globalThis.window;
+  const { root, documentStub, windowStub } = createDomStub();
+
+  globalThis.document = documentStub;
+  globalThis.window = windowStub;
+  t.after(() => {
+    globalThis.document = prevDocument;
+    globalThis.window = prevWindow;
+  });
+
+  const researchCalls = [];
+  const ui = mountUI(root, {
+    initialHideLockedOrMaxByTimeline: { t1: false },
+    initialCraftQuantity: 1,
+    onResearchTech(techId) {
+      researchCalls.push(techId);
+    },
+  });
+
+  const state = createInitialState();
+  state.technologies.agriculture = true;
+  state.technologies.mining = true;
+  state.technologies.metalWorking = true;
+  state.technologies.mathematics = true;
+  state.technologies.writing = true;
+  state.buildings.hut = 3; // 6 settlers -> -2% crowding
+  state.buildings.library = 2; // 400 base science cap
+  state.buildings.workshop = 1; // 1.06x craft output
+  state.resources.science = 1600;
+  state.resources.manuscript = 10;
+
+  const timelines = [
+    { id: 't1', name: 'T1', state, autoplay: createDefaultAutoplay(), speed: 1 },
+  ];
+  ui.update({ version: 1, activeTimelineId: 't1', nextNumber: 2, timelines });
+
+  const findCard = (cardClass, titleClass, title) =>
+    findAll(root, (el) => el.classList?.contains(cardClass)).find((card) =>
+      findOne(card, (el) => el.classList?.contains(titleClass) && el.textContent === title),
+    );
+
+  // Philosophy unlocked by Writing, craftCompendium & Temple still locked
+  const philosophyCard = findCard('tech-card', 'btn-title', 'Philosophy');
+  const compendiumRecipeCard = findCard('recipe-card', 'btn-title', 'Compendium');
+  const compendiumResourceCard = findCard('resource-card', 'resource-name', 'Compendium');
+  const scienceResourceCard = findCard('resource-card', 'resource-name', 'Science');
+  const templeCard = findCard('building-card', 'btn-title', 'Temple');
+  const workforceStats = findOne(root, (el) => el.classList?.contains('workforce-stats'));
+
+  assert.ok(philosophyCard && compendiumRecipeCard && compendiumResourceCard && scienceResourceCard && templeCard);
+  assert.equal(philosophyCard.classList.contains('is-locked'), false);
+  assert.equal(philosophyCard.dataset.tooltipCost, 'Cost: 1,600 Science, 10 Manuscript');
+  assert.equal(compendiumRecipeCard.classList.contains('is-locked'), true);
+  assert.equal(compendiumResourceCard.hidden, true);
+  assert.equal(templeCard.classList.contains('is-locked'), true);
+  assert.equal(templeCard.dataset.tooltipStatus, 'Requires Philosophy, Gold Ore');
+
+  const philoBtn = findOne(philosophyCard, (el) => el.classList?.contains('building-btn'));
+  assert.equal(philoBtn.disabled, false);
+  philoBtn.click();
+  assert.deepEqual(researchCalls, ['philosophy']);
+
+  // With Philosophy, Gold Ore, 3.5 Compendiums (+30 / +400 Max Science), and 2 Temples (+4% Morale)
+  state.technologies.philosophy = true;
+  state.upgrades.goldOre = true;
+  state.resources.compendium = 3.5;
+  state.buildings.temple = 2;
+  ui.update({ version: 1, activeTimelineId: 't1', nextNumber: 2, timelines });
+
+  assert.equal(compendiumRecipeCard.classList.contains('is-locked'), false);
+  assert.equal(compendiumRecipeCard.dataset.tooltipCost, 'Cost: 10 Manuscript, 1,000 Science');
+  assert.equal(compendiumRecipeCard.dataset.tooltipEffect, 'Yields 1.06 Compendium');
+  assert.equal(compendiumResourceCard.hidden, false);
+  assert.equal(
+    compendiumResourceCard.dataset.tooltipEffect,
+    '+30 / +400 Max Science (+10 each)',
+  );
+  assert.equal(scienceResourceCard.dataset.tooltipEffect, 'Includes +30 from Compendiums');
+
+  assert.equal(templeCard.classList.contains('is-locked'), false);
+  assert.equal(templeCard.dataset.tooltipEffect, '+0.1 Culture/s · +200 Max Culture · +2% Morale');
+  // 100% base + 4% Temples - 2% crowding = 102% morale
+  assert.equal(
+    workforceStats.dataset.tooltipEffect,
+    'Morale: 102% (+4% buildings, −2% crowding) · Job output ×1.02',
+  );
 });

@@ -1,6 +1,8 @@
 import {
   BASE_MORALE,
   BUILDINGS,
+  COMPENDIUM_SCIENCE_CAP_MAX_RATIO,
+  COMPENDIUM_SCIENCE_CAP_PER_UNIT,
   DAYS_PER_SEASON,
   DAYS_PER_YEAR,
   EXPEDITIONS,
@@ -50,6 +52,7 @@ const FOOD_UPKEEP_BUILDINGS = BUILDING_ENTRIES.filter(([, def]) => (def.foodUpke
 const MORALE_PENALTY_BUILDINGS = BUILDING_ENTRIES.filter(
   ([, def]) => (def.moralePenaltyReduction ?? 0) > 0,
 );
+const MORALE_BONUS_BUILDINGS = BUILDING_ENTRIES.filter(([, def]) => (def.moraleBonus ?? 0) > 0);
 const LUXURY_UPKEEP_BUILDINGS = BUILDING_ENTRIES.filter(
   ([, def]) => (def.luxuryUpkeepReduction ?? 0) > 0,
 );
@@ -518,6 +521,34 @@ export function getExpeditionYields(state, expeditionId) {
 }
 
 /**
+ * Compute Compendium passive Science storage cap details.
+ * Grants +10 Max Science per whole Compendium, capped at +100% of building Science cap.
+ */
+export function getCompendiumScienceCapDetails(state, buildingScienceCap = null) {
+  let resolvedBuildingCap = buildingScienceCap;
+  if (resolvedBuildingCap === null || resolvedBuildingCap === undefined) {
+    resolvedBuildingCap = RESOURCES.science?.baseCap ?? 0;
+    for (let i = 0; i < STORAGE_BUILDINGS.length; i += 1) {
+      const [buildingId, entries] = STORAGE_BUILDINGS[i];
+      const count = state.buildings?.[buildingId] ?? 0;
+      if (count <= 0) continue;
+      const storageMult = getBuildingStorageMultiplier(state, buildingId);
+      for (let j = 0; j < entries.length; j += 1) {
+        if (entries[j][0] === 'science') {
+          resolvedBuildingCap = roundResource(resolvedBuildingCap + count * entries[j][1] * storageMult);
+        }
+      }
+    }
+  }
+
+  const wholeCompendiums = Math.floor(Math.max(0, state.resources?.compendium ?? 0) + EPSILON);
+  const rawBonus = roundResource(wholeCompendiums * COMPENDIUM_SCIENCE_CAP_PER_UNIT);
+  const maxBonus = roundResource(Math.max(0, resolvedBuildingCap) * COMPENDIUM_SCIENCE_CAP_MAX_RATIO);
+  const bonus = Math.min(rawBonus, maxBonus);
+  return { count: wholeCompendiums, rawBonus, maxBonus, bonus };
+}
+
+/**
  * Compute storage caps for all defined resources.
  */
 export function getResourceCaps(state) {
@@ -539,6 +570,11 @@ export function getResourceCaps(state) {
         caps[resourceId] = roundResource(caps[resourceId] + count * bonus * storageMult);
       }
     }
+  }
+
+  const compendiumBonus = getCompendiumScienceCapDetails(state, caps.science).bonus;
+  if (compendiumBonus > 0 && Number.isFinite(caps.science)) {
+    caps.science = roundResource(caps.science + compendiumBonus);
   }
 
   return caps;
@@ -587,8 +623,23 @@ export function getOverpopulationMoralePenalty(state, derived = null) {
 }
 
 /**
+ * Compute flat morale bonus from civic buildings such as Temples.
+ */
+export function getBuildingMoraleBonus(state) {
+  let bonus = 0;
+  for (let i = 0; i < MORALE_BONUS_BUILDINGS.length; i += 1) {
+    const [buildingId, def] = MORALE_BONUS_BUILDINGS[i];
+    const count = state.buildings?.[buildingId] ?? 0;
+    if (count > 0) {
+      bonus += count * def.moraleBonus;
+    }
+  }
+  return roundResource(bonus);
+}
+
+/**
  * Compute current settlement morale multiplier from base morale, stocked luxuries,
- * and mitigated overpopulation penalty, clamped at MIN_MORALE.
+ * civic morale buildings, and mitigated overpopulation penalty, clamped at MIN_MORALE.
  */
 export function getMorale(state, derived = null) {
   let morale = BASE_MORALE;
@@ -598,6 +649,7 @@ export function getMorale(state, derived = null) {
       morale += def.moraleBonus ?? 0;
     }
   }
+  morale += derived?.buildingMoraleBonus ?? getBuildingMoraleBonus(state);
   const penalty = getOverpopulationMoralePenalty(state, derived);
   return Math.max(MIN_MORALE, roundResource(morale - penalty));
 }
@@ -2056,7 +2108,8 @@ function runTick(state, actions = [], autoplay = null, initialDerived = null) {
     }
   }
 
-  const reusableCaps = !structureChanged && initialDerived ? initialDerived.caps : null;
+  let capsDirty = structureChanged;
+  const reusableCaps = !capsDirty && initialDerived ? initialDerived.caps : null;
   const reusableMultipliers =
     !structureChanged && initialDerived ? initialDerived.multipliers : null;
 
@@ -2083,12 +2136,15 @@ function runTick(state, actions = [], autoplay = null, initialDerived = null) {
         tryCraftRecipe(next, recipeId, 'autoplay', events, 1, recipeDerived)
       ) {
         resourcesChanged = true;
+        if (recipeId === 'craftCompendium') {
+          capsDirty = true;
+        }
       }
     }
   }
 
   if (autoplay?.expeditions && typeof autoplay.expeditions === 'object') {
-    const expCaps = reusableCaps ?? getResourceCaps(next);
+    const expCaps = !capsDirty && initialDerived ? initialDerived.caps : getResourceCaps(next);
     for (let i = 0; i < EXPEDITION_IDS.length; i += 1) {
       const expeditionId = EXPEDITION_IDS[i];
       if (
@@ -2100,7 +2156,7 @@ function runTick(state, actions = [], autoplay = null, initialDerived = null) {
     }
   }
 
-  const caps = reusableCaps ?? getResourceCaps(next);
+  const caps = !capsDirty && initialDerived ? initialDerived.caps : getResourceCaps(next);
   const multipliers = reusableMultipliers ?? getResourceMultipliers(next);
   const luxuryChanged =
     initialLuxuryMask !== null && getActiveLuxuryMask(next) !== initialLuxuryMask;
@@ -2771,6 +2827,12 @@ function tryCaseTwoJump(state, autoplay, cp, cycleTicks, remainingTicks, summary
   if (getActiveLuxuryMask(state) !== cp.luxuryMask) {
     return 0;
   }
+  if ((cp.countsSinceCp.recipes.craftCompendium ?? 0) > 0) {
+    const compDetails = getCompendiumScienceCapDetails(state);
+    if (compDetails.bonus < compDetails.maxBonus - EPSILON) {
+      return 0;
+    }
+  }
 
   const caps = getResourceCaps(state);
   const rates = getResourceRates(state, { caps });
@@ -2985,6 +3047,70 @@ function tryAnalyticalMultiJump(state, autoplay, remainingTicks, summary, derive
   }
 
   let maxSafeTicks = remainingTicks;
+  const compAction = activeActions.find((a) => a.key === 'R:craftCompendium');
+  if (compAction) {
+    const compDetails = getCompendiumScienceCapDetails(state);
+    if (compDetails.bonus < compDetails.maxBonus - EPSILON) {
+      const compCapGrowthPerTick =
+        compAction.lambda * (compAction.outputs.compendium ?? 1) * COMPENDIUM_SCIENCE_CAP_PER_UNIT;
+      if (
+        roundResource((compAction.inputs.science ?? 0) + (reserves.science ?? 0)) >
+          caps.science + EPSILON &&
+        (netPerTick.science ?? 0) <= compCapGrowthPerTick + EPSILON
+      ) {
+        return 0;
+      }
+      const maxReachableScience = caps.science + (compDetails.maxBonus - compDetails.bonus);
+      let neededScience = Infinity;
+      if (autoplay?.technologies && typeof autoplay.technologies === 'object') {
+        for (let i = 0; i < TECH_ENTRIES.length; i += 1) {
+          const [techId, def] = TECH_ENTRIES[i];
+          if (autoplay.technologies[techId] !== true) continue;
+          if (isTechResearched(state, techId) || !isTechUnlocked(state, techId)) continue;
+          const sciCost = def.cost?.science ?? 0;
+          if (sciCost > caps.science + EPSILON && sciCost <= maxReachableScience + EPSILON) {
+            neededScience = Math.min(neededScience, sciCost);
+          }
+        }
+      }
+      if (autoplay?.upgrades && typeof autoplay.upgrades === 'object') {
+        for (let i = 0; i < UPGRADE_ENTRIES.length; i += 1) {
+          const [upgradeId, def] = UPGRADE_ENTRIES[i];
+          if (autoplay.upgrades[upgradeId] !== true) continue;
+          if (isUpgradePurchased(state, upgradeId) || !isUpgradeUnlocked(state, upgradeId)) continue;
+          const sciCost = def.cost?.science ?? 0;
+          if (sciCost > caps.science + EPSILON && sciCost <= maxReachableScience + EPSILON) {
+            neededScience = Math.min(neededScience, sciCost);
+          }
+        }
+      }
+      if (autoplay?.buildings && typeof autoplay.buildings === 'object') {
+        for (let i = 0; i < BUILDING_IDS.length; i += 1) {
+          const buildingId = BUILDING_IDS[i];
+          if (autoplay.buildings[buildingId] !== true || !isBuildingUnlocked(state, buildingId)) {
+            continue;
+          }
+          const owned = state.buildings?.[buildingId] ?? 0;
+          const sciCost = getBuildingCost(buildingId, owned).science ?? 0;
+          if (sciCost > caps.science + EPSILON && sciCost <= maxReachableScience + EPSILON) {
+            neededScience = Math.min(neededScience, sciCost);
+          }
+        }
+      }
+      if (Number.isFinite(neededScience)) {
+        const neededCompendiums = Math.ceil(
+          (neededScience - caps.science) / COMPENDIUM_SCIENCE_CAP_PER_UNIT,
+        );
+        const compRate = compAction.lambda * (compAction.outputs.compendium ?? 1);
+        if (compRate > EPSILON) {
+          maxSafeTicks = Math.min(
+            maxSafeTicks,
+            Math.floor(neededCompendiums / compRate) - safetyTicks,
+          );
+        }
+      }
+    }
+  }
   const peakState = { ...state, resources: peakResources };
   maxSafeTicks = Math.min(
     maxSafeTicks,
@@ -3086,9 +3212,10 @@ function tryAnalyticalMultiJump(state, autoplay, remainingTicks, summary, derive
 
   if (totalLaunches < 4) return 0;
 
+  const postCaps = compAction ? getResourceCaps({ ...state, resources: simRes }) : caps;
   for (let i = 0; i < RESOURCE_IDS.length; i += 1) {
     const r = RESOURCE_IDS[i];
-    const cap = caps[r] ?? Infinity;
+    const cap = postCaps[r] ?? Infinity;
     state.resources[r] = roundResource(clamp(simRes[r] ?? 0, 0, cap));
   }
   state.tick += T;
@@ -3136,6 +3263,7 @@ export function fastForward(state, totalTicks, autoplay = null) {
 
   let structureDirty = true;
   let cachedCaps = null;
+  let cachedCompendiumCapBonus = 0;
   let cachedMultipliers = null;
   let cachedReserves = null;
   let cachedCraftMultiplier = 1;
@@ -3148,6 +3276,7 @@ export function fastForward(state, totalTicks, autoplay = null) {
 
     if (structureDirty) {
       cachedCaps = getResourceCaps(next);
+      cachedCompendiumCapBonus = getCompendiumScienceCapDetails(next).bonus;
       cachedMultipliers = getResourceMultipliers(next);
       cachedCraftMultiplier = hasEnabledRecipes ? getCraftMultiplier(next) : 1;
       cachedReserves = hasEnabledRecipes ? getAutoplayRecipeInputReserves(next, cachedCaps) : null;
@@ -3217,6 +3346,18 @@ export function fastForward(state, totalTicks, autoplay = null) {
       }
 
       if (repeatableEvents.length > 0) {
+        const compCapChanged =
+          repeatableEvents.some(
+            (ev) => ev.type === 'RECIPE_CRAFTED' && ev.recipeId === 'craftCompendium',
+          ) && getCompendiumScienceCapDetails(next).bonus !== cachedCompendiumCapBonus;
+        if (compCapChanged) {
+          structureDirty = true;
+          cp = null;
+          singleStreak = null;
+          repeatableTicksSinceStructural = 0;
+          nextMultiJumpTick = 0;
+          continue;
+        }
         repeatableTicksSinceStructural += 1;
         const currentLuxuryMask = getActiveLuxuryMask(next);
         const primaryEvent = repeatableEvents[0];
@@ -3338,6 +3479,9 @@ export function fastForward(state, totalTicks, autoplay = null) {
       );
       if (multiJumped > 0) {
         remainingTicks -= multiJumped;
+        if (getCompendiumScienceCapDetails(next).bonus !== cachedCompendiumCapBonus) {
+          structureDirty = true;
+        }
         cp = null;
         singleStreak = null;
         repeatableTicksSinceStructural = 0;

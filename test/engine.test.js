@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import {
   BASE_MORALE,
   BUILDINGS,
+  COMPENDIUM_SCIENCE_CAP_MAX_RATIO,
+  COMPENDIUM_SCIENCE_CAP_PER_UNIT,
   EXPEDITIONS,
   FOOD_UPKEEP_REDUCTION_SOFT_CAP,
   JOBS,
@@ -36,6 +38,8 @@ import {
   getBuildingCost,
   getBuildingMaxCount,
   getBuildingMaxProgress,
+  getBuildingMoraleBonus,
+  getCompendiumScienceCapDetails,
   getCostProgress,
   getCraftMultiplier,
   getExpeditionYields,
@@ -97,6 +101,7 @@ test('createInitialState starts with enough food to buy the first Garden Plot an
       scaffold: 0,
       parchment: 0,
       manuscript: 0,
+      compendium: 0,
       megalith: 0,
     },
     buildings: {
@@ -116,6 +121,7 @@ test('createInitialState starts with enough food to buy the first Garden Plot an
       warehouse: 0,
       amphitheatre: 0,
       tradepost: 0,
+      temple: 0,
     },
     activeBuildings: { smelter: 0 },
     jobs: { woodcutter: 0, scholar: 0, farmer: 0, hunter: 0, miner: 0 },
@@ -130,6 +136,7 @@ test('createInitialState starts with enough food to buy the first Garden Plot an
       engineering: false,
       writing: false,
       currency: false,
+      philosophy: false,
     },
     upgrades: {
       foodEnrichment: false,
@@ -216,6 +223,7 @@ test('gardenPlot generates 0.04 food/tick (0.8/sec over 20 ticks) and clamps at 
     scaffold: 0,
     parchment: 0,
     manuscript: 0,
+    compendium: 0,
     megalith: 0,
   });
   assert.deepEqual(getResourceCaps(state), {
@@ -236,6 +244,7 @@ test('gardenPlot generates 0.04 food/tick (0.8/sec over 20 ticks) and clamps at 
     scaffold: Infinity,
     parchment: Infinity,
     manuscript: Infinity,
+    compendium: Infinity,
     megalith: Infinity,
   });
 
@@ -325,6 +334,7 @@ test('createDefaultAutoplay defaults all buildings, activeBuildings, recipes, jo
       warehouse: false,
       amphitheatre: false,
       tradepost: false,
+      temple: false,
     },
     activeBuildings: { smelter: false },
     recipes: {
@@ -335,6 +345,7 @@ test('createDefaultAutoplay defaults all buildings, activeBuildings, recipes, jo
       craftScaffold: false,
       craftParchment: false,
       craftManuscript: false,
+      craftCompendium: false,
       craftMegalith: false,
     },
     jobs: { woodcutter: false, scholar: false, farmer: false, hunter: false, miner: false },
@@ -349,6 +360,7 @@ test('createDefaultAutoplay defaults all buildings, activeBuildings, recipes, jo
       engineering: false,
       writing: false,
       currency: false,
+      philosophy: false,
     },
     upgrades: {
       foodEnrichment: false,
@@ -1013,6 +1025,7 @@ test('Scholar requires 1 Library, produces Science boosted by Library multiplier
     scaffold: 1,
     parchment: 1,
     manuscript: 1,
+    compendium: 1,
     megalith: 1,
   });
 
@@ -1237,6 +1250,7 @@ test('Barn scales 50 * 1.75^n, expands Food (+2500) and Wood (+200) caps, and li
     scaffold: Infinity,
     parchment: Infinity,
     manuscript: Infinity,
+    compendium: Infinity,
     megalith: Infinity,
   });
   // Hut costs at n=6,7: 320, 640 -> wood cap 400 allows 7 huts
@@ -1268,6 +1282,7 @@ test('Barn scales 50 * 1.75^n, expands Food (+2500) and Wood (+200) caps, and li
     scaffold: Infinity,
     parchment: Infinity,
     manuscript: Infinity,
+    compendium: Infinity,
     megalith: Infinity,
   });
   // Hut costs at n=8,9: 1280, 2560 -> wood cap 1400 allows 9 huts
@@ -1781,6 +1796,9 @@ test('fastForward simulates 365 days at 100x speed with all autoplay enabled qui
   assert.ok(ff.state.buildings.amphitheatre >= 1);
   assert.equal(ff.state.technologies.currency, true);
   assert.ok(ff.state.buildings.tradepost >= 1);
+  assert.equal(ff.state.technologies.philosophy, true);
+  assert.ok(ff.state.buildings.temple >= 1);
+  assert.ok(ff.state.resources.compendium > 0);
   assert.equal(ff.state.technologies.engineering, true);
   assert.ok(ff.state.buildings.aqueduct >= 1);
   assert.ok(Object.values(ff.state.upgrades).every((purchased) => purchased === true));
@@ -3708,6 +3726,7 @@ test('Workshop crafting recipes unlock properly and support bulk crafting capped
       construction: true,
       engineering: true,
       writing: true,
+      philosophy: true,
     },
   };
 
@@ -4121,4 +4140,169 @@ test('consumer-aware auto-craft preserves unlocked building/tech/upgrade reserve
   const atCap = tick(smallCapState, [], { recipes: { craftBeam: true } });
   assert.equal(atCap.state.resources.beam, 1.06);
   assert.equal(atCap.state.resources.wood, 100);
+});
+
+test('Philosophy, Compendium, and Temple unlocks, effects, caps, auto-craft, and fastForward parity work accurately', () => {
+  const base = createInitialState();
+
+  // 1. Philosophy requires Writing, costs 1600 Science + 10 Manuscript, unlocks craftCompendium (with Workshop) and Temple (with Gold Ore)
+  const prePhilosophy = {
+    ...base,
+    resources: { ...base.resources, science: 2000, manuscript: 20 },
+    buildings: { ...base.buildings, workshop: 1, library: 8 },
+    technologies: { ...base.technologies, agriculture: true, mining: true, metalWorking: true, mathematics: true },
+  };
+  assert.equal(isTechUnlocked(prePhilosophy, 'philosophy'), false);
+  const withWriting = {
+    ...prePhilosophy,
+    technologies: { ...prePhilosophy.technologies, writing: true },
+  };
+  assert.equal(isTechUnlocked(withWriting, 'philosophy'), true);
+  assert.equal(canResearchTech(withWriting, 'philosophy'), true);
+  assert.equal(isRecipeUnlocked(withWriting, 'craftCompendium'), false);
+  assert.equal(isBuildingUnlocked(withWriting, 'temple'), false);
+
+  const afterPhilo = tick(withWriting, [{ type: 'RESEARCH_TECH', techId: 'philosophy' }]);
+  assert.equal(afterPhilo.state.technologies.philosophy, true);
+  assert.equal(afterPhilo.state.resources.science, 400);
+  assert.equal(afterPhilo.state.resources.manuscript, 10);
+  assert.equal(isRecipeUnlocked(afterPhilo.state, 'craftCompendium'), true);
+  // Temple also requires Gold Ore upgrade
+  assert.equal(isBuildingUnlocked(afterPhilo.state, 'temple'), false);
+  const withGoldOre = {
+    ...afterPhilo.state,
+    upgrades: { ...afterPhilo.state.upgrades, goldOre: true },
+  };
+  assert.equal(isBuildingUnlocked(withGoldOre, 'temple'), true);
+
+  // 2. Temple cost/scaling, +0.10 Culture/s, +200 Culture cap, and +2% flat morale stacking cleanly
+  assert.deepEqual(getBuildingCost('temple', 0), { slab: 15, plate: 8, gold: 10, manuscript: 5 });
+  assert.deepEqual(getBuildingCost('temple', 1), {
+    slab: Math.ceil(15 * 1.15),
+    plate: Math.ceil(8 * 1.15),
+    gold: Math.ceil(10 * 1.15),
+    manuscript: Math.ceil(5 * 1.15),
+  });
+  const templeReady = {
+    ...withGoldOre,
+    resources: { ...withGoldOre.resources, slab: 15, plate: 8, gold: 10, manuscript: 5, furs: 10 },
+    buildings: { ...withGoldOre.buildings, hut: 4, barn: 1 }, // 8 settlers -> -6% crowding
+    jobs: { ...withGoldOre.jobs, woodcutter: 2 },
+  };
+  // Before Temple: 1.0 base + 0.1 furs - 0.06 crowding = 1.04
+  assert.equal(getMorale(templeReady), 1.04);
+  const afterTemple = tick(templeReady, [{ type: 'BUY_BUILDING', buildingId: 'temple' }]);
+  assert.equal(afterTemple.state.buildings.temple, 1);
+  assert.equal(getBuildingMoraleBonus(afterTemple.state), 0.02);
+  // After 1 Temple: 1.04 + 0.02 = 1.06 morale; wood rate = 2 * 0.2 * 1.06 = 0.424
+  assert.equal(getMorale(afterTemple.state), 1.06);
+  assert.equal(getResourceRates(afterTemple.state).wood, 0.424);
+  assert.equal(getResourceRates(afterTemple.state).culture, 0.1);
+  assert.equal(getResourceCaps(afterTemple.state).culture, 200);
+
+  // 3. Compendium crafting (+6% per Workshop), +10 Max Science per whole Compendium, capped at +100% building Science cap
+  assert.equal(COMPENDIUM_SCIENCE_CAP_PER_UNIT, 10);
+  assert.equal(COMPENDIUM_SCIENCE_CAP_MAX_RATIO, 1);
+  const craftReady = {
+    ...afterPhilo.state,
+    resources: { ...afterPhilo.state.resources, science: 1200, manuscript: 10, compendium: 0 },
+    buildings: { ...afterPhilo.state.buildings, library: 2, academy: 1, workshop: 2 }, // 2*200 + 500 = 900 base sci cap
+  };
+  const crafted = tick(craftReady, [{ type: 'CRAFT_RECIPE', recipeId: 'craftCompendium' }]);
+  assert.equal(crafted.state.resources.compendium, 1.12);
+  assert.equal(crafted.state.resources.manuscript, 0);
+  assert.equal(crafted.state.resources.science, 200);
+  // 1 whole compendium -> +10 Max Science (910 total)
+  assert.deepEqual(getCompendiumScienceCapDetails(crafted.state), {
+    count: 1,
+    rawBonus: 10,
+    maxBonus: 900,
+    bonus: 10,
+  });
+  assert.equal(getResourceCaps(crafted.state).science, 910);
+
+  // At 200 Compendiums, rawBonus=2000 capped at maxBonus=900 -> 1800 Science cap; adding a Library raises cap & ceiling
+  const highComp = {
+    ...crafted.state,
+    resources: { ...crafted.state.resources, compendium: 200 },
+  };
+  assert.equal(getResourceCaps(highComp).science, 1800);
+  const moreLib = {
+    ...highComp,
+    buildings: { ...highComp.buildings, library: 3 }, // building cap = 1100 -> maxBonus = 1100 -> 2200 total
+  };
+  assert.equal(getResourceCaps(moreLib).science, 2200);
+
+  // 4. Consumer-aware auto-craft for Compendium reserves Science & Manuscript for unlocked consumers,
+  //    and still crafts surplus even after hitting the +100% Science cap ceiling
+  const reserveState = {
+    ...withGoldOre,
+    resources: { ...withGoldOre.resources, manuscript: 12, science: 2000, compendium: 1000 },
+    buildings: { ...withGoldOre.buildings, library: 10, workshop: 1, barn: 1 }, // 2000 base + 2000 comp = 4000 sci cap
+    technologies: { ...withGoldOre.technologies, engineering: true },
+  };
+  // Manuscript reserve = 5 (Temple), Science reserve = max unlocked science consumer (Mineral Axe/Food? Wait: Food Enrichment=0 sci, Mineral Hoes=150 sci)
+  // Actually let's include an unlocked Science tech (Currency = 1400 sci, 2 ms)
+  assert.equal(isTechUnlocked(reserveState, 'currency'), true);
+  assert.equal(getAutoplayRecipeInputReserve(reserveState, 'science'), 1400);
+  assert.equal(getAutoplayRecipeInputReserve(reserveState, 'manuscript'), 5);
+  assert.deepEqual(getAutoplayRecipeThresholdCost(reserveState, 'craftCompendium'), {
+    manuscript: 15,
+    science: 2400,
+  });
+
+  // Below threshold (manuscript=12 < 15, science=2000 < 2400): blocked
+  const blockedAuto = tick(reserveState, [], { recipes: { craftCompendium: true } });
+  assert.equal(blockedAuto.state.resources.compendium, 1000);
+
+  // Above threshold (manuscript=16 >= 15, science=2500 >= 2400): crafts even with Compendium cap already saturated!
+  const surplusAuto = {
+    ...reserveState,
+    resources: { ...reserveState.resources, manuscript: 16, science: 2500 },
+  };
+  const craftedAuto = tick(surplusAuto, [], { recipes: { craftCompendium: true } });
+  assert.equal(craftedAuto.state.resources.compendium, 1001.06);
+  assert.equal(craftedAuto.state.resources.manuscript, 6);
+  assert.equal(craftedAuto.state.resources.science, 1500);
+
+  // 5. fastForward parity test with craftCompendium actively raising Science cap
+  const ffStart = {
+    ...afterPhilo.state,
+    resources: {
+      ...afterPhilo.state.resources,
+      food: 500,
+      furs: 500,
+      culture: 400,
+      parchment: 0,
+      manuscript: 0,
+      science: 800,
+      compendium: 0,
+    },
+    buildings: {
+      ...afterPhilo.state.buildings,
+      gardenPlot: 5,
+      hut: 2, // 4 settlers
+      library: 8, // 1600 base sci cap (+1600 max compendium bonus)
+      workshop: 1,
+      amphitheatre: 4, // +0.20 culture/s, 400 cap
+    },
+    jobs: { woodcutter: 0, scholar: 4, farmer: 0, hunter: 0, miner: 0 },
+  };
+  const ffAuto = {
+    ...createDefaultAutoplay(false),
+    recipes: { craftParchment: true, craftManuscript: true, craftCompendium: true },
+  };
+  const totalTicks = 2000;
+  let ref = ffStart;
+  for (let i = 0; i < totalTicks; i += 1) {
+    ref = tick(ref, [], ffAuto).state;
+  }
+  const ff = fastForward(ffStart, totalTicks, ffAuto);
+  assert.equal(ff.state.tick, ref.tick);
+  for (const r of ['science', 'culture', 'furs', 'parchment', 'manuscript', 'compendium']) {
+    assert.ok(
+      Math.abs((ff.state.resources[r] ?? 0) - (ref.resources[r] ?? 0)) <= 1e-2,
+      `resource ${r} mismatch: ff=${ff.state.resources[r]} vs ref=${ref.resources[r]}`,
+    );
+  }
 });
