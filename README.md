@@ -11,7 +11,7 @@ An incremental human civilization game built around parallel timelines, configur
 - **Era I–V Progression:** Advance from Dawn Camp through Settled Craft, Civic & Masonry, Mechanized Age, and Civic Enlightenment across 24 resources, 20 buildings, 11 crafting recipes, 6 jobs (`Priest` included), 15 technologies, 23 Workshop upgrades, 6 Doctrinal Tenets, and Devotion Tiers 0–10.
 - **Active Seasons, Weather, Festivals & Civic Faith:** Seasonal food modifiers and weather cycles after researching `Calendar`, timed settlement `Festivals`, `Faith` consecration into cumulative `Devotion`, and Heritage Sanctuaries (`Sanctuary Grove`, `Monument`) tied to `Antiquities`.
 - **Configurable Autoplay & Activity Log:** Toggle automation per building, active converter, recipe (with reserve-safe bulk crafting), job, technology, upgrade, expedition (with bulk launches), Festival, Faith consecration, or Doctrine (or via **Auto all**), and follow live `Auto` / `Manual` actions in the collapsible Activity Log.
-- **Domain Tabs & In-Game Calendar Clock:** Organized across *Settlement*, *Industry & Craft*, *Research*, and *Faith & Heritage* domain tabs alongside a persistent `Resources` sidebar, live `Year / Season / Day` + weather pill, and active Festival countdown.
+- **Single-Page Workspace, Quick Navigation & Calendar Clock:** Single scrollable page per timeline with a sticky `Resources` sidebar, stacked domain sections (*Settlement*, *Industry & Craft*, *Research*, *Faith & Heritage*, and *Activity Log*), a sticky quick-navigation jump bar (`↑ Top` + ready dots), live `Year / Season / Day` + weather pill, and active Festival countdown.
 - **Desktop & Touch Friendly:** Responsive dark UI with compact spacing mode, hover/keyboard tooltips, touch tap-to-inspect and long-press support, and per-timeline collapsible sections.
 - **Installable Offline PWA:** Pre-cached static assets and relative GitHub Pages subpath hosting (`./`).
 
@@ -36,7 +36,7 @@ node --test
 - `index.html`, `manifest.webmanifest`, `sw.js`, `icons/` — Static entry point and PWA assets
 - `src/engine/` — Pure, deterministic headless simulation (`definitions.js`, `math.js`, `registries.js`, `derived.js`, `step-cache.js`, `autoplay.js`, `actions.js`, `fast-forward.js`, `simulation.js`)
 - `src/runtime/` — Multi-timeline manager, `localStorage` persistence, multi-tab conflict guard, and Web Worker loop
-- `src/ui/` — Modular domain-tabbed DOM renderer (`render.js`, `building-card.js`, `action-card.js`, `views/`), ~10 Hz `requestAnimationFrame` scheduler, activity log, formatters, and desktop/touch tooltips
+- `src/ui/` — Modular single-page DOM renderer (`render.js`, `building-card.js`, `action-card.js`, `views/`) with sticky quick navigation & Resources sidebar, ~10 Hz `requestAnimationFrame` scheduler, activity log, formatters, and desktop/touch tooltips
 - `src/styles/` — Dark theme CSS
 - `docs/` — Master expansion roadmap (`docs/ROADMAP.md`) and per-wave design specs (`docs/waves/`)
 - `test/` — `node:test` unit and integration suites

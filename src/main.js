@@ -5,7 +5,6 @@ import {
   loadTimelinesWorkspace,
   loadUiPreferences,
   sanitizeCollapsedSections,
-  sanitizeWorkspaceTab,
   saveTimelinesWorkspace,
   saveUiPreferences,
 } from './runtime/storage.js';
@@ -66,7 +65,6 @@ ui = mountUI(root, {
   initialJobQuantity: uiPreferences.jobQuantity,
   initialCraftQuantity: uiPreferences.craftQuantity,
   initialCompactMode: uiPreferences.compactMode,
-  initialActiveTab: uiPreferences.activeTab,
   onBuyBuilding(buildingId) {
     loop.dispatch({ type: 'BUY_BUILDING', buildingId });
   },
@@ -177,13 +175,6 @@ ui = mountUI(root, {
     uiPreferences = {
       ...uiPreferences,
       compactMode: enabled === true,
-    };
-    saveUiPreferences(uiPreferences);
-  },
-  onChangeActiveTab(tabId) {
-    uiPreferences = {
-      ...uiPreferences,
-      activeTab: sanitizeWorkspaceTab(tabId),
     };
     saveUiPreferences(uiPreferences);
   },

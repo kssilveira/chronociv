@@ -3578,10 +3578,13 @@ test('era badge progresses dynamically with researched technologies and tab conf
   assert.equal(conflictBanner.hidden, true);
 });
 
-test('Wave 1 domain tabs, persistent Resources sidebar, season/weather/festival clock pills, and Faith & Heritage view work accurately', async (t) => {
+test('Wave 1 single-page stacked layout, sticky quick-nav bar, persistent Resources sidebar, season/weather/festival clock pills, and Faith & Heritage view work accurately', async (t) => {
   const prevDocument = globalThis.document;
   const prevWindow = globalThis.window;
   const { root, documentStub, windowStub } = createDomStub();
+
+  const scrollToCalls = [];
+  windowStub.scrollTo = (options) => scrollToCalls.push(options);
 
   globalThis.document = documentStub;
   globalThis.window = windowStub;
@@ -3591,7 +3594,6 @@ test('Wave 1 domain tabs, persistent Resources sidebar, season/weather/festival 
   });
 
   const calls = {
-    tabs: [],
     festivals: 0,
     autoFestival: [],
     consecrate: 0,
@@ -3601,8 +3603,6 @@ test('Wave 1 domain tabs, persistent Resources sidebar, season/weather/festival 
   };
 
   const ui = mountUI(root, {
-    initialActiveTab: 'settlement',
-    onChangeActiveTab: (tabId) => calls.tabs.push(tabId),
     onHoldFestival: () => { calls.festivals += 1; },
     onToggleAutoFestival: (enabled) => calls.autoFestival.push(enabled),
     onConsecrateFaith: () => { calls.consecrate += 1; },
@@ -3623,21 +3623,49 @@ test('Wave 1 domain tabs, persistent Resources sidebar, season/weather/festival 
 
   renderNow();
 
-  const tabBtns = new Map(
-    findAll(root, (el) => el.classList?.contains('domain-tab-btn')).map((btn) => [btn.dataset.tabId, btn]),
+  const quickNavBar = findOne(root, (el) => el.classList?.contains('quick-nav-bar'));
+  assert.ok(quickNavBar);
+  const navBtns = new Map(
+    findAll(quickNavBar, (el) => el.classList?.contains('quick-nav-btn')).map((btn) => [
+      btn.dataset.navTarget,
+      btn,
+    ]),
   );
-  const tabPanels = new Map(
-    findAll(root, (el) => el.classList?.contains('domain-tab-panel')).map((p) => [p.dataset.tabId, p]),
-  );
-  assert.deepEqual([...tabBtns.keys()], ['settlement', 'industry', 'research', 'faith']);
-  assert.equal(tabBtns.get('settlement').classList.contains('is-active'), true);
-  assert.equal(tabBtns.get('faith').classList.contains('is-locked'), true);
-  assert.equal(tabPanels.get('settlement').hidden, false);
-  assert.equal(tabPanels.get('faith').hidden, true);
+  assert.deepEqual([...navBtns.keys()], ['resources', 'settlement', 'industry', 'research', 'faith', 'activity']);
+  const backToTopBtn = findOne(quickNavBar, (el) => el.classList?.contains('quick-nav-top-btn'));
+  assert.ok(backToTopBtn);
 
-  // Persistent Resources sidebar stays visible regardless of active domain tab
+  const domainSections = new Map(
+    findAll(root, (el) => el.classList?.contains('domain-section')).map((sec) => [
+      sec.dataset.domainId,
+      sec,
+    ]),
+  );
+  assert.deepEqual([...domainSections.keys()], ['settlement', 'industry', 'research', 'faith']);
+
   const resourcesPanel = findOne(root, (el) => el.classList?.contains('resources-panel'));
+  const activityPanel = findOne(root, (el) => el.classList?.contains('activity-panel'));
+  assert.equal(resourcesPanel.id, 'section-resources');
+  assert.equal(activityPanel.id, 'section-activity');
   assert.equal(resourcesPanel.hidden, false);
+  assert.equal(domainSections.get('settlement').hidden, false);
+
+  // Before unlocking Theology: with Hide locked/max ON, section-faith & quick-nav-faith are hidden;
+  // toggling Hide locked/max OFF reveals both with .is-locked
+  assert.equal(domainSections.get('faith').hidden, true);
+  assert.equal(navBtns.get('faith').hidden, true);
+  const hideCheckbox = findOne(root, (el) => el.getAttribute?.('aria-label') === 'Hide locked/max');
+  hideCheckbox.checked = false;
+  for (const fn of hideCheckbox.listeners.get('change') ?? []) {
+    fn({ target: hideCheckbox });
+  }
+  assert.equal(domainSections.get('faith').hidden, false);
+  assert.equal(navBtns.get('faith').hidden, false);
+  assert.equal(navBtns.get('faith').classList.contains('is-locked'), true);
+  hideCheckbox.checked = true;
+  for (const fn of hideCheckbox.listeners.get('change') ?? []) {
+    fn({ target: hideCheckbox });
+  }
 
   // Pre-Calendar season/weather pill and Festival pill hidden
   const weatherPill = findOne(root, (el) => el.classList?.contains('season-weather-pill'));
@@ -3655,10 +3683,12 @@ test('Wave 1 domain tabs, persistent Resources sidebar, season/weather/festival 
   state.buildings.hut = 2;
   state.buildings.barn = 2;
   state.buildings.library = 3;
+  state.buildings.workshop = 1;
   state.buildings.amphitheatre = 4;
   state.buildings.temple = 3;
   state.buildings.chapel = 1;
   state.resources.food = 2500;
+  state.resources.wood = 200;
   state.resources.culture = 500;
   state.resources.parchment = 25;
   state.resources.faith = 200;
@@ -3670,10 +3700,20 @@ test('Wave 1 domain tabs, persistent Resources sidebar, season/weather/festival 
   assert.equal(weatherPill.hidden, false);
   assert.ok(weatherPill.textContent.includes('Spr'));
   assert.equal(festivalPill.hidden, true);
-  assert.equal(tabBtns.get('faith').classList.contains('is-locked'), false);
   assert.equal(findOne(root, (el) => el.classList?.contains('era-badge')).textContent, 'Era V · Civic Enlightenment');
 
-  // Trigger Hold Festival action + Auto-hold Festival toggle on Settlement tab while Festival is affordable & inactive
+  // All unlocked domains, Resources, and Activity Log are simultaneously visible on the single page
+  for (const domainId of ['settlement', 'industry', 'research', 'faith']) {
+    assert.equal(domainSections.get(domainId).hidden, false, `${domainId} should be visible`);
+    assert.equal(navBtns.get(domainId).hidden, false, `quick-nav-${domainId} should be visible`);
+  }
+  assert.equal(resourcesPanel.hidden, false);
+  assert.equal(activityPanel.hidden, false);
+  assert.equal(navBtns.get('faith').classList.contains('is-locked'), false);
+  const faithReadyDot = findOne(navBtns.get('faith'), (el) => el.classList?.contains('nav-ready-dot'));
+  assert.equal(faithReadyDot.hidden, false);
+
+  // Trigger Hold Festival action + Auto-hold Festival toggle directly on the page
   const festBtn = findOne(root, (el) => el.classList?.contains('festival-btn'));
   const festAuto = findOne(root, (el) => el.getAttribute?.('aria-label') === 'Auto-hold Festival');
   assert.equal(festBtn.disabled, false);
@@ -3692,24 +3732,17 @@ test('Wave 1 domain tabs, persistent Resources sidebar, season/weather/festival 
   assert.ok(festivalPill.textContent.startsWith('Festival ·'));
   assert.equal(festBtn.disabled, true);
 
-  // Switch to Faith & Heritage tab
-  tabBtns.get('faith').click();
-  assert.deepEqual(calls.tabs, ['faith']);
-  assert.equal(tabBtns.get('faith').classList.contains('is-active'), true);
-  assert.equal(tabPanels.get('faith').hidden, false);
-  assert.equal(tabPanels.get('settlement').hidden, true);
-  assert.equal(resourcesPanel.hidden, false);
-
-  // Verify Devotion summary, Consecrate Faith, Doctrines, and Sanctuaries
-  const devotionAmount = findOne(root, (el) => el.classList?.contains('devotion-amount'));
+  // Verify Faith & Heritage controls work directly without switching tabs
+  const faithSection = domainSections.get('faith');
+  const devotionAmount = findOne(faithSection, (el) => el.classList?.contains('devotion-amount'));
   assert.equal(devotionAmount.textContent, 'Devotion: 250');
-  const consecrateBtn = findOne(root, (el) => el.classList?.contains('consecrate-btn'));
+  const consecrateBtn = findOne(faithSection, (el) => el.classList?.contains('consecrate-btn'));
   consecrateBtn.disabled = false;
   consecrateBtn.click();
   assert.equal(calls.consecrate, 1);
 
   const solarChantCard = findOne(
-    tabPanels.get('faith'),
+    faithSection,
     (el) =>
       el.classList?.contains('doctrine-card') &&
       Boolean(findOne(el, (c) => c.classList?.contains('btn-title') && c.textContent === 'Solar Chant')),
@@ -3719,10 +3752,27 @@ test('Wave 1 domain tabs, persistent Resources sidebar, season/weather/festival 
   assert.deepEqual(calls.doctrines, ['solarChant']);
 
   const chapelCard = findOne(
-    tabPanels.get('faith'),
+    faithSection,
     (el) =>
       el.classList?.contains('building-card') &&
       Boolean(findOne(el, (c) => c.classList?.contains('btn-title') && c.textContent === 'Chapel')),
   );
   assert.ok(chapelCard);
+
+  // Clicking a quick-nav button expands a collapsed target section and calls scrollIntoView
+  const researchSec = findOne(root, (el) => el.dataset?.sectionId === 'research');
+  const researchToggle = findOne(researchSec, (el) => el.classList?.contains('collapse-toggle'));
+  const researchBody = findOne(researchSec, (el) => el.classList?.contains('collapsible-body'));
+  researchToggle.click();
+  assert.equal(researchBody.hidden, true);
+
+  const scrollIntoViewCalls = [];
+  domainSections.get('research').scrollIntoView = (opts) => scrollIntoViewCalls.push(opts);
+  navBtns.get('research').click();
+  assert.equal(researchBody.hidden, false);
+  assert.deepEqual(scrollIntoViewCalls, [{ behavior: 'smooth', block: 'start' }]);
+
+  // Clicking Back to Top calls window.scrollTo
+  backToTopBtn.click();
+  assert.deepEqual(scrollToCalls, [{ top: 0, behavior: 'smooth' }]);
 });

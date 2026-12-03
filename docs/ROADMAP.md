@@ -68,7 +68,7 @@ The 7 cross-wave architectural choices below are locked so all waves can proceed
 
 | # | Area | Locked Decision |
 |---|---|---|
-| **1** | **UI Navigation (`A1`)** | **Domain tabs** (*Settlement*, *Industry & Craft*, *Research*, *Trade*, *Faith & Heritage*, *Space*, *Legacy*) + persistent Resource sidebar. |
+| **1** | **UI Navigation (`A1`)** | **Single scrollable page per timeline** (sticky `Resources` sidebar + stacked modular views: *Settlement*, *Industry & Craft*, *Research*, *Trade*, *Faith & Heritage*, *Space*, *Legacy*, *Activity Log* + sticky quick-navigation jump bar with ready dots and `↑ Top`), retaining modular `src/ui/views/*.js` files. |
 | **2** | **Randomness (`A3`)** | **Pure deterministic cadence & expected yields** for repeatable actions and seasonal cycles (no per-tick/per-action RNG or seeded PRNG). |
 | **3** | **Settler Leadership (`A7`)** | **Skipped (Settled)** — keep `state.jobs` as flat integer worker counts with no individual settler entities, traits, or leadership layers. |
 | **4** | **Prestige Scope (`A9`)** | **Per-timeline prestige** (`GameState` v2 `meta` lives independently inside each timeline). |
@@ -88,11 +88,11 @@ Every system below changes core engine, runtime, or UI assumptions. Designing th
 - **`Auto all` 0-reset reachability** across 100% of implemented in-run content from `createInitialState()`.
 - **Zero reset-gated content or caps** (Reset grants only speed/QoL acceleration and cosmetics).
 
-### A1. UI Modularization & Domain Tabs *(Prerequisite in Wave 1)*
-- **Problem:** [`src/ui/render.js`](../src/ui/render.js) is already ~2,160 lines rendering a single vertical page. Adding Faith/Heritage, Diplomacy/Trade, Power/Industry, Space, and Legacy to one page will not scale visually or structurally.
-- **Change:** Split `src/ui/` into per-domain view modules behind top-level workspace tabs (e.g., *Settlement*, *Industry & Craft*, *Research*, *Trade*, *Faith & Heritage*, *Space*, *Legacy*), keeping the shared resource sidebar, `10 Hz` `frame-scheduler.js`, `action-card.js`, and `tooltip.js`.
+### A1. UI Modularization, Sticky Quick-Nav & Single-Page Stack *(Prerequisite in Wave 1)*
+- **Problem:** [`src/ui/render.js`](../src/ui/render.js) grew large as new domain systems were added, while players wanted all unlocked domain sections on a single scrollable timeline page rather than hidden behind domain tabs.
+- **Change:** Split `src/ui/` into per-domain view modules (`src/ui/views/*.js`) rendered as a single scrollable page per timeline: sticky `Resources` sidebar on the left, stacked domain sections + `Activity Log` on the right, and a sticky `.quick-nav-bar` pinned at the top with jump pills, actionable ready dots, section auto-expand, and `↑ Top`, while keeping `10 Hz` `frame-scheduler.js`, `action-card.js`, and `tooltip.js`.
 - **Invariants:**
-  - Persist active tab in `chronociv:ui` (`src/runtime/storage.js`).
+  - Keep `chronociv:ui` storage (`src/runtime/storage.js`) backward-compatible with legacy preferences.
   - Register every new collapsible section ID in `COLLAPSIBLE_SECTION_IDS` (`src/runtime/storage.js`).
   - Add every new `src/**/*.js` file to `PRECACHE_ASSETS` in `sw.js` (and bump `CACHE_VERSION`).
 
@@ -161,7 +161,7 @@ Every system below changes core engine, runtime, or UI assumptions. Designing th
 
 - **Architecture Prerequisites:** **A1** (UI Tab Split), **A2** (Active Seasons & Timed Buff Horizons), **A3** (Deterministic Cadence Policy), **A4** (Cumulative Devotion Pool) — *all implemented.*
 - **Features:**
-  - **UI Tab Architecture:** Split `src/ui/render.js` into modular tabs (*Settlement*, *Industry & Craft*, *Research*, *Faith & Heritage*, plus persistent Resource & Activity panels).
+  - **Modular Single-Page UI Architecture:** Split `src/ui/render.js` into modular views (`src/ui/views/*.js`) stacked in a single scrollable page per timeline (*Settlement*, *Industry & Craft*, *Research*, *Faith & Heritage*, and *Activity Log* alongside a sticky `Resources` sidebar and sticky quick-navigation jump bar with `↑ Top` and ready dots).
   - **Active Seasons & Weather:** `Calendar` technology activates seasonal `food` production modifiers (lush `Spring`, steady `Summer`, modest `Autumn`, harsh `Winter`) and deterministic 4-year weather states (`Warm` / `Normal` / `Harsh`).
   - **Festivals:** `Festival` civic action (unlocked via `Drama` tech) spending `food`, `culture`, and `parchment` to activate a timed settlement morale & production boost (`buffs.festivalUntilTick`), with optional autoplay renewal on expiry.
   - **Civic Faith & Devotion:**

@@ -25,13 +25,10 @@ import {
   DEFAULT_COMPACT_MODE,
   DEFAULT_CRAFT_QUANTITY,
   DEFAULT_JOB_QUANTITY,
-  DEFAULT_WORKSPACE_TAB,
-  WORKSPACE_TAB_IDS,
   sanitizeCollapsedSections,
   sanitizeCollapsedSectionsByTimeline,
   sanitizeCompactMode,
   sanitizeHideLockedOrMaxByTimeline,
-  sanitizeWorkspaceTab,
 } from '../runtime/storage.js';
 import { createActivityPanel } from './activity-panel.js';
 import {
@@ -52,11 +49,53 @@ import { createResearchView } from './views/research-view.js';
 import { createResourcesSidebar } from './views/resources-sidebar.js';
 import { createSettlementView } from './views/settlement-view.js';
 
-const DOMAIN_TABS = [
-  { id: 'settlement', label: 'Settlement', lockedByDefault: false },
-  { id: 'industry', label: 'Industry & Craft', lockedByDefault: false },
-  { id: 'research', label: 'Research', lockedByDefault: false },
-  { id: 'faith', label: 'Faith & Heritage', lockedByDefault: true },
+const QUICK_NAV_ITEMS = [
+  {
+    id: 'resources',
+    label: 'Resources',
+    targetId: 'section-resources',
+    collapsibleIds: ['resourcesPanel', 'resources'],
+    isDomain: false,
+  },
+  {
+    id: 'settlement',
+    label: 'Settlement',
+    targetId: 'section-settlement',
+    collapsibleIds: ['settlementPanel'],
+    isDomain: true,
+    lockedByDefault: false,
+  },
+  {
+    id: 'industry',
+    label: 'Industry & Craft',
+    targetId: 'section-industry',
+    collapsibleIds: ['crafting', 'upgrades'],
+    isDomain: true,
+    lockedByDefault: false,
+  },
+  {
+    id: 'research',
+    label: 'Research',
+    targetId: 'section-research',
+    collapsibleIds: ['research'],
+    isDomain: true,
+    lockedByDefault: false,
+  },
+  {
+    id: 'faith',
+    label: 'Faith & Heritage',
+    targetId: 'section-faith',
+    collapsibleIds: ['faithDevotion', 'doctrines', 'sanctuaries'],
+    isDomain: true,
+    lockedByDefault: true,
+  },
+  {
+    id: 'activity',
+    label: 'Activity',
+    targetId: 'section-activity',
+    collapsibleIds: ['activityLog'],
+    isDomain: false,
+  },
 ];
 
 /**
@@ -71,7 +110,6 @@ export function mountUI(
     initialJobQuantity = DEFAULT_JOB_QUANTITY,
     initialCraftQuantity = DEFAULT_CRAFT_QUANTITY,
     initialCompactMode = DEFAULT_COMPACT_MODE,
-    initialActiveTab = DEFAULT_WORKSPACE_TAB,
     onBuyBuilding,
     onToggleAutoBuy,
     onSetBuildingActive,
@@ -98,7 +136,6 @@ export function mountUI(
     onToggleHideLockedOrMax,
     onSetCollapsedSections,
     onToggleCompactMode,
-    onChangeActiveTab,
     onNewTimeline,
     onSelectTimeline,
     onDeleteTimeline,
@@ -119,9 +156,6 @@ export function mountUI(
   let renamingOriginalName = '';
   let pendingRenameTimelineId = null;
   let compactMode = sanitizeCompactMode(initialCompactMode);
-  let activeTab = WORKSPACE_TAB_IDS.includes(initialActiveTab)
-    ? initialActiveTab
-    : sanitizeWorkspaceTab(initialActiveTab);
 
   function isHideLockedOrMaxEnabled(timelineId = activeTimelineId) {
     if (!timelineId) return true;
@@ -135,7 +169,6 @@ export function mountUI(
   function areAllVisibleSectionsCollapsed() {
     const visible = [];
     for (const section of collapsibleSections.values()) {
-      if (section.tabId && section.tabId !== activeTab) continue;
       if (!section.root.hidden && (!section.parentId || !isSectionCollapsed(section.parentId))) {
         visible.push(section);
       }
@@ -675,13 +708,14 @@ export function mountUI(
   timelineControlsActions.append(allAutoToggle, hideLockedOrMaxToggle, speedControl);
   timelineControls.append(timelineControlsTitle, timelineControlsActions);
 
-  // Main two-column workspace (persistent Resources sidebar + domain tabs)
+  // Main two-column workspace (sticky Resources sidebar + stacked domain sections & Activity Log)
   const main = el('main', 'workspace');
 
   const resourcesSidebar = createResourcesSidebar({
     createCollapsibleHeader,
     registerCollapsibleSection,
   });
+  resourcesSidebar.element.id = 'section-resources';
 
   const settlementView = createSettlementView({
     initialJobQuantity,
@@ -729,11 +763,12 @@ export function mountUI(
     onToggleAutoBuy,
   });
 
-  const domainWorkspace = el('div', 'domain-workspace');
-  const domainTabsNav = el('nav', 'domain-tabs');
-  domainTabsNav.setAttribute('role', 'tablist');
-  domainTabsNav.setAttribute('aria-label', 'Civilization domains');
-  const domainPanelsWrap = el('div', 'domain-tab-panels');
+  // Activity Log panel (stacked at bottom of right column so Resources stays sticky)
+  const activityPanel = createActivityPanel({
+    createCollapsibleHeader,
+    registerCollapsibleSection,
+  });
+  activityPanel.element.id = 'section-activity';
 
   const domainViews = {
     settlement: settlementView,
@@ -741,72 +776,94 @@ export function mountUI(
     research: researchView,
     faith: faithView,
   };
-  const domainTabEntries = new Map();
 
-  function setActiveTab(nextTabId) {
-    const sanitized = sanitizeWorkspaceTab(nextTabId);
-    if (sanitized === activeTab) return;
-    activeTab = sanitized;
-    syncVisibility();
-    onChangeActiveTab?.(activeTab);
-  }
+  const domainStack = el('div', 'domain-stack');
+  const domainEntries = new Map();
+  const navTargets = {
+    resources: resourcesSidebar.element,
+    activity: activityPanel.element,
+  };
 
-  for (const tabMeta of DOMAIN_TABS) {
-    const view = domainViews[tabMeta.id];
-    const button = el('button', 'domain-tab-btn');
-    button.type = 'button';
-    button.id = `domain-tab-${tabMeta.id}`;
-    button.dataset.tabId = tabMeta.id;
-    button.setAttribute('role', 'tab');
-    button.setAttribute('aria-controls', `domain-panel-${tabMeta.id}`);
-    button.setAttribute('aria-selected', tabMeta.id === activeTab ? 'true' : 'false');
-
-    const labelEl = el('span', 'domain-tab-label', tabMeta.label);
-    const readyDot = el('span', 'tab-ready-dot');
-    readyDot.setAttribute('aria-hidden', 'true');
-    readyDot.hidden = true;
-    button.append(labelEl, readyDot);
-    button.addEventListener('click', () => {
-      setActiveTab(tabMeta.id);
-    });
-    domainTabsNav.append(button);
-
-    const panel = el('div', 'domain-tab-panel');
-    panel.id = `domain-panel-${tabMeta.id}`;
-    panel.dataset.tabId = tabMeta.id;
-    panel.setAttribute('role', 'tabpanel');
-    panel.setAttribute('aria-labelledby', button.id);
-    panel.hidden = tabMeta.id !== activeTab;
-
-    const emptyHint = el(
-      'p',
-      'tab-empty-hint',
-      'All unlocked items in this tab are currently hidden by "Hide locked/max".',
-    );
-    emptyHint.hidden = true;
-
-    panel.append(view.element, emptyHint);
-    domainPanelsWrap.append(panel);
-
-    domainTabEntries.set(tabMeta.id, {
-      id: tabMeta.id,
-      button,
-      readyDot,
-      panel,
-      emptyHint,
+  for (const item of QUICK_NAV_ITEMS) {
+    if (!item.isDomain) continue;
+    const view = domainViews[item.id];
+    const sectionEl = el('div', 'domain-section');
+    sectionEl.id = item.targetId;
+    sectionEl.dataset.domainId = item.id;
+    sectionEl.append(view.element);
+    domainStack.append(sectionEl);
+    navTargets[item.id] = sectionEl;
+    domainEntries.set(item.id, {
+      id: item.id,
+      sectionEl,
       view,
-      lockedByDefault: tabMeta.lockedByDefault,
+      lockedByDefault: item.lockedByDefault,
+      navButton: null,
+      readyDot: null,
     });
   }
 
-  domainWorkspace.append(domainTabsNav, domainPanelsWrap);
-  main.append(resourcesSidebar.element, domainWorkspace);
+  domainStack.append(activityPanel.element);
+  main.append(resourcesSidebar.element, domainStack);
 
-  // Activity Log panel
-  const activityPanel = createActivityPanel({
-    createCollapsibleHeader,
-    registerCollapsibleSection,
+  const quickNavBar = el('nav', 'quick-nav-bar');
+  quickNavBar.setAttribute('aria-label', 'Quick section navigation');
+  const quickNavLinks = el('div', 'quick-nav-links');
+
+  function jumpToNavItem(item, targetEl) {
+    if (activeTimelineId) {
+      const toExpand = item.collapsibleIds.filter((secId) => {
+        if (!isSectionCollapsed(secId)) return false;
+        const sec = collapsibleSections.get(secId);
+        return !sec || !sec.root.hidden;
+      });
+      if (toExpand.length > 0) {
+        const next = { ...(collapsedSectionsByTimeline[activeTimelineId] ?? {}) };
+        for (const secId of toExpand) {
+          delete next[secId];
+        }
+        setTimelineCollapsedSections(next);
+      }
+    }
+    targetEl?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+  }
+
+  for (const item of QUICK_NAV_ITEMS) {
+    const button = el('button', 'quick-nav-btn');
+    button.type = 'button';
+    button.id = `quick-nav-${item.id}`;
+    button.dataset.navTarget = item.id;
+    button.setAttribute('aria-controls', item.targetId);
+
+    const labelEl = el('span', 'quick-nav-label', item.label);
+    if (item.isDomain) {
+      const readyDot = el('span', 'nav-ready-dot');
+      readyDot.setAttribute('aria-hidden', 'true');
+      readyDot.hidden = true;
+      button.append(labelEl, readyDot);
+      const entry = domainEntries.get(item.id);
+      entry.navButton = button;
+      entry.readyDot = readyDot;
+    } else {
+      button.append(labelEl);
+    }
+
+    const targetEl = navTargets[item.id];
+    button.addEventListener('click', () => {
+      jumpToNavItem(item, targetEl);
+    });
+    quickNavLinks.append(button);
+  }
+
+  const backToTopBtn = el('button', 'quick-nav-top-btn', '↑ Top');
+  backToTopBtn.type = 'button';
+  backToTopBtn.setAttribute('aria-label', 'Scroll back to top');
+  backToTopBtn.dataset.tooltip = 'Scroll back to the top of the page';
+  backToTopBtn.addEventListener('click', () => {
+    window.scrollTo?.({ top: 0, behavior: 'smooth' });
   });
+
+  quickNavBar.append(quickNavLinks, backToTopBtn);
 
   shell.append(
     header,
@@ -814,40 +871,31 @@ export function mountUI(
     offlineBannerApi.element,
     timelineSection,
     timelineControls,
+    quickNavBar,
     main,
-    activityPanel.element,
   );
   const tooltip = createTooltipController(shell);
   root.replaceChildren(shell);
 
-  function syncDomainTabsUI() {
-    for (const entry of domainTabEntries.values()) {
-      const isActive = entry.id === activeTab;
+  function syncVisibility() {
+    const filterEnabled = isHideLockedOrMaxEnabled();
+    resourcesSidebar.syncVisibility(filterEnabled);
+    for (const entry of domainEntries.values()) {
+      const hasVisibleContent = entry.view.syncVisibility(filterEnabled);
       const status = entry.view.getTabStatus?.() ?? {
         unlocked: !entry.lockedByDefault,
         hasActionable: false,
       };
-      entry.button.classList.toggle('is-active', isActive);
-      entry.button.classList.toggle('is-locked', !status.unlocked);
-      entry.button.setAttribute('aria-selected', isActive ? 'true' : 'false');
+      const hideSection = filterEnabled && !hasVisibleContent;
+      entry.sectionEl.hidden = hideSection;
+      entry.navButton.hidden = hideSection;
+      entry.navButton.classList.toggle('is-locked', !status.unlocked);
       entry.readyDot.hidden = !status.hasActionable;
-      entry.panel.hidden = !isActive;
     }
-  }
-
-  function syncVisibility() {
-    const filterEnabled = isHideLockedOrMaxEnabled();
-    resourcesSidebar.syncVisibility(filterEnabled);
-    for (const entry of domainTabEntries.values()) {
-      const hasVisibleContent = entry.view.syncVisibility(filterEnabled);
-      entry.emptyHint.hidden = !(filterEnabled && !hasVisibleContent);
-    }
-    syncDomainTabsUI();
     syncCollapseUI();
     tooltip.sync();
   }
 
-  syncDomainTabsUI();
   syncCollapseUI();
 
   function updateTimelineTabs(snapshot) {
