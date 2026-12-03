@@ -1,0 +1,289 @@
+# ChronoCiv Expansion Roadmap (`Era IV+` → Endgame)
+
+> **Status:** Living master roadmap for expanding `chronociv` beyond v0.1 (`Era I–IV`).
+> **Workflow:**
+> 1. This document defines the **clean-room rules**, **upfront architectural prerequisites**, and **ordered playable waves**.
+> 2. Immediately before implementing each wave, write a focused **per-wave design spec** (exact formulas, registry entries, balance targets, UI layout, and autoplay rules) informed by how the previous wave actually plays.
+> 3. Implement and verify waves sequentially so `main` stays playable, deterministic, and offline-fast-forward safe after every milestone.
+
+---
+
+## 1. Current Baseline (`v0.1` — Era I–IV)
+
+As defined in [`src/engine/definitions.js`](../src/engine/definitions.js), `chronociv` currently provides:
+
+- **Eras (4):** `era1` (`Dawn Camp`), `era2` (`Settled Craft`), `era3` (`Civic & Masonry`), `era4` (`Mechanized Age`).
+- **Calendar:** 4 cosmetic seasons (`Spring`, `Summer`, `Autumn`, `Winter`), `DAYS_PER_SEASON = 90` (`DAYS_PER_YEAR = 360`) at `SECONDS_PER_GAME_DAY = 2` and `TICKS_PER_SECOND = 20`.
+- **Resources (22):**
+  - Core & extracted: `food`, `wood`, `minerals`, `iron`, `gold`, `coal`, `science`, `culture`, `stamina`
+  - Luxuries & rare: `furs`, `ivory`, `whiteStags`
+  - Crafted: `beam`, `slab`, `plate`, `steel`, `gear`, `scaffold`, `parchment`, `manuscript`, `compendium`, `megalith`
+- **Buildings (17):** `gardenPlot`, `hut`, `library`, `barn`, `workshop`, `pasture`, `stagPasture`, `mine`, `smelter` (toggleable), `academy`, `logHouse`, `lumberMill`, `aqueduct`, `warehouse`, `amphitheatre`, `tradepost`, `temple`.
+- **Jobs (5):** `woodcutter`, `scholar`, `farmer`, `hunter`, `miner`.
+- **Crafting Recipes (11):** `refineFood`, `craftBeam`, `craftSlab`, `craftPlate`, `craftSteel`, `craftGear`, `craftScaffold`, `craftParchment`, `craftManuscript`, `craftCompendium`, `craftMegalith`.
+- **Technologies (12):** `agriculture`, `archery`, `animalHusbandry`, `mining`, `metalWorking`, `mathematics`, `construction`, `engineering`, `machinery`, `writing`, `currency`, `philosophy`.
+- **Workshop Upgrades (19):** `foodEnrichment`, `mineralHoes`, `ironHoes`, `mineralAxe`, `ironAxe`, `expandedBarns`, `reinforcedBarns`, `compositeBow`, `bolas`, `huntingArmor`, `reinforcedSaw`, `goldOre`, `deepMining`, `coalFurnace`, `steelAxe`, `crossbow`, `steelArmor`, `reinforcedWarehouses`, `ironwoodHuts`.
+- **Expeditions (1):** `sendHunters`.
+- **Simulation, Runtime & UI:**
+  - Pure headless kernel (`src/engine/`): `tick()`, `stepTicks()`, `step-cache.js`, `autoplay.js`, and analytical/event-jumping `fastForward()` (`src/engine/fast-forward.js`).
+  - Multi-timeline runtime (`src/runtime/`): concurrent timelines (`manager.js`), `1×`–`100×` speed multipliers, Web Worker loop (`worker.js`, `worker-client.js`, `loop.js`), `localStorage` persistence (`storage.js`), and multi-tab guard (`tab-guard.js`).
+  - Custom UI (`src/ui/`): in-place DOM updates (`render.js`, `action-card.js`, `dom.js`), ~10 Hz `requestAnimationFrame` gating (`frame-scheduler.js`), per-timeline coalesced `Activity Log` (`activity-log.js`, `activity-panel.js`), desktop/keyboard/touch tooltips (`tooltip.js`), offline catch-up banner (`offline-banner.js`), and PWA precaching (`sw.js`).
+
+---
+
+## 2. Clean-Room & Differentiation Guidelines
+
+Per [`AGENTS.md`](../AGENTS.md), `chronociv` is a **strict clean-room implementation** inspired by the incremental civilization genre depth of *Kittens Game*, not a port or 1-for-1 clone:
+
+1. **Never copy** source code, prose/flavor text, localization files, CSS/art assets, or 1-for-1 balance tables and dependency graphs.
+2. **Reuse common English, historical, scientific, and genre terms** where appropriate (`Coal`, `Titanium`, `Oil`, `Uranium`, `Faith`, `Quarry`, `Harbor`, `Magneto`, `Reactor`, `Factory`, `Astronomy`, `Rocketry`, `Spring`–`Winter`, etc.).
+3. **Avoid all *Kittens Game* brand terms, fictional lore, and distinctive cast:**
+   - No cat-themed terminology.
+   - No `Unicorns` / `Alicorns` / `Necrocorns` / `Tears` / `Blackcoin` / `Sorrow` / `Elders` / `Leviathans`.
+   - No distinctive animal trade-race lineup (`Zebras`, `Griffins`, `Lizards`, `Sharks`, `Nagas`, `Spiders`, `Dragons`).
+   - No signature late-game prestige lore (`Paragon`, `Burned Paragon`, `Karma`, `Time Crystals`, `Relics`, `Blazars`, `Chronosphere` / `Void` lore).
+4. **Build `chronociv`'s own identity & automation-first design:**
+   - Lean into the **human civilization & Parallel Timelines** theme.
+   - Because `chronociv` has first-class **Autoplay**, **`100×` Chronometer**, and **offline `fastForward()`**, replace tedious manual-click mechanics (such as fleeting sky popups or repetitive manual praising/trading) with deterministic, automation-friendly systems.
+
+### Clean-Room Concept Mapping
+
+| Genre System | Avoided *Kittens Game* Lore / Pattern | `chronociv` Original Direction |
+|---|---|---|
+| **Diplomacy & Trade Partners** | Animal race cast (`Zebras`, `Lizards`, `Sharks`, etc.) | Neighboring human polities & guilds (e.g., *Maritime League*, *Mountain Clans*, *Caravan Confederacy*, *Scholar-Republic*, *Forge Syndicate*) |
+| **Rare / Sanctuary Branch** | `Unicorns`, `Alicorns`, `Ziggurats`, `Tears`, `Sorrow` | Expand the existing **`White Stags` / `Stag Pasture`** sanctuary line into **Civic Heritage & Archaeological Wonders** (`Relic` avoided → use *Artifacts* / *Antiquities* / *Sanctuary Shrines*) |
+| **Faith & Devotion** | Praise the Sun / Apocrypha / Cryptotheology | **Civic Faith, Devotion Pool & Doctrinal Tiers** (`Faith` → **Devotion** pool, Order tiers, civic tenets) |
+| **Sky / Astronomy Events** | Clickable random sky event banner | Deterministic **Observatory cadence** & automated **Star Chart** logging |
+| **Villager Leaders / Ranks** | Individual kitten objects with traits/ranks | Aggregate **Civic Council / Job Mastery** without per-settler save bloat |
+| **Prestige & Meta Perks** | `Paragon`, `Karma`, `Metaphysics` | **Timeline Legacy**, **Epoch Perks**, and **Challenge Directives** |
+| **Endgame Time / Carry-Over** | `Time Crystals`, `Chronosphere`, `Blazars` | **Chrono-Anchors**, **Epoch Leaps**, and **Timeline Convergence** tied to Parallel Timelines |
+
+---
+
+## 3. Architectural Prerequisites & Engine Invariants
+
+Every system below changes core engine, runtime, or UI assumptions. Designing them upfront prevents late-stage rewrites and preserves `chronociv`'s non-negotiable invariants:
+- **Zero `Date.now()` / `Math.random()`** inside `src/engine/`.
+- **Bit-for-bit parity** between `stepTicks()` and `fastForward()`.
+- **Long-horizon speed** (`365` game days at `100×` well under `5000ms` in `test/engine-fast-forward.test.js`).
+- **Piecewise-constant rates** between discrete state/threshold transitions.
+
+### A1. UI Modularization & Domain Tabs *(Prerequisite in Wave 1)*
+- **Problem:** [`src/ui/render.js`](../src/ui/render.js) is already ~2,160 lines rendering a single vertical page. Adding Faith/Heritage, Diplomacy/Trade, Power/Industry, Space, and Legacy to one page will not scale visually or structurally.
+- **Change:** Split `src/ui/` into per-domain view modules behind top-level workspace tabs (e.g., *Settlement*, *Industry & Craft*, *Research*, *Trade*, *Faith & Heritage*, *Space*, *Legacy*), keeping the shared resource sidebar, `10 Hz` `frame-scheduler.js`, `action-card.js`, and `tooltip.js`.
+- **Invariants:**
+  - Persist active tab in `chronociv:ui` (`src/runtime/storage.js`).
+  - Register every new collapsible section ID in `COLLAPSIBLE_SECTION_IDS` (`src/runtime/storage.js`).
+  - Add every new `src/**/*.js` file to `PRECACHE_ASSETS` in `sw.js` (and bump `CACHE_VERSION`).
+
+### A2. Active Seasons, Weather & Timed Buffs *(Prerequisite in Wave 1)*
+- **Problem:** `SEASONS` is currently cosmetic in `definitions.js`. Making seasons affect food production—and adding timed buffs like Festivals—changes resource rates over time.
+- **Change:**
+  - Store timed buff expiry ticks (e.g., `state.buffs.festivalUntilTick`) and optional seasonal weather state in `GameState`.
+  - Apply seasonal, weather, and active buff multipliers in `derived.js`.
+- **Fast-Forward Constraint:** Add **next season boundary** and **next buff expiry tick** to `getTicksUntilNextEvent()` in `src/engine/fast-forward.js`. Because multipliers stay constant within each season/buff window, `advanceResourcesLinear()` stays $O(1)$ per segment.
+
+### A3. Deterministic Cadence vs. Seeded PRNG Policy *(Waves 1–4)*
+- **Problem:** `src/engine/` forbids `Math.random()`. Naive seeded PRNG calls on every tick, craft, or trade would break linear rate assumptions and destroy `fastForward()` Case I/II multi-jump performance.
+- **Policy:**
+  - **Repeatable actions (trades, hunts, sky observations):** Use **deterministic expected yields, fixed-cadence intervals, or pity counters** stored cleanly so `fastForward()` Case I/II multi-jump remains exact and analytical.
+  - **Infrequent boundary transitions (e.g., once-per-season weather roll):** If randomness is desired at all, use a small explicit PRNG seed in `GameState` stepped only at discrete season boundaries (never per tick).
+
+### A4. Cumulative Devotion / Tier Pools *(Prerequisite in Wave 1)*
+- **Problem:** Faith-style systems accumulate a resource (`faith`), convert it into a cumulative pool (`devotion`), and unlock global production tiers. If autoplay converted `faith` every tick, `fastForward()` jump horizons would collapse to 1 tick.
+- **Change:**
+  - Store cumulative pool and unlocked tier/doctrine flags in `GameState`.
+  - Gate automated conversion behind a **cap or high-water threshold** (e.g., convert only when `faith` reaches cap or a configured threshold), and expose that threshold horizon in `getTicksUntilNextEvent()`.
+
+### A5. Diplomacy & Trade State Slice *(Prerequisite in Wave 2)*
+- **Problem:** Trade partners introduce partner discovery, embassies, standing/trust, multi-resource exchanges, and ship-scaled yields.
+- **Change:**
+  - Add `diplomacy` to `GameState` (discovered polities, standing, embassy counts, unlocked trade deals).
+  - Add `TRADE`, `BUILD_EMBASSY`, and `GRANT_CONCESSION` (or envoy) actions in `src/engine/actions.js`.
+- **Fast-Forward Constraint:** Register automated repeatable trades in `REPEATABLE_TOPO_ORDER` (`src/engine/registries.js`) with acyclic input/output ordering and reserve rules in `autoplay.js` so `fastForward()` accelerates trade loops in Case I/II/analytical multi-jump.
+
+### A6. Energy / Power Grid Flow Resource *(Prerequisite in Wave 3)*
+- **Problem:** Buildings like `Steamworks`, `Magneto`, `Factory`, `Reactor`, and `Orbital Array` produce or consume **Power (Watts)** continuously without stockpiling it.
+- **Change:**
+  - Compute instantaneous `energySupply`, `energyDemand`, and `energyRatio` / brownout penalty in `derived.js` + `step-cache.js` (recomputed only when building counts, active toggles, or power upgrades change).
+  - Apply brownout penalties piecewise-constantly across ticks.
+- **Autoplay Constraint:** Teach `autoplay.js` a brownout guard (`wouldBuildingCauseBrownout`) alongside `wouldBuildingMakeRateNegative` so `Auto all` never toggles or buys consumers into a deficit.
+
+### A7. Aggregate Job Mastery / Civic Council *(Optional Wave 2–4)*
+- **Problem:** Tracking individual settler entities (name, age, XP, traits) bloats `GameState`, `localStorage`, Worker `structuredClone`, and per-tick math.
+- **Change:** Model specialization and leadership via lightweight aggregate `council` / `jobMastery` counters in `GameState` (e.g., active focus job + accumulated mastery tier), yielding deterministic flat/percentage bonuses.
+
+### A8. Multi-Zone / Space Registry *(Prerequisite in Wave 5)*
+- **Problem:** Orbital and planetary outposts differ from terrestrial structures: they are gated by one-time Space Missions, grouped by celestial zone, and often scale energy, fuel upkeep, and global storage caps.
+- **Change:**
+  - Add `SPACE_MISSIONS` (one-time projects) and `SPACE_BUILDINGS` (or a `zone` descriptor on `BUILDINGS`), keeping declarative cost/production/cap/power definitions compatible with `step-cache.js`.
+  - Keep space structures additive to the same derived pipeline (`caps`, `rates`, `energy`) so `fastForward()` requires no separate simulation loop.
+
+### A9. Prestige, Persistent Meta-State & Challenges (`GameState` v2) *(Prerequisite in Wave 6)*
+- **Problem:** Currently `GameState` (`version: 1`) represents a single run inside a timeline. Prestige resets, permanent perks, challenge modes, and lifetime statistics must survive a run reset.
+- **Change:**
+  - Upgrade `GameState` to `version: 2` (separating `run` state or preserving a `meta` block across `RESET_TIMELINE` actions: `resets`, `legacy`, `perks`, `completedChallenges`, `activeChallenge`, `achievements`, `stats`), with lossless `v1 -> v2` migration in `src/runtime/storage.js`.
+  - **Design decision required before Wave 6:** Decide whether `meta` (Legacy & Epoch Perks) is **per-timeline** (each parallel timeline is its own self-contained prestige run) or **shared across timelines** (a cross-timeline Meta Vault). Keeping prestige per-timeline by default preserves timeline independence, while an optional shared archive can wait for Wave 7.
+  - Challenge modifiers (e.g., disabled trade, harsher winter, capped storage) hook cleanly into `derived.js` and `actions.js` via declarative challenge rule flags.
+
+### A10. Cross-Reset Carry-Over & Timeline Convergence *(Prerequisite in Wave 7)*
+- **Problem:** Endgame Chrono-Anchors carry partial resources across resets, and `chronociv`'s Parallel Timelines theme invites optional cross-timeline synergy.
+- **Change:**
+  - Model carry-over as an explicit deterministic snapshot transform inside `RESET_TIMELINE`.
+  - Model any cross-timeline bonus as an explicit opt-in derived multiplier computed in `src/runtime/manager.js` and passed cleanly into simulation context—keeping `src/engine/` free of global state.
+
+---
+
+## 4. Wave-by-Wave Expansion Roadmap
+
+### Wave 1 — Seasons, Festivals, Civic Faith & UI Tabs (`Era IV–V`)
+*Completes the early-to-mid civic experience and establishes the UI/engine foundation for all later waves.*
+
+- **Architecture Prerequisites:** **A1** (UI Tab Split), **A2** (Active Seasons & Timed Buff Horizons), **A3** (Deterministic Cadence Policy), **A4** (Cumulative Devotion Pool).
+- **Features:**
+  - **UI Tab Architecture:** Split `src/ui/render.js` into modular tabs (*Settlement*, *Industry & Craft*, *Research*, *Faith & Heritage*, plus persistent Resource & Activity panels).
+  - **Active Seasons & Weather:** `Calendar` technology activates seasonal `food` production modifiers (e.g., lush `Spring`, steady `Summer`, modest `Autumn`, harsh `Winter`) and subtle seasonal weather states (`Warm` / `Normal` / `Harsh`).
+  - **Festivals:** `Festival` civic action (unlocked via `Culture` / `Philosophy` / `Drama` tech) spending `food`, `culture`, and `gold`/`parchment` to activate a timed settlement morale & production boost (`buffs.festivalUntilTick`), with optional autoplay renewal on expiry.
+  - **Civic Faith & Devotion:**
+    - New job: `Priest` (generates `faith`).
+    - New resource: `faith` (capped; auto-consecrated into cumulative `devotion` pool when threshold/cap is reached).
+    - New buildings/upgrades: `Chapel` / `Shrine` tiers, `Theology` technology, and **Doctrinal Tenets** (selectable or tiered passive bonuses to production, caps, and morale).
+  - **Heritage Sanctuary Expansion:** Deepen `White Stags` / `Stag Pasture` with a non-unicorn **Sanctuary / Antiquities** branch (`Sanctuary Grove`, `Monument` / `Reliquary` upgrades) linking rare hunt yields to Culture and Faith.
+- **Autoplay & Fast-Forward:**
+  - `getTicksUntilNextEvent()` handles season boundaries, weather shifts, and festival expiry.
+  - Autoplay converts `faith -> devotion` only at cap/threshold (no 1-tick oscillation) and optionally maintains Festivals without starving Food/Culture reserves.
+- **Exit Criteria:** All existing mechanics preserved; UI tabs responsive on desktop & mobile; `fastForward()` vs. `stepTicks()` parity across multi-year runs with seasons + festivals + faith autoplay.
+
+---
+
+### Wave 2 — Diplomacy, Trade & Maritime Age (`Era V`)
+*Adds external interaction, maritime scaling, `Titanium` acquisition, and blueprint-driven tech progression.*
+
+- **Architecture Prerequisites:** **A5** (Diplomacy & Trade State Slice), optional **A7** (Aggregate Council / Job Mastery).
+- **Features:**
+  - **Resources:** `titanium` (initially imported via trade, later produced domestically), `blueprint` (crafted or trade-acquired tech/upgrade currency), and new trade-exclusive luxuries (`spices`, `silk`) expanding the morale luxury pool.
+  - **Buildings & Ships:** `Harbor` (coastal storage + ship capacity), `Trade Ship` (craftable/buildable fleet unit boosting harbor storage and trade yields), `Embassy` (per-polity standing & bonus unlock).
+  - **Technologies & Upgrades:** `Navigation`, `Civil Service`, `Cartography`, `Merchant Guilds`, `Cargo Holds`, `Titanium Tools` / `Alloyed Axes`.
+  - **Original Neighboring Polities (4–5):**
+    - *Riverland Agrarians* (wood/food/spice swaps)
+    - *Mountain Clans* (minerals/iron/coal & early `titanium` chance/ratio)
+    - *Maritime League* (iron/coal/ships → high-volume `titanium` & `blueprint` trade)
+    - *Caravan Confederacy* (`ivory`/`furs` → `gold`/`spices`/`silk`)
+    - *Scholar-Republic* (science/culture/manuscripts → `blueprint` & tech discounts)
+  - **Optional Civic Council / Job Mastery:** Lightweight active focus/mastery bonuses without per-settler simulation overhead.
+- **Autoplay & Fast-Forward:**
+  - Automated trading uses deterministic expected yields (no per-trade RNG) and respects `REPEATABLE_TOPO_ORDER` + input reserves in `autoplay.js` and `fast-forward.js`.
+- **Exit Criteria:** Trade, embassies, and ship scaling work seamlessly under `Auto all`, `100×` speed, and `fastForward()` multi-jump.
+
+---
+
+### Wave 3 — Geology, Industrialization & Power Grid (`Era V–VI`)
+*Introduces fossil fuels, heavy materials, machine automation, and the electrical power grid.*
+
+- **Architecture Prerequisites:** **A6** (Energy Supply/Demand Flow System + Brownout-Safe Autoplay).
+- **Features:**
+  - **Era V–VI Resources:** `oil`, `concrete`, `alloy`, `kerosene` (refined fuel for late industry & rockets).
+  - **Buildings & Toggleable Converters:**
+    - `Quarry` (minerals + coal output), `Mint` (toggleable `gold`/`stamina` → `furs`/`ivory` luxury stabilizer).
+    - `Oil Well` / `Pumpjack` (`oil` extraction), `Calciner` (toggleable automated `minerals + oil` → `iron + titanium` smelting).
+    - `Steamworks` (toggleable coal-fired automation & power generator), `Magneto` (toggleable `oil`-fired global production multiplier + power), `Factory` (power-consuming craft multiplier & engineering hub), `Biolab` (power-consuming food/oil synergy).
+  - **Job:** `Geologist` (excavates `coal` and traces of `gold`, boosting mining depth).
+  - **Technologies & Upgrades:** `Chemistry`, `Electricity`, `Industrialization`, `Metallurgy`, `Combustion`, `Concrete Foundations`, `Rotary Kilns`, `Bessemer Process`, `Pneumatic Drills`.
+  - **Power Grid:** Positive power surplus keeps full efficiency; negative net power applies a smooth, deterministic brownout penalty to power-dependent buildings.
+- **Autoplay & Fast-Forward:**
+  - `step-cache.js` caches energy supply/demand structurally.
+  - Autoplay never activates/buys power-consuming facilities into a brownout unless surplus power exists, and balances `Coal`/`Oil` converters cleanly via `computeAutoplayActiveBuildingTargets`.
+- **Exit Criteria:** `Mint` luxury stabilization, `Steamworks`/`Magneto` toggle scaling, and power grid brownout behavior pass bit-for-bit `fastForward()` parity and performance budgets.
+
+---
+
+### Wave 4 — Atomic Age, Astronomy & Deep Engineering (`Era VI–VII`)
+*Bridges late terrestrial industry to orbital capability through astronomy, nuclear energy, and precision automation.*
+
+- **Architecture Prerequisites:** **A3** (Deterministic Astronomical Cadence).
+- **Features:**
+  - **Resources:** `uranium` (heavy reactor fuel), `starchart` (astronomical telemetry replacing clickable sky popups with deterministic `Observatory` generation + active scan missions).
+  - **Buildings:** `Observatory` (`science` cap + `starchart` rate), `Nuclear Reactor` (toggleable `uranium`-fueled high-output power + global production boost), `Accelerator` (power-heavy `titanium` → `uranium` / `science` cap converter), `Bank` / `Vault` (late storage & gold capacity).
+  - **Job:** `Engineer` (craft-efficiency / passive component assembly synergy integrated cleanly with `fastForward()` batching, without per-tick micro-oscillation).
+  - **Technologies & Upgrades:** `Astronomy`, `Acoustics`, `Physics`, `Nuclear Fission`, `Particle Physics`, `Robotics`, `Thorium Enrichment`, `Automated Assembly`, `Lunar Telemetry`.
+- **Autoplay & Fast-Forward:**
+  - `Observatory` telemetry and `Engineer` craft production remain purely linear/deterministic between structural changes so `fastForward()` runs multi-year atomic saves in milliseconds.
+- **Exit Criteria:** Era VI–VII progression smoothly unlocks `Rocketry` and orbital telemetry without `100×` frame drops.
+
+---
+
+### Wave 5 — Spacefaring & Off-World Colonies (`Era VII–VIII`)
+*Expands the civilization off-world with mission gates, orbital infrastructure, and megastructure storage.*
+
+- **Architecture Prerequisites:** **A8** (Multi-Zone / Space Missions & Space Buildings Registry + Space UI Tab).
+- **Features:**
+  - **Technologies:** `Rocketry`, `Orbital Engineering`, `Deep-Space Propulsion`, `Exotic Physics`.
+  - **Ground Gate:** `Launchpad` / `Spaceport` (reduces launch costs and unlocks orbital missions).
+  - **Resources:** `antimatter` (high-tier exotic energy/research resource), `relicShard` or `voidMatter` avoided—use `exoticIsotope` / `darkSample` / `solarFlux` original to `chronociv`.
+  - **Space Missions & Zones (one-time mission unlocks + buildable zone structures):**
+    1. *Low Orbit:* `Satellite` (`science`/`starchart`), `Orbital Station` (population/science).
+    2. *Lunar Surface:* `Lunar Outpost` (`unobtainium` equivalent → `lunarOre` / `helion`), `Cryo Storage` (global cap multiplier).
+    3. *Red Planet & Belt:* `Dust Extractor`, `Belt Harvester`, `Orbital Refinery`.
+    4. *Outer Giants & Deep Space:* `Gas Skimmer`, `Solar Array`, `Antimatter Containment`, `Deep-Space Beacon`.
+- **Autoplay & Fast-Forward:**
+  - Space missions are one-time unlocks like Technologies; off-world structures reuse the standard `BUILDINGS` / `step-cache.js` pipeline with `zone` metadata and power/fuel upkeep guards.
+- **Exit Criteria:** Space tab cleanly displays mission progression and off-world colonies; Space autoplay never stalls oil/kerosene/power economies.
+
+---
+
+### Wave 6 — Timeline Reset, Legacy Perks & Challenges (`Meta Layer`)
+*Introduces `chronociv`'s full prestige loop, permanent progression, and replayable challenge rulesets.*
+
+- **Architecture Prerequisites:** **A9** (`GameState` v2 migration in `src/runtime/storage.js`, per-timeline meta scope vs. optional archive, challenge rule hooks).
+- **Features:**
+  - **Timeline Reset (Prestige):**
+    - Reset current settlement run while preserving `meta` state.
+    - Award **`Legacy`** currency based on peak population, Era reached, and landmark milestones.
+    - `Legacy` provides a baseline production & storage boost (with clean diminishing-returns curve).
+  - **Epoch Perks (Permanent Meta Tree):**
+    - Persistent upgrades bought with `Legacy` (e.g., *Cost Compression*, *Inherited Archives* keeping a percentage of craft/tech progress, *Seasoned Surveyors*, *Auto-Directives Unlocked Earlier*, *Enhanced Storage Scaling*).
+  - **Challenge Modes (Optional Run Directives):**
+    - *Endless Winter* (permanent harsh winter food penalty)
+    - *Autarky* (diplomacy & trade disabled)
+    - *Frugal Stores* (heavily reduced storage caps)
+    - *Ironman* (autoplay disabled for the run; awards permanent challenge badge/bonus)
+  - **Achievements & Lifetime Statistics:** Milestones across runs (ticks simulated, timelines reset, max population, Era firsts).
+- **Autoplay & Fast-Forward:**
+  - Challenge modifiers are constant per run and evaluated via `step-cache.js`, keeping `fastForward()` identical in speed and precision.
+- **Exit Criteria:** Seamless `v1 -> v2` save migration for existing players; reset, perk purchase, and challenge completion verified end-to-end in `storage.test.js`, `manager.test.js`, and `engine-fast-forward.test.js`.
+
+---
+
+### Wave 7 — Chronology & Timeline Convergence (`Endgame`)
+*Unlocks `chronociv`'s signature late-game identity: manipulating time, carrying assets across resets, and connecting Parallel Timelines.*
+
+- **Architecture Prerequisites:** **A10** (Cross-Reset Carry-Over Snapshots & Opt-In Timeline Convergence).
+- **Features:**
+  - **Chrono-Forge & Chrono-Anchors:**
+    - Late-game resource (`chronon` / `chronoCell`) generated via deep-space + fusion/temporal facilities.
+    - `Chrono-Anchor` structures preserve a fraction of stockpiled/crafted resources across a Timeline Reset.
+  - **Epoch Leaps:** Controlled time-skip mechanics (using `fastForward()` directly under the hood) funded by `chronoCell` charges, with clean diminishing/cooldown bounds.
+  - **Deep-Time Archive:** Endless late-game sinks for `antimatter`, `megalith`, `compendium`, and `chronoCell` that reward long-horizon runs.
+  - **Timeline Convergence (Unique to `chronociv`):** Opt-in resonance bonuses derived from milestones achieved across your concurrent Parallel Timelines (e.g., completing distinct challenges or reaching Era VIII in multiple timelines).
+- **Autoplay & Fast-Forward:**
+  - Epoch Leaps and Chrono-Anchors compose directly with `fastForward()` without violating determinism or worker responsiveness.
+- **Exit Criteria:** Full `Era I` → `Endgame` loop playable, automatable, deterministic, and offline-capable.
+
+---
+
+## 5. Per-Wave Engineering & Verification Checklist
+
+Every wave **must** satisfy all of the following before moving to the next wave:
+
+1. **Wave Spec First:** Write a short per-wave design note (`docs/waves/wave-N-*.md` or section update) detailing exact IDs, formulas, unlock graph, and UI placement before coding.
+2. **Pure Determinism:** Zero `Date.now()` or `Math.random()` in `src/engine/`.
+3. **Fast-Forward Parity & Budget:**
+   - Add `fastForward()` vs. `stepTicks()` bit-for-bit equivalence tests covering every new mechanic.
+   - Verify the 365-day `100×` benchmark in [`test/engine-fast-forward.test.js`](../test/engine-fast-forward.test.js) remains well under `5000ms`.
+4. **Autoplay Safety:** Verify negative-rate protection, consumer reserves, brownout safety (Wave 3+), and zero tick-to-tick oscillation when `Auto all` is enabled.
+5. **Save Migration & Runtime Compatibility:**
+   - Update [`src/runtime/storage.js`](../src/runtime/storage.js) sanitization and tests in [`test/storage.test.js`](../test/storage.test.js) so older saves load cleanly without data loss.
+   - Register any new collapsible sections in `COLLAPSIBLE_SECTION_IDS`.
+6. **PWA & Asset Invariants:**
+   - Add every new `src/**/*.js` or `.css` file to `PRECACHE_ASSETS` in [`sw.js`](../sw.js) and bump `CACHE_VERSION` when shipping UI/runtime changes (verified by [`test/pwa.test.js`](../test/pwa.test.js)).
+7. **Documentation Sync:** Update [`AGENTS.md`](../AGENTS.md) and [`README.md`](../README.md) with new counts, architecture notes, and supported features once the wave ships.
