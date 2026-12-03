@@ -20,11 +20,10 @@
 ## 2. Vision, Theme & Core Requirements
 - **Concept:** A clean-room browser incremental civilization game inspired by the genre depth of *Kittens Game*, built incrementally feature-by-feature.
 - **Theme — Parallel Timelines / Human Civilization (`chronociv`):**
-  Guide settlements from campfire and foraging through industry to spaceflight across multiple branching timelines:
-  - **Multiple simultaneous games** = **Parallel Timelines** (run concurrently; clone/branch a save to compare strategies side-by-side).
-  - **Game speed-up** = **Chronometer / Time Scale** (`1×`, `2×`, `5×`, `10×`, `100×` implemented; pause `0×` / `max` planned).
+  Guide settlements across Era I–IV (`Dawn Camp` through `Mechanized Age`) across multiple concurrent timelines:
+  - **Multiple simultaneous games** = **Parallel Timelines** (create, switch, rename, and delete independent settlements running concurrently).
+  - **Game speed-up** = **Chronometer / Time Scale** (`1×`, `2×`, `5×`, `10×`, `100×` speed multipliers plus deterministic offline fast-forward catch-up).
   - **Configurable autoplay** = **Civic Policies / Directives** (per-timeline automation toggles with a live activity log so the player can watch the game play itself).
-  - **Chronological milestones & forecasting** = **Era Timeline & Projections** (recorded past milestones plus predicted future in-game dates and real-world ETAs for both **Manual** and **Autoplay** paths).
 - **Platform & Delivery:**
   - Custom UI designed specifically for `chronociv`.
   - Served statically on GitHub Pages.
@@ -83,16 +82,13 @@ All core requirements lock together around a **pure, headless, deterministic sim
    - `tooltip.js` provides a shared viewport-clamped floating tooltip supporting mouse hover, keyboard `:focus-visible`, and touch devices (tap-to-toggle on non-interactive/disabled targets; `400ms` long-press with `contextmenu`/click suppression on enabled interactive controls).
    - `format.js` provides `Intl.NumberFormat`-backed compact numbers, ETA durations (`formatDuration`), elapsed clock readouts (`formatElapsed`), and calendar dates (`formatGameDate`).
 
-5. **Planned Extensions (Phase 5)**
-   - **Chronological Milestones & Forecast Worker:** Deterministic milestone predicates over `GameState` plus a dedicated Forecast Web Worker cloning state (`structuredClone`) to compare **Manual** vs. **Autoplay** in-game dates and real-world ETAs.
-
 ### Simulation Performance & Fast-Forward Constraints
-All new gameplay mechanics (seasons, power, random events, Era V+ chains, milestones/forecasting) **must** keep `tick()`, `Auto all`, `100×` speed, and long-horizon `fastForward()` offline catch-up fast and exact:
-- **Piecewise-constant rates between discrete boundaries:** Net resource rates must remain constant between structural state changes or discrete threshold crossings (resource caps, empty/starving converters, luxury presence mask, future season boundaries) so `advanceResourcesLinear()` in `src/engine/fast-forward.js` can jump linearly in $O(1)$. Avoid continuous nonlinear per-tick feedback (e.g., smooth decay curves, compounding interest, or rates scaling continuously with current stockpiles); prefer discrete thresholds or mechanics with an explicit analytical fast-forward model.
-- **Closed-form event horizons & bit-for-bit parity:** Every time- or threshold-triggered transition (resource-gated unlocks, converter starvation, future season changes, scheduled events) must expose an exact next-event horizon in `getTicksUntilNextEvent()` (`src/engine/fast-forward.js`) so event-jumping never overshoots and remains bit-for-bit identical to `stepTicks()`.
-- **Fast-forwardable, non-oscillating `Auto all` loops:** Repeatable automated actions (recipes, expeditions, future trade/faith loops) must maintain an acyclic dependency order (`REPEATABLE_TOPO_ORDER` in `src/engine/registries.js`) and predictable costs/yields compatible with Case I / Case II / analytical multi-jump in `src/engine/fast-forward.js`. Avoid autoplay rules that oscillate every tick (e.g., repeatedly toggling converters or shuffling jobs back and forth), which collapse jump horizons.
-- **Structural vs. per-tick cache separation (`100×` hot path):** At `100×` speed a single timeline executes 2,000 ticks/sec (across multiple concurrent timelines and future Forecast Worker runs). Keep expensive derivations (`caps`, `multipliers`, `buildingCosts`, `reserves`, filtered autoplay lists in `src/engine/step-cache.js`) keyed only to slow-changing structural state or compact discrete masks (e.g., `luxuryMask`, `resourceGatedUnlockMask`, future `seasonIndex`), keeping per-tick work in `src/engine/actions.js` allocation-light and $O(\text{active items})$.
-- **Pure determinism (including future random events):** Never read wall-clock time or `Math.random()` inside `src/engine/`. Any future random events must be driven by explicit deterministic state in `GameState` (e.g., a seeded PRNG state/counter or deterministic schedule) so `1×`, `100×`, `fastForward()`, and Forecast runs never diverge.
+All gameplay mechanics **must** keep `tick()`, `Auto all`, `100×` speed, and long-horizon `fastForward()` offline catch-up fast and exact:
+- **Piecewise-constant rates between discrete boundaries:** Net resource rates must remain constant between structural state changes or discrete threshold crossings (resource caps, empty/starving converters, luxury presence mask) so `advanceResourcesLinear()` in `src/engine/fast-forward.js` can jump linearly in $O(1)$. Avoid continuous nonlinear per-tick feedback (e.g., smooth decay curves, compounding interest, or rates scaling continuously with current stockpiles); prefer discrete thresholds or mechanics with an explicit analytical fast-forward model.
+- **Closed-form event horizons & bit-for-bit parity:** Every time- or threshold-triggered transition (resource-gated unlocks, converter starvation) must expose an exact next-event horizon in `getTicksUntilNextEvent()` (`src/engine/fast-forward.js`) so event-jumping never overshoots and remains bit-for-bit identical to `stepTicks()`.
+- **Fast-forwardable, non-oscillating `Auto all` loops:** Repeatable automated actions (recipes, expeditions) must maintain an acyclic dependency order (`REPEATABLE_TOPO_ORDER` in `src/engine/registries.js`) and predictable costs/yields compatible with Case I / Case II / analytical multi-jump in `src/engine/fast-forward.js`. Avoid autoplay rules that oscillate every tick (e.g., repeatedly toggling converters or shuffling jobs back and forth), which collapse jump horizons.
+- **Structural vs. per-tick cache separation (`100×` hot path):** At `100×` speed a single timeline executes 2,000 ticks/sec across concurrent timelines. Keep expensive derivations (`caps`, `multipliers`, `buildingCosts`, `reserves`, filtered autoplay lists in `src/engine/step-cache.js`) keyed only to slow-changing structural state or compact discrete masks (e.g., `luxuryMask`, `resourceGatedUnlockMask`), keeping per-tick work in `src/engine/actions.js` allocation-light and $O(\text{active items})$.
+- **Pure determinism:** Never read wall-clock time or `Math.random()` inside `src/engine/`. Any stochastic or scheduled mechanics must be driven by explicit deterministic state in `GameState` so `1×`, `100×`, and `fastForward()` never diverge.
 - **Declarative definitions for reserve-safe autoplay:** Express new buildings, converters, recipes, and jobs declaratively in `src/engine/definitions.js` / `src/engine/registries.js` so `src/engine/autoplay.js` can enforce negative-rate safety, consumer reserves, and sustainable converter scaling without bespoke per-item special cases.
 - **Test verification:** Any new mechanic must preserve both exact `fastForward()` vs. `stepTicks()` equivalence and the long-horizon performance budget enforced in `test/engine-fast-forward.test.js`.
 
@@ -103,7 +99,6 @@ Because `kssilveira.github.io` hosts multiple sibling projects on the same origi
 - **Subpath hosting (`/chronociv/`):** PWA `id`, `start_url`, and `scope` in `manifest.webmanifest`, asset links in `index.html`, and `PRECACHE_ASSETS` in `sw.js` are all strictly `./`-relative.
 - **Strict namespacing:**
   - `localStorage` keys: `'chronociv:*'` (`chronociv:timelines`, `chronociv:ui`, legacy `chronociv:state`, `chronociv:autoplay`)
-  - IndexedDB database name (when introduced): `'chronociv'`
   - Service Worker cache prefix: `'chronociv-'` (`CACHE_NAME = 'chronociv-v2'`; `activate` only deletes caches starting with `'chronociv-'`, and `fetch` only intercepts same-origin `GET` requests under `self.registration.scope`, using network-first with cache/`./index.html` fallback).
 - **Unload persistence:** Uses `pagehide` and `visibilitychange` (`hidden`) for urgent flushes (avoiding deprecated `unload` listeners).
 - **Maintenance Invariants (enforced by tests):**
@@ -112,22 +107,11 @@ Because `kssilveira.github.io` hosts multiple sibling projects on the same origi
 
 ---
 
-## 6. Incremental Feature-by-Feature Roadmap
-1. **Phase 1 — Foundation & Deploy Pipeline** `[x]`
-   - Zero-build ES module scaffold, deterministic `tick()`, `localStorage` save/load, offline fast-forward catch-up, PWA manifest + icons + `og-image.png` + service worker + `.nojekyll`, GitHub Pages ready UI.
-2. **Phase 2 — Multi-Timeline Runtime** `[~]`
-   - `[x]` Web Worker simulation loop with fallback, multi-timeline creation/switching/deletion, inline timeline rename, `1×`–`100×` speed multipliers, tab status/clock overview, and multi-tab `storage` / `BroadcastChannel` guard (`tab-guard.js`).
-   - `[ ]` Clone/branch existing timeline, pause (`0×`) / `max` speed, and save export/import UI.
-3. **Phase 3 — Core Civilization Systems** `[~]`
-   - `[x]` Era I–IV progression (`Dawn Camp` through `Mechanized Age`): 22 resources (`Food`, `Wood`, `Minerals`, `Iron`, `Gold`, `Coal`, `Science`, `Culture`, `Stamina`, luxuries, crafted goods), 17 buildings (including toggleable `Smelter`), 11 recipes with bulk crafting (`1 / 5 / 25 / All`), 5 jobs with bulk assignment, 12 technologies, 19 Workshop upgrades, storage caps, net rates, ETAs, progressive unlocks, `Hide locked/max`, collapsible sections, compact mode, and `Year / Season / Day` calendar clock.
-   - `[ ]` Seasonal production modifiers / winter scarcity, Era completion milestones, and Era V+ buildings/jobs/techs/crafting chains.
-4. **Phase 4 — Configurable Autoplay** `[~]`
-   - `[x]` Per-item & bulk (`Auto all`) autoplay flags, negative-rate safety, consumer-aware crafting reserves, sustainable toggleable building management, food-first job rebalancing, and coalesced per-timeline `Activity Log` (`All` / `Auto` / `Manual`).
-   - `[ ]` Priority/threshold policy rules and custom research/build ordering.
-5. **Phase 5 — Chronological Milestones & Forecaster** `[ ]`
-   - Chronological milestone history + Forecast Web Worker comparing **Manual** vs. **Autoplay** ETAs and flagging blocked/unreachable milestones.
-6. **Phase 6 — Mid/Late-Game Systems** `[ ]`
-   - Random events, trade/diplomacy, power/industry, astronomy/space, prestige resets, and IndexedDB storage migration if needed.
+## 6. Supported Features
+- **Foundation & PWA Deployment:** Zero-build ES module scaffold, deterministic `tick()`/`stepTicks()`, `localStorage` save/load, offline fast-forward catch-up with summary banner, PWA manifest + icons + `og-image.png` + service worker + `.nojekyll`, GitHub Pages subpath hosting (`./`).
+- **Multi-Timeline Runtime & Time Scale:** Web Worker simulation loop with in-thread fallback, concurrent timeline creation/switching/deletion, inline timeline rename, `1×`–`100×` speed multipliers, tab status/clock overview, and multi-tab `storage` / `BroadcastChannel` guard (`tab-guard.js`).
+- **Core Civilization Systems (Era I–IV):** `Dawn Camp` through `Mechanized Age` progression across 22 resources (`Food`, `Wood`, `Minerals`, `Iron`, `Gold`, `Coal`, `Science`, `Culture`, `Stamina`, luxuries, crafted goods), 17 buildings (including toggleable `Smelter`), 11 crafting recipes with bulk crafting (`1 / 5 / 25 / All`), 5 jobs with bulk assignment, 12 technologies, 19 Workshop upgrades, 1 expedition (`Send Hunters`), storage caps, net rates, ETAs, progressive unlocks, `Hide locked/max`, collapsible sections, compact mode, desktop/keyboard/touch tooltips, and `Year / Season / Day` calendar clock.
+- **Configurable Autoplay & Activity Log:** Per-item and bulk (`Auto all`) autoplay flags, negative-rate safety, consumer-aware crafting reserves, sustainable toggleable building management, food-first job rebalancing, and coalesced per-timeline `Activity Log` (`All` / `Auto` / `Manual` filters and clear action).
 
 ---
 
