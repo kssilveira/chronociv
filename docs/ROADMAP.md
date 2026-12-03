@@ -64,7 +64,7 @@ Per [`AGENTS.md`](../AGENTS.md), `chronociv` is a **strict clean-room implementa
 
 ### Settled Architecture Decisions
 
-The 5 cross-wave architectural choices below are locked so all waves can proceed autonomously. All routine content, clean-room naming, balance numbers, autoplay thresholds, and internal file organization use recommended defaults automatically without pausing for questions unless an unexpected architectural blocker arises.
+The 7 cross-wave architectural choices below are locked so all waves can proceed autonomously. All routine content, clean-room naming, balance numbers, autoplay thresholds, and internal file organization use recommended defaults automatically without pausing for questions unless an unexpected architectural blocker arises.
 
 | # | Area | Locked Decision |
 |---|---|---|
@@ -73,12 +73,16 @@ The 5 cross-wave architectural choices below are locked so all waves can proceed
 | **3** | **Settler Leadership (`A7`)** | **Skipped (Settled)** — keep `state.jobs` as flat integer worker counts with no individual settler entities, traits, or leadership layers. |
 | **4** | **Prestige Scope (`A9`)** | **Per-timeline prestige** (`GameState` v2 `meta` lives independently inside each timeline). |
 | **5** | **Parallel Timeline Isolation (`A10`)** | **100% isolated timelines forever** (no cross-timeline bonuses, shared vaults, or Timeline Convergence). |
+| **6** | **`Auto all` Full-Game Reachability** | From `createInitialState()` with `createDefaultAutoplay(true)` (0 resets), `Auto all` must reach 100% of implemented game content without manual clicks, blocking choices, or soft-locks. Irreversible meta actions (Timeline Reset, starting Challenges, spending `Legacy` on Epoch Perks) stay manual-only. |
+| **7** | **Zero Reset-Gated Content** | The entire game (all Eras, techs, buildings, polities, space missions/colonies, and Wave 7 endgame) must be 100% reachable in a single uninterrupted 0-reset run. Timeline Reset, `Legacy`, Epoch Perks, and Challenge rewards grant **only speed/QoL acceleration and cosmetics**, never gated content or mandatory caps. |
 
 Every system below changes core engine, runtime, or UI assumptions. Designing them upfront prevents late-stage rewrites and preserves `chronociv`'s non-negotiable invariants:
 - **Zero `Date.now()` / `Math.random()`** inside `src/engine/`.
 - **Bit-for-bit parity** between `stepTicks()` and `fastForward()`.
 - **Long-horizon speed** (`365` game days at `100×` well under `5000ms` in `test/engine-fast-forward.test.js`).
 - **Piecewise-constant rates** between discrete state/threshold transitions.
+- **`Auto all` 0-reset reachability** across 100% of implemented in-run content from `createInitialState()`.
+- **Zero reset-gated content or caps** (Reset grants only speed/QoL acceleration and cosmetics).
 
 ### A1. UI Modularization & Domain Tabs *(Prerequisite in Wave 1)*
 - **Problem:** [`src/ui/render.js`](../src/ui/render.js) is already ~2,160 lines rendering a single vertical page. Adding Faith/Heritage, Diplomacy/Trade, Power/Industry, Space, and Legacy to one page will not scale visually or structurally.
@@ -159,7 +163,7 @@ Every system below changes core engine, runtime, or UI assumptions. Designing th
   - **Civic Faith & Devotion:**
     - New job: `Priest` (generates `faith`).
     - New resource: `faith` (capped; auto-consecrated into cumulative `devotion` pool when threshold/cap is reached).
-    - New buildings/upgrades: `Chapel` / `Shrine` tiers, `Theology` technology, and **Doctrinal Tenets** (selectable or tiered passive bonuses to production, caps, and morale).
+    - New buildings/upgrades: `Chapel` / `Shrine` tiers, `Theology` technology, and **Doctrinal Tenets** (progressive, all-unlockable passive bonuses to production, caps, and morale — no mutually exclusive gates that stall `Auto all`).
   - **Heritage Sanctuary Expansion:** Deepen `White Stags` / `Stag Pasture` with a non-unicorn **Sanctuary / Antiquities** branch (`Sanctuary Grove`, `Monument` / `Reliquary` upgrades) linking rare hunt yields to Culture and Faith.
 - **Autoplay & Fast-Forward:**
   - `getTicksUntilNextEvent()` handles season boundaries, weather shifts, and festival expiry.
@@ -243,41 +247,42 @@ Every system below changes core engine, runtime, or UI assumptions. Designing th
 ---
 
 ### Wave 6 — Timeline Reset, Legacy Perks & Challenges (`Meta Layer`)
-*Introduces `chronociv`'s full prestige loop, permanent progression, and replayable challenge rulesets.*
+*Introduces `chronociv`'s optional prestige loop, speed/QoL/cosmetic progression, and replayable challenge rulesets—while keeping 100% of game content reachable in a 0-reset run.*
 
 - **Architecture Prerequisites:** **A9** (`GameState` v2 migration in `src/runtime/storage.js`, per-timeline meta state, challenge rule hooks).
 - **Features:**
-  - **Timeline Reset (Prestige):**
-    - Reset current settlement run while preserving `meta` state.
+  - **Timeline Reset (Optional Prestige — Speed & Cosmetics Only):**
+    - Reset current settlement run while preserving `meta` state (never required to reach any Era, tech, building, or endgame feature).
     - Award **`Legacy`** currency based on peak population, Era reached, and landmark milestones.
-    - `Legacy` provides a baseline production & storage boost (with clean diminishing-returns curve).
-  - **Epoch Perks (Permanent Meta Tree):**
-    - Persistent upgrades bought with `Legacy` (e.g., *Cost Compression*, *Inherited Archives* keeping a percentage of craft/tech progress, *Seasoned Surveyors*, *Auto-Directives Unlocked Earlier*, *Enhanced Storage Scaling*).
+    - `Legacy` provides a **speed-only** production/research/craft acceleration (with clean diminishing-returns curve) plus prestige crests/titles.
+  - **Epoch Perks (Permanent Speed / QoL / Cosmetic Meta Tree):**
+    - Persistent upgrades bought with `Legacy` that accelerate runs or add QoL/cosmetics without gating content or mandatory caps (e.g., *Accelerated Tempo*, *Head-Start Supplies*, *Inherited Momentum*, *Earlier Auto-Directives*, *Timeline Crests & Themes*).
   - **Challenge Modes (Optional Run Directives):**
     - *Endless Winter* (permanent harsh winter food penalty)
     - *Autarky* (diplomacy & trade disabled)
     - *Frugal Stores* (heavily reduced storage caps)
-    - *Ironman* (autoplay disabled for the run; awards permanent challenge badge/bonus)
+    - *Ironman* (autoplay disabled for the run; awards permanent cosmetic badge/title and speed bonus)
   - **Achievements & Lifetime Statistics:** Milestones across runs (ticks simulated, timelines reset, max population, Era firsts).
 - **Autoplay & Fast-Forward:**
   - Challenge modifiers are constant per run and evaluated via `step-cache.js`, keeping `fastForward()` identical in speed and precision.
-- **Exit Criteria:** Seamless `v1 -> v2` save migration for existing players; reset, perk purchase, and challenge completion verified end-to-end in `storage.test.js`, `manager.test.js`, and `engine-fast-forward.test.js`.
+  - `Auto all` **never** auto-triggers irreversible meta actions (Timeline Reset, starting Challenges, or spending `Legacy` on Epoch Perks).
+- **Exit Criteria:** Seamless `v1 -> v2` save migration for existing players; 0-reset `Auto all` still reaches all non-meta milestones; reset, perk purchase, and challenge completion verified end-to-end in `storage.test.js`, `manager.test.js`, and `engine-fast-forward.test.js`.
 
 ---
 
 ### Wave 7 — Chronology & Deep Time (`Endgame`)
-*Unlocks `chronociv`'s late-game temporal engineering inside each isolated timeline: manipulating time and carrying assets across Timeline Resets.*
+*Unlocks `chronociv`'s late-game temporal engineering inside each isolated timeline: manipulating time and carrying optional head-start assets across Timeline Resets, 100% reachable in a 0-reset run.*
 
 - **Architecture Prerequisites:** **A10** (Cross-Reset Carry-Over Snapshots within each isolated timeline).
 - **Features:**
   - **Chrono-Forge & Chrono-Anchors:**
-    - Late-game resource (`chronon` / `chronoCell`) generated via deep-space + fusion/temporal facilities.
-    - `Chrono-Anchor` structures preserve a fraction of stockpiled/crafted resources across a Timeline Reset.
+    - Late-game resource (`chronon` / `chronoCell`) generated via deep-space + fusion/temporal facilities (fully reachable with 0 resets).
+    - `Chrono-Anchor` structures preserve a fraction of stockpiled/crafted resources as an optional speed/head-start convenience if the player triggers a Timeline Reset.
   - **Epoch Leaps:** Controlled time-skip mechanics (using `fastForward()` directly under the hood) funded by `chronoCell` charges, with clean diminishing/cooldown bounds.
   - **Deep-Time Archive:** Endless late-game sinks for `antimatter`, `megalith`, `compendium`, and `chronoCell` that reward long-horizon runs.
 - **Autoplay & Fast-Forward:**
-  - Epoch Leaps and Chrono-Anchors compose directly with `fastForward()` without violating determinism or worker responsiveness.
-- **Exit Criteria:** Full `Era I` → `Endgame` loop playable, automatable, deterministic, and offline-capable.
+  - Epoch Leaps and Chrono-Anchors compose directly with `fastForward()` without violating determinism or worker responsiveness, and `Auto all` reaches all Wave 7 structures/sinks from `createInitialState()` in a 0-reset run.
+- **Exit Criteria:** Full `Era I` → `Endgame` loop reachable in a single 0-reset `Auto all` run, automatable, deterministic, and offline-capable.
 
 ---
 
@@ -287,10 +292,10 @@ Every wave **must** satisfy all of the following before moving to the next wave:
 
 1. **Wave Spec First:** Write a short per-wave design note (`docs/waves/wave-N-*.md` or section update) detailing exact IDs, formulas, unlock graph, and UI placement before coding.
 2. **Pure Determinism:** Zero `Date.now()` or `Math.random()` in `src/engine/`.
-3. **Fast-Forward Parity & Budget:**
+3. **Fast-Forward Parity, Budget & `Auto all` 0-Reset Reachability:**
    - Add `fastForward()` vs. `stepTicks()` bit-for-bit equivalence tests covering every new mechanic.
-   - Verify the 365-day `100×` benchmark in [`test/engine-fast-forward.test.js`](../test/engine-fast-forward.test.js) remains well under `5000ms`.
-4. **Autoplay Safety:** Verify negative-rate protection, consumer reserves, brownout safety (Wave 3+), and zero tick-to-tick oscillation when `Auto all` is enabled.
+   - Extend the end-to-end `fastForward(createInitialState(), ..., createDefaultAutoplay(true))` test in [`test/engine-fast-forward.test.js`](../test/engine-fast-forward.test.js) to prove `Auto all` reaches every newly added Era, tech, upgrade, building, polity, space mission/colony, and endgame milestone from tick 0 with **0 resets**, while keeping the 365-day `100×` benchmark well under `5000ms`.
+4. **Autoplay Safety:** Verify negative-rate protection, consumer reserves, brownout safety (Wave 3+), zero tick-to-tick oscillation when `Auto all` is enabled, and that `Auto all` never triggers irreversible meta actions.
 5. **Save Migration & Runtime Compatibility:**
    - Update [`src/runtime/storage.js`](../src/runtime/storage.js) sanitization and tests in [`test/storage.test.js`](../test/storage.test.js) so older saves load cleanly without data loss.
    - Register any new collapsible sections in `COLLAPSIBLE_SECTION_IDS`.
