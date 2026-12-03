@@ -76,6 +76,10 @@ The 7 cross-wave architectural choices below are locked so all waves can proceed
 | **6** | **`Auto all` Full-Game Reachability** | From `createInitialState()` with `createDefaultAutoplay(true)` (0 resets), `Auto all` must reach 100% of implemented game content without manual clicks, blocking choices, or soft-locks. Irreversible meta actions (Timeline Reset, starting Challenges, spending `Legacy` on Epoch Perks) stay manual-only. |
 | **7** | **Zero Reset-Gated Content** | The entire game (all Eras, techs, buildings, polities, space missions/colonies, and Wave 7 endgame) must be 100% reachable in a single uninterrupted 0-reset run. Timeline Reset, `Legacy`, Epoch Perks, and Challenge rewards grant **only speed/QoL acceleration and cosmetics**, never gated content or mandatory caps. |
 
+### Target Play Loop & Pacing
+- **Daily Check-In Cadence (`100×` + `Auto all`):** The target idle experience is a player running `Auto all` at `100×` speed (plus offline `fastForward()` catch-up) and checking in roughly once per day to inspect progress at a glance (offline catch-up summary, Era badge, Activity Log, and Wave 6+ Legacy/Epoch Perk preview) and decide whether to keep pushing their 0-reset run, trigger an optional Timeline Reset for speed/QoL/cosmetic benefits, or run an optional Challenge on another isolated timeline.
+- **Pacing Ruler:** Balance Waves 1–7 against this daily `100×` + `Auto all` check-in cadence so progression feels meaningful across check-ins—neither finishing in minutes nor stalling for months without a reset.
+
 Every system below changes core engine, runtime, or UI assumptions. Designing them upfront prevents late-stage rewrites and preserves `chronociv`'s non-negotiable invariants:
 - **Zero `Date.now()` / `Math.random()`** inside `src/engine/`.
 - **Bit-for-bit parity** between `stepTicks()` and `fastForward()`.
