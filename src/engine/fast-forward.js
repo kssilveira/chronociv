@@ -5,11 +5,13 @@ import {
   FESTIVAL_COST,
   FESTIVAL_DURATION_TICKS,
   FESTIVAL_FOOD_SAFETY_RESERVE,
+  POLITIES,
   RECIPES,
   RESOURCES,
   TECHNOLOGIES,
   TICKS_PER_SEASON,
   TICKS_PER_SECOND,
+  TRADE_LUXURY_AUTO_TARGET,
   UPGRADES,
   WEATHER_CYCLE_TICKS,
 } from './definitions.js';
@@ -21,10 +23,13 @@ import {
   getAutoplayFestivalThresholdCost,
   getAutoplayRecipeInputReserves,
   getAutoplayRecipeThresholdCost,
+  getAutoplayTradeThresholdCost,
   getAutoplayUnlockReserves,
+  hasAutoplayTradeNeed,
   hasImmediateAutoplayAction,
   isCraftedRecipeInConsumerDemand,
   isInputReservedForHigherPriorityRecipe,
+  isInputReservedForHigherPriorityTrade,
   wouldBuildingMakeRateNegative,
 } from './autoplay.js';
 import {
@@ -36,11 +41,13 @@ import {
   getCraftMultiplier,
   getDevotionConversionMultiplier,
   getDevotionTier,
+  getEmbassyCost,
   getExpeditionYields,
   getFestivalContext,
   getLuxuryUpkeepReduction,
   getMeanSeasonalFoodMultiplier,
   getMorale,
+  getPolityTradeYields,
   getPopulation,
   getRecipeInputs,
   getRecipeOutputs,
@@ -50,9 +57,12 @@ import {
   getResourceRates,
   getSeasonalFoodContext,
   getSettlerFoodUpkeepPerSecond,
+  getTechCost,
   hasBuildingOutputRoom,
   hasExpeditionOutputRoom,
   hasRecipeOutputRoom,
+  hasTradeOutputRoom,
+  isBuildingAtCapacity,
   isBuildingUnlocked,
   isDoctrineAdopted,
   isDoctrineUnlocked,
@@ -60,6 +70,8 @@ import {
   isFaithUnlocked,
   isFestivalActive,
   isFestivalUnlocked,
+  isPolityDiscovered,
+  isPolityUnlocked,
   isRecipeUnlocked,
   isTechResearched,
   isTechUnlocked,
@@ -68,6 +80,7 @@ import {
 } from './derived.js';
 import { EPSILON, clamp, roundResource } from './math.js';
 import {
+  AUTOPLAY_POLITY_IDS,
   AUTOPLAY_RECIPE_IDS,
   BUILDING_CONSUMPTION_ENTRIES,
   BUILDING_IDS,
@@ -77,10 +90,12 @@ import {
   DOCTRINE_IDS,
   EXPEDITION_IDS,
   LUXURY_RESOURCES,
+  POLITY_IDS,
   REPEATABLE_TOPO_ORDER,
   RESOURCE_GATED_BUILDING_SET,
   RESOURCE_GATED_DOCTRINE_SET,
   RESOURCE_GATED_EXPEDITION_SET,
+  RESOURCE_GATED_POLITY_SET,
   RESOURCE_GATED_RECIPE_SET,
   RESOURCE_GATED_TECH_SET,
   RESOURCE_GATED_UPGRADE_SET,
@@ -93,9 +108,10 @@ import { createStepCache } from './step-cache.js';
 
 const MAX_FAST_FORWARD_ITERATIONS = 50_000;
 
-const RECIPE_INPUT_RESOURCE_SET = new Set(
-  Object.values(RECIPES).flatMap((def) => Object.keys(def.inputs ?? {})),
-);
+const RECIPE_INPUT_RESOURCE_SET = new Set([
+  ...Object.values(RECIPES).flatMap((def) => Object.keys(def.inputs ?? {})),
+  ...Object.values(POLITIES).flatMap((def) => Object.keys(def.tradeCost ?? {})),
+]);
 const TERMINAL_REPEATABLE_KEY_SET = new Set(
   REPEATABLE_TOPO_ORDER.filter((key) => {
     if (!key.startsWith('R:')) return false;
@@ -135,6 +151,9 @@ const RESOURCE_GATE_WAITERS = (() => {
   for (const id of RESOURCE_GATED_EXPEDITION_SET) {
     addWaiter(EXPEDITIONS[id]?.requires?.resources, (s) => isExpeditionUnlocked(s, id));
   }
+  for (const id of RESOURCE_GATED_POLITY_SET) {
+    addWaiter(POLITIES[id]?.requires?.resources, (s) => isPolityUnlocked(s, id));
+  }
   return waiters;
 })();
 
@@ -150,6 +169,9 @@ function createEmptyFastForwardSummary() {
     festivals: 0,
     consecrations: 0,
     devotionGained: 0,
+    polities: [],
+    embassies: {},
+    trades: {},
   };
 }
 
@@ -176,6 +198,16 @@ function recordEventsInSummary(events, summary) {
     } else if (event.type === 'DOCTRINE_ADOPTED') {
       summary.doctrines.push(event.doctrineId);
       hasStructural = true;
+    } else if (event.type === 'POLITY_DISCOVERED') {
+      summary.polities.push(event.polityId);
+      hasStructural = true;
+    } else if (event.type === 'EMBASSY_BUILT') {
+      summary.embassies[event.polityId] = (summary.embassies[event.polityId] ?? 0) + 1;
+      hasStructural = true;
+    } else if (event.type === 'TRADE_EXECUTED') {
+      summary.trades[event.polityId] =
+        (summary.trades[event.polityId] ?? 0) + (event.count ?? 1);
+      hasRepeatable = true;
     } else if (event.type === 'RECIPE_CRAFTED') {
       summary.recipes[event.recipeId] =
         (summary.recipes[event.recipeId] ?? 0) + (event.count ?? 1);
@@ -260,6 +292,17 @@ function getTicksUntilCostUnderRateMap(
           : startup + Math.max(1, Math.ceil((remDeficit - EPSILON) / (rate / TICKS_PER_SECOND)));
     } else {
       ticks = Math.max(1, Math.ceil((deficit - EPSILON) / (rate / TICKS_PER_SECOND)));
+      if (directRate > EPSILON && startupInfo?.startupTicksByResource?.[resourceId] !== undefined) {
+        const startup = startupInfo.startupTicksByResource[resourceId];
+        const firstYield = startupInfo.firstYieldByResource[resourceId] ?? 0;
+        const directByStartup = directRate * (startup / TICKS_PER_SECOND);
+        const remDeficit = Math.max(0, deficit - directByStartup - firstYield);
+        const burstTicks =
+          remDeficit <= EPSILON
+            ? Math.max(1, startup)
+            : startup + Math.max(1, Math.ceil((remDeficit - EPSILON) / (rate / TICKS_PER_SECOND)));
+        ticks = Math.min(ticks, burstTicks);
+      }
     }
     if (ticks > maxTicks) {
       maxTicks = ticks;
@@ -403,7 +446,7 @@ function getTicksUntilNextEvent(state, autoplay, derived) {
       if (autoplay.technologies[id] !== true) continue;
       if (isTechResearched(state, id)) continue;
       if ((!prefiltered || RESOURCE_GATED_TECH_SET.has(id)) && !isTechUnlocked(state, id)) continue;
-      consider(getTicksUntilCostUnderRateMap(state, TECHNOLOGIES[id].cost, caps, rates), 'structural');
+      consider(getTicksUntilCostUnderRateMap(state, getTechCost(state, id), caps, rates), 'structural');
     }
   }
 
@@ -435,6 +478,23 @@ function getTicksUntilNextEvent(state, autoplay, derived) {
     }
   }
 
+  if (autoplay?.diplomacy && typeof autoplay.diplomacy === 'object') {
+    const polList = derived?.pendingAutoPolities ?? POLITY_IDS;
+    const prefiltered = derived?.pendingAutoPolities != null;
+    for (let i = 0; i < polList.length; i += 1) {
+      const id = polList[i];
+      if (autoplay.diplomacy[id] !== true) continue;
+      if (isPolityDiscovered(state, id)) continue;
+      if ((!prefiltered || RESOURCE_GATED_POLITY_SET.has(id)) && !isPolityUnlocked(state, id)) {
+        continue;
+      }
+      consider(
+        getTicksUntilCostUnderRateMap(state, POLITIES[id].discoveryCost, caps, rates),
+        'structural',
+      );
+    }
+  }
+
   if (
     autoplay?.buildings &&
     typeof autoplay.buildings === 'object'
@@ -444,6 +504,7 @@ function getTicksUntilNextEvent(state, autoplay, derived) {
     for (let i = 0; i < bList.length; i += 1) {
       const id = bList[i];
       if (autoplay.buildings[id] !== true) continue;
+      if (isBuildingAtCapacity(state, id)) continue;
       if ((!prefiltered || RESOURCE_GATED_BUILDING_SET.has(id)) && !isBuildingUnlocked(state, id)) {
         continue;
       }
@@ -453,6 +514,17 @@ function getTicksUntilNextEvent(state, autoplay, derived) {
       if (t < minTicks && !wouldBuildingMakeRateNegative(state, id, autoplay, derived)) {
         consider(t, 'structural');
       }
+    }
+  }
+
+  if (autoplay?.embassies && typeof autoplay.embassies === 'object') {
+    const embList = derived?.enabledAutoEmbassies ?? POLITY_IDS;
+    for (let i = 0; i < embList.length; i += 1) {
+      const id = embList[i];
+      if (autoplay.embassies[id] !== true || !isPolityDiscovered(state, id)) continue;
+      const embassies = Math.max(0, state.diplomacy?.polities?.[id]?.embassies ?? 0);
+      const cost = derived?.embassyCosts?.[id] ?? getEmbassyCost(id, embassies);
+      consider(getTicksUntilCostUnderRateMap(state, cost, caps, rates), 'structural');
     }
   }
 
@@ -481,6 +553,58 @@ function getTicksUntilNextEvent(state, autoplay, derived) {
         deficit <= EPSILON ? 1 : Math.max(1, Math.ceil((deficit - EPSILON) / (faithRate / TICKS_PER_SECOND))),
         'repeatable',
       );
+    }
+  }
+
+  if (autoplay?.trades && typeof autoplay.trades === 'object') {
+    const tList = derived?.enabledAutoTrades ?? AUTOPLAY_POLITY_IDS;
+    if (tList.length > 0) {
+      const reserves = derived?.reserves ?? getAutoplayRecipeInputReserves(state, caps, derived);
+      const tradeReserves = derived?.recipeReserves ?? reserves;
+      const tradeYieldsCache = derived?.polityTradeYields ?? null;
+      const tradeThresholdsCache = derived?.tradeThresholds ?? null;
+      for (let i = 0; i < tList.length; i += 1) {
+        const polityId = tList[i];
+        if (autoplay.trades[polityId] !== true || !isPolityDiscovered(state, polityId)) continue;
+        const yields = tradeYieldsCache?.[polityId] ?? getPolityTradeYields(state, polityId);
+        if (!hasAutoplayTradeNeed(state, polityId, caps, reserves, yields)) {
+          for (const resId in yields) {
+            if (yields[resId] <= 0) continue;
+            const resRate = rates[resId] ?? 0;
+            if (resRate >= -EPSILON) continue;
+            const cap = caps[resId] ?? Infinity;
+            if (Number.isFinite(cap)) {
+              consider(1, 'repeatable');
+            } else if (RESOURCES[resId]?.luxury === true) {
+              const cur = state.resources?.[resId] ?? 0;
+              if (cur >= TRADE_LUXURY_AUTO_TARGET - EPSILON) {
+                const decayTicks = Math.max(
+                  1,
+                  Math.ceil((cur - TRADE_LUXURY_AUTO_TARGET + EPSILON) / (-resRate / TICKS_PER_SECOND)),
+                );
+                consider(decayTicks, 'repeatable');
+              }
+            }
+          }
+          continue;
+        }
+        if (
+          isInputReservedForHigherPriorityTrade(
+            state,
+            polityId,
+            autoplay,
+            caps,
+            tradeReserves,
+            derived,
+          )
+        ) {
+          continue;
+        }
+        const threshold =
+          tradeThresholdsCache?.[polityId] ??
+          getAutoplayTradeThresholdCost(state, polityId, caps, tradeReserves, derived);
+        consider(getTicksUntilCostUnderRateMap(state, threshold, caps, rates), 'repeatable');
+      }
     }
   }
 
@@ -651,6 +775,46 @@ function computeMacroFlowContext(state, autoplay, derived, { useMeanSeason = fal
         }
       }
     }
+    if (
+      autoplay?.trades?.riverlandAgrarians === true &&
+      isPolityDiscovered(state, 'riverlandAgrarians')
+    ) {
+      const rDef = POLITIES.riverlandAgrarians;
+      let cadence = Infinity;
+      for (const r in rDef.tradeCost) {
+        const c = rDef.tradeCost[r];
+        if (c <= 0) continue;
+        const availRate = flowRates[r] ?? 0;
+        if (availRate <= EPSILON) {
+          cadence = 0;
+          break;
+        }
+        cadence = Math.min(cadence, availRate / c);
+      }
+      if (cadence > EPSILON && Number.isFinite(cadence)) {
+        const yields = derived?.polityTradeYields?.riverlandAgrarians ?? getPolityTradeYields(state, 'riverlandAgrarians');
+        if ((yields.spices ?? 0) > 0) {
+          luxSupply.spices = (luxSupply.spices ?? 0) + yields.spices * cadence;
+        }
+      }
+    }
+    if (
+      autoplay?.trades?.caravanConfederacy === true &&
+      isPolityDiscovered(state, 'caravanConfederacy')
+    ) {
+      const availIvory = Math.max(0, (luxSupply.ivory ?? 0) - (luxuryUpkeepByLux.ivory ?? 0));
+      const ivoryCost = POLITIES.caravanConfederacy.tradeCost.ivory ?? 100;
+      const cadence = ivoryCost > 0 ? availIvory / ivoryCost : 0;
+      if (cadence > EPSILON) {
+        const yields = derived?.polityTradeYields?.caravanConfederacy ?? getPolityTradeYields(state, 'caravanConfederacy');
+        if ((yields.spices ?? 0) > 0) {
+          luxSupply.spices = (luxSupply.spices ?? 0) + yields.spices * cadence;
+        }
+        if ((yields.silk ?? 0) > 0) {
+          luxSupply.silk = (luxSupply.silk ?? 0) + yields.silk * cadence;
+        }
+      }
+    }
     const nextDuties = {};
     for (let i = 0; i < LUXURY_RESOURCES.length; i += 1) {
       const id = LUXURY_RESOURCES[i].id;
@@ -785,6 +949,36 @@ function computeMacroFlowContext(state, autoplay, derived, { useMeanSeason = fal
           effRates[rOut] = (effRates[rOut] ?? 0) + yields[rOut] * launchesPerSec;
         }
       }
+    } else if (key.startsWith('T:')) {
+      const polityId = key.slice(2);
+      if (autoplay?.trades?.[polityId] !== true || !isPolityDiscovered(state, polityId)) continue;
+      const def = POLITIES[polityId];
+      const yields = derived?.polityTradeYields?.[polityId] ?? getPolityTradeYields(state, polityId);
+      if (!hasTradeOutputRoom(state, polityId, { caps, polityTradeYields: { [polityId]: yields } })) {
+        continue;
+      }
+      if (!hasAutoplayTradeNeed(state, polityId, caps, baseReserves, yields)) {
+        continue;
+      }
+      let tradesPerSec = Infinity;
+      for (const rIn in def.tradeCost) {
+        const c = def.tradeCost[rIn];
+        if (c <= 0) continue;
+        const rate = effRates[rIn] ?? 0;
+        if (rate <= EPSILON) {
+          tradesPerSec = 0;
+          break;
+        }
+        tradesPerSec = Math.min(tradesPerSec, rate / c);
+      }
+      if (tradesPerSec > EPSILON && Number.isFinite(tradesPerSec)) {
+        for (const rIn in def.tradeCost) {
+          effRates[rIn] = (effRates[rIn] ?? 0) - def.tradeCost[rIn] * tradesPerSec;
+        }
+        for (const rOut in yields) {
+          effRates[rOut] = (effRates[rOut] ?? 0) + yields[rOut] * tradesPerSec;
+        }
+      }
     } else {
       const recipeId = key.slice(2);
       if (autoplay?.recipes?.[recipeId] !== true || !isRecipeUnlocked(state, recipeId)) continue;
@@ -844,6 +1038,7 @@ function computeMacroFlowContext(state, autoplay, derived, { useMeanSeason = fal
   const firstYieldByResource = {};
   const startupInfo = { startupTicksByResource, firstYieldByResource };
   const recipeThresholdsCache = derived?.recipeThresholds ?? null;
+  const tradeThresholdsCache = derived?.tradeThresholds ?? null;
   for (let i = 0; i < actionOrder.length; i += 1) {
     const key = actionOrder[i];
     if (key.startsWith('E:')) {
@@ -861,6 +1056,33 @@ function computeMacroFlowContext(state, autoplay, derived, { useMeanSeason = fal
       );
       if (Number.isFinite(delay)) {
         const yields = getExpeditionYields(state, expId);
+        for (const rOut in yields) {
+          const prev = startupTicksByResource[rOut] ?? Infinity;
+          if (delay < prev) {
+            startupTicksByResource[rOut] = delay;
+            firstYieldByResource[rOut] = yields[rOut];
+          }
+        }
+      }
+    } else if (key.startsWith('T:')) {
+      const polityId = key.slice(2);
+      if (autoplay?.trades?.[polityId] !== true || !isPolityDiscovered(state, polityId)) continue;
+      const yields = derived?.polityTradeYields?.[polityId] ?? getPolityTradeYields(state, polityId);
+      if (!hasTradeOutputRoom(state, polityId, { caps, polityTradeYields: { [polityId]: yields } })) {
+        continue;
+      }
+      const thresholdCost =
+        tradeThresholdsCache?.[polityId] ??
+        getAutoplayTradeThresholdCost(state, polityId, caps, baseReserves, derived);
+      const delay = getTicksUntilCostUnderRateMap(
+        state,
+        thresholdCost,
+        caps,
+        rawFlowRates,
+        effRates,
+        startupInfo,
+      );
+      if (Number.isFinite(delay)) {
         for (const rOut in yields) {
           const prev = startupTicksByResource[rOut] ?? Infinity;
           if (delay < prev) {
@@ -988,7 +1210,7 @@ function getMacroStepLimitTicks(state, autoplay, derived, macroFlow, maxTicks) {
     if (autoplay?.technologies) {
       for (const id of derived?.pendingAutoTechs ?? TECH_IDS) {
         if (autoplay.technologies[id] === true && !isTechResearched(state, id) && isTechUnlocked(state, id)) {
-          checkCapBlockedCost(TECHNOLOGIES[id].cost);
+          checkCapBlockedCost(getTechCost(state, id));
         }
       }
     }
@@ -999,12 +1221,27 @@ function getMacroStepLimitTicks(state, autoplay, derived, macroFlow, maxTicks) {
         }
       }
     }
+    if (autoplay?.diplomacy) {
+      for (const id of derived?.pendingAutoPolities ?? POLITY_IDS) {
+        if (autoplay.diplomacy[id] === true && !isPolityDiscovered(state, id) && isPolityUnlocked(state, id)) {
+          checkCapBlockedCost(POLITIES[id].discoveryCost);
+        }
+      }
+    }
     if (autoplay?.buildings) {
       for (const id of derived?.enabledAutoBuildings ?? BUILDING_IDS) {
-        if (autoplay.buildings[id] === true && isBuildingUnlocked(state, id)) {
+        if (autoplay.buildings[id] === true && !isBuildingAtCapacity(state, id) && isBuildingUnlocked(state, id)) {
           checkCapBlockedCost(
             derived?.buildingCosts?.[id] ?? getBuildingCost(id, state.buildings?.[id] ?? 0, state),
           );
+        }
+      }
+    }
+    if (autoplay?.embassies) {
+      for (const id of derived?.enabledAutoEmbassies ?? POLITY_IDS) {
+        if (autoplay.embassies[id] === true && isPolityDiscovered(state, id)) {
+          const embassies = Math.max(0, state.diplomacy?.polities?.[id]?.embassies ?? 0);
+          checkCapBlockedCost(derived?.embassyCosts?.[id] ?? getEmbassyCost(id, embassies));
         }
       }
     }
@@ -1046,7 +1283,7 @@ function getMacroStepLimitTicks(state, autoplay, derived, macroFlow, maxTicks) {
         capTicks(
           getTicksUntilCostUnderRateMap(
             state,
-            TECHNOLOGIES[id].cost,
+            getTechCost(state, id),
             caps,
             rawFlowRates,
             effRates,
@@ -1088,12 +1325,47 @@ function getMacroStepLimitTicks(state, autoplay, derived, macroFlow, maxTicks) {
       }
     }
   }
+  if (autoplay?.diplomacy) {
+    for (const id of derived?.pendingAutoPolities ?? POLITY_IDS) {
+      if (autoplay.diplomacy[id] === true && !isPolityDiscovered(state, id) && isPolityUnlocked(state, id)) {
+        capTicks(
+          getTicksUntilCostUnderRateMap(
+            state,
+            POLITIES[id].discoveryCost,
+            caps,
+            rawFlowRates,
+            effRates,
+            startupInfo,
+          ),
+        );
+      }
+    }
+  }
   if (autoplay?.buildings) {
     for (const id of derived?.enabledAutoBuildings ?? BUILDING_IDS) {
-      if (autoplay.buildings[id] !== true || !isBuildingUnlocked(state, id)) continue;
+      if (autoplay.buildings[id] !== true || isBuildingAtCapacity(state, id) || !isBuildingUnlocked(state, id)) {
+        continue;
+      }
       if (wouldBuildingMakeRateNegative(state, id, autoplay, derived)) continue;
       const cost =
         derived?.buildingCosts?.[id] ?? getBuildingCost(id, state.buildings?.[id] ?? 0, state);
+      capTicks(
+        getTicksUntilCostUnderRateMap(
+          state,
+          cost,
+          caps,
+          rawFlowRates,
+          effRates,
+          startupInfo,
+        ),
+      );
+    }
+  }
+  if (autoplay?.embassies) {
+    for (const id of derived?.enabledAutoEmbassies ?? POLITY_IDS) {
+      if (autoplay.embassies[id] !== true || !isPolityDiscovered(state, id)) continue;
+      const embassies = Math.max(0, state.diplomacy?.polities?.[id]?.embassies ?? 0);
+      const cost = derived?.embassyCosts?.[id] ?? getEmbassyCost(id, embassies);
       capTicks(
         getTicksUntilCostUnderRateMap(
           state,
@@ -1167,7 +1439,7 @@ function applyMacroStep(state, dt, macroFlow, summary, autoplay, derived) {
   let capBonusCrafted = false;
   let devotionStructural = false;
 
-  // 2. Expeditions first, then luxury upkeep, then Recipes in priority/topo order
+  // 2. Expeditions first, then hunt luxury upkeep, then Trades & Recipes in topological order, then trade luxury upkeep
   for (let i = 0; i < actionOrder.length; i += 1) {
     const key = actionOrder[i];
     if (!key.startsWith('E:')) continue;
@@ -1194,6 +1466,7 @@ function applyMacroStep(state, dt, macroFlow, summary, autoplay, derived) {
 
   for (let i = 0; i < LUXURY_RESOURCES.length; i += 1) {
     const id = LUXURY_RESOURCES[i].id;
+    if (id === 'spices' || id === 'silk') continue;
     const upkeep = luxuryUpkeepByLux[id] ?? 0;
     if (upkeep > EPSILON) {
       pool[id] = Math.max(0, pool[id] - upkeep * dtSec);
@@ -1203,6 +1476,74 @@ function applyMacroStep(state, dt, macroFlow, summary, autoplay, derived) {
   for (let i = 0; i < actionOrder.length; i += 1) {
     const key = actionOrder[i];
     if (key.startsWith('E:')) continue;
+
+    if (key.startsWith('T:')) {
+      const polityId = key.slice(2);
+      if (autoplay?.trades?.[polityId] !== true || !isPolityDiscovered(state, polityId)) continue;
+      const def = POLITIES[polityId];
+      const yields =
+        derived?.polityTradeYields?.[polityId] ?? getPolityTradeYields(state, polityId);
+
+      let maxForTradeReserves = Infinity;
+      for (const rIn in def.tradeCost) {
+        const unitCost = def.tradeCost[rIn];
+        if (unitCost <= 0) continue;
+        const cap = caps[rIn] ?? Infinity;
+        const extraSafety = rIn === 'food' ? FESTIVAL_FOOD_SAFETY_RESERVE : 0;
+        const reserve = (recipeReserves?.[rIn] ?? 0) + extraSafety;
+        const effReserve =
+          Number.isFinite(cap) && reserve + unitCost > cap + EPSILON
+            ? Math.max(0, cap - unitCost)
+            : reserve;
+        maxForTradeReserves = Math.min(
+          maxForTradeReserves,
+          Math.floor((pool[rIn] - effReserve + EPSILON) / unitCost),
+        );
+      }
+      let k = Number.isFinite(maxForTradeReserves) ? Math.max(0, maxForTradeReserves) : 0;
+      if (k <= 0) continue;
+
+      let maxNeed = 0;
+      for (const rOut in yields) {
+        const unitOut = yields[rOut] ?? 0;
+        if (unitOut <= 0) continue;
+        const cap = caps[rOut] ?? Infinity;
+        if (Number.isFinite(cap)) {
+          if (pool[rOut] < cap - EPSILON) {
+            maxNeed = Math.max(maxNeed, Math.ceil((cap - pool[rOut] - EPSILON) / unitOut));
+          }
+        } else if (RESOURCES[rOut]?.luxury === true) {
+          const target = TRADE_LUXURY_AUTO_TARGET + (luxuryUpkeepByLux[rOut] ?? 0) * dtSec;
+          if (pool[rOut] < target - EPSILON) {
+            maxNeed = Math.max(maxNeed, Math.ceil((target - pool[rOut] - EPSILON) / unitOut));
+          }
+        } else if ((macroFlow.baseReserves?.[rOut] ?? 0) > pool[rOut] + EPSILON) {
+          maxNeed = Math.max(
+            maxNeed,
+            Math.ceil(((macroFlow.baseReserves?.[rOut] ?? 0) - pool[rOut] - EPSILON) / unitOut),
+          );
+        }
+      }
+      k = Math.min(k, maxNeed);
+      if (k > 0) {
+        for (const rIn in def.tradeCost) {
+          pool[rIn] = Math.max(0, pool[rIn] - k * def.tradeCost[rIn]);
+        }
+        for (const rOut in yields) {
+          pool[rOut] += k * yields[rOut];
+        }
+        if (!state.diplomacy) state.diplomacy = { polities: {} };
+        if (!state.diplomacy.polities) state.diplomacy.polities = {};
+        if (!state.diplomacy.polities[polityId]) {
+          state.diplomacy.polities[polityId] = { discovered: true, embassies: 0, trades: 0 };
+        }
+        state.diplomacy.polities[polityId].trades =
+          (state.diplomacy.polities[polityId].trades ?? 0) + k;
+        summary.trades[polityId] = (summary.trades[polityId] ?? 0) + k;
+      }
+      continue;
+    }
+
     const recipeId = key.slice(2);
     if (autoplay?.recipes?.[recipeId] !== true || !isRecipeUnlocked(state, recipeId)) continue;
     const inputs = derived?.recipeInputs?.[recipeId] ?? getRecipeInputs(state, recipeId);
@@ -1280,6 +1621,21 @@ function applyMacroStep(state, dt, macroFlow, summary, autoplay, derived) {
       if (CAP_BONUS_RECIPE_IDS.has(recipeId)) {
         capBonusCrafted = true;
       }
+    }
+  }
+
+  for (const id of ['spices', 'silk']) {
+    const upkeep = luxuryUpkeepByLux[id] ?? 0;
+    if (upkeep > EPSILON) {
+      const startup = macroFlow.startupInfo?.startupTicksByResource?.[id];
+      const activeSec =
+        (state.resources?.[id] ?? 0) <= EPSILON &&
+        Number.isFinite(startup) &&
+        startup > 0 &&
+        startup < dt
+          ? (dt - startup) / TICKS_PER_SECOND
+          : dtSec;
+      pool[id] = Math.max(0, pool[id] - upkeep * activeSec);
     }
   }
 

@@ -920,6 +920,9 @@ test('timeline tabs render compact 2-item summaries, full hover tooltips, and no
   allTechsLuxuryDecayState.technologies.philosophy = true;
   allTechsLuxuryDecayState.technologies.calendar = true;
   allTechsLuxuryDecayState.technologies.theology = true;
+  allTechsLuxuryDecayState.technologies.civilService = true;
+  allTechsLuxuryDecayState.technologies.navigation = true;
+  allTechsLuxuryDecayState.technologies.cartography = true;
   allTechsLuxuryDecayState.resources.food = 600;
   allTechsLuxuryDecayState.resources.wood = 80;
   allTechsLuxuryDecayState.resources.furs = 25; // decays at -0.08/s, luxury only!
@@ -952,33 +955,33 @@ test('timeline tabs render compact 2-item summaries, full hover tooltips, and no
   assert.equal(t2.metaEl.textContent, '250 Food · 5 Wood');
   assert.equal(t3.metaEl.textContent, '2 Pop · 18 Wood');
   assert.equal(t4.metaEl.textContent, '2 Pop · 1.5K Sci');
-  assert.equal(t5.metaEl.textContent, '4 Pop · 1/15 Techs');
-  assert.equal(t6.metaEl.textContent, '4 Pop · 15/15 Techs');
+  assert.equal(t5.metaEl.textContent, '4 Pop · 1/18 Techs');
+  assert.equal(t6.metaEl.textContent, '4 Pop · 18/18 Techs');
 
   // Tooltip datasets live on selectBtn (never tab root)
   assert.equal(t1.tab.dataset.tooltip, undefined);
   assert.equal(t1.selectBtn.dataset.tooltip, 'Food: 12');
   assert.equal(t1.selectBtn.dataset.tooltipEffect, '0 Garden Plots');
-  assert.equal(t1.selectBtn.dataset.tooltipStatus, 'Techs: 0/15');
+  assert.equal(t1.selectBtn.dataset.tooltipStatus, 'Techs: 0/18');
   assert.equal(t1.selectBtn.dataset.tooltipStatusTone, 'muted');
   assert.equal(t1.selectBtn.dataset.tooltipMax, '');
 
-  assert.equal(t4.selectBtn.dataset.tooltipStatus, 'Techs: 0/15');
+  assert.equal(t4.selectBtn.dataset.tooltipStatus, 'Techs: 0/18');
   assert.match(t4.selectBtn.dataset.tooltip, /Science: 1\.5K \(\+0\.72\/s\)/);
   assert.equal(t4.selectBtn.dataset.tooltipEffect, '2 Settlers (1 idle) · Morale 100%');
 
   // Non-luxury Food deficit triggers badge, .is-deficit, and tooltipMax alert
   assert.equal(t5.deficitBadge.hidden, false);
   assert.equal(t5.tab.classList.contains('is-deficit'), true);
-  assert.equal(t5.selectBtn.dataset.tooltipStatus, 'Techs: 1/15');
+  assert.equal(t5.selectBtn.dataset.tooltipStatus, 'Techs: 1/18');
   assert.equal(t5.selectBtn.dataset.tooltipStatusTone, 'active');
   assert.equal(t5.selectBtn.dataset.tooltipMax, 'Deficit: Food (-2.4/s)');
   assert.equal(t5.selectBtn.dataset.tooltipMaxTone, 'deficit');
 
-  // Luxury-only decay (Furs) does NOT trigger deficit badge or .is-deficit, and 15/15 techs has ready tone
+  // Luxury-only decay (Furs) does NOT trigger deficit badge or .is-deficit, and 18/18 techs has ready tone
   assert.equal(t6.deficitBadge.hidden, true);
   assert.equal(t6.tab.classList.contains('is-deficit'), false);
-  assert.equal(t6.selectBtn.dataset.tooltipStatus, 'Techs: 15/15');
+  assert.equal(t6.selectBtn.dataset.tooltipStatus, 'Techs: 18/18');
   assert.equal(t6.selectBtn.dataset.tooltipStatusTone, 'ready');
   assert.equal(t6.selectBtn.dataset.tooltipEffect, '4 Settlers (4 idle) · Morale 110%');
   assert.equal(t6.selectBtn.dataset.tooltipMax, '');
@@ -1289,6 +1292,9 @@ test('Hide locked/max timeline toggle replaces Hide researched, filters per time
   maxedState.technologies.philosophy = true;
   maxedState.technologies.calendar = true;
   maxedState.technologies.theology = true;
+  maxedState.technologies.civilService = true;
+  maxedState.technologies.navigation = true;
+  maxedState.technologies.cartography = true;
   maxedState.buildings.barn = 6; // maxed at 1400 wood cap (7th costs 1437)
   maxedState.buildings.workshop = 20; // maxed at 1400 wood cap (21st costs 1637)
   maxedState.buildings.gardenPlot = 52; // maxed at 16000 food cap (53rd costs 17245)
@@ -1752,6 +1758,8 @@ test('all 12 sections collapse per timeline, support Expand/Collapse all, and st
     'workforce',
     'expeditions',
     'festivals',
+    'maritime',
+    'diplomacy',
     'faithDevotion',
     'doctrines',
     'sanctuaries',
@@ -3631,7 +3639,7 @@ test('Wave 1 single-page stacked layout, sticky quick-nav bar, persistent Resour
       btn,
     ]),
   );
-  assert.deepEqual([...navBtns.keys()], ['resources', 'settlement', 'industry', 'research', 'faith', 'activity']);
+  assert.deepEqual([...navBtns.keys()], ['resources', 'settlement', 'industry', 'research', 'trade', 'faith', 'activity']);
   const quickNavSelect = findOne(quickNavBar, (el) => el.classList?.contains('quick-nav-select'));
   assert.ok(quickNavSelect);
   assert.equal(quickNavSelect.children[0].value, '');
@@ -3645,7 +3653,7 @@ test('Wave 1 single-page stacked layout, sticky quick-nav bar, persistent Resour
       sec,
     ]),
   );
-  assert.deepEqual([...domainSections.keys()], ['settlement', 'industry', 'research', 'faith']);
+  assert.deepEqual([...domainSections.keys()], ['settlement', 'industry', 'research', 'trade', 'faith']);
 
   const resourcesPanel = findOne(root, (el) => el.classList?.contains('resources-panel'));
   const activityPanel = findOne(root, (el) => el.classList?.contains('activity-panel'));
@@ -3809,4 +3817,107 @@ test('Wave 1 single-page stacked layout, sticky quick-nav bar, persistent Resour
   // Clicking Back to Top calls window.scrollTo
   backToTopBtn.click();
   assert.deepEqual(scrollToCalls, [{ top: 0, behavior: 'smooth' }]);
+});
+
+test('Wave 2 Trade & Maritime UI renders Harbors, Trade Ships, Polities, Embassies, bulk trade, and tech discount cleanly', (t) => {
+  const prevDocument = globalThis.document;
+  const prevWindow = globalThis.window;
+  const { root, documentStub, windowStub } = createDomStub();
+
+  globalThis.document = documentStub;
+  globalThis.window = windowStub;
+  t.after(() => {
+    globalThis.document = prevDocument;
+    globalThis.window = prevWindow;
+  });
+
+  const calls = {
+    discovered: [],
+    autoPolity: [],
+    embassies: [],
+    autoEmbassy: [],
+    trades: [],
+    autoTrade: [],
+  };
+  const ui = mountUI(root, {
+    onDiscoverPolity: (id) => calls.discovered.push(id),
+    onToggleAutoPolity: (id, enabled) => calls.autoPolity.push({ id, enabled }),
+    onBuildEmbassy: (id) => calls.embassies.push(id),
+    onToggleAutoEmbassy: (id, enabled) => calls.autoEmbassy.push({ id, enabled }),
+    onTradePolity: (id, count) => calls.trades.push({ id, count }),
+    onToggleAutoTrade: (id, enabled) => calls.autoTrade.push({ id, enabled }),
+  });
+
+  const state = createInitialState();
+  const autoplay = createDefaultAutoplay();
+  const renderNow = () =>
+    ui.update({
+      version: 1,
+      activeTimelineId: 't1',
+      nextNumber: 2,
+      timelines: [{ id: 't1', name: 'Timeline 1', state, autoplay, speed: 1 }],
+    });
+
+  renderNow();
+  const tradeNavBtn = findOne(root, (el) => el.id === 'quick-nav-trade');
+  const tradeSection = findOne(root, (el) => el.id === 'section-trade');
+  assert.ok(tradeNavBtn && tradeSection);
+  assert.equal(tradeSection.hidden, true);
+  assert.equal(tradeNavBtn.hidden, true);
+
+  // Unlock Tradepost + Navigation + Harbor + Scholar-Republic
+  state.technologies.agriculture = true;
+  state.technologies.mining = true;
+  state.technologies.metalWorking = true;
+  state.technologies.mathematics = true;
+  state.technologies.construction = true;
+  state.technologies.engineering = true;
+  state.technologies.writing = true;
+  state.technologies.currency = true;
+  state.technologies.philosophy = true;
+  state.technologies.civilService = true;
+  state.technologies.navigation = true;
+  state.buildings.barn = 4;
+  state.buildings.academy = 2;
+  state.buildings.tradepost = 1;
+  state.buildings.harbor = 1;
+  state.buildings.tradeShip = 2;
+  state.resources.food = 2000;
+  state.resources.wood = 800;
+  state.resources.minerals = 800;
+  state.resources.gold = 100;
+  state.resources.culture = 500;
+  state.resources.science = 2000;
+  state.resources.manuscript = 20;
+  state.diplomacy.polities.scholarRepublic = { discovered: true, embassies: 2, trades: 4 };
+  renderNow();
+
+  assert.equal(tradeSection.hidden, false);
+  assert.equal(tradeNavBtn.hidden, false);
+  const fleetStats = findOne(tradeSection, (el) => el.classList?.contains('maritime-fleet-stats'));
+  assert.equal(fleetStats.textContent, 'Ships: 2 / 3 · Trade bonus: +10%');
+  const discountPill = findOne(tradeSection, (el) => el.classList?.contains('maritime-discount-pill'));
+  assert.equal(discountPill.hidden, false);
+  assert.equal(discountPill.textContent, '-4% Tech Science');
+
+  // Discover Riverland Agrarians via Send Envoy button
+  const riverlandCard = findAll(tradeSection, (el) => el.classList?.contains('polity-card')).find(
+    (card) => findOne(card, (el) => el.classList?.contains('polity-name') && el.textContent === 'Riverland Agrarians'),
+  );
+  assert.ok(riverlandCard);
+  findOne(riverlandCard, (el) => el.classList?.contains('polity-discover-btn')).click();
+  assert.deepEqual(calls.discovered, ['riverlandAgrarians']);
+
+  // Select x5 Trade quantity and click Scholar-Republic Trade + Build Embassy
+  const qty5Btn = findAll(tradeSection, (el) => el.classList?.contains('qty-btn')).find(
+    (btn) => btn.textContent === '5',
+  );
+  qty5Btn.click();
+  const scholarCard = findAll(tradeSection, (el) => el.classList?.contains('polity-card')).find(
+    (card) => findOne(card, (el) => el.classList?.contains('polity-name') && el.textContent === 'Scholar-Republic'),
+  );
+  findOne(scholarCard, (el) => el.classList?.contains('polity-trade-btn')).click();
+  findOne(scholarCard, (el) => el.classList?.contains('polity-embassy-btn')).click();
+  assert.deepEqual(calls.trades, [{ id: 'scholarRepublic', count: 5 }]);
+  assert.deepEqual(calls.embassies, ['scholarRepublic']);
 });

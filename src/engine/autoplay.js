@@ -5,33 +5,44 @@ import {
   FESTIVAL_COST,
   FESTIVAL_FOOD_SAFETY_RESERVE,
   JOBS,
+  POLITIES,
   RECIPES,
+  RESOURCES,
   TECHNOLOGIES,
+  TRADE_LUXURY_AUTO_TARGET,
   UPGRADES,
 } from './definitions.js';
 import {
   applyConverterRates,
   canAdoptDoctrine,
   canAfford,
+  canBuildEmbassy,
   canBuyUpgrade,
+  canDiscoverPolity,
   canResearchTech,
   getBaseResourceRates,
   getBuildingCost,
   getBuildingProductionPerSecond,
   getCraftMultiplier,
+  getEmbassyCost,
   getJobMultipliers,
   getMaxCraftCount,
   getMaxSustainableActiveBuildings,
+  getMaxTradeCount,
   getMorale,
+  getPolityTradeYields,
   getRecipeInputs,
   getRecipeOutputs,
   getResourceCaps,
   getResourceMultipliers,
   getResourceRates,
   getSeasonalFoodContext,
+  getTechCost,
   hasBuildingOutputRoom,
   hasExpeditionOutputRoom,
   hasRecipeOutputRoom,
+  hasTradeOutputRoom,
+  isBuildingAtCapacity,
   isBuildingUnlocked,
   isConverterStarving,
   isDoctrineAdopted,
@@ -41,6 +52,8 @@ import {
   isFestivalActive,
   isFestivalUnlocked,
   isJobUnlocked,
+  isPolityDiscovered,
+  isPolityUnlocked,
   isRecipeUnlocked,
   isTechResearched,
   isTechUnlocked,
@@ -49,6 +62,7 @@ import {
 } from './derived.js';
 import { EPSILON, clamp, roundResource } from './math.js';
 import {
+  AUTOPLAY_POLITY_IDS,
   AUTOPLAY_RECIPE_IDS,
   BUILDING_IDS,
   CIVIC_AUTOPLAY_IDS,
@@ -59,13 +73,17 @@ import {
   EXPEDITION_COST_ENTRIES,
   EXPEDITION_IDS,
   HIGHER_PRIORITY_SHARED_INPUT_RECIPES,
+  HIGHER_PRIORITY_SHARED_INPUT_TRADES,
   JOB_IDS,
   LUXURY_RESOURCES,
+  POLITY_DISCOVERY_COST_ENTRIES,
+  POLITY_ENTRIES,
+  POLITY_IDS,
+  POLITY_TRADE_COST_ENTRIES,
   RECIPE_IDS,
   RESOURCE_ENTRIES,
   RESOURCE_GATED_BUILDING_SET,
   RESOURCE_GATED_EXPEDITION_SET,
-  TECH_COST_ENTRIES,
   TECH_ENTRIES,
   TECH_IDS,
   TOGGLEABLE_BUILDING_IDS,
@@ -75,9 +93,34 @@ import {
   UPGRADE_IDS,
 } from './registries.js';
 
+function reserveCostIfFitsCaps(reserves, cost, caps) {
+  for (const resourceId in cost) {
+    const required = cost[resourceId];
+    const cap = caps[resourceId] ?? Infinity;
+    if (
+      required > (reserves[resourceId] ?? 0) &&
+      (!Number.isFinite(cap) || required <= cap + EPSILON)
+    ) {
+      reserves[resourceId] = required;
+    }
+  }
+}
+
+function allCostResourcesFitCaps(cost, caps) {
+  for (const resourceId in cost) {
+    const required = cost[resourceId];
+    const cap = caps[resourceId] ?? Infinity;
+    if (Number.isFinite(cap) && required > cap + EPSILON) {
+      return false;
+    }
+  }
+  return true;
+}
+
 /**
  * Compute all autoplay input reserves in a single pass across unlocked buildings,
- * technologies, upgrades, and active luxuries so auto-crafting never starves consumers.
+ * technologies, upgrades, doctrines, polities, and active luxuries so auto-crafting
+ * and auto-trading never starve consumers.
  */
 export function getAutoplayRecipeInputReserves(state, caps = null, derived = null) {
   const resolvedCaps = caps ?? derived?.caps ?? getResourceCaps(state);
@@ -85,36 +128,19 @@ export function getAutoplayRecipeInputReserves(state, caps = null, derived = nul
 
   for (let i = 0; i < BUILDING_IDS.length; i += 1) {
     const buildingId = BUILDING_IDS[i];
-    if (!isBuildingUnlocked(state, buildingId)) continue;
+    if (!isBuildingUnlocked(state, buildingId) || isBuildingAtCapacity(state, buildingId)) {
+      continue;
+    }
     const owned = state.buildings?.[buildingId] ?? 0;
     const cost =
       derived?.buildingCosts?.[buildingId] ?? getBuildingCost(buildingId, owned, state);
-    for (const resourceId in cost) {
-      const required = cost[resourceId];
-      const cap = resolvedCaps[resourceId] ?? Infinity;
-      if (
-        required > (reserves[resourceId] ?? 0) &&
-        (!Number.isFinite(cap) || required <= cap + EPSILON)
-      ) {
-        reserves[resourceId] = required;
-      }
-    }
+    reserveCostIfFitsCaps(reserves, cost, resolvedCaps);
   }
 
   for (let i = 0; i < TECH_ENTRIES.length; i += 1) {
     const [techId] = TECH_ENTRIES[i];
     if (isTechResearched(state, techId) || !isTechUnlocked(state, techId)) continue;
-    const costEntries = TECH_COST_ENTRIES[techId];
-    for (let j = 0; j < costEntries.length; j += 1) {
-      const [resourceId, required] = costEntries[j];
-      const cap = resolvedCaps[resourceId] ?? Infinity;
-      if (
-        required > (reserves[resourceId] ?? 0) &&
-        (!Number.isFinite(cap) || required <= cap + EPSILON)
-      ) {
-        reserves[resourceId] = required;
-      }
-    }
+    reserveCostIfFitsCaps(reserves, getTechCost(state, techId), resolvedCaps);
   }
 
   for (let i = 0; i < UPGRADE_ENTRIES.length; i += 1) {
@@ -145,6 +171,30 @@ export function getAutoplayRecipeInputReserves(state, caps = null, derived = nul
         (!Number.isFinite(cap) || required <= cap + EPSILON)
       ) {
         reserves[resourceId] = required;
+      }
+    }
+  }
+
+  for (let i = 0; i < POLITY_ENTRIES.length; i += 1) {
+    const [polityId] = POLITY_ENTRIES[i];
+    if (isPolityDiscovered(state, polityId)) {
+      const embassies = Math.max(0, state.diplomacy?.polities?.[polityId]?.embassies ?? 0);
+      const embassyCost =
+        derived?.embassyCosts?.[polityId] ?? getEmbassyCost(polityId, embassies);
+      if (allCostResourcesFitCaps(embassyCost, resolvedCaps)) {
+        reserveCostIfFitsCaps(reserves, embassyCost, resolvedCaps);
+      }
+    } else if (isPolityUnlocked(state, polityId)) {
+      const discEntries = POLITY_DISCOVERY_COST_ENTRIES[polityId];
+      for (let j = 0; j < discEntries.length; j += 1) {
+        const [resourceId, required] = discEntries[j];
+        const cap = resolvedCaps[resourceId] ?? Infinity;
+        if (
+          required > (reserves[resourceId] ?? 0) &&
+          (!Number.isFinite(cap) || required <= cap + EPSILON)
+        ) {
+          reserves[resourceId] = required;
+        }
       }
     }
   }
@@ -161,8 +211,8 @@ export function getAutoplayRecipeInputReserves(state, caps = null, derived = nul
 
 /**
  * Compute input reserves strictly across unlocked one-time unlocks (technologies, upgrades,
- * and doctrines) so Festival renewal and crafted-input demand are not blocked by exponentially
- * scaling building costs.
+ * doctrines, and polity envoys) so Festival renewal and crafted-input demand are not blocked
+ * by exponentially scaling building or embassy costs.
  */
 export function getAutoplayUnlockReserves(state, caps = null) {
   const resolvedCaps = caps ?? getResourceCaps(state);
@@ -171,17 +221,7 @@ export function getAutoplayUnlockReserves(state, caps = null) {
   for (let i = 0; i < TECH_ENTRIES.length; i += 1) {
     const [techId] = TECH_ENTRIES[i];
     if (isTechResearched(state, techId) || !isTechUnlocked(state, techId)) continue;
-    const costEntries = TECH_COST_ENTRIES[techId];
-    for (let j = 0; j < costEntries.length; j += 1) {
-      const [resourceId, required] = costEntries[j];
-      const cap = resolvedCaps[resourceId] ?? Infinity;
-      if (
-        required > (reserves[resourceId] ?? 0) &&
-        (!Number.isFinite(cap) || required <= cap + EPSILON)
-      ) {
-        reserves[resourceId] = required;
-      }
-    }
+    reserveCostIfFitsCaps(reserves, getTechCost(state, techId), resolvedCaps);
   }
 
   for (let i = 0; i < UPGRADE_ENTRIES.length; i += 1) {
@@ -206,6 +246,22 @@ export function getAutoplayUnlockReserves(state, caps = null) {
     const costEntries = DOCTRINE_COST_ENTRIES[doctrineId];
     for (let j = 0; j < costEntries.length; j += 1) {
       const [resourceId, required] = costEntries[j];
+      const cap = resolvedCaps[resourceId] ?? Infinity;
+      if (
+        required > (reserves[resourceId] ?? 0) &&
+        (!Number.isFinite(cap) || required <= cap + EPSILON)
+      ) {
+        reserves[resourceId] = required;
+      }
+    }
+  }
+
+  for (let i = 0; i < POLITY_ENTRIES.length; i += 1) {
+    const [polityId] = POLITY_ENTRIES[i];
+    if (isPolityDiscovered(state, polityId) || !isPolityUnlocked(state, polityId)) continue;
+    const discEntries = POLITY_DISCOVERY_COST_ENTRIES[polityId];
+    for (let j = 0; j < discEntries.length; j += 1) {
+      const [resourceId, required] = discEntries[j];
       const cap = resolvedCaps[resourceId] ?? Infinity;
       if (
         required > (reserves[resourceId] ?? 0) &&
@@ -662,6 +718,287 @@ export function getAutoplayExpeditionLaunchCount(state, expeditionId, derived = 
 }
 
 /**
+ * Return true when at least one output of `polityId` is currently needed under caps,
+ * luxury stock target (`TRADE_LUXURY_AUTO_TARGET`), or consumer reserves.
+ */
+export function hasAutoplayTradeNeed(state, polityId, caps = null, reserves = null, yields = null) {
+  const polity = POLITIES[polityId];
+  if (!polity || !isPolityDiscovered(state, polityId)) return false;
+  const resolvedCaps = caps ?? getResourceCaps(state);
+  const resolvedYields = yields ?? getPolityTradeYields(state, polityId);
+  for (const rOut in resolvedYields) {
+    const gain = resolvedYields[rOut];
+    if (gain <= 0) continue;
+    const current = state.resources?.[rOut] ?? 0;
+    const cap = resolvedCaps[rOut] ?? Infinity;
+    if (Number.isFinite(cap)) {
+      if (current < cap - EPSILON) return true;
+    } else if (RESOURCES[rOut]?.luxury === true) {
+      if (current < TRADE_LUXURY_AUTO_TARGET - EPSILON) return true;
+    } else if (reserves && (reserves[rOut] ?? 0) > current + EPSILON) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Compute input thresholds required for autoplay to trade with `polityId` without starving reserves.
+ */
+export function getAutoplayTradeThresholdCost(
+  state,
+  polityId,
+  caps = null,
+  reserves = null,
+  derived = null,
+) {
+  const polity = POLITIES[polityId];
+  if (!polity) return {};
+  const resolvedCaps = caps ?? derived?.caps ?? getResourceCaps(state);
+  const resolvedReserves =
+    reserves ??
+    derived?.reserves ??
+    getAutoplayRecipeInputReserves(state, resolvedCaps, derived);
+  const thresholds = {};
+  const entries = POLITY_TRADE_COST_ENTRIES[polityId];
+  for (let i = 0; i < entries.length; i += 1) {
+    const [resourceId, unitCost] = entries[i];
+    const cap = resolvedCaps[resourceId] ?? Infinity;
+    const extraSafety = resourceId === 'food' ? FESTIVAL_FOOD_SAFETY_RESERVE : 0;
+    const reserve = (resolvedReserves[resourceId] ?? 0) + extraSafety;
+    const raw = roundResource(unitCost + reserve);
+    thresholds[resourceId] = Number.isFinite(cap) ? Math.min(cap, raw) : raw;
+  }
+  return thresholds;
+}
+
+export function buildTradeThresholds(state, caps, tradeReserves) {
+  const thresholds = {};
+  for (let i = 0; i < POLITY_IDS.length; i += 1) {
+    const polityId = POLITY_IDS[i];
+    const map = {};
+    const entries = POLITY_TRADE_COST_ENTRIES[polityId];
+    for (let j = 0; j < entries.length; j += 1) {
+      const [resourceId, unitCost] = entries[j];
+      const cap = caps[resourceId] ?? Infinity;
+      const extraSafety = resourceId === 'food' ? FESTIVAL_FOOD_SAFETY_RESERVE : 0;
+      const reserve = (tradeReserves?.[resourceId] ?? 0) + extraSafety;
+      const raw = roundResource(unitCost + reserve);
+      map[resourceId] = Number.isFinite(cap) ? Math.min(cap, raw) : raw;
+    }
+    thresholds[polityId] = map;
+  }
+  return thresholds;
+}
+
+/**
+ * Return true if `polityId` shares a trade input with a higher-priority needed trade
+ * whose non-shared inputs are ready and whose shared-input threshold is higher.
+ */
+export function isInputReservedForHigherPriorityTrade(
+  state,
+  polityId,
+  autoplay,
+  caps,
+  reserves,
+  derived = null,
+) {
+  if (!autoplay?.trades || typeof autoplay.trades !== 'object') {
+    return false;
+  }
+  const higherIds = HIGHER_PRIORITY_SHARED_INPUT_TRADES[polityId];
+  if (!higherIds || higherIds.length === 0) {
+    return false;
+  }
+  const thisThreshold =
+    derived?.tradeThresholds?.[polityId] ??
+    getAutoplayTradeThresholdCost(state, polityId, caps, reserves, derived);
+  const baseReserves = derived?.baseReserves ?? reserves;
+  const tradeThresholdsCache = derived?.tradeThresholds ?? null;
+  const yieldsCache = derived?.polityTradeYields ?? null;
+
+  for (let i = 0; i < higherIds.length; i += 1) {
+    const otherId = higherIds[i];
+    if (autoplay.trades[otherId] !== true || !isPolityDiscovered(state, otherId)) continue;
+    const otherYields = yieldsCache?.[otherId] ?? getPolityTradeYields(state, otherId);
+    if (!hasAutoplayTradeNeed(state, otherId, caps, baseReserves, otherYields)) {
+      continue;
+    }
+
+    let fitsCap = true;
+    const otherCostEntries = POLITY_TRADE_COST_ENTRIES[otherId];
+    for (let j = 0; j < otherCostEntries.length; j += 1) {
+      const [r, amt] = otherCostEntries[j];
+      const cap = caps[r] ?? Infinity;
+      if (Number.isFinite(cap) && amt > cap + EPSILON) {
+        fitsCap = false;
+        break;
+      }
+    }
+    if (!fitsCap) continue;
+
+    const otherThreshold =
+      tradeThresholdsCache?.[otherId] ??
+      getAutoplayTradeThresholdCost(state, otherId, caps, reserves, derived);
+    let hasHigherShared = false;
+    let nonSharedReady = true;
+    for (const r in otherThreshold) {
+      const otherNeed = otherThreshold[r];
+      if (Object.hasOwn(thisThreshold, r)) {
+        const cap = caps[r] ?? Infinity;
+        if (
+          otherNeed > thisThreshold[r] + EPSILON &&
+          (!Number.isFinite(cap) || otherNeed <= cap + EPSILON)
+        ) {
+          hasHigherShared = true;
+        }
+      } else if ((state.resources?.[r] ?? 0) + EPSILON < otherNeed) {
+        nonSharedReady = false;
+        break;
+      }
+    }
+
+    if (hasHigherShared && nonSharedReady) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Check whether `polityId` is eligible to trade under autoplay's demand-gated reserve policy.
+ */
+export function canAutoplayTradePolity(state, polityId, derived = null) {
+  const polity = POLITIES[polityId];
+  if (!polity || !isPolityDiscovered(state, polityId)) return false;
+  const caps = derived?.caps ?? getResourceCaps(state);
+  const yields = derived?.polityTradeYields?.[polityId] ?? getPolityTradeYields(state, polityId);
+  if (!hasTradeOutputRoom(state, polityId, { caps, polityTradeYields: { [polityId]: yields } })) {
+    return false;
+  }
+  const baseReserves =
+    derived?.baseReserves ??
+    derived?.reserves ??
+    getAutoplayRecipeInputReserves(state, caps, derived);
+  if (!hasAutoplayTradeNeed(state, polityId, caps, baseReserves, yields)) {
+    return false;
+  }
+  if (!canAfford(state, polity.tradeCost)) return false;
+  let threshold = derived?.tradeThresholds?.[polityId];
+  if (!threshold) {
+    const unlockReserves = derived?.unlockReserves ?? getAutoplayUnlockReserves(state, caps);
+    const festivalThreshold = derived?.festivalThreshold ?? null;
+    const effectiveReserves = derived?.autoplay
+      ? applyPendingFestivalReserve(state, derived.autoplay, caps, baseReserves, festivalThreshold)
+      : baseReserves;
+    threshold = getAutoplayTradeThresholdCost(state, polityId, caps, effectiveReserves, {
+      ...derived,
+      baseReserves,
+      unlockReserves,
+    });
+  }
+  if (!canAfford(state, threshold)) {
+    return false;
+  }
+  if (
+    derived?.autoplay &&
+    isInputReservedForHigherPriorityTrade(
+      state,
+      polityId,
+      derived.autoplay,
+      caps,
+      derived.reserves,
+      derived,
+    )
+  ) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Compute how many bulk trades autoplay should execute with `polityId` on one tick
+ * above reserves while satisfying active yield needs.
+ */
+export function getAutoplayTradeCount(state, polityId, derived = null) {
+  if (!canAutoplayTradePolity(state, polityId, derived)) {
+    return 0;
+  }
+
+  const caps = derived?.caps ?? getResourceCaps(state);
+  const yields = derived?.polityTradeYields?.[polityId] ?? getPolityTradeYields(state, polityId);
+  const maxPhysical = getMaxTradeCount(state, polityId, {
+    caps,
+    polityTradeYields: { [polityId]: yields },
+  });
+  if (maxPhysical <= 0) {
+    return 0;
+  }
+
+  const baseReserves =
+    derived?.baseReserves ??
+    derived?.reserves ??
+    getAutoplayRecipeInputReserves(state, caps, derived);
+  const tradeReserves =
+    derived?.reserves ??
+    (derived?.autoplay
+      ? applyPendingFestivalReserve(
+          state,
+          derived.autoplay,
+          caps,
+          baseReserves,
+          derived?.festivalThreshold ?? null,
+        )
+      : baseReserves);
+
+  let safeCount = maxPhysical;
+  const costEntries = POLITY_TRADE_COST_ENTRIES[polityId];
+  for (let i = 0; i < costEntries.length; i += 1) {
+    const [r, unitCost] = costEntries[i];
+    if (unitCost <= 0) continue;
+    const cap = caps[r] ?? Infinity;
+    const extraSafety = r === 'food' ? FESTIVAL_FOOD_SAFETY_RESERVE : 0;
+    const reserve = (tradeReserves?.[r] ?? 0) + extraSafety;
+    if (Number.isFinite(cap) && reserve >= cap - EPSILON) {
+      safeCount = Math.min(safeCount, 1);
+    } else {
+      const current = state.resources?.[r] ?? 0;
+      safeCount = Math.min(safeCount, Math.floor((current - reserve + EPSILON) / unitCost));
+    }
+    if (safeCount <= 0) {
+      return 0;
+    }
+  }
+
+  let maxNeedCount = 1;
+  for (const rOut in yields) {
+    const unitOut = yields[rOut];
+    if (unitOut <= 0) continue;
+    const current = state.resources?.[rOut] ?? 0;
+    const cap = caps[rOut] ?? Infinity;
+    if (Number.isFinite(cap)) {
+      if (current < cap - EPSILON) {
+        maxNeedCount = Math.max(maxNeedCount, Math.ceil((cap - current - EPSILON) / unitOut));
+      }
+    } else if (RESOURCES[rOut]?.luxury === true) {
+      if (current < TRADE_LUXURY_AUTO_TARGET - EPSILON) {
+        maxNeedCount = Math.max(
+          maxNeedCount,
+          Math.ceil((TRADE_LUXURY_AUTO_TARGET - current - EPSILON) / unitOut),
+        );
+      }
+    } else if ((baseReserves?.[rOut] ?? 0) > current + EPSILON) {
+      maxNeedCount = Math.max(
+        maxNeedCount,
+        Math.ceil(((baseReserves[rOut] ?? 0) - current - EPSILON) / unitOut),
+      );
+    }
+  }
+
+  return Math.min(maxPhysical, Math.max(1, safeCount), maxNeedCount);
+}
+
+/**
  * Create a default, JSON-serializable AutoplayConfig.
  */
 export function createDefaultAutoplay(defaultEnabled = false) {
@@ -703,6 +1040,15 @@ export function createDefaultAutoplay(defaultEnabled = false) {
   for (let i = 0; i < CIVIC_AUTOPLAY_IDS.length; i += 1) {
     civic[CIVIC_AUTOPLAY_IDS[i]] = value;
   }
+  const diplomacy = {};
+  const embassies = {};
+  const trades = {};
+  for (let i = 0; i < POLITY_IDS.length; i += 1) {
+    const id = POLITY_IDS[i];
+    diplomacy[id] = value;
+    embassies[id] = value;
+    trades[id] = value;
+  }
   return {
     buildings,
     activeBuildings,
@@ -713,12 +1059,16 @@ export function createDefaultAutoplay(defaultEnabled = false) {
     expeditions,
     doctrines,
     civic,
+    diplomacy,
+    embassies,
+    trades,
   };
 }
 
 /**
  * Summarize enabled autoplay flags across all buildings, active buildings,
- * recipes, jobs, technologies, upgrades, expeditions, doctrines, and civic directives.
+ * recipes, jobs, technologies, upgrades, expeditions, doctrines, civic directives,
+ * diplomacy, embassies, and trades.
  */
 export function getAutoplaySummary(autoplay) {
   const sections = [
@@ -730,6 +1080,9 @@ export function getAutoplaySummary(autoplay) {
     [UPGRADES, autoplay?.upgrades],
     [EXPEDITIONS, autoplay?.expeditions],
     [DOCTRINES, autoplay?.doctrines],
+    [POLITIES, autoplay?.diplomacy],
+    [POLITIES, autoplay?.embassies],
+    [POLITIES, autoplay?.trades],
   ];
 
   let total = 0;
@@ -1273,12 +1626,23 @@ export function hasImmediateAutoplayAction(state, autoplay, derived = null) {
     }
   }
 
+  if (autoplay.diplomacy && typeof autoplay.diplomacy === 'object') {
+    const polityList = derived?.pendingAutoPolities ?? POLITY_IDS;
+    for (let i = 0; i < polityList.length; i += 1) {
+      const polityId = polityList[i];
+      if (autoplay.diplomacy[polityId] === true && canDiscoverPolity(state, polityId)) {
+        return true;
+      }
+    }
+  }
+
   if (autoplay.buildings && typeof autoplay.buildings === 'object') {
     const buildingList = derived?.enabledAutoBuildings ?? BUILDING_IDS;
     const prefilteredBuildings = derived?.enabledAutoBuildings != null;
     for (let i = 0; i < buildingList.length; i += 1) {
       const buildingId = buildingList[i];
       if (autoplay.buildings[buildingId] !== true) continue;
+      if (isBuildingAtCapacity(state, buildingId)) continue;
       if (
         (!prefilteredBuildings || RESOURCE_GATED_BUILDING_SET.has(buildingId)) &&
         !isBuildingUnlocked(state, buildingId)
@@ -1297,6 +1661,16 @@ export function hasImmediateAutoplayAction(state, autoplay, derived = null) {
     }
   }
 
+  if (autoplay.embassies && typeof autoplay.embassies === 'object') {
+    const embassyList = derived?.enabledAutoEmbassies ?? POLITY_IDS;
+    for (let i = 0; i < embassyList.length; i += 1) {
+      const polityId = embassyList[i];
+      if (autoplay.embassies[polityId] === true && canBuildEmbassy(state, polityId)) {
+        return true;
+      }
+    }
+  }
+
   if (
     derived?.hasAutoJobs !== false &&
     derived?.jobsBalanced !== true &&
@@ -1310,6 +1684,36 @@ export function hasImmediateAutoplayAction(state, autoplay, derived = null) {
     needsAutoplayActiveBuildingRebalance(state, autoplay, derived)
   ) {
     return true;
+  }
+
+  if (autoplay.trades && typeof autoplay.trades === 'object') {
+    const tradeList = derived?.enabledAutoTrades ?? AUTOPLAY_POLITY_IDS;
+    if (tradeList.length > 0) {
+      const tradeCaps = derived?.caps ?? getResourceCaps(state);
+      const baseReserves =
+        derived?.baseReserves ??
+        derived?.reserves ??
+        getAutoplayRecipeInputReserves(state, tradeCaps, derived);
+      const tradeReserves = derived?.recipeReserves ?? derived?.reserves ?? baseReserves;
+      const polityTradeYields = derived?.polityTradeYields ?? null;
+      const tradeThresholds = derived?.tradeThresholds ?? null;
+      for (let i = 0; i < tradeList.length; i += 1) {
+        const polityId = tradeList[i];
+        if (
+          autoplay.trades[polityId] === true &&
+          canAutoplayTradePolity(state, polityId, {
+            caps: tradeCaps,
+            reserves: tradeReserves,
+            baseReserves,
+            autoplay,
+            polityTradeYields,
+            tradeThresholds,
+          })
+        ) {
+          return true;
+        }
+      }
+    }
   }
 
   if (autoplay.recipes && typeof autoplay.recipes === 'object') {

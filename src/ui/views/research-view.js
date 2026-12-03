@@ -2,6 +2,7 @@ import { TECHNOLOGIES } from '../../engine/definitions.js';
 import {
   canResearchTech,
   getCostProgress,
+  getTechCost,
   getTimeToAfford,
   isTechResearched,
   isTechUnlocked,
@@ -75,8 +76,13 @@ export function createResearchView({
       const researchable = canResearchTech(state, techId);
       if (researchable) anyActionable = true;
       const autoEnabled = Boolean(autoplay?.technologies?.[techId]);
-      const afford = !researched && unlocked ? getTimeToAfford(state, card.def.cost, frameDerived) : null;
-      const progress = !researched && unlocked ? getCostProgress(state, card.def.cost) : 0;
+      const techCost = getTechCost(state, techId);
+      const costText = `Cost: ${formatResourceList(techCost)}`;
+      if (card.card.dataset.tooltipCost !== costText) {
+        card.card.dataset.tooltipCost = costText;
+      }
+      const afford = !researched && unlocked ? getTimeToAfford(state, techCost, frameDerived) : null;
+      const progress = !researched && unlocked ? getCostProgress(state, techCost) : 0;
 
       updateActionCard(card, {
         unlocked,

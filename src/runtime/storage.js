@@ -5,6 +5,7 @@ import {
   EXPEDITIONS,
   FESTIVAL_DURATION_TICKS,
   JOBS,
+  POLITIES,
   RECIPES,
   RESOURCES,
   TECHNOLOGIES,
@@ -14,11 +15,13 @@ import { roundResource } from '../engine/math.js';
 import {
   createDefaultAutoplay,
   createInitialState,
+  getBuildingCapacityLimit,
   getPopulation,
   getResourceCaps,
   isBuildingUnlocked,
   isDoctrineUnlocked,
   isJobUnlocked,
+  isPolityUnlocked,
   isUpgradeUnlocked,
 } from '../engine/simulation.js';
 import {
@@ -35,7 +38,7 @@ export const DEFAULT_JOB_QUANTITY = 1;
 export const DEFAULT_CRAFT_QUANTITY = 1;
 export const DEFAULT_COMPACT_MODE = false;
 export const DEFAULT_WORKSPACE_TAB = 'settlement';
-export const WORKSPACE_TAB_IDS = Object.freeze(['settlement', 'industry', 'research', 'faith']);
+export const WORKSPACE_TAB_IDS = Object.freeze(['settlement', 'industry', 'research', 'trade', 'faith']);
 export const JOB_QUANTITY_OPTIONS = Object.freeze([1, 5, 'all']);
 export const CRAFT_QUANTITY_OPTIONS = Object.freeze([1, 5, 25, 'all']);
 export const COLLAPSIBLE_SECTION_IDS = Object.freeze([
@@ -51,6 +54,8 @@ export const COLLAPSIBLE_SECTION_IDS = Object.freeze([
   'workforce',
   'expeditions',
   'festivals',
+  'maritime',
+  'diplomacy',
   'faithDevotion',
   'doctrines',
   'sanctuaries',
@@ -189,6 +194,19 @@ export function sanitizeState(raw) {
         : 0,
   };
 
+  const diplomacy = { polities: {} };
+  for (const id of Object.keys(POLITIES)) {
+    const rawPol = raw.diplomacy?.polities?.[id];
+    const discovered = rawPol?.discovered === true;
+    const embassies =
+      discovered && Number.isInteger(rawPol?.embassies) && rawPol.embassies >= 0
+        ? rawPol.embassies
+        : 0;
+    const trades =
+      discovered && Number.isInteger(rawPol?.trades) && rawPol.trades >= 0 ? rawPol.trades : 0;
+    diplomacy.polities[id] = { discovered, embassies, trades };
+  }
+
   const unlockedContext = {
     ...base,
     tick,
@@ -198,6 +216,7 @@ export function sanitizeState(raw) {
     upgrades,
     faith,
     buffs,
+    diplomacy,
   };
   let changed = true;
   while (changed) {
@@ -206,6 +225,12 @@ export function sanitizeState(raw) {
       if (buildings[id] > 0 && !isBuildingUnlocked(unlockedContext, id)) {
         buildings[id] = 0;
         changed = true;
+      } else {
+        const capLimit = getBuildingCapacityLimit(unlockedContext, id);
+        if (capLimit !== null && buildings[id] > capLimit) {
+          buildings[id] = capLimit;
+          changed = true;
+        }
       }
     }
     for (const id of Object.keys(UPGRADES)) {
@@ -217,6 +242,12 @@ export function sanitizeState(raw) {
     for (const id of Object.keys(DOCTRINES)) {
       if (faith.tenets[id] === true && !isDoctrineUnlocked(unlockedContext, id)) {
         faith.tenets[id] = false;
+        changed = true;
+      }
+    }
+    for (const id of Object.keys(POLITIES)) {
+      if (diplomacy.polities[id].discovered && !isPolityUnlocked(unlockedContext, id)) {
+        diplomacy.polities[id] = { discovered: false, embassies: 0, trades: 0 };
         changed = true;
       }
     }
@@ -279,6 +310,7 @@ export function sanitizeState(raw) {
     upgrades,
     faith,
     buffs,
+    diplomacy,
   };
 }
 
@@ -335,6 +367,15 @@ export function sanitizeAutoplayConfig(raw) {
     civic[id] = Boolean(raw.civic?.[id] ?? base.civic[id]);
   }
 
+  const diplomacy = {};
+  const embassies = {};
+  const trades = {};
+  for (const id of Object.keys(POLITIES)) {
+    diplomacy[id] = Boolean(raw.diplomacy?.[id] ?? base.diplomacy[id]);
+    embassies[id] = Boolean(raw.embassies?.[id] ?? base.embassies[id]);
+    trades[id] = Boolean(raw.trades?.[id] ?? base.trades[id]);
+  }
+
   return {
     buildings,
     activeBuildings,
@@ -345,6 +386,9 @@ export function sanitizeAutoplayConfig(raw) {
     expeditions,
     doctrines,
     civic,
+    diplomacy,
+    embassies,
+    trades,
   };
 }
 

@@ -7,6 +7,7 @@ import {
   DAYS_PER_YEAR,
   DEVOTION_TIERS,
   DOCTRINES,
+  EMBASSY_YIELD_BONUS_PER_LEVEL,
   ERAS,
   EXPEDITIONS,
   FESTIVAL_COST,
@@ -19,14 +20,18 @@ import {
   MORALE_PENALTY_REDUCTION_SOFT_CAP,
   OVERPOPULATION_FREE_SETTLERS,
   OVERPOPULATION_MORALE_PENALTY_PER_SETTLER,
+  POLITIES,
   RECIPES,
   RESOURCES,
   SEASONS,
   SECONDS_PER_GAME_DAY,
   SETTLER_FOOD_UPKEEP_PER_SECOND,
+  STANDING_TIERS,
+  TECH_COST_DISCOUNT_SOFT_CAP,
   TECHNOLOGIES,
   TICKS_PER_SEASON,
   TICKS_PER_SECOND,
+  TRADE_SHIP_BASE_YIELD_BONUS,
   UPGRADES,
   WEATHER_CYCLE,
   WEATHER_STATES,
@@ -34,12 +39,14 @@ import {
 import { EPSILON, clamp, roundResource } from './math.js';
 import {
   BUILDING_BASE_COST_ENTRIES,
+  BUILDING_CAPACITY_UPGRADES,
   BUILDING_CONSUMPTION_ENTRIES,
   BUILDING_COST_UPGRADES_BY_BUILDING,
   BUILDING_EFFECT_UPGRADES,
   BUILDING_IDS,
   BUILDING_PRODUCTION_ENTRIES,
   BUILDING_PROD_UPGRADES,
+  BUILDING_TRADE_YIELD_UPGRADES,
   CAP_BONUS_RESOURCE_ID_SET,
   CAP_BONUS_RESOURCES,
   CRAFT_BONUS_BUILDINGS,
@@ -63,6 +70,9 @@ import {
   MORALE_BONUS_BUILDINGS,
   MORALE_PENALTY_BUILDINGS,
   MULTIPLIER_BUILDINGS,
+  POLITY_EMBASSY_BASE_COST_ENTRIES,
+  POLITY_IDS,
+  POLITY_TRADE_COST_ENTRIES,
   RATE_AFFECTING_BUILDING_SET,
   RECIPE_INPUT_ENTRIES,
   RECIPE_INPUT_UPGRADES,
@@ -70,10 +80,13 @@ import {
   RESOURCE_ENTRIES,
   RESOURCE_IDS,
   SEASONAL_MITIGATION_UPGRADES,
+  SHIP_HARBOR_STORAGE_UPGRADES,
   STATIC_PROD_BUILDINGS,
   STORAGE_BUILDINGS,
   STORAGE_BONUS_UPGRADES,
+  TECH_DISCOUNT_POLITIES,
   TOGGLEABLE_BUILDING_IDS,
+  TRADE_YIELD_TECHS,
 } from './registries.js';
 
 /**
@@ -116,6 +129,15 @@ export function createInitialState() {
     tenets[DOCTRINE_IDS[i]] = false;
   }
 
+  const polities = {};
+  for (let i = 0; i < POLITY_IDS.length; i += 1) {
+    polities[POLITY_IDS[i]] = {
+      discovered: false,
+      embassies: 0,
+      trades: 0,
+    };
+  }
+
   return {
     version: 1,
     tick: 0,
@@ -132,6 +154,9 @@ export function createInitialState() {
     buffs: {
       festivalUntilTick: 0,
     },
+    diplomacy: {
+      polities,
+    },
   };
 }
 
@@ -139,6 +164,16 @@ export function createInitialState() {
  * Create a shallow-per-bucket clone of a GameState.
  */
 export function cloneState(state) {
+  const polities = {};
+  for (let i = 0; i < POLITY_IDS.length; i += 1) {
+    const id = POLITY_IDS[i];
+    const entry = state.diplomacy?.polities?.[id];
+    polities[id] = {
+      discovered: entry?.discovered === true,
+      embassies: entry?.embassies ?? 0,
+      trades: entry?.trades ?? 0,
+    };
+  }
   return {
     version: state.version,
     tick: state.tick,
@@ -154,6 +189,9 @@ export function cloneState(state) {
     },
     buffs: {
       festivalUntilTick: state.buffs?.festivalUntilTick ?? 0,
+    },
+    diplomacy: {
+      polities,
     },
   };
 }
@@ -542,12 +580,48 @@ export function isTechUnlocked(state, techId) {
 }
 
 /**
+ * Compute fractional Science cost discount for technologies from diplomatic embassies,
+ * capped at TECH_COST_DISCOUNT_SOFT_CAP.
+ */
+export function getTechCostDiscount(state) {
+  let raw = 0;
+  for (let i = 0; i < TECH_DISCOUNT_POLITIES.length; i += 1) {
+    const [polityId, def] = TECH_DISCOUNT_POLITIES[i];
+    const embassies = Math.max(0, state?.diplomacy?.polities?.[polityId]?.embassies ?? 0);
+    if (embassies > 0) {
+      raw += embassies * (def.embassyTechDiscount ?? 0);
+    }
+  }
+  return Math.min(TECH_COST_DISCOUNT_SOFT_CAP, roundResource(raw));
+}
+
+/**
+ * Compute effective research cost map for `techId` after embassy discounts.
+ */
+export function getTechCost(state, techId) {
+  const tech = TECHNOLOGIES[techId];
+  if (!tech) return {};
+  const discount = getTechCostDiscount(state);
+  if (discount <= 0 || !tech.cost?.science) {
+    return tech.cost;
+  }
+  return {
+    ...tech.cost,
+    science: Math.max(1, Math.ceil(tech.cost.science * (1 - discount))),
+  };
+}
+
+/**
  * Check whether `techId` is unlocked, not yet researched, and affordable.
  */
 export function canResearchTech(state, techId) {
   const tech = TECHNOLOGIES[techId];
   if (!tech) return false;
-  return !isTechResearched(state, techId) && isTechUnlocked(state, techId) && canAfford(state, tech.cost);
+  return (
+    !isTechResearched(state, techId) &&
+    isTechUnlocked(state, techId) &&
+    canAfford(state, getTechCost(state, techId))
+  );
 }
 
 /**
@@ -664,7 +738,63 @@ function applySoftCap(raw, softCap) {
 }
 
 /**
- * Compute storage multiplier for `buildingId` from purchased upgrades and adopted doctrines.
+ * Compute ship berth capacity per Harbor including Cargo Holds upgrades.
+ */
+export function getHarborShipCapacityPerUnit(state) {
+  let per = BUILDINGS.harbor?.shipCapacity ?? 0;
+  for (let i = 0; i < BUILDING_CAPACITY_UPGRADES.length; i += 1) {
+    const [upgradeId, def] = BUILDING_CAPACITY_UPGRADES[i];
+    if (state?.upgrades?.[upgradeId] === true) {
+      per += def.buildingCapacityBonus?.harbor ?? 0;
+    }
+  }
+  return per;
+}
+
+/**
+ * Compute Harbor storage bonus per Trade Ship including Cargo Holds upgrades.
+ */
+export function getShipHarborStorageBonus(state) {
+  let bonus = BUILDINGS.tradeShip?.harborStorageBonus ?? 0;
+  for (let i = 0; i < SHIP_HARBOR_STORAGE_UPGRADES.length; i += 1) {
+    const [upgradeId, def] = SHIP_HARBOR_STORAGE_UPGRADES[i];
+    if (state?.upgrades?.[upgradeId] === true) {
+      bonus += def.shipHarborStorageBonus ?? 0;
+    }
+  }
+  return roundResource(bonus);
+}
+
+/**
+ * Return the building count limit imposed by provider capacity (e.g. Trade Ships per Harbor),
+ * or null if the building is not capacity-bounded.
+ */
+export function getBuildingCapacityLimit(state, buildingId) {
+  const building = BUILDINGS[buildingId];
+  if (!building?.capacityFrom) return null;
+  const providerId = building.capacityFrom.building;
+  const providerCount = Math.max(0, state?.buildings?.[providerId] ?? 0);
+  let perBuilding = building.capacityFrom.perBuilding ?? 0;
+  for (let i = 0; i < BUILDING_CAPACITY_UPGRADES.length; i += 1) {
+    const [upgradeId, def] = BUILDING_CAPACITY_UPGRADES[i];
+    if (state?.upgrades?.[upgradeId] === true) {
+      perBuilding += def.buildingCapacityBonus?.[providerId] ?? 0;
+    }
+  }
+  return providerCount * perBuilding;
+}
+
+/**
+ * Return true if `buildingId` is capacity-bounded and currently at or above its berth limit.
+ */
+export function isBuildingAtCapacity(state, buildingId) {
+  const limit = getBuildingCapacityLimit(state, buildingId);
+  if (limit === null) return false;
+  return (state?.buildings?.[buildingId] ?? 0) >= limit;
+}
+
+/**
+ * Compute storage multiplier for `buildingId` from purchased upgrades, adopted doctrines, and fleet bonuses.
  */
 export function getBuildingStorageMultiplier(state, buildingId) {
   let mult = 1;
@@ -682,6 +812,12 @@ export function getBuildingStorageMultiplier(state, buildingId) {
     const bonus = def.buildingStorageBonus?.[buildingId] ?? 0;
     if (bonus !== 0) {
       mult += bonus;
+    }
+  }
+  if (buildingId === 'harbor') {
+    const ships = Math.max(0, state.buildings?.tradeShip ?? 0);
+    if (ships > 0) {
+      mult += ships * getShipHarborStorageBonus(state);
     }
   }
   return roundResource(mult);
@@ -1416,8 +1552,8 @@ export function getTimeToAfford(state, cost, derived = null) {
 }
 
 /**
- * Compute the maximum number of units of `buildingId` purchasable under current resource caps,
- * or null if the building cost is not bounded by any finite resource cap.
+ * Compute the maximum number of units of `buildingId` purchasable under current resource caps
+ * and capacity limits, or null if unbounded.
  */
 export function getBuildingMaxCount(state, buildingId, derived = null) {
   const building = BUILDINGS[buildingId];
@@ -1425,6 +1561,7 @@ export function getBuildingMaxCount(state, buildingId, derived = null) {
     throw new Error(`Unknown building: ${buildingId}`);
   }
 
+  const capacityLimit = getBuildingCapacityLimit(state, buildingId);
   const currentCaps = derived?.caps ?? getResourceCaps(state);
   const baseEntries = BUILDING_BASE_COST_ENTRIES[buildingId];
   let hasBoundedCost = false;
@@ -1436,7 +1573,7 @@ export function getBuildingMaxCount(state, buildingId, derived = null) {
     }
   }
   if (!hasBoundedCost) {
-    return null;
+    return capacityLimit;
   }
 
   const owned = state.buildings?.[buildingId] ?? 0;
@@ -1453,6 +1590,9 @@ export function getBuildingMaxCount(state, buildingId, derived = null) {
   }
 
   for (let count = 0; ; count += 1) {
+    if (capacityLimit !== null && count >= capacityLimit) {
+      return capacityLimit;
+    }
     const multiplier = Math.pow(building.costRatio, count);
     for (let i = 0; i < boundedEntries.length; i += 1) {
       const [baseAmount, costMult, baseCapWithoutSelf, selfBonus] = boundedEntries[i];
@@ -1463,7 +1603,7 @@ export function getBuildingMaxCount(state, buildingId, derived = null) {
       }
     }
     if (building.costRatio <= 1) {
-      return null;
+      return capacityLimit;
     }
   }
 }
@@ -1757,4 +1897,265 @@ export function canLaunchExpedition(state, expeditionId, derived = null) {
     canAfford(state, expedition.cost) &&
     hasExpeditionOutputRoom(state, expeditionId, derived)
   );
+}
+
+/**
+ * Check whether `polityId` has met its unlock prerequisites.
+ */
+export function isPolityUnlocked(state, polityId) {
+  const polity = POLITIES[polityId];
+  if (!polity) return false;
+  return isRequirementMet(state, polity.requires);
+}
+
+/**
+ * Check whether `polityId` has been discovered by an envoy.
+ */
+export function isPolityDiscovered(state, polityId) {
+  const polity = POLITIES[polityId];
+  if (!polity) return false;
+  return state?.diplomacy?.polities?.[polityId]?.discovered === true;
+}
+
+/**
+ * Check whether Diplomacy & Trade UI is unlocked (any polity unlocked/discovered or Harbor unlocked).
+ */
+export function isDiplomacyUnlocked(state) {
+  if (isBuildingUnlocked(state, 'harbor') || (state?.buildings?.harbor ?? 0) > 0) {
+    return true;
+  }
+  for (let i = 0; i < POLITY_IDS.length; i += 1) {
+    const id = POLITY_IDS[i];
+    if (isPolityDiscovered(state, id) || isPolityUnlocked(state, id)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Check whether an envoy can currently be sent to discover `polityId`.
+ */
+export function canDiscoverPolity(state, polityId) {
+  const polity = POLITIES[polityId];
+  if (!polity) return false;
+  return (
+    !isPolityDiscovered(state, polityId) &&
+    isPolityUnlocked(state, polityId) &&
+    canAfford(state, polity.discoveryCost)
+  );
+}
+
+/**
+ * Derive current diplomatic standing tier for `polityId` from its embassy count.
+ */
+export function getPolityStanding(state, polityId) {
+  const embassies = Math.max(0, state?.diplomacy?.polities?.[polityId]?.embassies ?? 0);
+  let currentIdx = 0;
+  for (let i = 1; i < STANDING_TIERS.length; i += 1) {
+    if (embassies >= STANDING_TIERS[i].minEmbassies) {
+      currentIdx = i;
+    } else {
+      break;
+    }
+  }
+  const current = STANDING_TIERS[currentIdx];
+  const nextTier = STANDING_TIERS[currentIdx + 1] ?? null;
+  return {
+    name: current.name,
+    embassies,
+    minEmbassies: current.minEmbassies,
+    nextTier,
+  };
+}
+
+/**
+ * Compute the scaled resource cost for the next Embassy with `polityId`.
+ */
+export function getEmbassyCost(polityId, count = 0) {
+  const polity = POLITIES[polityId];
+  if (!polity) {
+    throw new Error(`Unknown polity: ${polityId}`);
+  }
+  if (!Number.isInteger(count) || count < 0) {
+    throw new Error(`Invalid embassy count for ${polityId}: ${count}`);
+  }
+  const cost = {};
+  const mult = Math.pow(polity.embassyCostRatio, count);
+  const baseEntries = POLITY_EMBASSY_BASE_COST_ENTRIES[polityId];
+  for (let i = 0; i < baseEntries.length; i += 1) {
+    const [resourceId, baseAmount] = baseEntries[i];
+    cost[resourceId] = Math.ceil(baseAmount * mult);
+  }
+  return cost;
+}
+
+/**
+ * Compute the cap-limited maximum number of Embassies buildable for `polityId`.
+ */
+export function getEmbassyMaxCount(state, polityId, derived = null) {
+  const polity = POLITIES[polityId];
+  if (!polity) {
+    throw new Error(`Unknown polity: ${polityId}`);
+  }
+  const currentCaps = derived?.caps ?? getResourceCaps(state);
+  const baseEntries = POLITY_EMBASSY_BASE_COST_ENTRIES[polityId];
+  let hasBoundedCost = false;
+  for (let i = 0; i < baseEntries.length; i += 1) {
+    const [resourceId, baseAmount] = baseEntries[i];
+    if (baseAmount > 0 && Number.isFinite(currentCaps[resourceId])) {
+      hasBoundedCost = true;
+      break;
+    }
+  }
+  if (!hasBoundedCost) return null;
+
+  for (let count = 0; ; count += 1) {
+    const mult = Math.pow(polity.embassyCostRatio, count);
+    for (let i = 0; i < baseEntries.length; i += 1) {
+      const [resourceId, baseAmount] = baseEntries[i];
+      const cap = currentCaps[resourceId];
+      if (!Number.isFinite(cap)) continue;
+      if (Math.ceil(baseAmount * mult) > cap + EPSILON) {
+        return count;
+      }
+    }
+    if (polity.embassyCostRatio <= 1) {
+      return null;
+    }
+  }
+}
+
+/**
+ * Check whether an Embassy can currently be built for `polityId`.
+ */
+export function canBuildEmbassy(state, polityId) {
+  if (!isPolityDiscovered(state, polityId)) return false;
+  const embassies = Math.max(0, state?.diplomacy?.polities?.[polityId]?.embassies ?? 0);
+  return canAfford(state, getEmbassyCost(polityId, embassies));
+}
+
+/**
+ * Compute trade yield multiplier for `polityId` from Embassies, Trade Ships, Cartography, and Merchant Guilds.
+ */
+export function getTradeYieldMultiplier(state, polityId) {
+  const polity = POLITIES[polityId];
+  if (!polity) return 1;
+  const embassies = Math.max(0, state?.diplomacy?.polities?.[polityId]?.embassies ?? 0);
+  const ships = Math.max(0, state?.buildings?.tradeShip ?? 0);
+  const shipScale = polity.shipYieldScale ?? 1;
+  let mult =
+    1 +
+    embassies * EMBASSY_YIELD_BONUS_PER_LEVEL +
+    ships * TRADE_SHIP_BASE_YIELD_BONUS * shipScale;
+
+  for (let i = 0; i < TRADE_YIELD_TECHS.length; i += 1) {
+    const [techId, def] = TRADE_YIELD_TECHS[i];
+    if (state?.technologies?.[techId] === true) {
+      mult += def.tradeYieldBonus ?? 0;
+    }
+  }
+  for (let i = 0; i < BUILDING_TRADE_YIELD_UPGRADES.length; i += 1) {
+    const [upgradeId, def] = BUILDING_TRADE_YIELD_UPGRADES[i];
+    if (state?.upgrades?.[upgradeId] !== true) continue;
+    for (const [buildingId, perBuilding] of Object.entries(def.buildingTradeYieldBonus)) {
+      mult += (state?.buildings?.[buildingId] ?? 0) * perBuilding;
+    }
+  }
+  return roundResource(mult);
+}
+
+/**
+ * Compute deterministic per-trade yields for `polityId` including Embassy bonuses and Trade multipliers.
+ */
+export function getPolityTradeYields(state, polityId) {
+  const polity = POLITIES[polityId];
+  if (!polity) return {};
+  const embassies = Math.max(0, state?.diplomacy?.polities?.[polityId]?.embassies ?? 0);
+  const mult = getTradeYieldMultiplier(state, polityId);
+  const yields = {};
+  for (const [resourceId, baseAmount] of Object.entries(polity.tradeYields ?? {})) {
+    const embassyBonus = embassies >= 1 ? (polity.embassyBonusYields?.[resourceId] ?? 0) : 0;
+    yields[resourceId] = roundResource((baseAmount + embassyBonus) * mult);
+  }
+  if (embassies >= 1 && polity.embassyBonusYields) {
+    for (const [resourceId, bonusAmount] of Object.entries(polity.embassyBonusYields)) {
+      if (yields[resourceId] === undefined) {
+        yields[resourceId] = roundResource(bonusAmount * mult);
+      }
+    }
+  }
+  return yields;
+}
+
+/**
+ * Check whether `polityId` has storage room for at least one trade yield.
+ */
+export function hasTradeOutputRoom(state, polityId, derived = null) {
+  const polity = POLITIES[polityId];
+  if (!polity) return false;
+  const caps = derived?.caps ?? getResourceCaps(state);
+  const yields = derived?.polityTradeYields?.[polityId] ?? getPolityTradeYields(state, polityId);
+  for (const resourceId in yields) {
+    if (yields[resourceId] <= 0) continue;
+    const cap = caps[resourceId] ?? Infinity;
+    if (!Number.isFinite(cap)) {
+      return true;
+    }
+    if ((state.resources?.[resourceId] ?? 0) < cap - EPSILON) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Compute maximum number of bulk trades executable with `polityId`.
+ */
+export function getMaxTradeCount(state, polityId, derived = null) {
+  const polity = POLITIES[polityId];
+  if (!polity || !isPolityDiscovered(state, polityId)) return 0;
+  const caps = derived?.caps ?? getResourceCaps(state);
+  const yields = derived?.polityTradeYields?.[polityId] ?? getPolityTradeYields(state, polityId);
+  if (!hasTradeOutputRoom(state, polityId, { caps, polityTradeYields: { [polityId]: yields } })) {
+    return 0;
+  }
+
+  const costEntries = POLITY_TRADE_COST_ENTRIES[polityId];
+  let maxByInputs = Infinity;
+  for (let i = 0; i < costEntries.length; i += 1) {
+    const [resourceId, required] = costEntries[i];
+    if (required <= 0) continue;
+    const available = state.resources?.[resourceId] ?? 0;
+    maxByInputs = Math.min(maxByInputs, Math.floor((available + EPSILON) / required));
+  }
+  if (!Number.isFinite(maxByInputs) || maxByInputs <= 0) {
+    return 0;
+  }
+
+  let allOutputsCapped = true;
+  let maxByRoom = 0;
+  for (const resourceId in yields) {
+    const gain = yields[resourceId];
+    if (gain <= 0) continue;
+    const cap = caps[resourceId] ?? Infinity;
+    if (!Number.isFinite(cap)) {
+      allOutputsCapped = false;
+      break;
+    }
+    const current = state.resources?.[resourceId] ?? 0;
+    const room = Math.max(0, cap - current - EPSILON);
+    if (room > 0) {
+      maxByRoom = Math.max(maxByRoom, Math.ceil(room / gain));
+    }
+  }
+
+  return allOutputsCapped ? Math.min(maxByInputs, maxByRoom) : maxByInputs;
+}
+
+/**
+ * Check whether `polityId` is discovered, affordable, and has storage room for trade yields.
+ */
+export function canTradePolity(state, polityId, derived = null) {
+  return getMaxTradeCount(state, polityId, derived) > 0;
 }

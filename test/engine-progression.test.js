@@ -12,19 +12,24 @@ import {
   MIN_MORALE,
   MORALE_PENALTY_REDUCTION_SOFT_CAP,
   OVERPOPULATION_FREE_SETTLERS,
+  POLITIES,
   RECIPES,
   RESOURCES,
   SETTLER_FOOD_UPKEEP_PER_SECOND,
+  TECH_COST_DISCOUNT_SOFT_CAP,
   TECHNOLOGIES,
   TICKS_PER_SECOND,
   UPGRADES,
 } from '../src/engine/definitions.js';
 import {
   canAfford,
+  canBuildEmbassy,
   canBuyUpgrade,
   canCraftRecipe,
+  canDiscoverPolity,
   canLaunchExpedition,
   canResearchTech,
+  canTradePolity,
   computeAutoplayActiveBuildingTargets,
   computeAutoplayJobTargets,
   createDefaultAutoplay,
@@ -35,6 +40,7 @@ import {
   getAutoplayRecipeThresholdCost,
   getAutoplaySummary,
   getAssignedWorkers,
+  getBuildingCapacityLimit,
   getBuildingCost,
   getBuildingMaxCount,
   getBuildingMaxProgress,
@@ -42,32 +48,47 @@ import {
   getCompendiumScienceCapDetails,
   getCostProgress,
   getCraftMultiplier,
+  getEmbassyCost,
   getExpeditionYields,
   getFoodUpkeepReduction,
   getGameClock,
+  getHarborShipCapacityPerUnit,
   getIdleSettlers,
   getJobMultipliers,
   getLuxuryUpkeepReduction,
   getMaxCraftCount,
   getMaxSustainableActiveBuildings,
+  getMaxTradeCount,
   getMorale,
+  getPolityStanding,
+  getPolityTradeYields,
   getPopulation,
   getRecipeInputs,
   getRecipeOutputs,
   getResourceCaps,
   getResourceMultipliers,
   getResourceRates,
+  getSettlementEra,
   getSettlerFoodUpkeepPerSecond,
+  getShipHarborStorageBonus,
+  getTechCost,
+  getTechCostDiscount,
   getTimeToAfford,
   getTimeToCapSeconds,
   getTimeToEmptySeconds,
   getTimeToMaxBuilding,
+  getTradeYieldMultiplier,
   hasBuildingOutputRoom,
   hasExpeditionOutputRoom,
   hasRecipeOutputRoom,
+  hasTradeOutputRoom,
+  isBuildingAtCapacity,
   isBuildingUnlocked,
+  isDiplomacyUnlocked,
   isExpeditionUnlocked,
   isJobUnlocked,
+  isPolityDiscovered,
+  isPolityUnlocked,
   isRecipeUnlocked,
   isTechResearched,
   isTechUnlocked,
@@ -332,6 +353,10 @@ test('Scholar requires 1 Library, produces Science boosted by Library multiplier
     compendium: 1,
     megalith: 1,
     antiquities: 1,
+    titanium: 1,
+    blueprint: 1,
+    spices: 1,
+    silk: 1,
   });
 
   const rates = getResourceRates(twoLibraries);
@@ -402,6 +427,10 @@ test('Barn scales 50 * 1.75^n, expands Food (+2500) and Wood (+200) caps, and li
     compendium: Infinity,
     megalith: Infinity,
     antiquities: Infinity,
+    titanium: 25,
+    blueprint: Infinity,
+    spices: Infinity,
+    silk: Infinity,
   });
   // Hut costs at n=6,7: 320, 640 -> wood cap 400 allows 7 huts
   assert.equal(getBuildingMaxCount(oneBarn, 'hut'), 7);
@@ -439,6 +468,10 @@ test('Barn scales 50 * 1.75^n, expands Food (+2500) and Wood (+200) caps, and li
     compendium: Infinity,
     megalith: Infinity,
     antiquities: Infinity,
+    titanium: 25,
+    blueprint: Infinity,
+    spices: Infinity,
+    silk: Infinity,
   });
   // Hut costs at n=8,9: 1280, 2560 -> wood cap 1400 allows 9 huts
   assert.equal(getBuildingMaxCount(sixBarns, 'hut'), 9);
@@ -1383,6 +1416,7 @@ test('Workshop crafting recipes unlock properly and support bulk crafting capped
       machinery: true,
       writing: true,
       philosophy: true,
+      navigation: true,
     },
     upgrades: {
       ...base.upgrades,
@@ -1953,4 +1987,195 @@ test('Steel, Machinery, Gear, Steel Axe, Crossbow, and Steel Armor progression a
   const yields = getExpeditionYields(afterUpgrades.state, 'sendHunters');
   // 1 + 1.0 (bolas) + 2.0 (huntingArmor) + 3.0 (steelArmor) = 7.0x
   assert.deepEqual(yields, { furs: 210, ivory: 70, whiteStags: 0.35 });
+});
+
+test('Wave 2 Diplomacy, Polities, Harbors, Trade Ships, Cartography, Blueprints, Spices/Silk, and Titanium upgrades work accurately', () => {
+  const base = createInitialState();
+  assert.equal(isDiplomacyUnlocked(base), false);
+
+  const preNav = {
+    ...base,
+    resources: {
+      ...base.resources,
+      food: 5000,
+      wood: 2000,
+      minerals: 2000,
+      iron: 500,
+      coal: 300,
+      gold: 550,
+      culture: 1500,
+      science: 90000,
+      ivory: 500,
+      parchment: 30,
+      manuscript: 80,
+      compendium: 300,
+      beam: 100,
+      scaffold: 50,
+      plate: 200,
+      steel: 50,
+      gear: 20,
+    },
+    buildings: {
+      ...base.buildings,
+      gardenPlot: 5,
+      hut: 3, // 6 settlers
+      library: 100,
+      academy: 100,
+      barn: 10,
+      workshop: 2, // 1.12x craft
+      amphitheatre: 16,
+      tradepost: 20,
+      smelter: 1,
+    },
+    technologies: {
+      ...base.technologies,
+      agriculture: true,
+      mining: true,
+      metalWorking: true,
+      mathematics: true,
+      construction: true,
+      engineering: true,
+      machinery: true,
+      writing: true,
+      currency: true,
+      philosophy: true,
+    },
+    upgrades: {
+      ...base.upgrades,
+      goldOre: true,
+      steelAxe: true,
+    },
+  };
+
+  // Currency + Tradepost unlocks Riverland Agrarians & Mountain Clans immediately
+  assert.equal(isDiplomacyUnlocked(preNav), true);
+  assert.equal(isPolityUnlocked(preNav, 'riverlandAgrarians'), true);
+  assert.equal(isPolityUnlocked(preNav, 'mountainClans'), true);
+  assert.equal(isPolityUnlocked(preNav, 'caravanConfederacy'), false);
+  assert.equal(isPolityUnlocked(preNav, 'scholarRepublic'), false);
+  assert.equal(isPolityUnlocked(preNav, 'maritimeLeague'), false);
+  assert.equal(canDiscoverPolity(preNav, 'riverlandAgrarians'), true);
+
+  // Discover Mountain Clans and build 1 Embassy
+  let res = tick(preNav, [{ type: 'DISCOVER_POLITY', polityId: 'mountainClans' }]);
+  assert.equal(isPolityDiscovered(res.state, 'mountainClans'), true);
+  assert.equal(res.events[0].type, 'POLITY_DISCOVERED');
+  assert.equal(getPolityStanding(res.state, 'mountainClans').name, 'Contact');
+
+  // Base Mountain Clans yields without embassy: 450 minerals, 40 iron, 15 coal, 0.5 titanium
+  assert.deepEqual(getPolityTradeYields(res.state, 'mountainClans'), {
+    minerals: 450,
+    iron: 40,
+    coal: 15,
+    titanium: 0.5,
+  });
+
+  // Build Embassy -> Cordial standing, +10% yields and +1 Titanium base bonus -> (0.5 + 1) * 1.1 = 1.65 titanium
+  assert.equal(canBuildEmbassy(res.state, 'mountainClans'), true);
+  assert.deepEqual(getEmbassyCost('mountainClans', 0), POLITIES.mountainClans.embassyBaseCost);
+  res = tick(res.state, [{ type: 'BUILD_EMBASSY', polityId: 'mountainClans' }]);
+  assert.equal(res.state.diplomacy.polities.mountainClans.embassies, 1);
+  assert.equal(getPolityStanding(res.state, 'mountainClans').name, 'Cordial');
+  assert.equal(getPolityTradeYields(res.state, 'mountainClans').titanium, 1.65);
+
+  // Research Civil Service + Navigation -> unlocks Harbor, Trade Ship, Titanium, Blueprint, Maritime League, Era V
+  res = tick(res.state, [
+    { type: 'RESEARCH_TECH', techId: 'civilService' },
+    { type: 'RESEARCH_TECH', techId: 'navigation' },
+  ]);
+  assert.equal(res.state.technologies.civilService, true);
+  assert.equal(res.state.technologies.navigation, true);
+  assert.equal(getSettlementEra(res.state).id, 'era5');
+  assert.equal(isBuildingUnlocked(res.state, 'harbor'), true);
+  assert.equal(isBuildingUnlocked(res.state, 'tradeShip'), false);
+  assert.equal(isRecipeUnlocked(res.state, 'craftBlueprint'), true);
+  assert.equal(isPolityUnlocked(res.state, 'caravanConfederacy'), true);
+  assert.equal(isPolityUnlocked(res.state, 'scholarRepublic'), true);
+
+  // Build 1 Harbor -> ship capacity 3, expands Titanium cap (+50 -> 75), unlocks Trade Ship & Maritime League
+  res = tick(res.state, [{ type: 'BUY_BUILDING', buildingId: 'harbor' }]);
+  assert.equal(res.state.buildings.harbor, 1);
+  assert.equal(getHarborShipCapacityPerUnit(res.state), 3);
+  assert.equal(getBuildingCapacityLimit(res.state, 'tradeShip'), 3);
+  assert.equal(getBuildingMaxCount(res.state, 'tradeShip'), 3);
+  assert.equal(isBuildingUnlocked(res.state, 'tradeShip'), true);
+  assert.equal(isPolityUnlocked(res.state, 'maritimeLeague'), true);
+  assert.equal(getResourceCaps(res.state).titanium, 75);
+
+  // Build 3 Trade Ships (hits berth cap) -> 4th rejected
+  res = tick(res.state, [
+    { type: 'BUY_BUILDING', buildingId: 'tradeShip' },
+    { type: 'BUY_BUILDING', buildingId: 'tradeShip' },
+    { type: 'BUY_BUILDING', buildingId: 'tradeShip' },
+    { type: 'BUY_BUILDING', buildingId: 'tradeShip' },
+  ]);
+  assert.equal(res.state.buildings.tradeShip, 3);
+  assert.equal(isBuildingAtCapacity(res.state, 'tradeShip'), true);
+  assert.equal(getShipHarborStorageBonus(res.state), 0.05);
+  // Harbor storage multiplier = 1 + 3*0.05 = 1.15 -> Harbor titanium bonus 50 * 1.15 = 57.5 -> total 82.5
+  assert.equal(getResourceCaps(res.state).titanium, 82.5);
+
+  // Discover Scholar-Republic & build 2 Embassies -> -4% Tech Science cost
+  res = tick(res.state, [{ type: 'DISCOVER_POLITY', polityId: 'scholarRepublic' }]);
+  res = tick(res.state, [
+    { type: 'BUILD_EMBASSY', polityId: 'scholarRepublic' },
+    { type: 'BUILD_EMBASSY', polityId: 'scholarRepublic' },
+  ]);
+  assert.equal(getTechCostDiscount(res.state), 0.04);
+  assert.equal(getTechCost(res.state, 'cartography').science, Math.ceil(4500 * 0.96));
+
+  // Craft Blueprint (10 compendium + 2500 science -> 1.12 blueprint) & trade with Maritime League (shipYieldScale=2)
+  res = tick(res.state, [
+    { type: 'DISCOVER_POLITY', polityId: 'maritimeLeague' },
+    { type: 'BUY_UPGRADE', upgradeId: 'merchantGuilds' },
+    { type: 'CRAFT_RECIPE', recipeId: 'craftBlueprint', count: 2 },
+  ]);
+  assert.equal(res.state.resources.blueprint, 2.24);
+  // Maritime League multiplier: 1 + 3*0.05*2 (ships) + 20*0.04 (merchantGuilds tradepost=20) = 2.1
+  assert.equal(getTradeYieldMultiplier(res.state, 'maritimeLeague'), 2.1);
+  res = tick(res.state, [{ type: 'TRADE_POLITY', polityId: 'maritimeLeague', count: 6 }]);
+  assert.equal(res.state.diplomacy.polities.maritimeLeague.trades, 6);
+  assert.ok(res.state.resources.titanium >= 65);
+  assert.ok(res.state.resources.blueprint >= 8);
+
+  // Research Cartography -> +20% trade yields & unlocks Cargo Holds, Titanium Tools, Alloyed Axes
+  res = tick(res.state, [{ type: 'RESEARCH_TECH', techId: 'cartography' }]);
+  assert.equal(res.state.technologies.cartography, true);
+  res = tick(res.state, [{ type: 'CRAFT_RECIPE', recipeId: 'craftBlueprint', count: 16 }]);
+  res = tick(res.state, [
+    { type: 'BUY_UPGRADE', upgradeId: 'cargoHolds' },
+    { type: 'BUY_UPGRADE', upgradeId: 'titaniumTools' },
+    { type: 'BUY_UPGRADE', upgradeId: 'alloyedAxes' },
+  ]);
+  assert.equal(getHarborShipCapacityPerUnit(res.state), 5);
+  assert.equal(getBuildingCapacityLimit(res.state, 'tradeShip'), 5);
+  assert.equal(getShipHarborStorageBonus(res.state), 0.08);
+  assert.equal(getJobMultipliers(res.state).miner, 1.5);
+  assert.equal(getJobMultipliers(res.state).woodcutter, 2.1);
+
+  // Caravan Confederacy -> Spices & Silk luxury morale + upkeep
+  res = tick(res.state, [{ type: 'DISCOVER_POLITY', polityId: 'caravanConfederacy' }]);
+  assert.equal(canTradePolity(res.state, 'caravanConfederacy'), true);
+  assert.equal(hasTradeOutputRoom(res.state, 'caravanConfederacy'), true);
+  assert.ok(getMaxTradeCount(res.state, 'caravanConfederacy') >= 1);
+  res = tick(res.state, [{ type: 'TRADE_POLITY', polityId: 'caravanConfederacy', count: 1 }]);
+  assert.ok(res.state.resources.spices > 0);
+  assert.ok(res.state.resources.silk > 0);
+  // 6 settlers without amphitheatres -> -0.02 overpop penalty + 0.1 ivory + 0.1 spices + 0.1 silk = 1.28 morale
+  assert.equal(
+    getMorale({ ...res.state, buildings: { ...res.state.buildings, amphitheatre: 0 } }),
+    1.28,
+  );
+  // Tech discount soft cap at 25%
+  const cappedDiscountState = {
+    ...res.state,
+    diplomacy: {
+      ...res.state.diplomacy,
+      polities: {
+        ...res.state.diplomacy.polities,
+        scholarRepublic: { discovered: true, embassies: 20, trades: 0 },
+      },
+    },
+  };
+  assert.equal(getTechCostDiscount(cappedDiscountState), TECH_COST_DISCOUNT_SOFT_CAP);
 });

@@ -14,6 +14,7 @@ import {
   MIN_MORALE,
   MORALE_PENALTY_REDUCTION_SOFT_CAP,
   OVERPOPULATION_FREE_SETTLERS,
+  POLITIES,
   RECIPES,
   RESOURCES,
   SETTLER_FOOD_UPKEEP_PER_SECOND,
@@ -110,6 +111,9 @@ test('fastForward handles zero, negative, and invalid ticks without mutating inp
       festivals: 0,
       consecrations: 0,
       devotionGained: 0,
+      polities: [],
+      embassies: {},
+      trades: {},
     });
   }
   assert.deepEqual(initial, snapshot);
@@ -312,6 +316,19 @@ test('fastForward simulates 365 days at 100x speed with all autoplay enabled qui
   assert.ok(Object.keys(UPGRADES).every((id) => ff.state.upgrades[id] === true));
   assert.ok(Object.keys(DOCTRINES).every((id) => ff.state.faith.tenets[id] === true));
   assert.ok(Object.keys(BUILDINGS).every((id) => (ff.state.buildings[id] ?? 0) >= 1));
+  assert.ok(ff.state.buildings.harbor >= 1);
+  assert.ok(ff.state.buildings.tradeShip >= 1);
+  assert.ok(ff.state.resources.titanium > 0);
+  assert.ok(ff.state.resources.blueprint > 0);
+  assert.ok(ff.state.resources.spices > 0);
+  assert.ok(ff.state.resources.silk > 0);
+  for (const polityId of Object.keys(POLITIES)) {
+    assert.equal(ff.state.diplomacy.polities[polityId].discovered, true, `${polityId} discovered`);
+    assert.ok(ff.state.diplomacy.polities[polityId].embassies >= 1, `${polityId} embassies >= 1`);
+  }
+  assert.ok(ff.state.diplomacy.polities.caravanConfederacy.trades > 0);
+  assert.ok(ff.state.diplomacy.polities.scholarRepublic.trades > 0);
+  assert.ok(ff.state.diplomacy.polities.maritimeLeague.trades > 0);
   assert.ok(ff.summary.festivals > 0);
   assert.ok(ff.summary.consecrations > 0);
   assert.ok(ff.state.resources.coal >= 0);
@@ -1093,6 +1110,130 @@ test('fastForward matches stepTicks bit-for-bit across active seasons, weather s
       ref.state.resources[r] ?? 0,
       `resource ${r} mismatch`,
       { absTol: 1, relTol: 0.01 },
+    );
+  }
+});
+
+test('fastForward matches stepTicks across Wave 2 envoy discovery, embassies, multi-polity trades, trade ships, and blueprint crafting', () => {
+  const base = createInitialState();
+  const start = {
+    ...base,
+    resources: {
+      ...base.resources,
+      food: 1500,
+      wood: 800,
+      minerals: 800,
+      iron: 400,
+      coal: 250,
+      gold: 240,
+      ivory: 120,
+      culture: 800,
+      science: 1500,
+      stamina: 0,
+      scaffold: 30,
+      plate: 60,
+      parchment: 30,
+      manuscript: 40,
+      compendium: 40,
+    },
+    buildings: {
+      ...base.buildings,
+      gardenPlot: 14,
+      hut: 6, // 12 settlers
+      library: 8,
+      academy: 6,
+      barn: 12,
+      warehouse: 4,
+      workshop: 3,
+      amphitheatre: 8,
+      tradepost: 10, // gold cap 260
+      harbor: 2,
+      mine: 6,
+      smelter: 6,
+    },
+    activeBuildings: {
+      smelter: 6,
+    },
+    jobs: {
+      woodcutter: 2,
+      scholar: 2,
+      farmer: 2,
+      hunter: 3,
+      miner: 3,
+      priest: 0,
+    },
+    technologies: {
+      ...base.technologies,
+      agriculture: true,
+      archery: true,
+      mining: true,
+      metalWorking: true,
+      mathematics: true,
+      construction: true,
+      engineering: true,
+      writing: true,
+      currency: true,
+      philosophy: true,
+      civilService: true,
+      navigation: true,
+    },
+    upgrades: {
+      ...base.upgrades,
+      goldOre: true,
+      coalFurnace: true,
+      bolas: true,
+    },
+  };
+
+  const autoplay = {
+    ...createDefaultAutoplay(false),
+    buildings: { tradeShip: true },
+    jobs: { woodcutter: true, scholar: true, farmer: true, hunter: true, miner: true },
+    activeBuildings: { smelter: true },
+    expeditions: { sendHunters: true },
+    recipes: { craftManuscript: true, craftCompendium: true, craftBlueprint: true },
+    diplomacy: {
+      caravanConfederacy: true,
+      scholarRepublic: true,
+      maritimeLeague: true,
+    },
+    embassies: {
+      caravanConfederacy: true,
+      scholarRepublic: true,
+      maritimeLeague: true,
+    },
+    trades: {
+      caravanConfederacy: true,
+      scholarRepublic: true,
+      maritimeLeague: true,
+    },
+  };
+
+  const totalTicks = 8_000;
+  const ref = stepTicks(start, totalTicks, [], autoplay);
+  const ff = fastForward(start, totalTicks, autoplay);
+
+  assert.equal(ff.state.tick, ref.state.tick);
+  assert.deepEqual(ff.state.buildings, ref.state.buildings);
+  assert.ok(ff.state.buildings.tradeShip >= 1);
+  for (const id of ['caravanConfederacy', 'scholarRepublic', 'maritimeLeague']) {
+    assert.equal(ff.state.diplomacy.polities[id].discovered, true);
+    assert.equal(
+      ff.state.diplomacy.polities[id].embassies,
+      ref.state.diplomacy.polities[id].embassies,
+      `${id} embassies parity`,
+    );
+    assert.ok(
+      Math.abs(ff.state.diplomacy.polities[id].trades - ref.state.diplomacy.polities[id].trades) <= 2,
+      `${id} trades ff=${ff.state.diplomacy.polities[id].trades} vs ref=${ref.state.diplomacy.polities[id].trades}`,
+    );
+  }
+  for (const r of ['gold', 'titanium', 'blueprint', 'spices', 'silk']) {
+    assertCloseResource(
+      ff.state.resources[r] ?? 0,
+      ref.state.resources[r] ?? 0,
+      `wave2 ${r}`,
+      { absTol: 15, relTol: 0.15 },
     );
   }
 });

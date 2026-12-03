@@ -365,6 +365,9 @@ test('fastForward advances all timelines using each timeline speed and autoplay 
   assert.equal(r1.ticksSimulated, baseTicks60s);
   assert.equal(r1.simulatedSeconds, 60);
   assert.ok(r1.buildings.gardenPlot >= 1);
+  assert.deepEqual(r1.polities, []);
+  assert.deepEqual(r1.embassies, {});
+  assert.deepEqual(r1.trades, {});
   assert.equal(res.snapshot.timelines[0].state.tick, beforeT1Tick + baseTicks60s);
 
   assert.equal(r2.speed, 100);

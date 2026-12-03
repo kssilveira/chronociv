@@ -9,7 +9,9 @@ import {
   getBuildingEffectMultiplier,
   getBuildingProductionPerSecond,
   getBuildingStorageMultiplier,
+  getHarborShipCapacityPerUnit,
   getSettlerFoodUpkeepPerSecond,
+  getShipHarborStorageBonus,
   hasBuildingOutputRoom,
   isRequirementMet,
 } from '../engine/simulation.js';
@@ -224,6 +226,23 @@ export function formatBuildingEffect(def, state = null, rates = null, caps = nul
   }
   if (def.moraleBonus) {
     parts.push(`+${preciseAmountFormatter.format(def.moraleBonus * 100)}% Morale`);
+  }
+  if (def.shipCapacity) {
+    const shipCap = state ? getHarborShipCapacityPerUnit(state) : def.shipCapacity;
+    parts.push(`+${integerFormatter.format(shipCap)} Ship capacity`);
+  }
+  if (def.harborStorageBonus) {
+    const harborBonus = state ? getShipHarborStorageBonus(state) : def.harborStorageBonus;
+    parts.push(`+${preciseAmountFormatter.format(harborBonus * 100)}% Harbor storage`);
+  }
+  if (def.tradeYieldBonus) {
+    parts.push(`+${preciseAmountFormatter.format(def.tradeYieldBonus * 100)}% Trade yields`);
+  }
+  if (def.id === 'tradepost' && state?.upgrades?.merchantGuilds === true) {
+    const bonus = UPGRADES.merchantGuilds?.buildingTradeYieldBonus?.tradepost ?? 0;
+    if (bonus > 0) {
+      parts.push(`+${preciseAmountFormatter.format(bonus * 100)}% Trade yields`);
+    }
   }
   if (def.housing) {
     const label = def.housing === 1 ? 'Settler' : 'Settlers';

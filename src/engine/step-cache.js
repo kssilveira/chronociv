@@ -1,6 +1,7 @@
 import {
   applyPendingFestivalReserve,
   buildRecipeThresholds,
+  buildTradeThresholds,
   getAutoplayFestivalThresholdCost,
   getAutoplayRecipeInputReserves,
   getAutoplayUnlockReserves,
@@ -14,12 +15,15 @@ import {
   getBuildingProductionPerSecond,
   getCraftMultiplier,
   getDevotionTier,
+  getEmbassyCost,
+  getPolityTradeYields,
   getRecipeInputs,
   getRecipeOutputs,
   getResourceCaps,
   getResourceMultipliers,
   getResourceRates,
   getSeasonalFoodContext,
+  isBuildingAtCapacity,
   isBuildingUnlocked,
   isDoctrineAdopted,
   isDoctrineUnlocked,
@@ -28,6 +32,8 @@ import {
   isFestivalActive,
   isFestivalUnlocked,
   isJobUnlocked,
+  isPolityDiscovered,
+  isPolityUnlocked,
   isRecipeUnlocked,
   isTechResearched,
   isTechUnlocked,
@@ -35,17 +41,20 @@ import {
   isUpgradeUnlocked,
 } from './derived.js';
 import {
+  AUTOPLAY_POLITY_IDS,
   AUTOPLAY_RECIPE_IDS,
   BUILDING_IDS,
   CRAFTED_INPUT_RECIPE_IDS,
   DOCTRINE_IDS,
   EXPEDITION_IDS,
   JOB_IDS,
+  POLITY_IDS,
   RECIPE_IDS,
   RESOURCE_GATED_BUILDINGS,
   RESOURCE_GATED_BUILDING_SET,
   RESOURCE_GATED_DOCTRINE_SET,
   RESOURCE_GATED_EXPEDITION_SET,
+  RESOURCE_GATED_POLITY_SET,
   RESOURCE_GATED_RECIPE_SET,
   RESOURCE_GATED_TECH_SET,
   RESOURCE_GATED_UPGRADE_SET,
@@ -99,6 +108,12 @@ export function createStepCache(autoplay) {
       typeof autoplay.recipes === 'object' &&
       RECIPE_IDS.some((id) => autoplay.recipes[id] === true),
   );
+  const hasEnabledTrades = Boolean(
+    autoplay?.trades &&
+      typeof autoplay.trades === 'object' &&
+      POLITY_IDS.some((id) => autoplay.trades[id] === true),
+  );
+  const hasTradeOrRecipe = hasEnabledRecipes || hasEnabledTrades;
   const hasAutoFestivalConfig = autoplay?.civic?.holdFestival === true;
 
   let structureDirty = true;
@@ -110,6 +125,9 @@ export function createStepCache(autoplay) {
   let recipeReserves = null;
   let festivalThreshold = null;
   let buildingCosts = null;
+  let embassyCosts = null;
+  let polityTradeYields = null;
+  let tradeThresholds = null;
   let buildingProd = null;
   let recipeInputs = null;
   let recipeOutputs = null;
@@ -121,7 +139,10 @@ export function createStepCache(autoplay) {
   let pendingAutoTechs = [];
   let pendingAutoUpgrades = [];
   let pendingAutoDoctrines = [];
+  let pendingAutoPolities = [];
   let enabledAutoBuildings = [];
+  let enabledAutoEmbassies = [];
+  let enabledAutoTrades = [];
   let enabledAutoRecipes = [];
   let enabledAutoExpeditions = [];
   let hasAutoJobs = false;
@@ -182,15 +203,50 @@ export function createStepCache(autoplay) {
       }
     }
 
+    pendingAutoPolities = [];
+    if (autoplay?.diplomacy && typeof autoplay.diplomacy === 'object') {
+      for (let i = 0; i < POLITY_IDS.length; i += 1) {
+        const id = POLITY_IDS[i];
+        if (
+          autoplay.diplomacy[id] === true &&
+          !isPolityDiscovered(state, id) &&
+          (RESOURCE_GATED_POLITY_SET.has(id) || isPolityUnlocked(state, id))
+        ) {
+          pendingAutoPolities.push(id);
+        }
+      }
+    }
+
     enabledAutoBuildings = [];
     if (autoplay?.buildings && typeof autoplay.buildings === 'object') {
       for (let i = 0; i < BUILDING_IDS.length; i += 1) {
         const id = BUILDING_IDS[i];
         if (
           autoplay.buildings[id] === true &&
+          !isBuildingAtCapacity(state, id) &&
           (RESOURCE_GATED_BUILDING_SET.has(id) || isBuildingUnlocked(state, id))
         ) {
           enabledAutoBuildings.push(id);
+        }
+      }
+    }
+
+    enabledAutoEmbassies = [];
+    if (autoplay?.embassies && typeof autoplay.embassies === 'object') {
+      for (let i = 0; i < POLITY_IDS.length; i += 1) {
+        const id = POLITY_IDS[i];
+        if (autoplay.embassies[id] === true && isPolityDiscovered(state, id)) {
+          enabledAutoEmbassies.push(id);
+        }
+      }
+    }
+
+    enabledAutoTrades = [];
+    if (autoplay?.trades && typeof autoplay.trades === 'object') {
+      for (let i = 0; i < AUTOPLAY_POLITY_IDS.length; i += 1) {
+        const id = AUTOPLAY_POLITY_IDS[i];
+        if (autoplay.trades[id] === true && isPolityDiscovered(state, id)) {
+          enabledAutoTrades.push(id);
         }
       }
     }
@@ -271,6 +327,15 @@ export function createStepCache(autoplay) {
         buildingCosts[bId] = getBuildingCost(bId, state.buildings?.[bId] ?? 0, state);
       }
 
+      embassyCosts = {};
+      polityTradeYields = {};
+      for (let i = 0; i < POLITY_IDS.length; i += 1) {
+        const pId = POLITY_IDS[i];
+        const embassies = Math.max(0, state.diplomacy?.polities?.[pId]?.embassies ?? 0);
+        embassyCosts[pId] = getEmbassyCost(pId, embassies);
+        polityTradeYields[pId] = getPolityTradeYields(state, pId);
+      }
+
       buildingProd = {};
       for (let i = 0; i < TOGGLEABLE_BUILDING_IDS.length; i += 1) {
         const bId = TOGGLEABLE_BUILDING_IDS[i];
@@ -293,14 +358,14 @@ export function createStepCache(autoplay) {
 
       resourceGatedUnlockMask = computeResourceGatedUnlockMask(state);
 
-      if (hasEnabledRecipes || (hasAutoFestivalConfig && isFestivalUnlocked(state))) {
+      if (hasTradeOrRecipe || (hasAutoFestivalConfig && isFestivalUnlocked(state))) {
         unlockReserves = getAutoplayUnlockReserves(state, caps);
       } else {
         unlockReserves = null;
       }
 
-      if (hasEnabledRecipes) {
-        reserves = getAutoplayRecipeInputReserves(state, caps, { buildingCosts });
+      if (hasTradeOrRecipe) {
+        reserves = getAutoplayRecipeInputReserves(state, caps, { buildingCosts, embassyCosts });
       } else {
         reserves = null;
       }
@@ -313,7 +378,7 @@ export function createStepCache(autoplay) {
         festivalThreshold = null;
       }
 
-      if (hasEnabledRecipes) {
+      if (hasTradeOrRecipe) {
         recipeReserves = applyPendingFestivalReserve(
           state,
           autoplay,
@@ -321,6 +386,17 @@ export function createStepCache(autoplay) {
           reserves,
           festivalThreshold,
         );
+      } else {
+        recipeReserves = null;
+      }
+
+      if (hasEnabledTrades) {
+        tradeThresholds = buildTradeThresholds(state, caps, recipeReserves);
+      } else {
+        tradeThresholds = null;
+      }
+
+      if (hasEnabledRecipes) {
         recipeInputs = {};
         recipeOutputs = {};
         const craftDerived = { craftMultiplier };
@@ -340,7 +416,6 @@ export function createStepCache(autoplay) {
         );
       } else {
         craftedDemandMask = 0;
-        recipeReserves = null;
         recipeInputs = null;
         recipeOutputs = null;
         recipeThresholds = null;
@@ -354,21 +429,21 @@ export function createStepCache(autoplay) {
       negativeRateBlocked = {};
       prevStepRates = null;
       structureDirty = false;
-    } else if (hasEnabledRecipes || hasAutoFestival) {
+    } else if (hasTradeOrRecipe || hasAutoFestival) {
       const nextMask = computeResourceGatedUnlockMask(state);
       const nextDemandMask = hasEnabledRecipes ? computeCraftedDemandMask(state, reserves) : 0;
       if (nextMask !== resourceGatedUnlockMask) {
         resourceGatedUnlockMask = nextMask;
         unlockReserves = getAutoplayUnlockReserves(state, caps);
-        if (hasEnabledRecipes) {
-          reserves = getAutoplayRecipeInputReserves(state, caps, { buildingCosts });
+        if (hasTradeOrRecipe) {
+          reserves = getAutoplayRecipeInputReserves(state, caps, { buildingCosts, embassyCosts });
         }
         if (hasAutoFestivalConfig && isFestivalUnlocked(state)) {
           festivalThreshold = getAutoplayFestivalThresholdCost(state, caps, unlockReserves, {
             buildingCosts,
           });
         }
-        if (hasEnabledRecipes) {
+        if (hasTradeOrRecipe) {
           recipeReserves = applyPendingFestivalReserve(
             state,
             autoplay,
@@ -376,6 +451,11 @@ export function createStepCache(autoplay) {
             reserves,
             festivalThreshold,
           );
+        }
+        if (hasEnabledTrades) {
+          tradeThresholds = buildTradeThresholds(state, caps, recipeReserves);
+        }
+        if (hasEnabledRecipes) {
           craftedDemandMask = computeCraftedDemandMask(state, reserves);
           recipeThresholds = buildRecipeThresholds(
             state,
@@ -445,6 +525,9 @@ export function createStepCache(autoplay) {
       festivalActive,
       devotionTier,
       buildingCosts,
+      embassyCosts,
+      polityTradeYields,
+      tradeThresholds,
       buildingProd,
       recipeInputs,
       recipeOutputs,
@@ -455,7 +538,10 @@ export function createStepCache(autoplay) {
       pendingAutoTechs,
       pendingAutoUpgrades,
       pendingAutoDoctrines,
+      pendingAutoPolities,
       enabledAutoBuildings,
+      enabledAutoEmbassies,
+      enabledAutoTrades,
       enabledAutoRecipes,
       enabledAutoExpeditions,
       hasAutoJobs,
@@ -475,7 +561,7 @@ export function createStepCache(autoplay) {
 
   function refreshCaps(state) {
     caps = getResourceCaps(state);
-    if (hasEnabledRecipes || (hasAutoFestivalConfig && isFestivalUnlocked(state))) {
+    if (hasTradeOrRecipe || (hasAutoFestivalConfig && isFestivalUnlocked(state))) {
       unlockReserves = getAutoplayUnlockReserves(state, caps);
     }
     if (hasAutoFestivalConfig && isFestivalUnlocked(state)) {
@@ -483,8 +569,8 @@ export function createStepCache(autoplay) {
         buildingCosts,
       });
     }
-    if (hasEnabledRecipes) {
-      reserves = getAutoplayRecipeInputReserves(state, caps, { buildingCosts });
+    if (hasTradeOrRecipe) {
+      reserves = getAutoplayRecipeInputReserves(state, caps, { buildingCosts, embassyCosts });
       recipeReserves = applyPendingFestivalReserve(
         state,
         autoplay,
@@ -492,6 +578,11 @@ export function createStepCache(autoplay) {
         reserves,
         festivalThreshold,
       );
+    }
+    if (hasEnabledTrades) {
+      tradeThresholds = buildTradeThresholds(state, caps, recipeReserves);
+    }
+    if (hasEnabledRecipes) {
       craftedDemandMask = computeCraftedDemandMask(state, reserves);
       recipeThresholds = buildRecipeThresholds(
         state,

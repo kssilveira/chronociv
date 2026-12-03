@@ -48,6 +48,7 @@ import { createIndustryView } from './views/industry-view.js';
 import { createResearchView } from './views/research-view.js';
 import { createResourcesSidebar } from './views/resources-sidebar.js';
 import { createSettlementView } from './views/settlement-view.js';
+import { createTradeView } from './views/trade-view.js';
 
 const QUICK_NAV_ITEMS = [
   {
@@ -80,6 +81,14 @@ const QUICK_NAV_ITEMS = [
     collapsibleIds: ['research'],
     isDomain: true,
     lockedByDefault: false,
+  },
+  {
+    id: 'trade',
+    label: 'Trade',
+    targetId: 'section-trade',
+    collapsibleIds: ['maritime', 'diplomacy'],
+    isDomain: true,
+    lockedByDefault: true,
   },
   {
     id: 'faith',
@@ -132,6 +141,12 @@ export function mountUI(
     onToggleAutoConsecrateFaith,
     onAdoptDoctrine,
     onToggleAutoDoctrine,
+    onDiscoverPolity,
+    onToggleAutoPolity,
+    onBuildEmbassy,
+    onToggleAutoEmbassy,
+    onTradePolity,
+    onToggleAutoTrade,
     onToggleAllAuto,
     onToggleHideLockedOrMax,
     onSetCollapsedSections,
@@ -752,6 +767,19 @@ export function mountUI(
     onToggleAutoTech,
   });
 
+  const tradeView = createTradeView({
+    createCollapsibleHeader,
+    registerCollapsibleSection,
+    onBuyBuilding,
+    onToggleAutoBuy,
+    onDiscoverPolity,
+    onToggleAutoPolity,
+    onBuildEmbassy,
+    onToggleAutoEmbassy,
+    onTradePolity,
+    onToggleAutoTrade,
+  });
+
   const faithView = createFaithView({
     createCollapsibleHeader,
     registerCollapsibleSection,
@@ -774,6 +802,7 @@ export function mountUI(
     settlement: settlementView,
     industry: industryView,
     research: researchView,
+    trade: tradeView,
     faith: faithView,
   };
 
@@ -1279,6 +1308,7 @@ export function mountUI(
     });
     industryView.update({ state, autoplay, speed, caps, craftMultiplier, frameDerived });
     researchView.update({ state, autoplay, speed, frameDerived });
+    tradeView.update({ state, autoplay, speed, caps, rates, frameDerived, filterEnabled });
     faithView.update({ state, autoplay, speed, caps, rates, frameDerived, filterEnabled });
 
     syncVisibility();

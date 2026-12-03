@@ -1,5 +1,5 @@
 const CACHE_PREFIX = 'chronociv-';
-const CACHE_VERSION = 'v7';
+const CACHE_VERSION = 'v8';
 const CACHE_NAME = `${CACHE_PREFIX}${CACHE_VERSION}`;
 
 const PRECACHE_ASSETS = [
@@ -43,6 +43,7 @@ const PRECACHE_ASSETS = [
   './src/ui/views/research-view.js',
   './src/ui/views/resources-sidebar.js',
   './src/ui/views/settlement-view.js',
+  './src/ui/views/trade-view.js',
 ];
 
 self.addEventListener('install', (event) => {

@@ -70,6 +70,18 @@ export const FESTIVAL_FOOD_SAFETY_RESERVE = 200;
 export const MIN_MANUAL_CONSECRATE_FAITH = 1;
 export const CIVIC_AUTOPLAY_KEYS = deepFreeze(['holdFestival', 'consecrateFaith']);
 
+export const TRADE_LUXURY_AUTO_TARGET = 50;
+export const TECH_COST_DISCOUNT_SOFT_CAP = 0.25;
+export const EMBASSY_YIELD_BONUS_PER_LEVEL = 0.1;
+export const TRADE_SHIP_BASE_YIELD_BONUS = 0.05;
+export const STANDING_TIERS = deepFreeze([
+  { minEmbassies: 0, name: 'Contact' },
+  { minEmbassies: 1, name: 'Cordial' },
+  { minEmbassies: 3, name: 'Partner' },
+  { minEmbassies: 6, name: 'Allied' },
+  { minEmbassies: 10, name: 'Chartered' },
+]);
+
 export const RESOURCES = deepFreeze({
   food: {
     id: 'food',
@@ -322,6 +334,51 @@ export const RESOURCES = deepFreeze({
         sanctuaryGrove: 1,
       },
     },
+  },
+  titanium: {
+    id: 'titanium',
+    name: 'Titanium',
+    description: 'Lightweight, corrosion-resistant metal initially imported by sea and caravan for reinforced hulls and precision tools.',
+    baseCap: 25,
+    initialAmount: 0,
+    displayDecimals: 2,
+    requires: {
+      technologies: ['navigation'],
+    },
+  },
+  blueprint: {
+    id: 'blueprint',
+    name: 'Blueprint',
+    description: 'Drafted technical schematics compiled from compendiums or acquired through scholarly and maritime trade.',
+    baseCap: null,
+    initialAmount: 0,
+    displayDecimals: 2,
+    hiddenWhenEmpty: true,
+    crafted: true,
+  },
+  spices: {
+    id: 'spices',
+    name: 'Spices',
+    description: 'Aromatic traded spices that enrich settlement fare and lift morale while in stock.',
+    baseCap: null,
+    initialAmount: 0,
+    displayDecimals: 2,
+    luxury: true,
+    moraleBonus: 0.1,
+    upkeepPerSettlerPerSecond: 0.008,
+    hiddenWhenEmpty: true,
+  },
+  silk: {
+    id: 'silk',
+    name: 'Silk',
+    description: 'Fine woven textiles imported along overland caravan routes. Boosts settlement morale while in stock.',
+    baseCap: null,
+    initialAmount: 0,
+    displayDecimals: 2,
+    luxury: true,
+    moraleBonus: 0.1,
+    upkeepPerSettlerPerSecond: 0.006,
+    hiddenWhenEmpty: true,
   },
 });
 
@@ -707,6 +764,54 @@ export const BUILDINGS = deepFreeze({
       },
     },
   },
+  harbor: {
+    id: 'harbor',
+    name: 'Harbor',
+    domain: 'trade',
+    description: 'A stone quay and drydock that expands bulk coastal storage, houses Titanium reserves, and berths Trade Ships.',
+    baseCost: {
+      wood: 400,
+      minerals: 400,
+      scaffold: 5,
+      plate: 15,
+    },
+    costRatio: 1.15,
+    storageBonus: {
+      wood: 350,
+      minerals: 400,
+      iron: 80,
+      coal: 60,
+      titanium: 50,
+    },
+    shipCapacity: 3,
+    requires: {
+      technologies: ['navigation'],
+    },
+  },
+  tradeShip: {
+    id: 'tradeShip',
+    name: 'Trade Ship',
+    domain: 'trade',
+    description: 'An ocean-going merchant vessel berthed at your Harbors that expands Harbor cargo capacity and boosts all trade yields.',
+    baseCost: {
+      scaffold: 8,
+      plate: 20,
+      gold: 10,
+    },
+    costRatio: 1.12,
+    capacityFrom: {
+      building: 'harbor',
+      perBuilding: 3,
+    },
+    harborStorageBonus: 0.05,
+    tradeYieldBonus: TRADE_SHIP_BASE_YIELD_BONUS,
+    requires: {
+      technologies: ['navigation'],
+      buildings: {
+        harbor: 1,
+      },
+    },
+  },
 });
 
 export const RECIPES = deepFreeze({
@@ -900,6 +1005,24 @@ export const RECIPES = deepFreeze({
     },
     outputs: {
       megalith: 1,
+    },
+  },
+  craftBlueprint: {
+    id: 'craftBlueprint',
+    name: 'Blueprint',
+    description: 'Draft detailed engineering schematics from compiled compendiums and science.',
+    requires: {
+      buildings: {
+        workshop: 1,
+      },
+      technologies: ['navigation'],
+    },
+    inputs: {
+      compendium: 10,
+      science: 2500,
+    },
+    outputs: {
+      blueprint: 1,
     },
   },
 });
@@ -1170,6 +1293,49 @@ export const TECHNOLOGIES = deepFreeze({
     },
     requires: {
       technologies: ['philosophy'],
+    },
+  },
+  civilService: {
+    id: 'civilService',
+    name: 'Civil Service',
+    description: 'Standardized ministries, diplomatic envoys, and trade charters that organize civic administration and expand diplomacy.',
+    effectLabel: 'Unlocks Merchant Guilds, Caravan Confederacy & Scholar-Republic envoys',
+    cost: {
+      science: 2000,
+      culture: 300,
+      parchment: 20,
+    },
+    requires: {
+      technologies: ['currency', 'philosophy'],
+    },
+  },
+  navigation: {
+    id: 'navigation',
+    name: 'Navigation',
+    description: 'Compass bearings, sternpost rudders, and open-water seamanship that unlock Harbors, Trade Ships, Titanium, Blueprints, and the Maritime League.',
+    effectLabel: 'Unlocks Harbor, Trade Ship, Titanium, Blueprint, Maritime League',
+    cost: {
+      science: 3000,
+      culture: 350,
+      manuscript: 20,
+    },
+    requires: {
+      technologies: ['engineering', 'currency'],
+    },
+  },
+  cartography: {
+    id: 'cartography',
+    name: 'Cartography',
+    description: 'Accurate sea charts and overland route surveys that boost all trade yields and unlock maritime and titanium upgrades.',
+    effectLabel: '+20% Trade yields · Unlocks Cargo Holds, Titanium Tools, Alloyed Axes',
+    cost: {
+      science: 4500,
+      blueprint: 5,
+      gold: 40,
+    },
+    tradeYieldBonus: 0.2,
+    requires: {
+      technologies: ['navigation', 'civilService'],
     },
   },
 });
@@ -1661,6 +1827,101 @@ export const UPGRADES = deepFreeze({
       technologies: ['theology'],
     },
   },
+  merchantGuilds: {
+    id: 'merchantGuilds',
+    name: 'Merchant Guilds',
+    description: 'Chartered trading houses stationed in Tradeposts that negotiate better exchange rates with every polity.',
+    effectLabel: 'Tradeposts grant +4% Trade yields each',
+    cost: {
+      gold: 40,
+      manuscript: 15,
+      science: 2200,
+    },
+    buildingTradeYieldBonus: {
+      tradepost: 0.04,
+    },
+    requires: {
+      buildings: {
+        workshop: 1,
+        tradepost: 1,
+      },
+      technologies: ['civilService'],
+    },
+  },
+  cargoHolds: {
+    id: 'cargoHolds',
+    name: 'Cargo Holds',
+    description: 'Deepened keels and modular rigging that increase Harbor ship berths and expand Trade Ship storage bonuses.',
+    effectLabel: '+2 Ship capacity per Harbor · +3% Harbor storage per Trade Ship',
+    cost: {
+      beam: 60,
+      plate: 40,
+      blueprint: 3,
+      science: 3600,
+    },
+    buildingCapacityBonus: {
+      harbor: 2,
+    },
+    shipHarborStorageBonus: 0.03,
+    requires: {
+      buildings: {
+        workshop: 1,
+        harbor: 1,
+      },
+      technologies: ['cartography'],
+    },
+  },
+  titaniumTools: {
+    id: 'titaniumTools',
+    name: 'Titanium Tools',
+    description: 'Lightweight titanium-tipped picks and furnace linings that boost Miners and Smelters.',
+    effectLabel: '+50% Miner output · Smelters +0.02 Iron/s',
+    cost: {
+      titanium: 25,
+      steel: 30,
+      blueprint: 5,
+      science: 4200,
+    },
+    jobMultiplier: {
+      miner: 0.5,
+    },
+    buildingProductionBonus: {
+      smelter: {
+        iron: 0.02,
+      },
+    },
+    requires: {
+      buildings: {
+        workshop: 1,
+      },
+      technologies: ['cartography'],
+    },
+  },
+  alloyedAxes: {
+    id: 'alloyedAxes',
+    name: 'Alloyed Axes',
+    description: 'Titanium-alloyed felling blades and reinforced sawmill guides that accelerate timber production.',
+    effectLabel: '+60% Woodcutter output · +25% Lumber Mill effectiveness',
+    cost: {
+      titanium: 40,
+      gear: 10,
+      blueprint: 8,
+      science: 4800,
+    },
+    jobMultiplier: {
+      woodcutter: 0.6,
+    },
+    buildingEffectMultiplier: {
+      lumberMill: 0.25,
+    },
+    requires: {
+      buildings: {
+        workshop: 1,
+      },
+      technologies: ['cartography'],
+      upgrades: ['steelAxe'],
+    },
+  },
 });
 
 export const DEVOTION_TIERS = deepFreeze([
@@ -1830,6 +2091,194 @@ export const EXPEDITIONS = deepFreeze({
   },
 });
 
+export const POLITIES = deepFreeze({
+  riverlandAgrarians: {
+    id: 'riverlandAgrarians',
+    name: 'Riverland Agrarians',
+    description: 'Fertile river-valley towns trading cut timber and aromatic spices for grain and coin.',
+    autoplayPriority: 1,
+    requires: {
+      technologies: ['currency'],
+      buildings: {
+        tradepost: 1,
+      },
+    },
+    discoveryCost: {
+      gold: 10,
+      food: 500,
+    },
+    embassyBaseCost: {
+      culture: 100,
+      gold: 15,
+      wood: 250,
+    },
+    embassyCostRatio: 1.3,
+    tradeCost: {
+      gold: 10,
+      food: 600,
+    },
+    tradeYields: {
+      wood: 200,
+      spices: 15,
+    },
+    embassyBonusYields: {
+      spices: 6,
+    },
+    shipYieldScale: 1,
+    embassyEffectLabel: '+10% trade yields per Embassy · Unlocks +6 Spices/trade at 1 Embassy',
+  },
+  mountainClans: {
+    id: 'mountainClans',
+    name: 'Mountain Clans',
+    description: 'Highland smelters and miners trading stone, iron, coal, and early titanium ore for timber and coin.',
+    autoplayPriority: 2,
+    requires: {
+      technologies: ['currency'],
+      buildings: {
+        tradepost: 1,
+      },
+    },
+    discoveryCost: {
+      gold: 15,
+      wood: 300,
+    },
+    embassyBaseCost: {
+      culture: 120,
+      gold: 20,
+      minerals: 300,
+    },
+    embassyCostRatio: 1.3,
+    tradeCost: {
+      gold: 15,
+      wood: 350,
+    },
+    tradeYields: {
+      minerals: 450,
+      iron: 40,
+      coal: 15,
+      titanium: 0.5,
+    },
+    embassyBonusYields: {
+      titanium: 1,
+    },
+    shipYieldScale: 1,
+    embassyEffectLabel: '+10% trade yields per Embassy · Unlocks +1 Titanium/trade at 1 Embassy',
+  },
+  caravanConfederacy: {
+    id: 'caravanConfederacy',
+    name: 'Caravan Confederacy',
+    description: 'Overland merchant leagues exchanging gold, spices, and fine silk for carved ivory.',
+    autoplayPriority: 5,
+    requires: {
+      technologies: ['civilService'],
+      buildings: {
+        tradepost: 1,
+      },
+    },
+    discoveryCost: {
+      gold: 25,
+      ivory: 60,
+    },
+    embassyBaseCost: {
+      culture: 180,
+      gold: 30,
+      parchment: 10,
+    },
+    embassyCostRatio: 1.35,
+    tradeCost: {
+      ivory: 100,
+    },
+    tradeYields: {
+      gold: 12,
+      spices: 18,
+      silk: 10,
+    },
+    embassyBonusYields: {
+      gold: 4,
+      silk: 6,
+    },
+    shipYieldScale: 1,
+    embassyEffectLabel: '+10% trade yields per Embassy · Unlocks +4 Gold & +6 Silk/trade at 1 Embassy',
+  },
+  scholarRepublic: {
+    id: 'scholarRepublic',
+    name: 'Scholar-Republic',
+    description: 'A cosmopolitan city-state of academies and guilds trading research, blueprints, and scientific cooperation.',
+    autoplayPriority: 3,
+    requires: {
+      technologies: ['civilService'],
+      buildings: {
+        tradepost: 1,
+        academy: 1,
+      },
+    },
+    discoveryCost: {
+      gold: 30,
+      science: 1200,
+      manuscript: 5,
+    },
+    embassyBaseCost: {
+      culture: 250,
+      gold: 35,
+      manuscript: 8,
+    },
+    embassyCostRatio: 1.35,
+    tradeCost: {
+      gold: 20,
+      culture: 250,
+      manuscript: 5,
+    },
+    tradeYields: {
+      science: 500,
+      blueprint: 0.75,
+    },
+    embassyBonusYields: {
+      blueprint: 0.75,
+    },
+    embassyTechDiscount: 0.02,
+    shipYieldScale: 1,
+    embassyEffectLabel: '+10% trade yields & -2% Tech Science cost per Embassy · Unlocks +0.75 Blueprint/trade at 1 Embassy',
+  },
+  maritimeLeague: {
+    id: 'maritimeLeague',
+    name: 'Maritime League',
+    description: 'Deep-water shipwrights and ocean traders importing high-volume titanium and naval blueprints.',
+    autoplayPriority: 4,
+    requires: {
+      technologies: ['navigation'],
+      buildings: {
+        harbor: 1,
+      },
+    },
+    discoveryCost: {
+      gold: 40,
+      scaffold: 5,
+      plate: 10,
+    },
+    embassyBaseCost: {
+      culture: 300,
+      gold: 45,
+      iron: 120,
+    },
+    embassyCostRatio: 1.35,
+    tradeCost: {
+      gold: 25,
+      iron: 40,
+      coal: 20,
+    },
+    tradeYields: {
+      titanium: 6,
+      blueprint: 0.5,
+    },
+    embassyBonusYields: {
+      titanium: 3,
+      blueprint: 0.5,
+    },
+    shipYieldScale: 2,
+    embassyEffectLabel: '+10% trade yields per Embassy · Unlocks +3 Titanium & +0.5 Blueprint/trade at 1 Embassy',
+  },
+});
+
 export const ERAS = deepFreeze([
   {
     id: 'era1',
@@ -1885,6 +2334,7 @@ export const ERAS = deepFreeze([
     requires: {
       any: [
         { technologies: ['theology'] },
+        { technologies: ['navigation'] },
       ],
     },
   },

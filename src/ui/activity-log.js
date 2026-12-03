@@ -3,6 +3,7 @@ import {
   DOCTRINES,
   EXPEDITIONS,
   JOBS,
+  POLITIES,
   RECIPES,
   TECHNOLOGIES,
   UPGRADES,
@@ -47,6 +48,10 @@ export function getEventTargetId(event) {
       return 'holdFestival';
     case 'FAITH_CONSECRATED':
       return 'consecrateFaith';
+    case 'POLITY_DISCOVERED':
+    case 'EMBASSY_BUILT':
+    case 'TRADE_EXECUTED':
+      return typeof event.polityId === 'string' ? event.polityId : null;
     default:
       return null;
   }
@@ -62,7 +67,8 @@ function canCoalesceEntry(latest, event, source, targetId) {
   if (
     event.type === 'TECH_RESEARCHED' ||
     event.type === 'UPGRADE_PURCHASED' ||
-    event.type === 'DOCTRINE_ADOPTED'
+    event.type === 'DOCTRINE_ADOPTED' ||
+    event.type === 'POLITY_DISCOVERED'
   ) {
     return false;
   }
@@ -127,11 +133,13 @@ export function appendActivityEvents(
     const latest = entries[0];
     if (canCoalesceEntry(latest, event, source, targetId)) {
       latest.repeatCount +=
-        event.type === 'RECIPE_CRAFTED' || event.type === 'EXPEDITION_LAUNCHED'
+        event.type === 'RECIPE_CRAFTED' ||
+        event.type === 'EXPEDITION_LAUNCHED' ||
+        event.type === 'TRADE_EXECUTED'
           ? (event.count ?? 1)
           : 1;
       latest.tick = tick;
-      if (event.type === 'BUILDING_PURCHASED') {
+      if (event.type === 'BUILDING_PURCHASED' || event.type === 'EMBASSY_BUILT') {
         latest.count = event.count;
       } else if (event.type === 'JOB_ASSIGNED') {
         latest.delta = (latest.delta ?? 0) + (event.delta ?? 0);
@@ -151,7 +159,9 @@ export function appendActivityEvents(
         targetId,
         tick,
         repeatCount:
-          event.type === 'RECIPE_CRAFTED' || event.type === 'EXPEDITION_LAUNCHED'
+          event.type === 'RECIPE_CRAFTED' ||
+          event.type === 'EXPEDITION_LAUNCHED' ||
+          event.type === 'TRADE_EXECUTED'
             ? (event.count ?? 1)
             : 1,
         count: event.count ?? null,
@@ -263,6 +273,28 @@ export function formatActivityEntry(entry) {
         repeatCount > 1
           ? `Consecrated Faith ×${integerFormatter.format(repeatCount)} (+${gained} Devotion)`
           : `Consecrated Faith (+${gained} Devotion)`;
+      break;
+    }
+    case 'POLITY_DISCOVERED': {
+      const name = POLITIES[entry.targetId]?.name ?? entry.targetId;
+      message = `Discovered ${name}`;
+      break;
+    }
+    case 'EMBASSY_BUILT': {
+      const name = POLITIES[entry.targetId]?.name ?? entry.targetId;
+      const countText = integerFormatter.format(entry.count ?? 0);
+      message =
+        repeatCount > 1
+          ? `Built ${name} Embassy ×${integerFormatter.format(repeatCount)} (#${countText})`
+          : `Built ${name} Embassy (#${countText})`;
+      break;
+    }
+    case 'TRADE_EXECUTED': {
+      const name = POLITIES[entry.targetId]?.name ?? entry.targetId;
+      message =
+        repeatCount > 1
+          ? `Traded with ${name} ×${integerFormatter.format(repeatCount)}`
+          : `Traded with ${name}`;
       break;
     }
     default:

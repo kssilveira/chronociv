@@ -4,6 +4,7 @@ import {
   DOCTRINES,
   EXPEDITIONS,
   JOBS,
+  POLITIES,
   RECIPES,
   RESOURCES,
   TECHNOLOGIES,
@@ -215,11 +216,24 @@ export const REPEATABLE_TOPO_ORDER = Object.freeze(
     const nodes = [
       ...AUTOPLAY_RECIPE_IDS.map((id) => `R:${id}`),
       ...EXPEDITION_IDS.map((id) => `E:${id}`),
+      ...Object.keys(POLITIES)
+        .sort((a, b) => (POLITIES[b].autoplayPriority ?? 0) - (POLITIES[a].autoplayPriority ?? 0))
+        .map((id) => `T:${id}`),
     ];
-    const getInputs = (key) =>
-      key.startsWith('R:') ? RECIPES[key.slice(2)].inputs : EXPEDITIONS[key.slice(2)].cost;
-    const getOutputs = (key) =>
-      key.startsWith('R:') ? RECIPES[key.slice(2)].outputs : EXPEDITIONS[key.slice(2)].yields;
+    const getInputs = (key) => {
+      if (key.startsWith('R:')) return RECIPES[key.slice(2)].inputs ?? {};
+      if (key.startsWith('E:')) return EXPEDITIONS[key.slice(2)].cost ?? {};
+      return POLITIES[key.slice(2)].tradeCost ?? {};
+    };
+    const getOutputs = (key) => {
+      if (key.startsWith('R:')) return RECIPES[key.slice(2)].outputs ?? {};
+      if (key.startsWith('E:')) return EXPEDITIONS[key.slice(2)].yields ?? {};
+      const polity = POLITIES[key.slice(2)];
+      return {
+        ...(polity.tradeYields ?? {}),
+        ...(polity.embassyBonusYields ?? {}),
+      };
+    };
     const inDegree = new Map(nodes.map((n) => [n, 0]));
     const adj = new Map(nodes.map((n) => [n, []]));
     for (const u of nodes) {
@@ -281,10 +295,74 @@ export const RESOURCE_GATED_EXPEDITION_SET = new Set(
 );
 
 export const SETTLEMENT_BUILDING_IDS = Object.freeze(
-  BUILDING_ENTRIES.filter(([, def]) => def.domain !== 'faith').map(([id]) => id),
+  BUILDING_ENTRIES.filter(([, def]) => def.domain !== 'faith' && def.domain !== 'trade').map(([id]) => id),
 );
 export const FAITH_BUILDING_IDS = Object.freeze(
   BUILDING_ENTRIES.filter(([, def]) => def.domain === 'faith').map(([id]) => id),
+);
+export const TRADE_BUILDING_IDS = Object.freeze(
+  BUILDING_ENTRIES.filter(([, def]) => def.domain === 'trade').map(([id]) => id),
+);
+
+export const POLITY_IDS = Object.freeze(Object.keys(POLITIES));
+export const POLITY_ENTRIES = Object.freeze(Object.entries(POLITIES));
+export const AUTOPLAY_POLITY_IDS = Object.freeze(
+  [...POLITY_IDS].sort(
+    (a, b) => (POLITIES[b].autoplayPriority ?? 0) - (POLITIES[a].autoplayPriority ?? 0),
+  ),
+);
+export const POLITY_DISCOVERY_COST_ENTRIES = Object.freeze(
+  Object.fromEntries(POLITY_ENTRIES.map(([id, def]) => [id, Object.entries(def.discoveryCost ?? {})])),
+);
+export const POLITY_EMBASSY_BASE_COST_ENTRIES = Object.freeze(
+  Object.fromEntries(
+    POLITY_ENTRIES.map(([id, def]) => [id, Object.entries(def.embassyBaseCost ?? {})]),
+  ),
+);
+export const POLITY_TRADE_COST_ENTRIES = Object.freeze(
+  Object.fromEntries(POLITY_ENTRIES.map(([id, def]) => [id, Object.entries(def.tradeCost ?? {})])),
+);
+export const RESOURCE_GATED_POLITY_SET = new Set(
+  POLITY_ENTRIES.filter(([, def]) => hasResourceRequirement(def.requires)).map(([id]) => id),
+);
+export const TECH_DISCOUNT_POLITIES = Object.freeze(
+  POLITY_ENTRIES.filter(([, def]) => (def.embassyTechDiscount ?? 0) > 0),
+);
+
+export const HIGHER_PRIORITY_SHARED_INPUT_TRADES = Object.freeze(
+  (() => {
+    const byPolity = {};
+    for (let i = 0; i < AUTOPLAY_POLITY_IDS.length; i += 1) {
+      const polityId = AUTOPLAY_POLITY_IDS[i];
+      const inputKeys = Object.keys(POLITIES[polityId].tradeCost ?? {});
+      if (inputKeys.length === 0) continue;
+      const shared = [];
+      for (let j = 0; j < i; j += 1) {
+        const otherId = AUTOPLAY_POLITY_IDS[j];
+        const otherInputs = POLITIES[otherId].tradeCost ?? {};
+        if (inputKeys.some((r) => (otherInputs[r] ?? 0) > 0)) {
+          shared.push(otherId);
+        }
+      }
+      if (shared.length > 0) {
+        byPolity[polityId] = shared;
+      }
+    }
+    return byPolity;
+  })(),
+);
+
+export const TRADE_YIELD_TECHS = Object.freeze(
+  TECH_ENTRIES.filter(([, def]) => (def.tradeYieldBonus ?? 0) > 0),
+);
+export const BUILDING_TRADE_YIELD_UPGRADES = Object.freeze(
+  UPGRADE_ENTRIES.filter(([, def]) => def.buildingTradeYieldBonus),
+);
+export const BUILDING_CAPACITY_UPGRADES = Object.freeze(
+  UPGRADE_ENTRIES.filter(([, def]) => def.buildingCapacityBonus),
+);
+export const SHIP_HARBOR_STORAGE_UPGRADES = Object.freeze(
+  UPGRADE_ENTRIES.filter(([, def]) => (def.shipHarborStorageBonus ?? 0) > 0),
 );
 
 export const DOCTRINE_IDS = Object.freeze(Object.keys(DOCTRINES));

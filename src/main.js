@@ -139,6 +139,24 @@ ui = mountUI(root, {
   onToggleAutoDoctrine(doctrineId, enabled) {
     updateAutoplayFlag('doctrines', doctrineId, enabled);
   },
+  onDiscoverPolity(polityId) {
+    loop.dispatch({ type: 'DISCOVER_POLITY', polityId });
+  },
+  onToggleAutoPolity(polityId, enabled) {
+    updateAutoplayFlag('diplomacy', polityId, enabled);
+  },
+  onBuildEmbassy(polityId) {
+    loop.dispatch({ type: 'BUILD_EMBASSY', polityId });
+  },
+  onToggleAutoEmbassy(polityId, enabled) {
+    updateAutoplayFlag('embassies', polityId, enabled);
+  },
+  onTradePolity(polityId, count = 1) {
+    loop.dispatch({ type: 'TRADE_POLITY', polityId, count });
+  },
+  onToggleAutoTrade(polityId, enabled) {
+    updateAutoplayFlag('trades', polityId, enabled);
+  },
   onToggleAllAuto(enabled) {
     loop.setAllAutoplay(enabled);
   },

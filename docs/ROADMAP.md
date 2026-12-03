@@ -1,6 +1,6 @@
 # ChronoCiv Expansion Roadmap (`Era IV+` → Endgame)
 
-> **Status:** Living master roadmap for expanding `chronociv` beyond v0.1 (`Era I–IV`). **Wave 1 (`Era IV–V`) is completed**; Waves 2–7 remain upcoming.
+> **Status:** Living master roadmap for expanding `chronociv` beyond v0.1 (`Era I–IV`). **Waves 1–2 (`Era IV–V`) are completed**; Waves 3–7 remain upcoming.
 > **Workflow:**
 > 1. This document defines the **clean-room rules**, **upfront architectural prerequisites**, and **ordered playable waves**.
 > 2. Immediately before implementing each wave, write a focused **per-wave design spec** (exact formulas, registry entries, balance targets, UI layout, and autoplay rules) informed by how the previous wave actually plays.
@@ -176,23 +176,23 @@ Every system below changes core engine, runtime, or UI assumptions. Designing th
 
 ---
 
-### Wave 2 — Diplomacy, Trade & Maritime Age (`Era V`)
-*Adds external interaction, maritime scaling, `Titanium` acquisition, and blueprint-driven tech progression.*
+### Wave 2 — Diplomacy, Trade & Maritime Age (`Era V`) — **Completed**
+*Adds external interaction, maritime scaling, `Titanium` acquisition, and blueprint-driven tech progression. Spec: [wave-2-diplomacy-trade-maritime.md](docs/waves/wave-2-diplomacy-trade-maritime.md).*
 
-- **Architecture Prerequisites:** **A5** (Diplomacy & Trade State Slice).
+- **Architecture Prerequisites:** **A5** (Diplomacy & Trade State Slice — implemented in `state.diplomacy.polities`).
 - **Features:**
-  - **Resources:** `titanium` (initially imported via trade, later produced domestically), `blueprint` (crafted or trade-acquired tech/upgrade currency), and new trade-exclusive luxuries (`spices`, `silk`) expanding the morale luxury pool.
+  - **Resources:** `titanium` (initially imported via trade, later expanded domestically), `blueprint` (crafted or trade-acquired tech/upgrade currency), and new trade-exclusive luxuries (`spices`, `silk`) expanding the morale luxury pool.
   - **Buildings & Ships:** `Harbor` (coastal storage + ship capacity), `Trade Ship` (craftable/buildable fleet unit boosting harbor storage and trade yields), `Embassy` (per-polity standing & bonus unlock).
-  - **Technologies & Upgrades:** `Navigation`, `Civil Service`, `Cartography`, `Merchant Guilds`, `Cargo Holds`, `Titanium Tools` / `Alloyed Axes`.
-  - **Original Neighboring Polities (4–5):**
-    - *Riverland Agrarians* (wood/food/spice swaps)
-    - *Mountain Clans* (minerals/iron/coal & early `titanium` chance/ratio)
-    - *Maritime League* (iron/coal/ships → high-volume `titanium` & `blueprint` trade)
-    - *Caravan Confederacy* (`ivory`/`furs` → `gold`/`spices`/`silk`)
-    - *Scholar-Republic* (science/culture/manuscripts → `blueprint` & tech discounts)
+  - **Technologies & Upgrades:** `Navigation`, `Civil Service`, `Cartography`, `Merchant Guilds`, `Cargo Holds`, `Titanium Tools`, `Alloyed Axes`.
+  - **Original Neighboring Polities (5):**
+    - *Riverland Agrarians* (`gold`/`food` → `wood`/`spices`)
+    - *Mountain Clans* (`gold`/`wood` → `minerals`/`iron`/`coal` & early `titanium`)
+    - *Maritime League* (`gold`/`iron`/`coal` → high-volume `titanium` & `blueprint` trade, `2×` ship yield scaling)
+    - *Caravan Confederacy* (`ivory` → `gold`/`spices`/`silk`)
+    - *Scholar-Republic* (`gold`/`culture`/`manuscript` → `science`/`blueprint` & `-2%` tech science discount per embassy up to `-25%`)
 - **Autoplay & Fast-Forward:**
   - Automated trading uses deterministic expected yields (no per-trade RNG) and respects `REPEATABLE_TOPO_ORDER` + input reserves in `autoplay.js` and `fast-forward.js`.
-- **Exit Criteria:** Trade, embassies, and ship scaling work seamlessly under `Auto all`, `100×` speed, and `fastForward()` multi-jump.
+- **Exit Criteria:** **Verified** — Trade, embassies, and ship scaling work seamlessly under `Auto all`, `100×` speed, and `fastForward()` multi-jump.
 
 ---
 

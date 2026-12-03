@@ -65,6 +65,10 @@ function makeResources(overrides = {}) {
     compendium: 0,
     megalith: 0,
     antiquities: 0,
+    titanium: 0,
+    blueprint: 0,
+    spices: 0,
+    silk: 0,
     ...overrides,
   };
 }
@@ -91,6 +95,8 @@ function makeBuildings(overrides = {}) {
     chapel: 0,
     sanctuaryGrove: 0,
     monument: 0,
+    harbor: 0,
+    tradeShip: 0,
     ...overrides,
   };
 }
@@ -124,6 +130,9 @@ function makeTechnologies(overrides = {}) {
     currency: false,
     philosophy: false,
     theology: false,
+    civilService: false,
+    navigation: false,
+    cartography: false,
     ...overrides,
   };
 }
@@ -153,6 +162,10 @@ function makeUpgrades(overrides = {}) {
     civicLiturgy: false,
     antiquaryArchives: false,
     sacredReliquary: false,
+    merchantGuilds: false,
+    cargoHolds: false,
+    titaniumTools: false,
+    alloyedAxes: false,
     ...overrides,
   };
 }
@@ -179,6 +192,18 @@ function makeBuffs(overrides = {}) {
   };
 }
 
+function makeDiplomacy(overrides = {}) {
+  return {
+    polities: {
+      riverlandAgrarians: { discovered: false, embassies: 0, trades: 0, ...overrides.riverlandAgrarians },
+      mountainClans: { discovered: false, embassies: 0, trades: 0, ...overrides.mountainClans },
+      caravanConfederacy: { discovered: false, embassies: 0, trades: 0, ...overrides.caravanConfederacy },
+      scholarRepublic: { discovered: false, embassies: 0, trades: 0, ...overrides.scholarRepublic },
+      maritimeLeague: { discovered: false, embassies: 0, trades: 0, ...overrides.maritimeLeague },
+    },
+  };
+}
+
 function makeAutoplayConfig(overrides = {}) {
   return {
     buildings: {
@@ -202,6 +227,8 @@ function makeAutoplayConfig(overrides = {}) {
       chapel: false,
       sanctuaryGrove: false,
       monument: false,
+      harbor: false,
+      tradeShip: false,
       ...overrides.buildings,
     },
     activeBuildings: {
@@ -220,6 +247,7 @@ function makeAutoplayConfig(overrides = {}) {
       craftManuscript: false,
       craftCompendium: false,
       craftMegalith: false,
+      craftBlueprint: false,
       ...overrides.recipes,
     },
     jobs: {
@@ -257,6 +285,30 @@ function makeAutoplayConfig(overrides = {}) {
       consecrateFaith: false,
       ...overrides.civic,
     },
+    diplomacy: {
+      riverlandAgrarians: false,
+      mountainClans: false,
+      caravanConfederacy: false,
+      scholarRepublic: false,
+      maritimeLeague: false,
+      ...overrides.diplomacy,
+    },
+    embassies: {
+      riverlandAgrarians: false,
+      mountainClans: false,
+      caravanConfederacy: false,
+      scholarRepublic: false,
+      maritimeLeague: false,
+      ...overrides.embassies,
+    },
+    trades: {
+      riverlandAgrarians: false,
+      mountainClans: false,
+      caravanConfederacy: false,
+      scholarRepublic: false,
+      maritimeLeague: false,
+      ...overrides.trades,
+    },
   };
 }
 
@@ -289,6 +341,7 @@ test('saveState writes under chronociv:state and loadSavedState round-trips exac
     upgrades: makeUpgrades(),
     faith: makeFaith(),
     buffs: makeBuffs(),
+    diplomacy: makeDiplomacy(),
   };
 
   assert.equal(saveState(state, storage), true);
@@ -335,6 +388,7 @@ test('sanitizeState clamps out-of-range resources and resets invalid counts and 
       upgrades: makeUpgrades(),
       faith: makeFaith(),
       buffs: makeBuffs(),
+      diplomacy: makeDiplomacy(),
     },
   );
 
@@ -356,6 +410,7 @@ test('sanitizeState clamps out-of-range resources and resets invalid counts and 
       upgrades: makeUpgrades(),
       faith: makeFaith(),
       buffs: makeBuffs(),
+      diplomacy: makeDiplomacy(),
     },
   );
 
@@ -378,6 +433,7 @@ test('sanitizeState clamps out-of-range resources and resets invalid counts and 
       upgrades: makeUpgrades(),
       faith: makeFaith(),
       buffs: makeBuffs(),
+      diplomacy: makeDiplomacy(),
     },
   );
 
@@ -399,6 +455,7 @@ test('sanitizeState clamps out-of-range resources and resets invalid counts and 
       upgrades: makeUpgrades(),
       faith: makeFaith(),
       buffs: makeBuffs(),
+      diplomacy: makeDiplomacy(),
     },
   );
 
@@ -422,6 +479,7 @@ test('sanitizeState clamps out-of-range resources and resets invalid counts and 
       upgrades: makeUpgrades(),
       faith: makeFaith(),
       buffs: makeBuffs(),
+      diplomacy: makeDiplomacy(),
     },
   );
 
@@ -446,6 +504,7 @@ test('sanitizeState clamps out-of-range resources and resets invalid counts and 
       upgrades: makeUpgrades(),
       faith: makeFaith(),
       buffs: makeBuffs(),
+      diplomacy: makeDiplomacy(),
     },
   );
 
@@ -469,6 +528,7 @@ test('sanitizeState clamps out-of-range resources and resets invalid counts and 
       upgrades: makeUpgrades(),
       faith: makeFaith(),
       buffs: makeBuffs(),
+      diplomacy: makeDiplomacy(),
     },
   );
 
@@ -494,6 +554,7 @@ test('sanitizeState clamps out-of-range resources and resets invalid counts and 
       upgrades: makeUpgrades(),
       faith: makeFaith(),
       buffs: makeBuffs(),
+      diplomacy: makeDiplomacy(),
     },
   );
 
@@ -518,6 +579,7 @@ test('sanitizeState clamps out-of-range resources and resets invalid counts and 
       upgrades: makeUpgrades(),
       faith: makeFaith(),
       buffs: makeBuffs(),
+      diplomacy: makeDiplomacy(),
     },
   );
 
@@ -542,6 +604,7 @@ test('sanitizeState clamps out-of-range resources and resets invalid counts and 
       upgrades: makeUpgrades(),
       faith: makeFaith(),
       buffs: makeBuffs(),
+      diplomacy: makeDiplomacy(),
     },
   );
 
@@ -583,6 +646,7 @@ test('sanitizeState clamps out-of-range resources and resets invalid counts and 
       upgrades: makeUpgrades(),
       faith: makeFaith(),
       buffs: makeBuffs(),
+      diplomacy: makeDiplomacy(),
     },
   );
 
@@ -699,6 +763,7 @@ test('saveTimelinesWorkspace, loadTimelinesWorkspace, and clearTimelinesWorkspac
           upgrades: makeUpgrades(),
           faith: makeFaith(),
           buffs: makeBuffs(),
+          diplomacy: makeDiplomacy(),
         },
         autoplay: makeAutoplayConfig({
           buildings: { gardenPlot: true, hut: true },
@@ -721,6 +786,7 @@ test('saveTimelinesWorkspace, loadTimelinesWorkspace, and clearTimelinesWorkspac
           upgrades: makeUpgrades(),
           faith: makeFaith(),
           buffs: makeBuffs(),
+          diplomacy: makeDiplomacy(),
         },
         autoplay: makeAutoplayConfig(),
         speed: 100,
@@ -769,6 +835,7 @@ test('loadTimelinesWorkspace migrates legacy chronociv:state and chronociv:autop
           upgrades: makeUpgrades(),
           faith: makeFaith(),
           buffs: makeBuffs(),
+          diplomacy: makeDiplomacy(),
         },
         autoplay: makeAutoplayConfig({ buildings: { gardenPlot: true } }),
         speed: 1,
@@ -848,6 +915,7 @@ test('sanitizeTimelinesWorkspace rejects corrupt payloads, deduplicates IDs, and
           upgrades: makeUpgrades(),
           faith: makeFaith(),
           buffs: makeBuffs(),
+          diplomacy: makeDiplomacy(),
         },
         autoplay: makeAutoplayConfig({ buildings: { gardenPlot: true } }),
         speed: 1,
@@ -866,6 +934,7 @@ test('sanitizeTimelinesWorkspace rejects corrupt payloads, deduplicates IDs, and
           upgrades: makeUpgrades(),
           faith: makeFaith(),
           buffs: makeBuffs(),
+          diplomacy: makeDiplomacy(),
         },
         autoplay: makeAutoplayConfig(),
         speed: 1,
@@ -882,7 +951,7 @@ test('saveUiPreferences writes under chronociv:ui and round-trips safely', () =>
   assert.equal(DEFAULT_CRAFT_QUANTITY, 1);
   assert.deepEqual(CRAFT_QUANTITY_OPTIONS, [1, 5, 25, 'all']);
   assert.equal(DEFAULT_WORKSPACE_TAB, 'settlement');
-  assert.deepEqual(WORKSPACE_TAB_IDS, ['settlement', 'industry', 'research', 'faith']);
+  assert.deepEqual(WORKSPACE_TAB_IDS, ['settlement', 'industry', 'research', 'trade', 'faith']);
   assert.deepEqual(COLLAPSIBLE_SECTION_IDS, [
     'timelines',
     'timelineControls',
@@ -896,6 +965,8 @@ test('saveUiPreferences writes under chronociv:ui and round-trips safely', () =>
     'workforce',
     'expeditions',
     'festivals',
+    'maritime',
+    'diplomacy',
     'faithDevotion',
     'doctrines',
     'sanctuaries',
@@ -1776,4 +1847,44 @@ test('Wave 1 storage migration initializes faith, buffs, doctrines, civic, and a
   assert.equal(autoMigrated.civic.consecrateFaith, false);
   assert.equal(autoMigrated.doctrines.solarChant, true);
   assert.equal(autoMigrated.doctrines.harvestBlessing, false);
+});
+
+test('Wave 2 storage migration initializes diplomacy, strips locked polities, and clamps over-capacity tradeShips', () => {
+  const preWave2Save = {
+    version: 1,
+    tick: 900,
+    resources: { food: 300, titanium: 90 },
+    buildings: { gardenPlot: 4, harbor: 1, tradeShip: 5 }, // 1 harbor only holds 3 tradeShips without cargoHolds
+    technologies: { engineering: true, currency: true, navigation: true },
+    diplomacy: {
+      polities: {
+        mountainClans: { discovered: true, embassies: 2, trades: 5 }, // locked without tradepost
+        maritimeLeague: { discovered: true, embassies: 1, trades: 3 }, // unlocked by navigation + harbor=1
+      },
+    },
+  };
+  const migrated = sanitizeState(preWave2Save);
+  assert.equal(migrated.buildings.harbor, 1);
+  assert.equal(migrated.buildings.tradeShip, 3);
+  assert.equal(migrated.resources.titanium, 82.5);
+  assert.deepEqual(migrated.diplomacy.polities.mountainClans, {
+    discovered: false,
+    embassies: 0,
+    trades: 0,
+  });
+  assert.deepEqual(migrated.diplomacy.polities.maritimeLeague, {
+    discovered: true,
+    embassies: 1,
+    trades: 3,
+  });
+
+  assert.equal(sanitizeWorkspaceTab('trade'), 'trade');
+  const auto = sanitizeAutoplayConfig({
+    diplomacy: { maritimeLeague: true },
+    trades: { caravanConfederacy: true },
+  });
+  assert.equal(auto.diplomacy.maritimeLeague, true);
+  assert.equal(auto.diplomacy.mountainClans, false);
+  assert.equal(auto.embassies.maritimeLeague, false);
+  assert.equal(auto.trades.caravanConfederacy, true);
 });

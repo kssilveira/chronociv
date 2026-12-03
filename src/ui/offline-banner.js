@@ -3,6 +3,7 @@ import {
   DOCTRINES,
   EXPEDITIONS,
   JOBS,
+  POLITIES,
   RECIPES,
   RESOURCES,
   TECHNOLOGIES,
@@ -130,6 +131,26 @@ export function createOfflineBanner() {
       for (const doctrineId of entry.doctrines ?? []) {
         const name = DOCTRINES[doctrineId]?.name ?? doctrineId;
         actionChips.push(el('span', 'offline-chip is-action', `Adopted ${name}`));
+      }
+      for (const polityId of entry.polities ?? []) {
+        const name = POLITIES[polityId]?.name ?? polityId;
+        actionChips.push(el('span', 'offline-chip is-action', `Discovered ${name}`));
+      }
+      for (const [polityId, count] of Object.entries(entry.embassies ?? {})) {
+        if (count > 0) {
+          const name = POLITIES[polityId]?.name ?? polityId;
+          actionChips.push(
+            el('span', 'offline-chip is-action', `+${integerFormatter.format(count)} ${name} Embassy`),
+          );
+        }
+      }
+      for (const [polityId, count] of Object.entries(entry.trades ?? {})) {
+        if (count > 0) {
+          const name = POLITIES[polityId]?.name ?? polityId;
+          actionChips.push(
+            el('span', 'offline-chip is-action', `Traded ${name} ×${integerFormatter.format(count)}`),
+          );
+        }
       }
       if ((entry.festivals ?? 0) > 0) {
         actionChips.push(

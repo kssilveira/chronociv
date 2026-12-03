@@ -311,6 +311,9 @@ export function createTimelineManager(initialWorkspace = createInitialWorkspace(
         festivals: result.summary.festivals,
         consecrations: result.summary.consecrations,
         devotionGained: result.summary.devotionGained,
+        polities: result.summary.polities,
+        embassies: result.summary.embassies,
+        trades: result.summary.trades,
       });
     }
 

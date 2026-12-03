@@ -6,6 +6,7 @@ import {
   FESTIVAL_DURATION_TICKS,
   JOBS,
   MIN_MANUAL_CONSECRATE_FAITH,
+  POLITIES,
   RECIPES,
   TECHNOLOGIES,
   TICKS_PER_SECOND,
@@ -14,6 +15,7 @@ import {
 import {
   applyPendingFestivalReserve,
   buildRecipeThresholds,
+  buildTradeThresholds,
   canAutoplayConsecrateFaith,
   canAutoplayCraftRecipe,
   canAutoplayHoldFestival,
@@ -21,6 +23,7 @@ import {
   getAutoplayFestivalThresholdCost,
   getAutoplayRecipeCraftCount,
   getAutoplayRecipeInputReserves,
+  getAutoplayTradeCount,
   getAutoplayUnlockReserves,
   resolveStarvingBuildings,
   runAutoplayActiveBuildings,
@@ -30,8 +33,10 @@ import {
 import {
   canAdoptDoctrine,
   canAfford,
+  canBuildEmbassy,
   canBuyUpgrade,
   canConsecrateFaith,
+  canDiscoverPolity,
   canHoldFestival,
   canLaunchExpedition,
   canResearchTech,
@@ -41,34 +46,44 @@ import {
   getCraftMultiplier,
   getDevotionConversionMultiplier,
   getDevotionTier,
+  getEmbassyCost,
   getExpeditionYields,
   getIdleSettlers,
   getMaxCraftCount,
+  getMaxTradeCount,
+  getPolityTradeYields,
   getRecipeInputs,
   getRecipeOutputs,
   getResourceCaps,
   getResourceMultipliers,
   getResourceRates,
+  getTechCost,
+  isBuildingAtCapacity,
   isBuildingUnlocked,
   isDoctrineAdopted,
   isDoctrineUnlocked,
   isExpeditionUnlocked,
   isFaithUnlocked,
   isJobUnlocked,
+  isPolityDiscovered,
+  isPolityUnlocked,
   isTechUnlocked,
   isUpgradeUnlocked,
 } from './derived.js';
 import { EPSILON, clamp, roundResource } from './math.js';
 import {
+  AUTOPLAY_POLITY_IDS,
   AUTOPLAY_RECIPE_IDS,
   BUILDING_IDS,
   CAP_BONUS_RECIPE_IDS,
   DOCTRINE_ENTRIES,
   DOCTRINE_IDS,
   EXPEDITION_IDS,
+  POLITY_IDS,
   RESOURCE_GATED_BUILDING_SET,
   RESOURCE_GATED_DOCTRINE_SET,
   RESOURCE_GATED_EXPEDITION_SET,
+  RESOURCE_GATED_POLITY_SET,
   RESOURCE_GATED_TECH_SET,
   RESOURCE_GATED_UPGRADE_SET,
   TECH_IDS,
@@ -78,7 +93,9 @@ import { createStepCache } from './step-cache.js';
 
 function tryBuyBuilding(next, buildingId, source, events) {
   const building = BUILDINGS[buildingId];
-  if (!building || !isBuildingUnlocked(next, building.id)) return false;
+  if (!building || !isBuildingUnlocked(next, building.id) || isBuildingAtCapacity(next, building.id)) {
+    return false;
+  }
 
   const currentCount = next.buildings[building.id] ?? 0;
   const cost = getBuildingCost(building.id, currentCount, next);
@@ -208,16 +225,17 @@ function tryResearchTech(next, techId, source, events) {
   const tech = TECHNOLOGIES[techId];
   if (!tech || !canResearchTech(next, tech.id)) return false;
 
-  for (const resourceId in tech.cost) {
+  const cost = getTechCost(next, tech.id);
+  for (const resourceId in cost) {
     const currentAmount = next.resources[resourceId] ?? 0;
-    next.resources[resourceId] = roundResource(Math.max(0, currentAmount - tech.cost[resourceId]));
+    next.resources[resourceId] = roundResource(Math.max(0, currentAmount - cost[resourceId]));
   }
 
   next.technologies[tech.id] = true;
   events.push({
     type: 'TECH_RESEARCHED',
     techId: tech.id,
-    cost: tech.cost,
+    cost,
     source,
   });
   return true;
@@ -399,6 +417,128 @@ function tryConsecrateFaith(next, source, events, { minFaith = MIN_MANUAL_CONSEC
   return true;
 }
 
+function ensurePolityState(next, polityId) {
+  if (!next.diplomacy || typeof next.diplomacy !== 'object') {
+    next.diplomacy = { polities: {} };
+  }
+  if (!next.diplomacy.polities || typeof next.diplomacy.polities !== 'object') {
+    next.diplomacy.polities = {};
+  }
+  const existing = next.diplomacy.polities[polityId];
+  if (!existing || typeof existing !== 'object') {
+    next.diplomacy.polities[polityId] = { discovered: false, embassies: 0, trades: 0 };
+  }
+  return next.diplomacy.polities[polityId];
+}
+
+function tryDiscoverPolity(next, polityId, source, events) {
+  const polity = POLITIES[polityId];
+  if (!polity || !canDiscoverPolity(next, polity.id)) return false;
+
+  for (const resourceId in polity.discoveryCost) {
+    const currentAmount = next.resources[resourceId] ?? 0;
+    next.resources[resourceId] = roundResource(
+      Math.max(0, currentAmount - polity.discoveryCost[resourceId]),
+    );
+  }
+
+  const entry = ensurePolityState(next, polity.id);
+  entry.discovered = true;
+  events.push({
+    type: 'POLITY_DISCOVERED',
+    polityId: polity.id,
+    cost: polity.discoveryCost,
+    source,
+  });
+  return true;
+}
+
+function tryBuildEmbassy(next, polityId, source, events) {
+  const polity = POLITIES[polityId];
+  if (!polity || !canBuildEmbassy(next, polity.id)) return false;
+
+  const entry = ensurePolityState(next, polity.id);
+  const currentEmbassies = Math.max(0, entry.embassies ?? 0);
+  const cost = getEmbassyCost(polity.id, currentEmbassies);
+
+  for (const resourceId in cost) {
+    const currentAmount = next.resources[resourceId] ?? 0;
+    next.resources[resourceId] = roundResource(Math.max(0, currentAmount - cost[resourceId]));
+  }
+
+  const newCount = currentEmbassies + 1;
+  entry.embassies = newCount;
+  events.push({
+    type: 'EMBASSY_BUILT',
+    polityId: polity.id,
+    count: newCount,
+    cost,
+    source,
+  });
+  return true;
+}
+
+function tryTradePolity(
+  next,
+  polityId,
+  source,
+  events,
+  requestedCount = 1,
+  derived = null,
+) {
+  const polity = POLITIES[polityId];
+  if (!polity || !Number.isInteger(requestedCount) || requestedCount <= 0) {
+    return false;
+  }
+
+  const caps = derived?.caps ?? getResourceCaps(next);
+  const yields = derived?.polityTradeYields?.[polity.id] ?? getPolityTradeYields(next, polity.id);
+  const actualCount = Math.min(
+    requestedCount,
+    getMaxTradeCount(next, polity.id, { caps, polityTradeYields: { [polity.id]: yields } }),
+  );
+  if (actualCount <= 0) {
+    return false;
+  }
+
+  const totalCost = actualCount === 1 ? polity.tradeCost : {};
+  const totalYields = actualCount === 1 ? yields : {};
+
+  for (const resourceId in polity.tradeCost) {
+    const spent = roundResource(polity.tradeCost[resourceId] * actualCount);
+    if (actualCount > 1) {
+      totalCost[resourceId] = spent;
+    }
+    const currentAmount = next.resources[resourceId] ?? 0;
+    next.resources[resourceId] = roundResource(Math.max(0, currentAmount - spent));
+  }
+  for (const resourceId in yields) {
+    const gained = roundResource(yields[resourceId] * actualCount);
+    if (actualCount > 1) {
+      totalYields[resourceId] = gained;
+    }
+    const currentAmount = next.resources[resourceId] ?? 0;
+    const cap = caps[resourceId] ?? Infinity;
+    next.resources[resourceId] = roundResource(clamp(currentAmount + gained, 0, cap));
+  }
+
+  const entry = ensurePolityState(next, polity.id);
+  entry.trades = (entry.trades ?? 0) + actualCount;
+
+  const event = {
+    type: 'TRADE_EXECUTED',
+    polityId: polity.id,
+    cost: totalCost,
+    yields: totalYields,
+    source,
+  };
+  if (actualCount > 1) {
+    event.count = actualCount;
+  }
+  events.push(event);
+  return true;
+}
+
 export function runTick(
   state,
   actions = [],
@@ -439,6 +579,12 @@ export function runTick(
       if (canConsecrateFaith(next)) {
         tryConsecrateFaith(next, 'player', events);
       }
+    } else if (action.type === 'DISCOVER_POLITY') {
+      tryDiscoverPolity(next, action.polityId, 'player', events);
+    } else if (action.type === 'BUILD_EMBASSY') {
+      tryBuildEmbassy(next, action.polityId, 'player', events);
+    } else if (action.type === 'TRADE_POLITY') {
+      tryTradePolity(next, action.polityId, 'player', events, action.count ?? 1);
     }
   }
 
@@ -524,12 +670,41 @@ export function runTick(
     }
   }
 
+  if (autoplay?.diplomacy && typeof autoplay.diplomacy === 'object') {
+    const usePrefiltered = !structureChanged && initialDerived?.pendingAutoPolities != null;
+    const polityList = usePrefiltered ? initialDerived.pendingAutoPolities : POLITY_IDS;
+    for (let i = 0; i < polityList.length; i += 1) {
+      const polityId = polityList[i];
+      if (
+        autoplay.diplomacy[polityId] === true &&
+        (!usePrefiltered ||
+          !RESOURCE_GATED_POLITY_SET.has(polityId) ||
+          isPolityUnlocked(next, polityId)) &&
+        tryDiscoverPolity(next, polityId, 'autoplay', events)
+      ) {
+        structureChanged = true;
+        ratesDirty = true;
+        resourcesChanged = true;
+        if (usePrefiltered) {
+          for (let j = POLITY_IDS.indexOf(polityId) + 1; j < POLITY_IDS.length; j += 1) {
+            const extraPolityId = POLITY_IDS[j];
+            if (autoplay.diplomacy[extraPolityId] === true) {
+              tryDiscoverPolity(next, extraPolityId, 'autoplay', events);
+            }
+          }
+          break;
+        }
+      }
+    }
+  }
+
   if (autoplay?.buildings && typeof autoplay.buildings === 'object') {
     const usePrefiltered = !structureChanged && initialDerived?.enabledAutoBuildings != null;
     const buildingList = usePrefiltered ? initialDerived.enabledAutoBuildings : BUILDING_IDS;
     for (let i = 0; i < buildingList.length; i += 1) {
       const buildingId = buildingList[i];
       if (autoplay.buildings[buildingId] !== true) continue;
+      if (isBuildingAtCapacity(next, buildingId)) continue;
       if (
         (!usePrefiltered || RESOURCE_GATED_BUILDING_SET.has(buildingId)) &&
         !isBuildingUnlocked(next, buildingId)
@@ -553,7 +728,11 @@ export function runTick(
         if (usePrefiltered) {
           for (let j = BUILDING_IDS.indexOf(buildingId) + 1; j < BUILDING_IDS.length; j += 1) {
             const extraId = BUILDING_IDS[j];
-            if (autoplay.buildings[extraId] !== true || !isBuildingUnlocked(next, extraId)) {
+            if (
+              autoplay.buildings[extraId] !== true ||
+              isBuildingAtCapacity(next, extraId) ||
+              !isBuildingUnlocked(next, extraId)
+            ) {
               continue;
             }
             const extraOwned = next.buildings[extraId] ?? 0;
@@ -563,6 +742,34 @@ export function runTick(
               !wouldBuildingMakeRateNegative(next, extraId, autoplay, null)
             ) {
               tryBuyBuilding(next, extraId, 'autoplay', events);
+            }
+          }
+          break;
+        }
+      }
+    }
+  }
+
+  if (autoplay?.embassies && typeof autoplay.embassies === 'object') {
+    const usePrefiltered = !structureChanged && initialDerived?.enabledAutoEmbassies != null;
+    const embassyList = usePrefiltered ? initialDerived.enabledAutoEmbassies : POLITY_IDS;
+    for (let i = 0; i < embassyList.length; i += 1) {
+      const polityId = embassyList[i];
+      if (autoplay.embassies[polityId] !== true || !isPolityDiscovered(next, polityId)) continue;
+      const embassies = Math.max(0, next.diplomacy?.polities?.[polityId]?.embassies ?? 0);
+      const cost =
+        !structureChanged && initialDerived?.embassyCosts
+          ? initialDerived.embassyCosts[polityId]
+          : getEmbassyCost(polityId, embassies);
+      if (canAfford(next, cost) && tryBuildEmbassy(next, polityId, 'autoplay', events)) {
+        structureChanged = true;
+        ratesDirty = true;
+        resourcesChanged = true;
+        if (usePrefiltered) {
+          for (let j = POLITY_IDS.indexOf(polityId) + 1; j < POLITY_IDS.length; j += 1) {
+            const extraId = POLITY_IDS[j];
+            if (autoplay.embassies[extraId] === true) {
+              tryBuildEmbassy(next, extraId, 'autoplay', events);
             }
           }
           break;
@@ -609,36 +816,85 @@ export function runTick(
   const reusableMultipliers =
     !structureChanged && initialDerived ? initialDerived.multipliers : null;
 
-  if (autoplay?.recipes && typeof autoplay.recipes === 'object') {
-    const recipeList =
-      !structureChanged && initialDerived?.enabledAutoRecipes
-        ? initialDerived.enabledAutoRecipes
-        : AUTOPLAY_RECIPE_IDS;
+  const hasAutoTradeConfig = Boolean(
+    autoplay?.trades &&
+      typeof autoplay.trades === 'object' &&
+      AUTOPLAY_POLITY_IDS.some((id) => autoplay.trades[id] === true),
+  );
+  const tradeList =
+    !structureChanged && initialDerived?.enabledAutoTrades != null
+      ? initialDerived.enabledAutoTrades
+      : hasAutoTradeConfig
+        ? AUTOPLAY_POLITY_IDS
+        : [];
+  const recipeList =
+    !structureChanged && initialDerived?.enabledAutoRecipes != null
+      ? initialDerived.enabledAutoRecipes
+      : autoplay?.recipes && typeof autoplay.recipes === 'object'
+        ? AUTOPLAY_RECIPE_IDS
+        : [];
+
+  if (tradeList.length > 0 || recipeList.length > 0) {
+    const flowCaps = reusableCaps ?? getResourceCaps(next);
+    const baseReserves =
+      !structureChanged && initialDerived?.reserves
+        ? initialDerived.reserves
+        : getAutoplayRecipeInputReserves(next, flowCaps);
+    const unlockReserves =
+      !structureChanged && initialDerived?.unlockReserves
+        ? initialDerived.unlockReserves
+        : getAutoplayUnlockReserves(next, flowCaps);
+    const festivalThreshold =
+      !structureChanged && initialDerived?.festivalThreshold
+        ? initialDerived.festivalThreshold
+        : getAutoplayFestivalThresholdCost(next, flowCaps, unlockReserves);
+    const recipeReserves =
+      !structureChanged && initialDerived?.recipeReserves
+        ? initialDerived.recipeReserves
+        : applyPendingFestivalReserve(next, autoplay, flowCaps, baseReserves, festivalThreshold);
+
+    if (tradeList.length > 0) {
+      const reuseTradeTables = !structureChanged && !capsDirty && initialDerived;
+      const tradeYields =
+        reuseTradeTables && initialDerived.polityTradeYields
+          ? initialDerived.polityTradeYields
+          : Object.fromEntries(
+              AUTOPLAY_POLITY_IDS.map((id) => [id, getPolityTradeYields(next, id)]),
+            );
+      const tradeThresholds =
+        reuseTradeTables && initialDerived.tradeThresholds
+          ? initialDerived.tradeThresholds
+          : buildTradeThresholds(next, flowCaps, recipeReserves);
+      const tradeDerived = {
+        caps: flowCaps,
+        reserves: recipeReserves,
+        baseReserves,
+        unlockReserves,
+        autoplay,
+        polityTradeYields: tradeYields,
+        tradeThresholds,
+      };
+      for (let i = 0; i < tradeList.length; i += 1) {
+        const polityId = tradeList[i];
+        if (autoplay.trades[polityId] !== true) continue;
+        const tradeCount = getAutoplayTradeCount(next, polityId, tradeDerived);
+        if (
+          tradeCount > 0 &&
+          tryTradePolity(next, polityId, 'autoplay', events, tradeCount, tradeDerived)
+        ) {
+          resourcesChanged = true;
+        }
+      }
+    }
+
     if (recipeList.length > 0) {
-      const recipeCaps = reusableCaps ?? getResourceCaps(next);
-      const baseReserves =
-        !structureChanged && initialDerived?.reserves
-          ? initialDerived.reserves
-          : getAutoplayRecipeInputReserves(next, recipeCaps);
-      const unlockReserves =
-        !structureChanged && initialDerived?.unlockReserves
-          ? initialDerived.unlockReserves
-          : getAutoplayUnlockReserves(next, recipeCaps);
-      const festivalThreshold =
-        !structureChanged && initialDerived?.festivalThreshold
-          ? initialDerived.festivalThreshold
-          : getAutoplayFestivalThresholdCost(next, recipeCaps, unlockReserves);
-      const recipeReserves =
-        !structureChanged && initialDerived?.recipeReserves
-          ? initialDerived.recipeReserves
-          : applyPendingFestivalReserve(next, autoplay, recipeCaps, baseReserves, festivalThreshold);
       const craftMultiplier =
         !structureChanged && initialDerived?.craftMultiplier != null
           ? initialDerived.craftMultiplier
           : getCraftMultiplier(next);
       const reuseRecipeTables = !structureChanged && !capsDirty && initialDerived;
       const recipeDerived = {
-        caps: recipeCaps,
+        caps: flowCaps,
         reserves: recipeReserves,
         baseReserves,
         unlockReserves,
@@ -810,6 +1066,8 @@ export function stepTicks(state, count, actions = [], autoplay = null, { include
         ev.type === 'JOB_ASSIGNED' ||
         ev.type === 'DOCTRINE_ADOPTED' ||
         ev.type === 'FESTIVAL_STARTED' ||
+        ev.type === 'POLITY_DISCOVERED' ||
+        ev.type === 'EMBASSY_BUILT' ||
         (ev.type === 'FAITH_CONSECRATED' && (ev.tierUp || ev.unlockedDoctrine))
       ) {
         anyStructural = true;

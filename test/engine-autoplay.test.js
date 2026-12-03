@@ -14,12 +14,14 @@ import {
   MIN_MORALE,
   MORALE_PENALTY_REDUCTION_SOFT_CAP,
   OVERPOPULATION_FREE_SETTLERS,
+  POLITIES,
   RECIPES,
   RESOURCES,
   SETTLER_FOOD_UPKEEP_PER_SECOND,
   TECHNOLOGIES,
   TICKS_PER_SEASON,
   TICKS_PER_SECOND,
+  TRADE_LUXURY_AUTO_TARGET,
   UPGRADES,
 } from '../src/engine/definitions.js';
 import {
@@ -105,6 +107,8 @@ test('createDefaultAutoplay defaults all buildings, activeBuildings, recipes, jo
       chapel: false,
       sanctuaryGrove: false,
       monument: false,
+      harbor: false,
+      tradeShip: false,
     },
     activeBuildings: { smelter: false },
     recipes: {
@@ -119,6 +123,7 @@ test('createDefaultAutoplay defaults all buildings, activeBuildings, recipes, jo
       craftManuscript: false,
       craftCompendium: false,
       craftMegalith: false,
+      craftBlueprint: false,
     },
     jobs: {
       woodcutter: false,
@@ -144,6 +149,9 @@ test('createDefaultAutoplay defaults all buildings, activeBuildings, recipes, jo
       currency: false,
       philosophy: false,
       theology: false,
+      civilService: false,
+      navigation: false,
+      cartography: false,
     },
     upgrades: {
       foodEnrichment: false,
@@ -169,6 +177,10 @@ test('createDefaultAutoplay defaults all buildings, activeBuildings, recipes, jo
       civicLiturgy: false,
       antiquaryArchives: false,
       sacredReliquary: false,
+      merchantGuilds: false,
+      cargoHolds: false,
+      titaniumTools: false,
+      alloyedAxes: false,
     },
     expeditions: { sendHunters: false },
     doctrines: {
@@ -182,6 +194,27 @@ test('createDefaultAutoplay defaults all buildings, activeBuildings, recipes, jo
     civic: {
       holdFestival: false,
       consecrateFaith: false,
+    },
+    diplomacy: {
+      riverlandAgrarians: false,
+      mountainClans: false,
+      caravanConfederacy: false,
+      scholarRepublic: false,
+      maritimeLeague: false,
+    },
+    embassies: {
+      riverlandAgrarians: false,
+      mountainClans: false,
+      caravanConfederacy: false,
+      scholarRepublic: false,
+      maritimeLeague: false,
+    },
+    trades: {
+      riverlandAgrarians: false,
+      mountainClans: false,
+      caravanConfederacy: false,
+      scholarRepublic: false,
+      maritimeLeague: false,
     },
   });
 });
@@ -829,7 +862,8 @@ test('createDefaultAutoplay supports defaultEnabled boolean and getAutoplaySumma
     Object.keys(UPGRADES).length +
     Object.keys(EXPEDITIONS).length +
     Object.keys(DOCTRINES).length +
-    2;
+    2 +
+    Object.keys(POLITIES).length * 3;
 
   for (const section of [
     allOn.buildings,
@@ -841,6 +875,9 @@ test('createDefaultAutoplay supports defaultEnabled boolean and getAutoplaySumma
     allOn.expeditions,
     allOn.doctrines,
     allOn.civic,
+    allOn.diplomacy,
+    allOn.embassies,
+    allOn.trades,
   ]) {
     assert.ok(Object.values(section).every((v) => v === true));
   }
@@ -1412,4 +1449,119 @@ test('autoplay bulk crafts surplus above reserves and bulk launches expeditions 
   assert.equal(hunted.events[0].count, 3);
   assert.equal(hunted.state.resources.stamina, 50);
   assert.equal(hunted.state.resources.whiteStags, 0.15);
+});
+
+test('Wave 2 autoplay discovers polities, builds embassies, trades demand-safely with priority, and skips full tradeShip berths', () => {
+  const base = createInitialState();
+  // 1. Capacity-capped Trade Ship does not inflate scaffold/plate/gold reserves
+  const capShipState = {
+    ...base,
+    resources: { ...base.resources, scaffold: 20, plate: 30, gold: 20, wood: 100 },
+    buildings: { ...base.buildings, harbor: 1, tradeShip: 3, workshop: 1 }, // 3/3 ships full
+    technologies: { ...base.technologies, navigation: true, currency: true },
+  };
+  // Only unlocked 2nd Harbor reserves plate (18); capacity-capped Trade Ship does not reserve plate (29)
+  assert.equal(getAutoplayRecipeInputReserve(capShipState, 'plate'), 18);
+  assert.equal(
+    getAutoplayRecipeInputReserve(
+      { ...capShipState, buildings: { ...capShipState.buildings, harbor: 2 } },
+      'plate',
+    ),
+    29,
+  );
+  const shipBlocked = tick(capShipState, [], { buildings: { tradeShip: true } });
+  assert.equal(shipBlocked.state.buildings.tradeShip, 3);
+  assert.equal(shipBlocked.events.length, 0);
+
+  // 2. Shared-input gold trade priority: Maritime League (priority 4) holds gold away from Riverland Agrarians (priority 1)
+  // when Maritime League needs Titanium and has Iron+Coal ready
+  const sharedGoldState = {
+    ...base,
+    resources: {
+      ...base.resources,
+      food: 1500,
+      wood: 200,
+      iron: 200,
+      coal: 200,
+      gold: 45, // above Maritime League threshold (25 + riverland embassy reserve 15 = 40)
+      titanium: 0,
+      spices: 0,
+    },
+    buildings: {
+      ...base.buildings,
+      gardenPlot: 5,
+      barn: 4, // food 11000, wood 1000, minerals 1250, iron 250, coal 260
+      tradepost: 2, // gold cap 60
+      harbor: 1, // titanium cap 75
+    },
+    technologies: {
+      ...base.technologies,
+      agriculture: true,
+      mining: true,
+      metalWorking: true,
+      engineering: true,
+      currency: true,
+      navigation: true,
+    },
+    diplomacy: {
+      polities: {
+        ...base.diplomacy.polities,
+        riverlandAgrarians: { discovered: true, embassies: 0, trades: 0 }, // embassy gold 15
+        maritimeLeague: { discovered: true, embassies: 0, trades: 0 }, // embassy gold 45 (culture>cap)
+      },
+    },
+  };
+  // Maritime League threshold = 40 gold; Riverland threshold = 25 gold; at gold=26, Riverland yields to Maritime League!
+  const waitGold = {
+    ...sharedGoldState,
+    resources: { ...sharedGoldState.resources, gold: 26 },
+  };
+  const afterYield = tick(waitGold, [], {
+    trades: { riverlandAgrarians: true, maritimeLeague: true },
+  });
+  assert.equal(afterYield.state.diplomacy.polities.riverlandAgrarians.trades, 0);
+  assert.equal(afterYield.state.diplomacy.polities.maritimeLeague.trades, 0);
+
+  // At gold=45 (>= 40), Maritime League executes first
+  const afterMaritime = tick(sharedGoldState, [], {
+    trades: { riverlandAgrarians: true, maritimeLeague: true },
+  });
+  assert.equal(afterMaritime.state.diplomacy.polities.maritimeLeague.trades, 1);
+  assert.ok(afterMaritime.state.resources.titanium > 0);
+
+  // 3. Luxury target stops Caravan Confederacy once Spices & Silk >= TRADE_LUXURY_AUTO_TARGET and Gold cap is full
+  const luxuryDoneState = {
+    ...base,
+    resources: {
+      ...base.resources,
+      ivory: 500,
+      spices: TRADE_LUXURY_AUTO_TARGET,
+      silk: TRADE_LUXURY_AUTO_TARGET,
+      gold: 75, // gold cap = 10 + 4*10 (barn) + 25 (tradepost) = 75
+    },
+    buildings: { ...base.buildings, barn: 4, tradepost: 1 },
+    technologies: { ...base.technologies, currency: true, philosophy: true, civilService: true },
+    diplomacy: {
+      polities: {
+        ...base.diplomacy.polities,
+        caravanConfederacy: { discovered: true, embassies: 0, trades: 0 },
+      },
+    },
+  };
+  const noExtraTrade = tick(luxuryDoneState, [], { trades: { caravanConfederacy: true } });
+  assert.equal(noExtraTrade.state.diplomacy.polities.caravanConfederacy.trades, 0);
+
+  // 4. Envoy discovery & Embassy autoplay
+  const envoyState = {
+    ...base,
+    resources: { ...base.resources, food: 800, wood: 400, minerals: 400, gold: 50, culture: 150 },
+    buildings: { ...base.buildings, barn: 2, tradepost: 1, amphitheatre: 2 },
+    technologies: { ...base.technologies, currency: true, writing: true },
+  };
+  const afterEnvoy = tick(envoyState, [], {
+    diplomacy: { riverlandAgrarians: true },
+    embassies: { riverlandAgrarians: true },
+  });
+  assert.equal(afterEnvoy.state.diplomacy.polities.riverlandAgrarians.discovered, true);
+  assert.equal(afterEnvoy.state.diplomacy.polities.riverlandAgrarians.embassies, 1);
 });

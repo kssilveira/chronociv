@@ -120,6 +120,10 @@ test('createInitialState starts with enough food to buy the first Garden Plot an
       compendium: 0,
       megalith: 0,
       antiquities: 0,
+      titanium: 0,
+      blueprint: 0,
+      spices: 0,
+      silk: 0,
     },
     buildings: {
       gardenPlot: 0,
@@ -142,6 +146,8 @@ test('createInitialState starts with enough food to buy the first Garden Plot an
       chapel: 0,
       sanctuaryGrove: 0,
       monument: 0,
+      harbor: 0,
+      tradeShip: 0,
     },
     activeBuildings: { smelter: 0 },
     jobs: { woodcutter: 0, scholar: 0, farmer: 0, hunter: 0, miner: 0, priest: 0 },
@@ -161,6 +167,9 @@ test('createInitialState starts with enough food to buy the first Garden Plot an
       currency: false,
       philosophy: false,
       theology: false,
+      civilService: false,
+      navigation: false,
+      cartography: false,
     },
     upgrades: {
       foodEnrichment: false,
@@ -186,6 +195,10 @@ test('createInitialState starts with enough food to buy the first Garden Plot an
       civicLiturgy: false,
       antiquaryArchives: false,
       sacredReliquary: false,
+      merchantGuilds: false,
+      cargoHolds: false,
+      titaniumTools: false,
+      alloyedAxes: false,
     },
     faith: {
       devotion: 0,
@@ -200,6 +213,15 @@ test('createInitialState starts with enough food to buy the first Garden Plot an
     },
     buffs: {
       festivalUntilTick: 0,
+    },
+    diplomacy: {
+      polities: {
+        riverlandAgrarians: { discovered: false, embassies: 0, trades: 0 },
+        mountainClans: { discovered: false, embassies: 0, trades: 0 },
+        caravanConfederacy: { discovered: false, embassies: 0, trades: 0 },
+        scholarRepublic: { discovered: false, embassies: 0, trades: 0 },
+        maritimeLeague: { discovered: false, embassies: 0, trades: 0 },
+      },
     },
   });
 
@@ -280,6 +302,10 @@ test('gardenPlot generates 0.8/sec across TICKS_PER_SECOND ticks and clamps at c
     compendium: 0,
     megalith: 0,
     antiquities: 0,
+    titanium: 0,
+    blueprint: 0,
+    spices: 0,
+    silk: 0,
   });
   assert.deepEqual(getResourceCaps(state), {
     food: 1000,
@@ -306,6 +332,10 @@ test('gardenPlot generates 0.8/sec across TICKS_PER_SECOND ticks and clamps at c
     compendium: Infinity,
     megalith: Infinity,
     antiquities: Infinity,
+    titanium: 25,
+    blueprint: Infinity,
+    spices: Infinity,
+    silk: Infinity,
   });
 
   state = tick(state).state;

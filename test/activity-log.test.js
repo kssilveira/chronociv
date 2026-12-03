@@ -299,3 +299,40 @@ test('getEventTargetId and appendActivityEvents support Wave 1 Doctrine, Festiva
   assert.ok(formatted[1].message.includes('+150'));
   assert.equal(formatted[2].message, 'Held Festival');
 });
+
+test('getEventTargetId and appendActivityEvents support Wave 2 Diplomacy, Embassy, and Trade events', () => {
+  assert.equal(
+    getEventTargetId({ type: 'POLITY_DISCOVERED', polityId: 'mountainClans' }),
+    'mountainClans',
+  );
+  assert.equal(
+    getEventTargetId({ type: 'EMBASSY_BUILT', polityId: 'mountainClans' }),
+    'mountainClans',
+  );
+  assert.equal(
+    getEventTargetId({ type: 'TRADE_EXECUTED', polityId: 'maritimeLeague' }),
+    'maritimeLeague',
+  );
+
+  const logs = new Map();
+  const snapshot = { timelines: [{ id: 't1', state: { tick: 800 } }] };
+  appendActivityEvents(
+    logs,
+    [
+      { type: 'POLITY_DISCOVERED', polityId: 'maritimeLeague', source: 'player', timelineId: 't1' },
+      { type: 'EMBASSY_BUILT', polityId: 'maritimeLeague', count: 1, source: 'autoplay', timelineId: 't1' },
+      { type: 'EMBASSY_BUILT', polityId: 'maritimeLeague', count: 2, source: 'autoplay', timelineId: 't1' },
+      { type: 'TRADE_EXECUTED', polityId: 'maritimeLeague', count: 5, source: 'player', timelineId: 't1' },
+      { type: 'TRADE_EXECUTED', polityId: 'maritimeLeague', count: 3, source: 'player', timelineId: 't1' },
+    ],
+    snapshot,
+  );
+
+  const formatted = logs.get('t1').map(formatActivityEntry);
+  assert.equal(formatted.length, 3);
+  assert.equal(formatted[0].message, 'Traded with Maritime League ×8');
+  assert.equal(formatted[0].sourceLabel, 'Manual');
+  assert.equal(formatted[1].message, 'Built Maritime League Embassy ×2 (#2)');
+  assert.equal(formatted[1].sourceLabel, 'Auto');
+  assert.equal(formatted[2].message, 'Discovered Maritime League');
+});

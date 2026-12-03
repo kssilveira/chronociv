@@ -8,13 +8,16 @@ import {
   EXPEDITIONS,
   FESTIVAL_COST,
   JOBS,
+  POLITIES,
   RECIPES,
   RESOURCES,
+  STANDING_TIERS,
   TECHNOLOGIES,
   UPGRADES,
   WEATHER_CYCLE,
   WEATHER_STATES,
 } from '../src/engine/definitions.js';
+import { REPEATABLE_TOPO_ORDER } from '../src/engine/registries.js';
 
 function assertResourceMapValid(map, context) {
   if (!map) return;
@@ -137,6 +140,10 @@ test('definitions cross-references in costs, yields, modifiers, and requires are
     assertResourceMapValid(def.consumptionPerSecond, `BUILDINGS.${id}.consumptionPerSecond`);
     assertResourceMapValid(def.productionMultiplier, `BUILDINGS.${id}.productionMultiplier`);
     assertRequiresValid(def.requires, `BUILDINGS.${id}`);
+    if (def.capacityFrom) {
+      assert.ok(BUILDINGS[def.capacityFrom.building], `BUILDINGS.${id}.capacityFrom: unknown building "${def.capacityFrom.building}"`);
+      assert.ok(def.capacityFrom.perBuilding > 0);
+    }
   }
 
   for (const [id, def] of Object.entries(RECIPES)) {
@@ -200,6 +207,16 @@ test('definitions cross-references in costs, yields, modifiers, and requires are
         assert.ok(EXPEDITIONS[expId], `UPGRADES.${id}.expeditionYieldMultiplier: unknown expedition "${expId}"`);
       }
     }
+    if (def.buildingTradeYieldBonus) {
+      for (const buildingId of Object.keys(def.buildingTradeYieldBonus)) {
+        assert.ok(BUILDINGS[buildingId], `UPGRADES.${id}.buildingTradeYieldBonus: unknown building "${buildingId}"`);
+      }
+    }
+    if (def.buildingCapacityBonus) {
+      for (const buildingId of Object.keys(def.buildingCapacityBonus)) {
+        assert.ok(BUILDINGS[buildingId], `UPGRADES.${id}.buildingCapacityBonus: unknown building "${buildingId}"`);
+      }
+    }
   }
 
   for (const [id, def] of Object.entries(EXPEDITIONS)) {
@@ -230,6 +247,22 @@ test('definitions cross-references in costs, yields, modifiers, and requires are
     assertResourceMapValid(def.cost, `DOCTRINES.${id}.cost`);
     assertRequiresValid(def.requires, `DOCTRINES.${id}`);
   }
+
+  // Wave 2: Polities & Standing Tiers
+  assert.equal(STANDING_TIERS[0].minEmbassies, 0);
+  for (let i = 1; i < STANDING_TIERS.length; i += 1) {
+    assert.ok(STANDING_TIERS[i].minEmbassies > STANDING_TIERS[i - 1].minEmbassies);
+  }
+  for (const [id, def] of Object.entries(POLITIES)) {
+    assert.equal(def.id, id);
+    assertResourceMapValid(def.discoveryCost, `POLITIES.${id}.discoveryCost`);
+    assertResourceMapValid(def.embassyBaseCost, `POLITIES.${id}.embassyBaseCost`);
+    assertResourceMapValid(def.tradeCost, `POLITIES.${id}.tradeCost`);
+    assertResourceMapValid(def.tradeYields, `POLITIES.${id}.tradeYields`);
+    assertResourceMapValid(def.embassyBonusYields, `POLITIES.${id}.embassyBonusYields`);
+    assertRequiresValid(def.requires, `POLITIES.${id}`);
+    assert.ok(def.embassyCostRatio > 1);
+  }
 });
 
 test('definitions mandatory requires graph is acyclic and every entity is reachable from start', () => {
@@ -251,6 +284,7 @@ test('definitions mandatory requires graph is acyclic and every entity is reacha
   addNodes('upgrade', UPGRADES);
   addNodes('expedition', EXPEDITIONS);
   addNodes('doctrine', DOCTRINES);
+  addNodes('polity', POLITIES);
   graph.set('devotion', ['tech:theology', 'resource:faith']);
 
   const visiting = new Set();
@@ -356,9 +390,57 @@ test('definitions mandatory requires graph is acyclic and every entity is reacha
     for (const [id, def] of Object.entries(DOCTRINES)) {
       tryUnlock(`doctrine:${id}`, def.requires);
     }
+    for (const [id, def] of Object.entries(POLITIES)) {
+      tryUnlock(`polity:${id}`, def.requires, () => {
+        for (const resId of Object.keys(def.tradeYields ?? {})) {
+          if (!unlocked.has(`resource:${resId}`)) {
+            unlocked.add(`resource:${resId}`);
+            changed = true;
+          }
+        }
+        for (const resId of Object.keys(def.embassyBonusYields ?? {})) {
+          if (!unlocked.has(`resource:${resId}`)) {
+            unlocked.add(`resource:${resId}`);
+            changed = true;
+          }
+        }
+      });
+    }
   }
 
   for (const node of graph.keys()) {
     assert.ok(unlocked.has(node), `Entity ${node} is unreachable from initial state`);
+  }
+});
+
+test('REPEATABLE_TOPO_ORDER is strictly acyclic across recipes, expeditions, and polity trades', () => {
+  const indexByKey = new Map(REPEATABLE_TOPO_ORDER.map((k, idx) => [k, idx]));
+  assert.equal(
+    REPEATABLE_TOPO_ORDER.length,
+    Object.keys(RECIPES).length + Object.keys(EXPEDITIONS).length + Object.keys(POLITIES).length,
+  );
+  const getInputs = (key) => {
+    if (key.startsWith('R:')) return RECIPES[key.slice(2)].inputs ?? {};
+    if (key.startsWith('E:')) return EXPEDITIONS[key.slice(2)].cost ?? {};
+    return POLITIES[key.slice(2)].tradeCost ?? {};
+  };
+  const getOutputs = (key) => {
+    if (key.startsWith('R:')) return RECIPES[key.slice(2)].outputs ?? {};
+    if (key.startsWith('E:')) return EXPEDITIONS[key.slice(2)].yields ?? {};
+    const p = POLITIES[key.slice(2)];
+    return { ...(p.tradeYields ?? {}), ...(p.embassyBonusYields ?? {}) };
+  };
+  for (const u of REPEATABLE_TOPO_ORDER) {
+    const outs = Object.keys(getOutputs(u));
+    for (const v of REPEATABLE_TOPO_ORDER) {
+      if (u === v) continue;
+      const ins = getInputs(v);
+      if (outs.some((r) => (ins[r] ?? 0) > 0)) {
+        assert.ok(
+          indexByKey.get(u) < indexByKey.get(v),
+          `Expected ${u} before ${v} in REPEATABLE_TOPO_ORDER`,
+        );
+      }
+    }
   }
 });
