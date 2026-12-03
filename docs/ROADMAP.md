@@ -54,13 +54,25 @@ Per [`AGENTS.md`](../AGENTS.md), `chronociv` is a **strict clean-room implementa
 | **Rare / Sanctuary Branch** | `Unicorns`, `Alicorns`, `Ziggurats`, `Tears`, `Sorrow` | Expand the existing **`White Stags` / `Stag Pasture`** sanctuary line into **Civic Heritage & Archaeological Wonders** (`Relic` avoided → use *Artifacts* / *Antiquities* / *Sanctuary Shrines*) |
 | **Faith & Devotion** | Praise the Sun / Apocrypha / Cryptotheology | **Civic Faith, Devotion Pool & Doctrinal Tiers** (`Faith` → **Devotion** pool, Order tiers, civic tenets) |
 | **Sky / Astronomy Events** | Clickable random sky event banner | Deterministic **Observatory cadence** & automated **Star Chart** logging |
-| **Villager Leaders / Ranks** | Individual kitten objects with traits/ranks | Aggregate **Civic Council / Job Mastery** without per-settler save bloat |
-| **Prestige & Meta Perks** | `Paragon`, `Karma`, `Metaphysics` | **Timeline Legacy**, **Epoch Perks**, and **Challenge Directives** |
-| **Endgame Time / Carry-Over** | `Time Crystals`, `Chronosphere`, `Blazars` | **Chrono-Anchors**, **Epoch Leaps**, and **Timeline Convergence** tied to Parallel Timelines |
+| **Villager Leaders / Ranks** | Individual kitten objects with traits/ranks | **Skipped (Settled)** — `state.jobs` stays as integer worker counts per job with no individual settler entities or leadership layer |
+| **Prestige & Meta Perks** | `Paragon`, `Karma`, `Metaphysics` | **Timeline Legacy**, **Epoch Perks**, and **Challenge Directives** (per-timeline) |
+| **Endgame Time / Carry-Over** | `Time Crystals`, `Chronosphere`, `Blazars` | **Chrono-Anchors**, **Epoch Leaps**, and **Deep-Time Archive** (fully per-timeline, isolated across timelines) |
 
 ---
 
 ## 3. Architectural Prerequisites & Engine Invariants
+
+### Settled Architecture Decisions
+
+The 5 cross-wave architectural choices below are locked so all waves can proceed autonomously. All routine content, clean-room naming, balance numbers, autoplay thresholds, and internal file organization use recommended defaults automatically without pausing for questions unless an unexpected architectural blocker arises.
+
+| # | Area | Locked Decision |
+|---|---|---|
+| **1** | **UI Navigation (`A1`)** | **Domain tabs** (*Settlement*, *Industry & Craft*, *Research*, *Trade*, *Faith & Heritage*, *Space*, *Legacy*) + persistent Resource sidebar. |
+| **2** | **Randomness (`A3`)** | **Pure deterministic cadence & expected yields** for repeatable actions and seasonal cycles (no per-tick/per-action RNG or seeded PRNG). |
+| **3** | **Settler Leadership (`A7`)** | **Skipped (Settled)** — keep `state.jobs` as flat integer worker counts with no individual settler entities, traits, or leadership layers. |
+| **4** | **Prestige Scope (`A9`)** | **Per-timeline prestige** (`GameState` v2 `meta` lives independently inside each timeline). |
+| **5** | **Parallel Timeline Isolation (`A10`)** | **100% isolated timelines forever** (no cross-timeline bonuses, shared vaults, or Timeline Convergence). |
 
 Every system below changes core engine, runtime, or UI assumptions. Designing them upfront prevents late-stage rewrites and preserves `chronociv`'s non-negotiable invariants:
 - **Zero `Date.now()` / `Math.random()`** inside `src/engine/`.
@@ -83,11 +95,11 @@ Every system below changes core engine, runtime, or UI assumptions. Designing th
   - Apply seasonal, weather, and active buff multipliers in `derived.js`.
 - **Fast-Forward Constraint:** Add **next season boundary** and **next buff expiry tick** to `getTicksUntilNextEvent()` in `src/engine/fast-forward.js`. Because multipliers stay constant within each season/buff window, `advanceResourcesLinear()` stays $O(1)$ per segment.
 
-### A3. Deterministic Cadence vs. Seeded PRNG Policy *(Waves 1–4)*
-- **Problem:** `src/engine/` forbids `Math.random()`. Naive seeded PRNG calls on every tick, craft, or trade would break linear rate assumptions and destroy `fastForward()` Case I/II multi-jump performance.
-- **Policy:**
-  - **Repeatable actions (trades, hunts, sky observations):** Use **deterministic expected yields, fixed-cadence intervals, or pity counters** stored cleanly so `fastForward()` Case I/II multi-jump remains exact and analytical.
-  - **Infrequent boundary transitions (e.g., once-per-season weather roll):** If randomness is desired at all, use a small explicit PRNG seed in `GameState` stepped only at discrete season boundaries (never per tick).
+### A3. Pure Deterministic Cadence Policy *(Settled — Waves 1–4)*
+- **Problem:** `src/engine/` forbids `Math.random()`. Naive PRNG calls on ticks, crafts, or trades would break linear rate assumptions and destroy `fastForward()` Case I/II multi-jump performance.
+- **Locked Policy:**
+  - **All repeatable actions (trades, hunts, sky observations):** Use **pure deterministic expected yields, fixed-cadence intervals, or deterministic pity counters** so `fastForward()` Case I/II multi-jump remains exact and analytical.
+  - **Seasonal cycles & weather:** Use deterministic cycles/modifiers (no seeded PRNG needed anywhere in `src/engine/`).
 
 ### A4. Cumulative Devotion / Tier Pools *(Prerequisite in Wave 1)*
 - **Problem:** Faith-style systems accumulate a resource (`faith`), convert it into a cumulative pool (`devotion`), and unlock global production tiers. If autoplay converted `faith` every tick, `fastForward()` jump horizons would collapse to 1 tick.
@@ -109,9 +121,9 @@ Every system below changes core engine, runtime, or UI assumptions. Designing th
   - Apply brownout penalties piecewise-constantly across ticks.
 - **Autoplay Constraint:** Teach `autoplay.js` a brownout guard (`wouldBuildingCauseBrownout`) alongside `wouldBuildingMakeRateNegative` so `Auto all` never toggles or buys consumers into a deficit.
 
-### A7. Aggregate Job Mastery / Civic Council *(Optional Wave 2–4)*
-- **Problem:** Tracking individual settler entities (name, age, XP, traits) bloats `GameState`, `localStorage`, Worker `structuredClone`, and per-tick math.
-- **Change:** Model specialization and leadership via lightweight aggregate `council` / `jobMastery` counters in `GameState` (e.g., active focus job + accumulated mastery tier), yielding deterministic flat/percentage bonuses.
+### A7. Settler Leadership / Ranks *(Skipped — Settled)*
+- **Decision:** Do **not** implement settler leadership, individual villager entities, traits, or job-mastery council layers.
+- **Invariant:** Keep `state.jobs` as flat integer worker counts so saves, Worker cloning, and per-tick production stay minimal and fast.
 
 ### A8. Multi-Zone / Space Registry *(Prerequisite in Wave 5)*
 - **Problem:** Orbital and planetary outposts differ from terrestrial structures: they are gated by one-time Space Missions, grouped by celestial zone, and often scale energy, fuel upkeep, and global storage caps.
@@ -123,14 +135,14 @@ Every system below changes core engine, runtime, or UI assumptions. Designing th
 - **Problem:** Currently `GameState` (`version: 1`) represents a single run inside a timeline. Prestige resets, permanent perks, challenge modes, and lifetime statistics must survive a run reset.
 - **Change:**
   - Upgrade `GameState` to `version: 2` (separating `run` state or preserving a `meta` block across `RESET_TIMELINE` actions: `resets`, `legacy`, `perks`, `completedChallenges`, `activeChallenge`, `achievements`, `stats`), with lossless `v1 -> v2` migration in `src/runtime/storage.js`.
-  - **Design decision required before Wave 6:** Decide whether `meta` (Legacy & Epoch Perks) is **per-timeline** (each parallel timeline is its own self-contained prestige run) or **shared across timelines** (a cross-timeline Meta Vault). Keeping prestige per-timeline by default preserves timeline independence, while an optional shared archive can wait for Wave 7.
+  - **Locked Scope:** Prestige is **per-timeline** — each parallel timeline owns its own independent `meta` (Legacy, Epoch Perks, Challenges, Stats), preserving full timeline isolation.
   - Challenge modifiers (e.g., disabled trade, harsher winter, capped storage) hook cleanly into `derived.js` and `actions.js` via declarative challenge rule flags.
 
-### A10. Cross-Reset Carry-Over & Timeline Convergence *(Prerequisite in Wave 7)*
-- **Problem:** Endgame Chrono-Anchors carry partial resources across resets, and `chronociv`'s Parallel Timelines theme invites optional cross-timeline synergy.
+### A10. Cross-Reset Carry-Over (`Chrono-Anchors`) *(Prerequisite in Wave 7)*
+- **Problem:** Endgame Chrono-Anchors carry partial resources across a Timeline Reset without breaking parallel timeline independence.
 - **Change:**
   - Model carry-over as an explicit deterministic snapshot transform inside `RESET_TIMELINE`.
-  - Model any cross-timeline bonus as an explicit opt-in derived multiplier computed in `src/runtime/manager.js` and passed cleanly into simulation context—keeping `src/engine/` free of global state.
+  - **Locked Isolation:** Parallel timelines stay **100% isolated forever** — never read or aggregate state from other timelines inside `src/engine/` or `src/runtime/manager.js`.
 
 ---
 
@@ -159,7 +171,7 @@ Every system below changes core engine, runtime, or UI assumptions. Designing th
 ### Wave 2 — Diplomacy, Trade & Maritime Age (`Era V`)
 *Adds external interaction, maritime scaling, `Titanium` acquisition, and blueprint-driven tech progression.*
 
-- **Architecture Prerequisites:** **A5** (Diplomacy & Trade State Slice), optional **A7** (Aggregate Council / Job Mastery).
+- **Architecture Prerequisites:** **A5** (Diplomacy & Trade State Slice).
 - **Features:**
   - **Resources:** `titanium` (initially imported via trade, later produced domestically), `blueprint` (crafted or trade-acquired tech/upgrade currency), and new trade-exclusive luxuries (`spices`, `silk`) expanding the morale luxury pool.
   - **Buildings & Ships:** `Harbor` (coastal storage + ship capacity), `Trade Ship` (craftable/buildable fleet unit boosting harbor storage and trade yields), `Embassy` (per-polity standing & bonus unlock).
@@ -170,7 +182,6 @@ Every system below changes core engine, runtime, or UI assumptions. Designing th
     - *Maritime League* (iron/coal/ships → high-volume `titanium` & `blueprint` trade)
     - *Caravan Confederacy* (`ivory`/`furs` → `gold`/`spices`/`silk`)
     - *Scholar-Republic* (science/culture/manuscripts → `blueprint` & tech discounts)
-  - **Optional Civic Council / Job Mastery:** Lightweight active focus/mastery bonuses without per-settler simulation overhead.
 - **Autoplay & Fast-Forward:**
   - Automated trading uses deterministic expected yields (no per-trade RNG) and respects `REPEATABLE_TOPO_ORDER` + input reserves in `autoplay.js` and `fast-forward.js`.
 - **Exit Criteria:** Trade, embassies, and ship scaling work seamlessly under `Auto all`, `100×` speed, and `fastForward()` multi-jump.
@@ -234,7 +245,7 @@ Every system below changes core engine, runtime, or UI assumptions. Designing th
 ### Wave 6 — Timeline Reset, Legacy Perks & Challenges (`Meta Layer`)
 *Introduces `chronociv`'s full prestige loop, permanent progression, and replayable challenge rulesets.*
 
-- **Architecture Prerequisites:** **A9** (`GameState` v2 migration in `src/runtime/storage.js`, per-timeline meta scope vs. optional archive, challenge rule hooks).
+- **Architecture Prerequisites:** **A9** (`GameState` v2 migration in `src/runtime/storage.js`, per-timeline meta state, challenge rule hooks).
 - **Features:**
   - **Timeline Reset (Prestige):**
     - Reset current settlement run while preserving `meta` state.
@@ -254,17 +265,16 @@ Every system below changes core engine, runtime, or UI assumptions. Designing th
 
 ---
 
-### Wave 7 — Chronology & Timeline Convergence (`Endgame`)
-*Unlocks `chronociv`'s signature late-game identity: manipulating time, carrying assets across resets, and connecting Parallel Timelines.*
+### Wave 7 — Chronology & Deep Time (`Endgame`)
+*Unlocks `chronociv`'s late-game temporal engineering inside each isolated timeline: manipulating time and carrying assets across Timeline Resets.*
 
-- **Architecture Prerequisites:** **A10** (Cross-Reset Carry-Over Snapshots & Opt-In Timeline Convergence).
+- **Architecture Prerequisites:** **A10** (Cross-Reset Carry-Over Snapshots within each isolated timeline).
 - **Features:**
   - **Chrono-Forge & Chrono-Anchors:**
     - Late-game resource (`chronon` / `chronoCell`) generated via deep-space + fusion/temporal facilities.
     - `Chrono-Anchor` structures preserve a fraction of stockpiled/crafted resources across a Timeline Reset.
   - **Epoch Leaps:** Controlled time-skip mechanics (using `fastForward()` directly under the hood) funded by `chronoCell` charges, with clean diminishing/cooldown bounds.
   - **Deep-Time Archive:** Endless late-game sinks for `antimatter`, `megalith`, `compendium`, and `chronoCell` that reward long-horizon runs.
-  - **Timeline Convergence (Unique to `chronociv`):** Opt-in resonance bonuses derived from milestones achieved across your concurrent Parallel Timelines (e.g., completing distinct challenges or reaching Era VIII in multiple timelines).
 - **Autoplay & Fast-Forward:**
   - Epoch Leaps and Chrono-Anchors compose directly with `fastForward()` without violating determinism or worker responsiveness.
 - **Exit Criteria:** Full `Era I` → `Endgame` loop playable, automatable, deterministic, and offline-capable.

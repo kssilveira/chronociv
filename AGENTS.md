@@ -117,4 +117,11 @@ Because `kssilveira.github.io` hosts multiple sibling projects on the same origi
 
 ## 7. Settled Decisions & Testing Notes
 - **Stack:** Zero-build modern ES modules (`type: "module"`), Node `node:test` + `node:assert/strict` (with lightweight DOM stubs in `test/render.test.js` and `test/tooltip.test.js`), custom dark slate/amber/sage UI (`#141619` canvas, `#d4a259` amber, `#6fb98f` sage, `tabular-nums`), and ~10 Hz rAF render gating.
+- **Expansion Roadmap (`docs/ROADMAP.md`, Waves 1–7) — Settled Architecture & Workflow Decisions:**
+  1. **UI Navigation (`A1`):** Domain tabs (*Settlement*, *Industry & Craft*, *Research*, *Trade*, *Faith & Heritage*, *Space*, *Legacy*) + persistent Resource sidebar.
+  2. **Randomness (`A3`):** Pure deterministic cadence and expected yields for all repeatable actions and seasonal cycles (no per-tick/per-action RNG or seeded PRNG).
+  3. **Settler Leadership (`A7`):** Skipped — keep `state.jobs` as flat integer worker counts with no individual settler entities, traits, or leadership layers.
+  4. **Prestige Scope (`A9`):** Per-timeline prestige (`GameState` v2 `meta` lives inside each timeline independently).
+  5. **Parallel Timeline Isolation (`A10`):** Parallel timelines remain 100% isolated forever (no cross-timeline bonuses or convergence).
+  - **Default Autonomy:** Automatically apply recommended defaults for all routine content, clean-room naming, balance formulas, autoplay thresholds, and internal file organization without pausing for approval unless an unexpected architectural blocker arises.
 - **Benchmark Sensitivity:** `test/engine-fast-forward.test.js` includes a wall-clock `< 5000ms` `fastForward` performance assertion (`fastForward simulates 365 days at 100x speed...`) that can vary depending on host CPU speed or parallel test load.
