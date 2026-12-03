@@ -846,6 +846,9 @@ body {
   position: sticky;
   top: 0;
   z-index: 20;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -863,6 +866,52 @@ body {
   flex-wrap: wrap;
   gap: 0.35rem;
   min-width: 0;
+}
+
+.quick-nav-select-wrap {
+  display: none;
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.quick-nav-select-wrap::after {
+  content: '▾';
+  position: absolute;
+  right: 0.65rem;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--text-secondary);
+  font-size: 0.8rem;
+  pointer-events: none;
+}
+
+.quick-nav-select {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 100%;
+  min-width: 0;
+  font: inherit;
+  font-size: 0.85rem;
+  font-weight: 600;
+  padding: 0.34rem 1.8rem 0.34rem 0.65rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  cursor: pointer;
+  text-overflow: ellipsis;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+.quick-nav-select:hover {
+  background: var(--bg-elevated-hover);
+  border-color: var(--border-strong);
+}
+
+.quick-nav-select:focus-visible {
+  outline: 2px solid var(--accent-amber);
+  outline-offset: 2px;
 }
 
 .quick-nav-btn,
@@ -2256,6 +2305,16 @@ body {
   font-size: 0.73rem;
 }
 
+.app-shell.is-compact .quick-nav-select {
+  padding: 0.2rem 1.55rem 0.2rem 0.5rem;
+  font-size: 0.75rem;
+}
+
+.app-shell.is-compact .quick-nav-select-wrap::after {
+  right: 0.5rem;
+  font-size: 0.72rem;
+}
+
 .app-shell.is-compact .domain-stack {
   gap: 0.75rem;
 }
@@ -2588,15 +2647,11 @@ body {
   }
 
   .quick-nav-links {
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    scrollbar-width: thin;
-    -webkit-overflow-scrolling: touch;
+    display: none;
   }
 
-  .quick-nav-btn {
-    white-space: nowrap;
-    flex-shrink: 0;
+  .quick-nav-select-wrap {
+    display: flex;
   }
 }
 

@@ -3632,6 +3632,10 @@ test('Wave 1 single-page stacked layout, sticky quick-nav bar, persistent Resour
     ]),
   );
   assert.deepEqual([...navBtns.keys()], ['resources', 'settlement', 'industry', 'research', 'faith', 'activity']);
+  const quickNavSelect = findOne(quickNavBar, (el) => el.classList?.contains('quick-nav-select'));
+  assert.ok(quickNavSelect);
+  assert.equal(quickNavSelect.children[0].value, '');
+  assert.equal(quickNavSelect.children[0].textContent, 'Jump to section…');
   const backToTopBtn = findOne(quickNavBar, (el) => el.classList?.contains('quick-nav-top-btn'));
   assert.ok(backToTopBtn);
 
@@ -3654,6 +3658,10 @@ test('Wave 1 single-page stacked layout, sticky quick-nav bar, persistent Resour
   // toggling Hide locked/max OFF reveals both with .is-locked
   assert.equal(domainSections.get('faith').hidden, true);
   assert.equal(navBtns.get('faith').hidden, true);
+  assert.equal(
+    quickNavSelect.children.some((opt) => opt.value === 'faith'),
+    false,
+  );
   const hideCheckbox = findOne(root, (el) => el.getAttribute?.('aria-label') === 'Hide locked/max');
   hideCheckbox.checked = false;
   for (const fn of hideCheckbox.listeners.get('change') ?? []) {
@@ -3662,6 +3670,10 @@ test('Wave 1 single-page stacked layout, sticky quick-nav bar, persistent Resour
   assert.equal(domainSections.get('faith').hidden, false);
   assert.equal(navBtns.get('faith').hidden, false);
   assert.equal(navBtns.get('faith').classList.contains('is-locked'), true);
+  assert.equal(
+    quickNavSelect.children.find((opt) => opt.value === 'faith')?.textContent,
+    'Faith & Heritage (Locked)',
+  );
   hideCheckbox.checked = true;
   for (const fn of hideCheckbox.listeners.get('change') ?? []) {
     fn({ target: hideCheckbox });
@@ -3712,6 +3724,10 @@ test('Wave 1 single-page stacked layout, sticky quick-nav bar, persistent Resour
   assert.equal(navBtns.get('faith').classList.contains('is-locked'), false);
   const faithReadyDot = findOne(navBtns.get('faith'), (el) => el.classList?.contains('nav-ready-dot'));
   assert.equal(faithReadyDot.hidden, false);
+  assert.equal(
+    quickNavSelect.children.find((opt) => opt.value === 'faith')?.textContent,
+    'Faith & Heritage •',
+  );
 
   // Trigger Hold Festival action + Auto-hold Festival toggle directly on the page
   const festBtn = findOne(root, (el) => el.classList?.contains('festival-btn'));
@@ -3771,6 +3787,24 @@ test('Wave 1 single-page stacked layout, sticky quick-nav bar, persistent Resour
   navBtns.get('research').click();
   assert.equal(researchBody.hidden, false);
   assert.deepEqual(scrollIntoViewCalls, [{ behavior: 'smooth', block: 'start' }]);
+
+  // Selecting via mobile quick-nav dropdown also expands a collapsed target section, calls scrollIntoView, and resets value
+  researchToggle.click();
+  assert.equal(researchBody.hidden, true);
+  scrollIntoViewCalls.length = 0;
+  quickNavSelect.value = 'research';
+  for (const fn of quickNavSelect.listeners.get('change') ?? []) {
+    fn({ target: quickNavSelect });
+  }
+  assert.equal(researchBody.hidden, false);
+  assert.deepEqual(scrollIntoViewCalls, [{ behavior: 'smooth', block: 'start' }]);
+  assert.equal(quickNavSelect.value, '');
+
+  // Mobile media query swaps desktop pill links for dropdown without horizontal scrolling
+  const mainCss = await readFile(new URL('../src/styles/main.css', import.meta.url), 'utf8');
+  const mobileBlock = mainCss.slice(mainCss.indexOf('@media (max-width: 720px)'));
+  assert.match(mobileBlock, /\.quick-nav-links\s*\{\s*display:\s*none;/);
+  assert.match(mobileBlock, /\.quick-nav-select-wrap\s*\{\s*display:\s*flex;/);
 
   // Clicking Back to Top calls window.scrollTo
   backToTopBtn.click();

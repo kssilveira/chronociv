@@ -855,6 +855,23 @@ export function mountUI(
     quickNavLinks.append(button);
   }
 
+  const quickNavItemById = new Map(QUICK_NAV_ITEMS.map((item) => [item.id, item]));
+  const quickNavSelectWrap = el('div', 'quick-nav-select-wrap');
+  const quickNavSelect = el('select', 'quick-nav-select');
+  quickNavSelect.id = 'quick-nav-select';
+  quickNavSelect.setAttribute('aria-label', 'Jump to section');
+  quickNavSelectWrap.append(quickNavSelect);
+
+  quickNavSelect.addEventListener('change', () => {
+    const targetId = quickNavSelect.value;
+    if (!targetId) return;
+    const item = quickNavItemById.get(targetId);
+    quickNavSelect.value = '';
+    if (item) {
+      jumpToNavItem(item, navTargets[item.id]);
+    }
+  });
+
   const backToTopBtn = el('button', 'quick-nav-top-btn', '↑ Top');
   backToTopBtn.type = 'button';
   backToTopBtn.setAttribute('aria-label', 'Scroll back to top');
@@ -863,7 +880,7 @@ export function mountUI(
     window.scrollTo?.({ top: 0, behavior: 'smooth' });
   });
 
-  quickNavBar.append(quickNavLinks, backToTopBtn);
+  quickNavBar.append(quickNavLinks, quickNavSelectWrap, backToTopBtn);
 
   shell.append(
     header,
@@ -876,6 +893,46 @@ export function mountUI(
   );
   const tooltip = createTooltipController(shell);
   root.replaceChildren(shell);
+
+  let lastQuickNavSelectSignature = '';
+
+  function syncQuickNavSelect() {
+    const options = [];
+    for (const item of QUICK_NAV_ITEMS) {
+      if (item.isDomain) {
+        const entry = domainEntries.get(item.id);
+        if (entry.navButton.hidden) continue;
+        let label = item.label;
+        if (entry.navButton.classList.contains('is-locked')) {
+          label += ' (Locked)';
+        } else if (!entry.readyDot.hidden) {
+          label += ' •';
+        }
+        options.push({ value: item.id, label });
+      } else {
+        options.push({ value: item.id, label: item.label });
+      }
+    }
+
+    const signature = options.map((o) => `${o.value}:${o.label}`).join('|');
+    if (signature === lastQuickNavSelectSignature) {
+      return;
+    }
+    lastQuickNavSelectSignature = signature;
+
+    const placeholder = el('option', '', 'Jump to section…');
+    placeholder.value = '';
+    const optionNodes = [
+      placeholder,
+      ...options.map((opt) => {
+        const optionEl = el('option', '', opt.label);
+        optionEl.value = opt.value;
+        return optionEl;
+      }),
+    ];
+    quickNavSelect.replaceChildren(...optionNodes);
+    quickNavSelect.value = '';
+  }
 
   function syncVisibility() {
     const filterEnabled = isHideLockedOrMaxEnabled();
@@ -892,11 +949,13 @@ export function mountUI(
       entry.navButton.classList.toggle('is-locked', !status.unlocked);
       entry.readyDot.hidden = !status.hasActionable;
     }
+    syncQuickNavSelect();
     syncCollapseUI();
     tooltip.sync();
   }
 
   syncCollapseUI();
+  syncQuickNavSelect();
 
   function updateTimelineTabs(snapshot) {
     const timelines = snapshot.timelines ?? [];
