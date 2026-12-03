@@ -1,6 +1,9 @@
 import {
   BUILDINGS,
+  CIVIC_AUTOPLAY_KEYS,
+  DOCTRINES,
   EXPEDITIONS,
+  FESTIVAL_DURATION_TICKS,
   JOBS,
   RECIPES,
   RESOURCES,
@@ -14,6 +17,7 @@ import {
   getPopulation,
   getResourceCaps,
   isBuildingUnlocked,
+  isDoctrineUnlocked,
   isJobUnlocked,
   isUpgradeUnlocked,
 } from '../engine/simulation.js';
@@ -30,6 +34,8 @@ export const UI_PREFS_STORAGE_KEY = 'chronociv:ui';
 export const DEFAULT_JOB_QUANTITY = 1;
 export const DEFAULT_CRAFT_QUANTITY = 1;
 export const DEFAULT_COMPACT_MODE = false;
+export const DEFAULT_WORKSPACE_TAB = 'settlement';
+export const WORKSPACE_TAB_IDS = Object.freeze(['settlement', 'industry', 'research', 'faith']);
 export const JOB_QUANTITY_OPTIONS = Object.freeze([1, 5, 'all']);
 export const CRAFT_QUANTITY_OPTIONS = Object.freeze([1, 5, 25, 'all']);
 export const COLLAPSIBLE_SECTION_IDS = Object.freeze([
@@ -44,8 +50,19 @@ export const COLLAPSIBLE_SECTION_IDS = Object.freeze([
   'structures',
   'workforce',
   'expeditions',
+  'festivals',
+  'faithDevotion',
+  'doctrines',
+  'sanctuaries',
   'activityLog',
 ]);
+
+/**
+ * Return `value` if it is a supported workspace domain tab ID, otherwise `DEFAULT_WORKSPACE_TAB`.
+ */
+export function sanitizeWorkspaceTab(value) {
+  return WORKSPACE_TAB_IDS.includes(value) ? value : DEFAULT_WORKSPACE_TAB;
+}
 
 /**
  * Return `value` if it is a supported job assignment quantity, otherwise `DEFAULT_JOB_QUANTITY`.
@@ -149,7 +166,39 @@ export function sanitizeState(raw) {
     }
   }
 
-  const unlockedContext = { ...base, resources: rawResources, buildings, technologies, upgrades };
+  const faith = {
+    devotion:
+      technologies.theology === true &&
+      typeof raw.faith?.devotion === 'number' &&
+      Number.isFinite(raw.faith.devotion)
+        ? roundResource(Math.max(0, raw.faith.devotion))
+        : 0,
+    tenets: {},
+  };
+  for (const id of Object.keys(DOCTRINES)) {
+    faith.tenets[id] = technologies.theology === true && raw.faith?.tenets?.[id] === true;
+  }
+
+  const rawFestivalUntil = raw.buffs?.festivalUntilTick;
+  const buffs = {
+    festivalUntilTick:
+      technologies.drama === true &&
+      Number.isInteger(rawFestivalUntil) &&
+      rawFestivalUntil > 0
+        ? Math.min(rawFestivalUntil, tick + FESTIVAL_DURATION_TICKS)
+        : 0,
+  };
+
+  const unlockedContext = {
+    ...base,
+    tick,
+    resources: rawResources,
+    buildings,
+    technologies,
+    upgrades,
+    faith,
+    buffs,
+  };
   let changed = true;
   while (changed) {
     changed = false;
@@ -162,6 +211,12 @@ export function sanitizeState(raw) {
     for (const id of Object.keys(UPGRADES)) {
       if (upgrades[id] === true && !isUpgradeUnlocked(unlockedContext, id)) {
         upgrades[id] = false;
+        changed = true;
+      }
+    }
+    for (const id of Object.keys(DOCTRINES)) {
+      if (faith.tenets[id] === true && !isDoctrineUnlocked(unlockedContext, id)) {
+        faith.tenets[id] = false;
         changed = true;
       }
     }
@@ -222,6 +277,8 @@ export function sanitizeState(raw) {
     jobs,
     technologies,
     upgrades,
+    faith,
+    buffs,
   };
 }
 
@@ -268,7 +325,27 @@ export function sanitizeAutoplayConfig(raw) {
     expeditions[id] = Boolean(raw.expeditions?.[id] ?? base.expeditions[id]);
   }
 
-  return { buildings, activeBuildings, recipes, jobs, technologies, upgrades, expeditions };
+  const doctrines = {};
+  for (const id of Object.keys(DOCTRINES)) {
+    doctrines[id] = Boolean(raw.doctrines?.[id] ?? base.doctrines[id]);
+  }
+
+  const civic = {};
+  for (const id of CIVIC_AUTOPLAY_KEYS) {
+    civic[id] = Boolean(raw.civic?.[id] ?? base.civic[id]);
+  }
+
+  return {
+    buildings,
+    activeBuildings,
+    recipes,
+    jobs,
+    technologies,
+    upgrades,
+    expeditions,
+    doctrines,
+    civic,
+  };
 }
 
 /**
@@ -509,6 +586,7 @@ export function createDefaultUiPreferences() {
     jobQuantity: DEFAULT_JOB_QUANTITY,
     craftQuantity: DEFAULT_CRAFT_QUANTITY,
     compactMode: DEFAULT_COMPACT_MODE,
+    activeTab: DEFAULT_WORKSPACE_TAB,
   };
 }
 
@@ -527,6 +605,7 @@ export function sanitizeUiPreferences(raw) {
     jobQuantity: sanitizeJobQuantity(raw.jobQuantity),
     craftQuantity: sanitizeCraftQuantity(raw.craftQuantity),
     compactMode: sanitizeCompactMode(raw.compactMode),
+    activeTab: sanitizeWorkspaceTab(raw.activeTab),
   };
 }
 

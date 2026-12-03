@@ -432,7 +432,7 @@ test('workforce moves upkeep to tooltip, toggles 1/5/All quantity, and disables 
   assert.ok(statsEl, 'Workforce stats wrapper should be mounted');
   assert.equal(
     statsEl.dataset.tooltip,
-    'Each settler consumes 0.6 Food/s.\nBase 100% morale (-2% per settler over 5). Stocked luxuries raise worker output.',
+    'Each settler consumes 0.6 Food/s.\nBase 100% morale (-2% per settler over 5). Stocked luxuries and Festivals raise worker output.',
   );
   assert.equal(statsEl.dataset.tooltipEffect, 'Morale: 100% · Job output ×1.00');
   assert.equal(statsEl.dataset.tooltipStatus, 'Upkeep: 0.0 Food/s');
@@ -909,8 +909,11 @@ test('timeline tabs render compact 2-item summaries, full hover tooltips, and no
   allTechsLuxuryDecayState.technologies.engineering = true;
   allTechsLuxuryDecayState.technologies.machinery = true;
   allTechsLuxuryDecayState.technologies.writing = true;
+  allTechsLuxuryDecayState.technologies.drama = true;
   allTechsLuxuryDecayState.technologies.currency = true;
   allTechsLuxuryDecayState.technologies.philosophy = true;
+  allTechsLuxuryDecayState.technologies.calendar = true;
+  allTechsLuxuryDecayState.technologies.theology = true;
   allTechsLuxuryDecayState.resources.food = 600;
   allTechsLuxuryDecayState.resources.wood = 80;
   allTechsLuxuryDecayState.resources.furs = 25; // decays at -0.08/s, luxury only!
@@ -943,33 +946,33 @@ test('timeline tabs render compact 2-item summaries, full hover tooltips, and no
   assert.equal(t2.metaEl.textContent, '250 Food · 5 Wood');
   assert.equal(t3.metaEl.textContent, '2 Pop · 18 Wood');
   assert.equal(t4.metaEl.textContent, '2 Pop · 1.5K Sci');
-  assert.equal(t5.metaEl.textContent, '4 Pop · 1/12 Techs');
-  assert.equal(t6.metaEl.textContent, '4 Pop · 12/12 Techs');
+  assert.equal(t5.metaEl.textContent, '4 Pop · 1/15 Techs');
+  assert.equal(t6.metaEl.textContent, '4 Pop · 15/15 Techs');
 
   // Tooltip datasets live on selectBtn (never tab root)
   assert.equal(t1.tab.dataset.tooltip, undefined);
   assert.equal(t1.selectBtn.dataset.tooltip, 'Food: 12');
   assert.equal(t1.selectBtn.dataset.tooltipEffect, '0 Garden Plots');
-  assert.equal(t1.selectBtn.dataset.tooltipStatus, 'Techs: 0/12');
+  assert.equal(t1.selectBtn.dataset.tooltipStatus, 'Techs: 0/15');
   assert.equal(t1.selectBtn.dataset.tooltipStatusTone, 'muted');
   assert.equal(t1.selectBtn.dataset.tooltipMax, '');
 
-  assert.equal(t4.selectBtn.dataset.tooltipStatus, 'Techs: 0/12');
+  assert.equal(t4.selectBtn.dataset.tooltipStatus, 'Techs: 0/15');
   assert.match(t4.selectBtn.dataset.tooltip, /Science: 1\.5K \(\+0\.72\/s\)/);
   assert.equal(t4.selectBtn.dataset.tooltipEffect, '2 Settlers (1 idle) · Morale 100%');
 
   // Non-luxury Food deficit triggers badge, .is-deficit, and tooltipMax alert
   assert.equal(t5.deficitBadge.hidden, false);
   assert.equal(t5.tab.classList.contains('is-deficit'), true);
-  assert.equal(t5.selectBtn.dataset.tooltipStatus, 'Techs: 1/12');
+  assert.equal(t5.selectBtn.dataset.tooltipStatus, 'Techs: 1/15');
   assert.equal(t5.selectBtn.dataset.tooltipStatusTone, 'active');
   assert.equal(t5.selectBtn.dataset.tooltipMax, 'Deficit: Food (-2.4/s)');
   assert.equal(t5.selectBtn.dataset.tooltipMaxTone, 'deficit');
 
-  // Luxury-only decay (Furs) does NOT trigger deficit badge or .is-deficit, and 12/12 techs has ready tone
+  // Luxury-only decay (Furs) does NOT trigger deficit badge or .is-deficit, and 15/15 techs has ready tone
   assert.equal(t6.deficitBadge.hidden, true);
   assert.equal(t6.tab.classList.contains('is-deficit'), false);
-  assert.equal(t6.selectBtn.dataset.tooltipStatus, 'Techs: 12/12');
+  assert.equal(t6.selectBtn.dataset.tooltipStatus, 'Techs: 15/15');
   assert.equal(t6.selectBtn.dataset.tooltipStatusTone, 'ready');
   assert.equal(t6.selectBtn.dataset.tooltipEffect, '4 Settlers (4 idle) · Morale 110%');
   assert.equal(t6.selectBtn.dataset.tooltipMax, '');
@@ -1275,8 +1278,11 @@ test('Hide locked/max timeline toggle replaces Hide researched, filters per time
   maxedState.technologies.engineering = true;
   maxedState.technologies.machinery = true;
   maxedState.technologies.writing = true;
+  maxedState.technologies.drama = true;
   maxedState.technologies.currency = true;
   maxedState.technologies.philosophy = true;
+  maxedState.technologies.calendar = true;
+  maxedState.technologies.theology = true;
   maxedState.buildings.barn = 6; // maxed at 1400 wood cap (7th costs 1437)
   maxedState.buildings.workshop = 20; // maxed at 1400 wood cap (21st costs 1637)
   maxedState.buildings.gardenPlot = 52; // maxed at 16000 food cap (53rd costs 17245)
@@ -1739,6 +1745,10 @@ test('all 12 sections collapse per timeline, support Expand/Collapse all, and st
     'structures',
     'workforce',
     'expeditions',
+    'festivals',
+    'faithDevotion',
+    'doctrines',
+    'sanctuaries',
     'activityLog',
   ];
 
@@ -3560,4 +3570,153 @@ test('era badge progresses dynamically with researched technologies and tab conf
 
   ui.hideTabConflictNotice();
   assert.equal(conflictBanner.hidden, true);
+});
+
+test('Wave 1 domain tabs, persistent Resources sidebar, season/weather/festival clock pills, and Faith & Heritage view work accurately', async (t) => {
+  const prevDocument = globalThis.document;
+  const prevWindow = globalThis.window;
+  const { root, documentStub, windowStub } = createDomStub();
+
+  globalThis.document = documentStub;
+  globalThis.window = windowStub;
+  t.after(() => {
+    globalThis.document = prevDocument;
+    globalThis.window = prevWindow;
+  });
+
+  const calls = {
+    tabs: [],
+    festivals: 0,
+    autoFestival: [],
+    consecrate: 0,
+    autoConsecrate: [],
+    doctrines: [],
+    autoDoctrine: [],
+  };
+
+  const ui = mountUI(root, {
+    initialActiveTab: 'settlement',
+    onChangeActiveTab: (tabId) => calls.tabs.push(tabId),
+    onHoldFestival: () => { calls.festivals += 1; },
+    onToggleAutoFestival: (enabled) => calls.autoFestival.push(enabled),
+    onConsecrateFaith: () => { calls.consecrate += 1; },
+    onToggleAutoConsecrateFaith: (enabled) => calls.autoConsecrate.push(enabled),
+    onAdoptDoctrine: (doctrineId) => calls.doctrines.push(doctrineId),
+    onToggleAutoDoctrine: (doctrineId, enabled) => calls.autoDoctrine.push({ doctrineId, enabled }),
+  });
+
+  const state = createInitialState();
+  const autoplay = createDefaultAutoplay();
+  const renderNow = () =>
+    ui.update({
+      version: 1,
+      activeTimelineId: 't1',
+      nextNumber: 2,
+      timelines: [{ id: 't1', name: 'Timeline 1', state, autoplay, speed: 1 }],
+    });
+
+  renderNow();
+
+  const tabBtns = new Map(
+    findAll(root, (el) => el.classList?.contains('domain-tab-btn')).map((btn) => [btn.dataset.tabId, btn]),
+  );
+  const tabPanels = new Map(
+    findAll(root, (el) => el.classList?.contains('domain-tab-panel')).map((p) => [p.dataset.tabId, p]),
+  );
+  assert.deepEqual([...tabBtns.keys()], ['settlement', 'industry', 'research', 'faith']);
+  assert.equal(tabBtns.get('settlement').classList.contains('is-active'), true);
+  assert.equal(tabBtns.get('faith').classList.contains('is-locked'), true);
+  assert.equal(tabPanels.get('settlement').hidden, false);
+  assert.equal(tabPanels.get('faith').hidden, true);
+
+  // Persistent Resources sidebar stays visible regardless of active domain tab
+  const resourcesPanel = findOne(root, (el) => el.classList?.contains('resources-panel'));
+  assert.equal(resourcesPanel.hidden, false);
+
+  // Pre-Calendar season/weather pill and Festival pill hidden
+  const weatherPill = findOne(root, (el) => el.classList?.contains('season-weather-pill'));
+  const festivalPill = findOne(root, (el) => el.classList?.contains('festival-pill'));
+  assert.equal(weatherPill.hidden, true);
+  assert.equal(festivalPill.hidden, true);
+
+  // Unlock Wave 1 features: Calendar, Drama, Theology, resources (before Festival active)
+  state.technologies.agriculture = true;
+  state.technologies.writing = true;
+  state.technologies.calendar = true;
+  state.technologies.drama = true;
+  state.technologies.philosophy = true;
+  state.technologies.theology = true;
+  state.buildings.hut = 2;
+  state.buildings.barn = 2;
+  state.buildings.library = 3;
+  state.buildings.amphitheatre = 4;
+  state.buildings.temple = 3;
+  state.buildings.chapel = 1;
+  state.resources.food = 2500;
+  state.resources.culture = 500;
+  state.resources.parchment = 25;
+  state.resources.faith = 200;
+  state.resources.gold = 25;
+  state.faith.devotion = 250;
+  state.buffs.festivalUntilTick = 0;
+  renderNow();
+
+  assert.equal(weatherPill.hidden, false);
+  assert.ok(weatherPill.textContent.includes('Spr'));
+  assert.equal(festivalPill.hidden, true);
+  assert.equal(tabBtns.get('faith').classList.contains('is-locked'), false);
+  assert.equal(findOne(root, (el) => el.classList?.contains('era-badge')).textContent, 'Era V · Civic Enlightenment');
+
+  // Trigger Hold Festival action + Auto-hold Festival toggle on Settlement tab while Festival is affordable & inactive
+  const festBtn = findOne(root, (el) => el.classList?.contains('festival-btn'));
+  const festAuto = findOne(root, (el) => el.getAttribute?.('aria-label') === 'Auto-hold Festival');
+  assert.equal(festBtn.disabled, false);
+  festBtn.click();
+  festAuto.checked = true;
+  for (const fn of festAuto.listeners.get('change') ?? []) {
+    fn({ target: festAuto });
+  }
+  assert.equal(calls.festivals, 1);
+  assert.deepEqual(calls.autoFestival, [true]);
+
+  // Activate Festival and confirm clock pill shows and button disables
+  state.buffs.festivalUntilTick = 7200;
+  renderNow();
+  assert.equal(festivalPill.hidden, false);
+  assert.ok(festivalPill.textContent.startsWith('Festival ·'));
+  assert.equal(festBtn.disabled, true);
+
+  // Switch to Faith & Heritage tab
+  tabBtns.get('faith').click();
+  assert.deepEqual(calls.tabs, ['faith']);
+  assert.equal(tabBtns.get('faith').classList.contains('is-active'), true);
+  assert.equal(tabPanels.get('faith').hidden, false);
+  assert.equal(tabPanels.get('settlement').hidden, true);
+  assert.equal(resourcesPanel.hidden, false);
+
+  // Verify Devotion summary, Consecrate Faith, Doctrines, and Sanctuaries
+  const devotionAmount = findOne(root, (el) => el.classList?.contains('devotion-amount'));
+  assert.equal(devotionAmount.textContent, 'Devotion: 250');
+  const consecrateBtn = findOne(root, (el) => el.classList?.contains('consecrate-btn'));
+  consecrateBtn.disabled = false;
+  consecrateBtn.click();
+  assert.equal(calls.consecrate, 1);
+
+  const solarChantCard = findOne(
+    tabPanels.get('faith'),
+    (el) =>
+      el.classList?.contains('doctrine-card') &&
+      Boolean(findOne(el, (c) => c.classList?.contains('btn-title') && c.textContent === 'Solar Chant')),
+  );
+  assert.ok(solarChantCard);
+  findOne(solarChantCard, (el) => el.classList?.contains('building-btn')).click();
+  assert.deepEqual(calls.doctrines, ['solarChant']);
+
+  const chapelCard = findOne(
+    tabPanels.get('faith'),
+    (el) =>
+      el.classList?.contains('building-card') &&
+      Boolean(findOne(el, (c) => c.classList?.contains('btn-title') && c.textContent === 'Chapel')),
+  );
+  assert.ok(chapelCard);
 });

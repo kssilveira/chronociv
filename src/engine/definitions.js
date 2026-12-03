@@ -7,6 +7,8 @@ export const TICKS_PER_SECOND = 20;
 export const TICK_DURATION_MS = 1000 / TICKS_PER_SECOND;
 export const SECONDS_PER_GAME_DAY = 2;
 export const DAYS_PER_SEASON = 90;
+export const TICKS_PER_GAME_DAY = TICKS_PER_SECOND * SECONDS_PER_GAME_DAY;
+export const TICKS_PER_SEASON = DAYS_PER_SEASON * TICKS_PER_GAME_DAY;
 export const SETTLER_FOOD_UPKEEP_PER_SECOND = 0.6;
 export const FOOD_UPKEEP_REDUCTION_SOFT_CAP = 0.75;
 export const BASE_MORALE = 1;
@@ -28,12 +30,45 @@ function deepFreeze(obj) {
 }
 
 export const SEASONS = deepFreeze([
-  { id: 'spring', name: 'Spring', shortName: 'Spr' },
-  { id: 'summer', name: 'Summer', shortName: 'Sum' },
-  { id: 'autumn', name: 'Autumn', shortName: 'Aut' },
-  { id: 'winter', name: 'Winter', shortName: 'Win' },
+  { id: 'spring', name: 'Spring', shortName: 'Spr', foodModifier: 0.5 },
+  { id: 'summer', name: 'Summer', shortName: 'Sum', foodModifier: 0.2 },
+  { id: 'autumn', name: 'Autumn', shortName: 'Aut', foodModifier: 0 },
+  { id: 'winter', name: 'Winter', shortName: 'Win', foodModifier: -0.45 },
 ]);
 export const DAYS_PER_YEAR = DAYS_PER_SEASON * SEASONS.length;
+export const TICKS_PER_YEAR = DAYS_PER_YEAR * TICKS_PER_GAME_DAY;
+
+export const WEATHER_STATES = deepFreeze({
+  warm: { id: 'warm', name: 'Warm', foodModifier: 0.15 },
+  normal: { id: 'normal', name: 'Normal', foodModifier: 0 },
+  harsh: { id: 'harsh', name: 'Harsh', foodModifier: -0.15 },
+});
+export const WEATHER_CYCLE = deepFreeze([
+  'normal',
+  'warm',
+  'normal',
+  'normal',
+  'warm',
+  'normal',
+  'harsh',
+  'normal',
+  'normal',
+  'warm',
+  'normal',
+  'harsh',
+]);
+export const WEATHER_CYCLE_TICKS = WEATHER_CYCLE.length * TICKS_PER_SEASON;
+
+export const FESTIVAL_DURATION_TICKS = TICKS_PER_YEAR;
+export const FESTIVAL_MORALE_BONUS = 0.3;
+export const FESTIVAL_COST = deepFreeze({
+  food: 1500,
+  culture: 200,
+  parchment: 10,
+});
+export const FESTIVAL_FOOD_SAFETY_RESERVE = 200;
+export const MIN_MANUAL_CONSECRATE_FAITH = 1;
+export const CIVIC_AUTOPLAY_KEYS = deepFreeze(['holdFestival', 'consecrateFaith']);
 
 export const RESOURCES = deepFreeze({
   food: {
@@ -262,6 +297,31 @@ export const RESOURCES = deepFreeze({
     displayDecimals: 2,
     hiddenWhenEmpty: true,
     crafted: true,
+  },
+  faith: {
+    id: 'faith',
+    name: 'Faith',
+    description: 'Civic conviction gathered by priests and chapels, consecrated into lasting Devotion.',
+    baseCap: 100,
+    initialAmount: 0,
+    displayDecimals: 2,
+    requires: {
+      technologies: ['theology'],
+    },
+  },
+  antiquities: {
+    id: 'antiquities',
+    name: 'Antiquities',
+    description: 'Preserved carvings, inscriptions, and ceremonial relics curated in Sanctuary Groves.',
+    baseCap: null,
+    initialAmount: 0,
+    displayDecimals: 2,
+    hiddenWhenEmpty: true,
+    requires: {
+      buildings: {
+        sanctuaryGrove: 1,
+      },
+    },
   },
 });
 
@@ -566,6 +626,87 @@ export const BUILDINGS = deepFreeze({
       upgrades: ['goldOre'],
     },
   },
+  chapel: {
+    id: 'chapel',
+    name: 'Chapel',
+    domain: 'faith',
+    description: 'A quiet stone sanctuary where civic rites cultivate Faith and Culture.',
+    baseCost: {
+      minerals: 600,
+      culture: 150,
+      parchment: 15,
+      gold: 15,
+    },
+    costRatio: 1.15,
+    productionPerSecond: {
+      faith: 0.25,
+      culture: 0.08,
+    },
+    storageBonus: {
+      faith: 250,
+      culture: 150,
+    },
+    requires: {
+      technologies: ['theology'],
+    },
+  },
+  sanctuaryGrove: {
+    id: 'sanctuaryGrove',
+    name: 'Sanctuary Grove',
+    domain: 'faith',
+    description: 'A protected heritage reserve tended around white stags, inspiring civic Culture, Faith, and rare Antiquities.',
+    baseCost: {
+      whiteStags: 8,
+      slab: 25,
+      megalith: 2,
+      gold: 20,
+    },
+    costRatio: 1.35,
+    productionPerSecond: {
+      culture: 0.2,
+      faith: 0.12,
+      antiquities: 0.002,
+    },
+    storageBonus: {
+      culture: 250,
+      faith: 150,
+    },
+    moraleBonus: 0.03,
+    requires: {
+      technologies: ['theology'],
+      buildings: {
+        stagPasture: 1,
+      },
+    },
+  },
+  monument: {
+    id: 'monument',
+    name: 'Monument',
+    domain: 'faith',
+    description: 'An inscribed megalithic monument housing settlement antiquities and expanding civic inspiration.',
+    baseCost: {
+      megalith: 5,
+      slab: 40,
+      scaffold: 10,
+      antiquities: 1,
+    },
+    costRatio: 1.4,
+    productionMultiplier: {
+      culture: 0.15,
+      faith: 0.15,
+    },
+    storageBonus: {
+      culture: 400,
+      faith: 300,
+    },
+    moraleBonus: 0.04,
+    requires: {
+      technologies: ['theology'],
+      buildings: {
+        sanctuaryGrove: 1,
+      },
+    },
+  },
 });
 
 export const RECIPES = deepFreeze({
@@ -825,6 +966,17 @@ export const JOBS = deepFreeze({
       minerals: 0.5,
     },
   },
+  priest: {
+    id: 'priest',
+    name: 'Priest',
+    description: 'Leads civic ceremonies and counsels settlers to generate Faith.',
+    requires: {
+      technologies: ['theology'],
+    },
+    productionPerSecond: {
+      faith: 0.15,
+    },
+  },
 });
 
 export const TECHNOLOGIES = deepFreeze({
@@ -978,6 +1130,46 @@ export const TECHNOLOGIES = deepFreeze({
     },
     requires: {
       technologies: ['writing'],
+    },
+  },
+  calendar: {
+    id: 'calendar',
+    name: 'Calendar',
+    description: 'Solar and lunar almanacs that track active seasonal harvests and recurring weather cycles.',
+    effectLabel: 'Activates seasonal Food cycles & weather',
+    cost: {
+      science: 350,
+    },
+    requires: {
+      technologies: ['agriculture'],
+    },
+  },
+  drama: {
+    id: 'drama',
+    name: 'Drama',
+    description: 'Staged civic performances and public recitals that unlock settlement Festivals.',
+    effectLabel: 'Unlocks Hold Festival',
+    cost: {
+      science: 1500,
+      culture: 150,
+      parchment: 15,
+    },
+    requires: {
+      technologies: ['writing', 'calendar'],
+    },
+  },
+  theology: {
+    id: 'theology',
+    name: 'Theology',
+    description: 'Formal civic rites and moral philosophy that unlock the Priest job, Faith, Devotion, and Doctrinal Tenets.',
+    effectLabel: 'Unlocks Priest, Faith, Chapel, Devotion & Tenets',
+    cost: {
+      science: 2200,
+      culture: 400,
+      manuscript: 15,
+    },
+    requires: {
+      technologies: ['philosophy'],
     },
   },
 });
@@ -1382,6 +1574,241 @@ export const UPGRADES = deepFreeze({
       technologies: ['machinery'],
     },
   },
+  winterGranaries: {
+    id: 'winterGranaries',
+    name: 'Winter Granaries',
+    description: 'Insulated stone cellars and seed reserves that blunt winter and harsh weather harvest losses.',
+    effectLabel: '-30% Winter & Harsh weather Food penalty',
+    cost: {
+      food: 1200,
+      wood: 300,
+      beam: 10,
+      science: 500,
+    },
+    seasonalMitigation: 0.3,
+    requires: {
+      buildings: {
+        workshop: 1,
+      },
+      technologies: ['calendar'],
+    },
+  },
+  civicLiturgy: {
+    id: 'civicLiturgy',
+    name: 'Civic Liturgy',
+    description: 'Codified choral rites allowing Temples to cultivate Faith alongside Culture.',
+    effectLabel: 'Temples also produce +0.1 Faith/s',
+    cost: {
+      gold: 30,
+      parchment: 15,
+      science: 2000,
+    },
+    buildingProductionBonus: {
+      temple: {
+        faith: 0.1,
+      },
+    },
+    requires: {
+      buildings: {
+        workshop: 1,
+      },
+      technologies: ['theology'],
+    },
+  },
+  antiquaryArchives: {
+    id: 'antiquaryArchives',
+    name: 'Antiquary Archives',
+    description: 'Catalogued stonework and field surveys that double Sanctuary Grove antiquity finds and amplify Monuments.',
+    effectLabel: 'Sanctuary Groves +0.002 Antiquities/s · +25% Monument bonus',
+    cost: {
+      antiquities: 1,
+      manuscript: 20,
+      science: 2400,
+    },
+    buildingProductionBonus: {
+      sanctuaryGrove: {
+        antiquities: 0.002,
+      },
+    },
+    buildingEffectMultiplier: {
+      monument: 0.25,
+    },
+    requires: {
+      buildings: {
+        workshop: 1,
+        sanctuaryGrove: 1,
+      },
+      technologies: ['theology'],
+    },
+  },
+  sacredReliquary: {
+    id: 'sacredReliquary',
+    name: 'Sacred Reliquary',
+    description: 'Venerated civic reliquaries that deepen the Devotion earned each time Faith is consecrated.',
+    effectLabel: '+25% Devotion gained from consecrating Faith',
+    cost: {
+      antiquities: 2,
+      megalith: 5,
+      gold: 50,
+      science: 2800,
+    },
+    devotionConversionBonus: 0.25,
+    requires: {
+      buildings: {
+        workshop: 1,
+        monument: 1,
+      },
+      technologies: ['theology'],
+    },
+  },
+});
+
+export const DEVOTION_TIERS = deepFreeze([
+  { tier: 0, name: 'Unkindled', minDevotion: 0, productionBonus: 0 },
+  { tier: 1, name: 'First Vigil', minDevotion: 100, productionBonus: 0.05 },
+  { tier: 2, name: 'Hearth Choir', minDevotion: 500, productionBonus: 0.1 },
+  { tier: 3, name: 'Civic Accord', minDevotion: 1500, productionBonus: 0.15 },
+  { tier: 4, name: 'Steadfast Order', minDevotion: 5000, productionBonus: 0.22 },
+  { tier: 5, name: 'Luminous Convocation', minDevotion: 15000, productionBonus: 0.3 },
+  { tier: 6, name: 'Solar Basilica', minDevotion: 50000, productionBonus: 0.4 },
+  { tier: 7, name: 'Gilded Synod', minDevotion: 150000, productionBonus: 0.52 },
+  { tier: 8, name: 'Grand Sanctuary', minDevotion: 500000, productionBonus: 0.65 },
+  { tier: 9, name: 'Eternal Mandate', minDevotion: 1500000, productionBonus: 0.8 },
+  { tier: 10, name: 'Epochal Light', minDevotion: 5000000, productionBonus: 1.0 },
+]);
+
+export const DOCTRINES = deepFreeze({
+  solarChant: {
+    id: 'solarChant',
+    name: 'Solar Chant',
+    description: 'Synchronized morning hymns that focus priestly counsel and steady Faith.',
+    effectLabel: '+15% Priest output · +10% Faith',
+    minDevotion: 100,
+    cost: {
+      faith: 150,
+      gold: 15,
+    },
+    jobMultiplier: {
+      priest: 0.15,
+    },
+    productionMultiplier: {
+      faith: 0.1,
+    },
+    requires: {
+      technologies: ['theology'],
+      minDevotion: 100,
+    },
+  },
+  harvestBlessing: {
+    id: 'harvestBlessing',
+    name: 'Harvest Blessing',
+    description: 'Seasonal planting and storage blessings that bolster harvests and trim waste.',
+    effectLabel: '+15% Food · -10% Food upkeep',
+    minDevotion: 500,
+    cost: {
+      faith: 300,
+      gold: 25,
+    },
+    productionMultiplier: {
+      food: 0.15,
+    },
+    foodUpkeepReduction: 0.1,
+    requires: {
+      technologies: ['theology'],
+      minDevotion: 500,
+    },
+  },
+  civicHarmony: {
+    id: 'civicHarmony',
+    name: 'Civic Harmony',
+    description: 'Shared civic festivals and choral assemblies that lift morale and Culture.',
+    effectLabel: '+10% Morale · +15% Culture',
+    minDevotion: 1500,
+    cost: {
+      faith: 500,
+      culture: 300,
+      gold: 40,
+    },
+    moraleBonus: 0.1,
+    productionMultiplier: {
+      culture: 0.15,
+    },
+    requires: {
+      technologies: ['theology'],
+      minDevotion: 1500,
+    },
+  },
+  artisanGuilds: {
+    id: 'artisanGuilds',
+    name: 'Artisan Guilds',
+    description: 'Consecrated craft standards that sharpen workshop yields and raw extraction.',
+    effectLabel: '+15% Craft output · +10% Wood, Minerals & Iron',
+    minDevotion: 5000,
+    cost: {
+      faith: 800,
+      gold: 60,
+      manuscript: 15,
+    },
+    craftBonus: 0.15,
+    productionMultiplier: {
+      wood: 0.1,
+      minerals: 0.1,
+      iron: 0.1,
+    },
+    requires: {
+      technologies: ['theology'],
+      minDevotion: 5000,
+    },
+  },
+  scholarlyVows: {
+    id: 'scholarlyVows',
+    name: 'Scholarly Vows',
+    description: 'Dedicated archival vows that expand research archives and scientific inquiry.',
+    effectLabel: '+20% Science · +25% Library & Academy storage',
+    minDevotion: 15000,
+    cost: {
+      faith: 1200,
+      gold: 80,
+      compendium: 10,
+    },
+    productionMultiplier: {
+      science: 0.2,
+    },
+    buildingStorageBonus: {
+      library: 0.25,
+      academy: 0.25,
+    },
+    requires: {
+      technologies: ['theology'],
+      minDevotion: 15000,
+    },
+  },
+  sanctuaryAccord: {
+    id: 'sanctuaryAccord',
+    name: 'Sanctuary Accord',
+    description: 'Enduring patronage of heritage groves and monuments across the settlement.',
+    effectLabel: '+25% Faith & Culture · +25% Faith & Heritage storage · +5% Morale',
+    minDevotion: 50000,
+    cost: {
+      faith: 2000,
+      gold: 120,
+      antiquities: 2,
+    },
+    productionMultiplier: {
+      faith: 0.25,
+      culture: 0.25,
+    },
+    buildingStorageBonus: {
+      chapel: 0.25,
+      sanctuaryGrove: 0.25,
+      monument: 0.25,
+    },
+    moraleBonus: 0.05,
+    requires: {
+      technologies: ['theology'],
+      minDevotion: 50000,
+    },
+  },
 });
 
 export const EXPEDITIONS = deepFreeze({
@@ -1447,6 +1874,17 @@ export const ERAS = deepFreeze([
         { technologies: ['engineering'] },
         { technologies: ['philosophy'] },
         { technologies: ['machinery'] },
+      ],
+    },
+  },
+  {
+    id: 'era5',
+    roman: 'V',
+    name: 'Civic Enlightenment',
+    label: 'Era V · Civic Enlightenment',
+    requires: {
+      any: [
+        { technologies: ['theology'] },
       ],
     },
   },

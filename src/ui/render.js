@@ -1,61 +1,18 @@
+import { DAYS_PER_YEAR, RESOURCES, TECHNOLOGIES } from '../engine/definitions.js';
 import {
-  BASE_MORALE,
-  BUILDINGS,
-  DAYS_PER_YEAR,
-  EXPEDITIONS,
-  JOBS,
-  OVERPOPULATION_FREE_SETTLERS,
-  OVERPOPULATION_MORALE_PENALTY_PER_SETTLER,
-  RECIPES,
-  RESOURCES,
-  SETTLER_FOOD_UPKEEP_PER_SECOND,
-  TECHNOLOGIES,
-  UPGRADES,
-} from '../engine/definitions.js';
-import {
-  canAfford,
-  canBuyUpgrade,
-  canResearchTech,
-  getActiveLuxuries,
   getAutoplaySummary,
-  getBuildingCost,
-  getBuildingMaxProgress,
-  getBuildingMoraleBonus,
-  getCostProgress,
   getCraftMultiplier,
-  getExpeditionYields,
-  getFoodUpkeepReduction,
+  getFestivalContext,
   getGameClock,
   getIdleSettlers,
-  getJobMultipliers,
-  getLuxuryUpkeepReduction,
   getMorale,
-  getMoralePenaltyReduction,
-  getOverpopulationMoralePenalty,
   getPopulation,
-  getRecipeInputs,
-  getRecipeOutputs,
-  getResourceCapBonusDetails,
   getResourceCaps,
   getResourceMultipliers,
   getResourceRates,
-  getSettlerFoodUpkeepPerSecond,
+  getSeasonalFoodContext,
   getSettlementEra,
-  getTimeToAfford,
-  getTimeToCapSeconds,
-  getTimeToEmptySeconds,
-  getTimeToMaxBuilding,
-  hasBuildingOutputRoom,
-  hasExpeditionOutputRoom,
-  hasRecipeOutputRoom,
-  isBuildingUnlocked,
-  isExpeditionUnlocked,
-  isJobUnlocked,
-  isRecipeUnlocked,
   isTechResearched,
-  isTechUnlocked,
-  isUpgradePurchased,
-  isUpgradeUnlocked,
 } from '../engine/simulation.js';
 import {
   DEFAULT_TIMELINE_SPEED,
@@ -65,47 +22,42 @@ import {
 } from '../runtime/manager.js';
 import {
   COLLAPSIBLE_SECTION_IDS,
-  CRAFT_QUANTITY_OPTIONS,
   DEFAULT_COMPACT_MODE,
   DEFAULT_CRAFT_QUANTITY,
   DEFAULT_JOB_QUANTITY,
-  JOB_QUANTITY_OPTIONS,
+  DEFAULT_WORKSPACE_TAB,
+  WORKSPACE_TAB_IDS,
   sanitizeCollapsedSections,
   sanitizeCollapsedSectionsByTimeline,
   sanitizeCompactMode,
-  sanitizeCraftQuantity,
   sanitizeHideLockedOrMaxByTimeline,
-  sanitizeJobQuantity,
+  sanitizeWorkspaceTab,
 } from '../runtime/storage.js';
-import { createActionCard, updateActionCard } from './action-card.js';
 import { createActivityPanel } from './activity-panel.js';
 import {
-  createAutoToggle,
-  decimalFormatter,
   el,
   formatAmount,
-  formatBuildingEffect,
   formatRate,
-  formatRateMap,
-  formatRequirementText,
-  formatResourceList,
   integerFormatter,
   isResourceVisible,
-  preciseAmountFormatter,
   setTooltipMaxStatus,
   setTooltipStatus,
-  twoDecimalFormatter,
-  upkeepFormatter,
 } from './dom.js';
 import { formatCompact, formatDuration, formatElapsed, formatGameDate } from './format.js';
 import { createOfflineBanner } from './offline-banner.js';
 import { createTooltipController } from './tooltip.js';
+import { createFaithView } from './views/faith-view.js';
+import { createIndustryView } from './views/industry-view.js';
+import { createResearchView } from './views/research-view.js';
+import { createResourcesSidebar } from './views/resources-sidebar.js';
+import { createSettlementView } from './views/settlement-view.js';
 
-const JOB_QUANTITY_ALL_DELTA = Number.MAX_SAFE_INTEGER;
-
-const CAP_BONUS_RESOURCES = Object.values(RESOURCES).filter(
-  (def) => def.capBonus || (def.scienceCapBonusPerUnit ?? 0) > 0,
-);
+const DOMAIN_TABS = [
+  { id: 'settlement', label: 'Settlement', lockedByDefault: false },
+  { id: 'industry', label: 'Industry & Craft', lockedByDefault: false },
+  { id: 'research', label: 'Research', lockedByDefault: false },
+  { id: 'faith', label: 'Faith & Heritage', lockedByDefault: true },
+];
 
 /**
  * Mount the ChronoCiv UI once into `root` and return an `update(snapshot)` handle
@@ -119,6 +71,7 @@ export function mountUI(
     initialJobQuantity = DEFAULT_JOB_QUANTITY,
     initialCraftQuantity = DEFAULT_CRAFT_QUANTITY,
     initialCompactMode = DEFAULT_COMPACT_MODE,
+    initialActiveTab = DEFAULT_WORKSPACE_TAB,
     onBuyBuilding,
     onToggleAutoBuy,
     onSetBuildingActive,
@@ -135,10 +88,17 @@ export function mountUI(
     onToggleAutoUpgrade,
     onLaunchExpedition,
     onToggleAutoExpedition,
+    onHoldFestival,
+    onToggleAutoFestival,
+    onConsecrateFaith,
+    onToggleAutoConsecrateFaith,
+    onAdoptDoctrine,
+    onToggleAutoDoctrine,
     onToggleAllAuto,
     onToggleHideLockedOrMax,
     onSetCollapsedSections,
     onToggleCompactMode,
+    onChangeActiveTab,
     onNewTimeline,
     onSelectTimeline,
     onDeleteTimeline,
@@ -158,11 +118,10 @@ export function mountUI(
   let renamingTimelineId = null;
   let renamingOriginalName = '';
   let pendingRenameTimelineId = null;
-  let jobQuantity = sanitizeJobQuantity(initialJobQuantity);
-  let craftQuantity = sanitizeCraftQuantity(initialCraftQuantity);
   let compactMode = sanitizeCompactMode(initialCompactMode);
-  let latestBuildingContext = null;
-  let lastFormattedBuildingFilter = null;
+  let activeTab = WORKSPACE_TAB_IDS.includes(initialActiveTab)
+    ? initialActiveTab
+    : sanitizeWorkspaceTab(initialActiveTab);
 
   function isHideLockedOrMaxEnabled(timelineId = activeTimelineId) {
     if (!timelineId) return true;
@@ -176,6 +135,7 @@ export function mountUI(
   function areAllVisibleSectionsCollapsed() {
     const visible = [];
     for (const section of collapsibleSections.values()) {
+      if (section.tabId && section.tabId !== activeTab) continue;
       if (!section.root.hidden && (!section.parentId || !isSectionCollapsed(section.parentId))) {
         visible.push(section);
       }
@@ -261,11 +221,18 @@ export function mountUI(
     return { heading, button, titleEl };
   }
 
-  function registerCollapsibleSection({ id, root: sectionRoot, button, body, parentId = null }) {
+  function registerCollapsibleSection({
+    id,
+    root: sectionRoot,
+    button,
+    body,
+    parentId = null,
+    tabId = null,
+  }) {
     sectionRoot.dataset.sectionId = id;
     body.id = `section-body-${id}`;
     body.classList.add('collapsible-body');
-    collapsibleSections.set(id, { id, root: sectionRoot, button, body, parentId });
+    collapsibleSections.set(id, { id, root: sectionRoot, button, body, parentId, tabId });
   }
 
   const shell = el('div', 'app-shell');
@@ -595,10 +562,20 @@ export function mountUI(
   timelineClock.dataset.tooltip =
     'In-game calendar and elapsed simulation time for this timeline.';
   const timelineClockDate = el('span', 'timeline-clock-date', 'Y1 · Spr 1');
+  const seasonWeatherPill = el('span', 'season-weather-pill');
+  seasonWeatherPill.hidden = true;
+  const festivalPill = el('span', 'festival-pill');
+  festivalPill.hidden = true;
   const timelineClockSep = el('span', 'timeline-clock-sep', '·');
   timelineClockSep.setAttribute('aria-hidden', 'true');
   const timelineClockElapsed = el('span', 'timeline-clock-elapsed', '0s');
-  timelineClock.append(timelineClockDate, timelineClockSep, timelineClockElapsed);
+  timelineClock.append(
+    timelineClockDate,
+    seasonWeatherPill,
+    festivalPill,
+    timelineClockSep,
+    timelineClockElapsed,
+  );
 
   timelineControlsTitle.append(
     timelineControlsToggle,
@@ -698,651 +675,132 @@ export function mountUI(
   timelineControlsActions.append(allAutoToggle, hideLockedOrMaxToggle, speedControl);
   timelineControls.append(timelineControlsTitle, timelineControlsActions);
 
-  // Main two-column grid
+  // Main two-column workspace (persistent Resources sidebar + domain tabs)
   const main = el('main', 'workspace');
 
-  // Resources panel (stockpile + crafting + research + upgrades)
-  const resourcesPanel = el('section', 'panel resources-panel');
-  resourcesPanel.setAttribute('aria-labelledby', 'resources-heading');
-  const { heading: resourcesHeading, button: resourcesPanelCollapseBtn } = createCollapsibleHeader({
-    id: 'resourcesPanel',
-    headingTag: 'h2',
-    headingClass: 'panel-heading',
-    headingId: 'resources-heading',
-    titleClass: 'panel-title',
-    titleText: 'Resources',
-    toggleClass: 'panel-collapse-toggle',
-  });
-  const resourcesPanelBody = el('div', 'panel-body');
-  registerCollapsibleSection({
-    id: 'resourcesPanel',
-    root: resourcesPanel,
-    button: resourcesPanelCollapseBtn,
-    body: resourcesPanelBody,
+  const resourcesSidebar = createResourcesSidebar({
+    createCollapsibleHeader,
+    registerCollapsibleSection,
   });
 
-  // Stockpile subsection
-  const resourcesGroup = el('div', 'control-group');
-  const { heading: resourcesSubHeading, button: resourcesCollapseBtn } = createCollapsibleHeader({
-    id: 'resources',
-    headingTag: 'h3',
-    headingClass: 'section-heading',
-    titleClass: 'section-subtitle',
-    titleText: 'Stockpile',
-    toggleClass: 'section-collapse-toggle',
+  const settlementView = createSettlementView({
+    initialJobQuantity,
+    createCollapsibleHeader,
+    registerCollapsibleSection,
+    onBuyBuilding,
+    onToggleAutoBuy,
+    onSetBuildingActive,
+    onToggleAutoActiveBuilding,
+    onAssignJob,
+    onToggleAutoJob,
+    onChangeJobQuantity,
+    onLaunchExpedition,
+    onToggleAutoExpedition,
+    onHoldFestival,
+    onToggleAutoFestival,
   });
-  const resourcesBody = el('div', 'section-body');
-  const resourceList = el('div', 'resource-list');
-  const resourceCards = new Map();
 
-  for (const def of Object.values(RESOURCES)) {
-    const isUncappedDef = def.baseCap === null || def.baseCap === undefined;
-    const card = el('div', 'resource-card');
-    const row = el('div', 'resource-header');
-    const nameGroup = el('div', 'resource-name-group');
-    const nameEl = el('span', 'resource-name', def.name);
-    const deficitBadge = el('span', 'status-pill status-deficit', 'Deficit');
-    deficitBadge.hidden = true;
-    nameGroup.append(nameEl, deficitBadge);
+  const industryView = createIndustryView({
+    initialCraftQuantity,
+    createCollapsibleHeader,
+    registerCollapsibleSection,
+    onCraftRecipe,
+    onToggleAutoRecipe,
+    onChangeCraftQuantity,
+    onBuyUpgrade,
+    onToggleAutoUpgrade,
+  });
 
-    const statsEl = el('div', 'resource-stats');
-    const initialCapLabel = isUncappedDef ? '0' : `0 / ${integerFormatter.format(def.baseCap)}`;
-    const amountEl = el('span', 'resource-amount', initialCapLabel);
-    const rateEl = el('span', 'resource-rate', '+0.0/s');
-    statsEl.append(amountEl, rateEl);
+  const researchView = createResearchView({
+    createCollapsibleHeader,
+    registerCollapsibleSection,
+    onResearchTech,
+    onToggleAutoTech,
+  });
 
-    row.append(nameGroup, statsEl);
+  const faithView = createFaithView({
+    createCollapsibleHeader,
+    registerCollapsibleSection,
+    onConsecrateFaith,
+    onToggleAutoConsecrateFaith,
+    onAdoptDoctrine,
+    onToggleAutoDoctrine,
+    onBuyBuilding,
+    onToggleAutoBuy,
+  });
 
-    const progressTrack = el('div', 'progress-track');
-    progressTrack.setAttribute('role', 'progressbar');
-    progressTrack.setAttribute('aria-label', `${def.name} storage`);
-    progressTrack.setAttribute('aria-valuemin', '0');
-    progressTrack.setAttribute('aria-valuemax', String(isUncappedDef ? 0 : def.baseCap));
-    progressTrack.setAttribute('aria-valuenow', '0');
-    progressTrack.hidden = isUncappedDef;
+  const domainWorkspace = el('div', 'domain-workspace');
+  const domainTabsNav = el('nav', 'domain-tabs');
+  domainTabsNav.setAttribute('role', 'tablist');
+  domainTabsNav.setAttribute('aria-label', 'Civilization domains');
+  const domainPanelsWrap = el('div', 'domain-tab-panels');
 
-    const progressFill = el('div', 'progress-fill');
-    progressTrack.append(progressFill);
+  const domainViews = {
+    settlement: settlementView,
+    industry: industryView,
+    research: researchView,
+    faith: faithView,
+  };
+  const domainTabEntries = new Map();
 
-    card.dataset.tooltip = def.description;
-    if (def.luxury === true) {
-      const luxuryBonusPct = Math.round((def.moraleBonus ?? 0) * 100);
-      card.dataset.tooltipEffect = `+${integerFormatter.format(luxuryBonusPct)}% Morale while in stock`;
-    }
-    setTooltipStatus(card, isUncappedDef ? 'Uncapped' : 'Full in —', 'muted');
-    card.tabIndex = 0;
-
-    card.append(row, progressTrack);
-    resourceList.append(card);
-
-    resourceCards.set(def.id, {
-      def,
-      card,
-      deficitBadge,
-      amountEl,
-      rateEl,
-      progressTrack,
-      progressFill,
-      hideWhenFiltered: false,
-    });
+  function setActiveTab(nextTabId) {
+    const sanitized = sanitizeWorkspaceTab(nextTabId);
+    if (sanitized === activeTab) return;
+    activeTab = sanitized;
+    syncVisibility();
+    onChangeActiveTab?.(activeTab);
   }
 
-  resourcesBody.append(resourceList);
-  resourcesGroup.append(resourcesSubHeading, resourcesBody);
-  registerCollapsibleSection({
-    id: 'resources',
-    root: resourcesGroup,
-    button: resourcesCollapseBtn,
-    body: resourcesBody,
-    parentId: 'resourcesPanel',
-  });
-
-  // Crafting subsection
-  const craftingGroup = el('div', 'control-group');
-  const { heading: craftingHeading, button: craftingCollapseBtn } = createCollapsibleHeader({
-    id: 'crafting',
-    headingTag: 'h3',
-    headingClass: 'section-heading',
-    titleClass: 'section-subtitle',
-    titleText: 'Crafting',
-    toggleClass: 'section-collapse-toggle',
-  });
-  const craftingBody = el('div', 'section-body');
-
-  const craftingSummary = el('div', 'crafting-summary');
-  const craftingBonusEl = el('span', 'crafting-bonus', 'Craft output: ×1.00');
-  const craftingQtyGroup = el('div', 'crafting-qty');
-  craftingQtyGroup.setAttribute('role', 'group');
-  craftingQtyGroup.setAttribute('aria-label', 'Craft quantity');
-
-  const craftQtyButtons = new Map();
-  for (const option of CRAFT_QUANTITY_OPTIONS) {
-    const label = option === 'all' ? 'All' : String(option);
-    const btn = el('button', 'qty-btn', label);
-    btn.type = 'button';
-    btn.setAttribute(
-      'aria-label',
-      option === 'all' ? 'Craft max available' : `Craft ${option} per click`,
-    );
-    btn.setAttribute('aria-pressed', 'false');
-    btn.addEventListener('click', () => {
-      craftQuantity = option;
-      syncCraftQuantityUI();
-      onChangeCraftQuantity?.(option);
-    });
-    craftQtyButtons.set(option, btn);
-    craftingQtyGroup.append(btn);
-  }
-
-  function getCraftStepCount() {
-    return craftQuantity === 'all' ? JOB_QUANTITY_ALL_DELTA : craftQuantity;
-  }
-
-  function syncCraftQuantityUI() {
-    for (const [option, btn] of craftQtyButtons.entries()) {
-      const isSelected = option === craftQuantity;
-      btn.classList.toggle('is-active', isSelected);
-      btn.setAttribute('aria-pressed', isSelected ? 'true' : 'false');
-    }
-  }
-  syncCraftQuantityUI();
-
-  craftingSummary.append(craftingBonusEl, craftingQtyGroup);
-
-  const recipeList = el('div', 'recipe-list');
-  const recipeCards = new Map();
-
-  for (const def of Object.values(RECIPES)) {
-    const card = createActionCard({
-      def,
-      cardClass: 'recipe-card',
-      effectText: `Yields ${formatResourceList(def.outputs)}`,
-      costText: `Cost: ${formatResourceList(def.inputs)}`,
-      autoAriaLabel: `Auto-craft ${def.name}`,
-      onAction: (id) => onCraftRecipe?.(id, getCraftStepCount()),
-      onToggleAuto: onToggleAutoRecipe,
-    });
-    recipeList.append(card.card);
-    recipeCards.set(def.id, card);
-  }
-
-  craftingBody.append(craftingSummary, recipeList);
-  craftingGroup.append(craftingHeading, craftingBody);
-  registerCollapsibleSection({
-    id: 'crafting',
-    root: craftingGroup,
-    button: craftingCollapseBtn,
-    body: craftingBody,
-    parentId: 'resourcesPanel',
-  });
-
-  // Research subsection
-  const researchGroup = el('div', 'control-group');
-  const { heading: researchHeading, button: researchCollapseBtn } = createCollapsibleHeader({
-    id: 'research',
-    headingTag: 'h3',
-    headingClass: 'section-heading',
-    titleClass: 'section-subtitle',
-    titleText: 'Research',
-    toggleClass: 'section-collapse-toggle',
-  });
-  const researchBody = el('div', 'section-body');
-
-  const techList = el('div', 'tech-list');
-  const techCards = new Map();
-
-  for (const def of Object.values(TECHNOLOGIES)) {
-    const card = createActionCard({
-      def,
-      cardClass: 'tech-card',
-      effectText: def.effectLabel,
-      costText: `Cost: ${formatResourceList(def.cost)}`,
-      autoAriaLabel: `Auto-research ${def.name}`,
-      statusBadgeText: 'Researched',
-      completedClass: 'is-researched',
-      onAction: onResearchTech,
-      onToggleAuto: onToggleAutoTech,
-    });
-    techList.append(card.card);
-    techCards.set(def.id, card);
-  }
-
-  researchBody.append(techList);
-  researchGroup.append(researchHeading, researchBody);
-  registerCollapsibleSection({
-    id: 'research',
-    root: researchGroup,
-    button: researchCollapseBtn,
-    body: researchBody,
-    parentId: 'resourcesPanel',
-  });
-
-  // Upgrades subsection
-  const upgradesGroup = el('div', 'control-group');
-  const { heading: upgradesHeading, button: upgradesCollapseBtn } = createCollapsibleHeader({
-    id: 'upgrades',
-    headingTag: 'h3',
-    headingClass: 'section-heading',
-    titleClass: 'section-subtitle',
-    titleText: 'Upgrades',
-    toggleClass: 'section-collapse-toggle',
-  });
-  const upgradesBody = el('div', 'section-body');
-
-  const upgradeList = el('div', 'upgrade-list');
-  const upgradeCards = new Map();
-
-  for (const def of Object.values(UPGRADES)) {
-    const card = createActionCard({
-      def,
-      cardClass: 'upgrade-card',
-      effectText: def.effectLabel,
-      costText: `Cost: ${formatResourceList(def.cost)}`,
-      autoAriaLabel: `Auto-buy ${def.name}`,
-      statusBadgeText: 'Upgraded',
-      completedStatusText: 'Purchased',
-      completedClass: 'is-purchased',
-      onAction: onBuyUpgrade,
-      onToggleAuto: onToggleAutoUpgrade,
-    });
-    upgradeList.append(card.card);
-    upgradeCards.set(def.id, card);
-  }
-
-  upgradesBody.append(upgradeList);
-  upgradesGroup.append(upgradesHeading, upgradesBody);
-  registerCollapsibleSection({
-    id: 'upgrades',
-    root: upgradesGroup,
-    button: upgradesCollapseBtn,
-    body: upgradesBody,
-    parentId: 'resourcesPanel',
-  });
-
-  resourcesPanelBody.append(resourcesGroup, craftingGroup, researchGroup, upgradesGroup);
-  resourcesPanel.append(resourcesHeading, resourcesPanelBody);
-
-  // Settlement panel (structures + workforce + expeditions)
-  const settlementPanel = el('section', 'panel settlement-panel');
-  settlementPanel.setAttribute('aria-labelledby', 'settlement-heading');
-  const { heading: settlementHeading, button: settlementPanelCollapseBtn } =
-    createCollapsibleHeader({
-      id: 'settlementPanel',
-      headingTag: 'h2',
-      headingClass: 'panel-heading',
-      headingId: 'settlement-heading',
-      titleClass: 'panel-title',
-      titleText: 'Settlement',
-      toggleClass: 'panel-collapse-toggle',
-    });
-  const settlementPanelBody = el('div', 'panel-body');
-  registerCollapsibleSection({
-    id: 'settlementPanel',
-    root: settlementPanel,
-    button: settlementPanelCollapseBtn,
-    body: settlementPanelBody,
-  });
-
-  // Structures section
-  const buildingGroup = el('div', 'control-group');
-  const { heading: buildingHeading, button: buildingCollapseBtn } = createCollapsibleHeader({
-    id: 'structures',
-    headingTag: 'h3',
-    headingClass: 'section-heading',
-    titleClass: 'section-subtitle',
-    titleText: 'Structures',
-    toggleClass: 'section-collapse-toggle',
-  });
-  const buildingBody = el('div', 'section-body');
-  const buildingList = el('div', 'building-list');
-  const buildingCards = new Map();
-
-  for (const def of Object.values(BUILDINGS)) {
-    const card = el('div', 'building-card');
-    card.dataset.tooltip = def.description;
-    card.dataset.tooltipEffect = formatBuildingEffect(def);
-    card.dataset.tooltipCost = `Cost: ${formatResourceList(def.baseCost)}`;
-    setTooltipStatus(card, 'Ready', 'ready');
-    setTooltipMaxStatus(card, 'Max in —', 'muted');
-
-    const button = el('button', 'action-btn building-btn');
+  for (const tabMeta of DOMAIN_TABS) {
+    const view = domainViews[tabMeta.id];
+    const button = el('button', 'domain-tab-btn');
     button.type = 'button';
+    button.id = `domain-tab-${tabMeta.id}`;
+    button.dataset.tabId = tabMeta.id;
+    button.setAttribute('role', 'tab');
+    button.setAttribute('aria-controls', `domain-panel-${tabMeta.id}`);
+    button.setAttribute('aria-selected', tabMeta.id === activeTab ? 'true' : 'false');
 
-    const cardHeader = el('div', 'building-header');
-    const cardTitle = el('span', 'btn-title', def.name);
-    const countEl = el('span', 'building-count', '0');
-    cardHeader.append(cardTitle, countEl);
-
-    button.append(cardHeader);
+    const labelEl = el('span', 'domain-tab-label', tabMeta.label);
+    const readyDot = el('span', 'tab-ready-dot');
+    readyDot.setAttribute('aria-hidden', 'true');
+    readyDot.hidden = true;
+    button.append(labelEl, readyDot);
     button.addEventListener('click', () => {
-      onBuyBuilding?.(def.id);
+      setActiveTab(tabMeta.id);
     });
+    domainTabsNav.append(button);
 
-    const mainRow = el('div', 'card-main-row');
+    const panel = el('div', 'domain-tab-panel');
+    panel.id = `domain-panel-${tabMeta.id}`;
+    panel.dataset.tabId = tabMeta.id;
+    panel.setAttribute('role', 'tabpanel');
+    panel.setAttribute('aria-labelledby', button.id);
+    panel.hidden = tabMeta.id !== activeTab;
 
-    const { label: autoToggle, checkbox: autoCheckbox } = createAutoToggle(
-      `Auto-buy ${def.name}`,
-      (checked) => onToggleAutoBuy?.(def.id, checked),
+    const emptyHint = el(
+      'p',
+      'tab-empty-hint',
+      'All unlocked items in this tab are currently hidden by "Hide locked/max".',
     );
-    mainRow.append(button, autoToggle);
+    emptyHint.hidden = true;
 
-    let activeRow = null;
-    let activeCountEl = null;
-    let pausedBadge = null;
-    let offBtn = null;
-    let minusBtn = null;
-    let plusBtn = null;
-    let allBtn = null;
-    let autoActiveToggle = null;
-    let autoActiveCheckbox = null;
+    panel.append(view.element, emptyHint);
+    domainPanelsWrap.append(panel);
 
-    if (def.toggleable === true) {
-      activeRow = el('div', 'building-active-row');
-      activeRow.hidden = true;
-
-      const activeControls = el('div', 'building-active-controls');
-      const activeInfo = el('div', 'building-active-info');
-      const activeLabel = el('span', 'building-active-label', 'Active');
-      activeCountEl = el('span', 'building-active-count', '0 / 0');
-      pausedBadge = el('span', 'status-pill status-paused', 'Paused');
-      pausedBadge.hidden = true;
-      activeInfo.append(activeLabel, activeCountEl, pausedBadge);
-
-      const activeStepper = el('div', 'job-stepper building-active-stepper');
-      offBtn = el('button', 'building-active-btn', 'Off');
-      offBtn.type = 'button';
-      offBtn.setAttribute('aria-label', `Turn off all ${def.name}s`);
-
-      minusBtn = el('button', 'job-step-btn', '−');
-      minusBtn.type = 'button';
-      minusBtn.setAttribute('aria-label', `Turn off ${def.name}`);
-
-      plusBtn = el('button', 'job-step-btn', '+');
-      plusBtn.type = 'button';
-      plusBtn.setAttribute('aria-label', `Turn on ${def.name}`);
-
-      allBtn = el('button', 'building-active-btn', 'All');
-      allBtn.type = 'button';
-      allBtn.setAttribute('aria-label', `Turn on all ${def.name}s`);
-
-      const autoRunControls = createAutoToggle(
-        `Auto-run ${def.name}`,
-        (checked) => onToggleAutoActiveBuilding?.(def.id, checked),
-      );
-      autoActiveToggle = autoRunControls.label;
-      autoActiveCheckbox = autoRunControls.checkbox;
-
-      const handleActiveStep = (delta) => {
-        if (autoActiveCheckbox.checked) {
-          onToggleAutoActiveBuilding?.(def.id, false);
-        }
-        onSetBuildingActive?.(def.id, delta);
-      };
-
-      offBtn.addEventListener('click', () => handleActiveStep(-JOB_QUANTITY_ALL_DELTA));
-      minusBtn.addEventListener('click', () => handleActiveStep(-1));
-      plusBtn.addEventListener('click', () => handleActiveStep(1));
-      allBtn.addEventListener('click', () => handleActiveStep(JOB_QUANTITY_ALL_DELTA));
-
-      activeStepper.append(offBtn, minusBtn, plusBtn, allBtn);
-      activeControls.append(activeInfo, activeStepper);
-      activeRow.append(activeControls, autoActiveToggle);
-    }
-
-    const progressTrack = el('div', 'building-progress-track');
-    progressTrack.setAttribute('aria-hidden', 'true');
-    const progressFill = el('div', 'building-progress-fill');
-    progressTrack.append(progressFill);
-
-    const maxProgressTrack = el('div', 'building-max-progress-track');
-    maxProgressTrack.setAttribute('role', 'progressbar');
-    maxProgressTrack.setAttribute('aria-label', `${def.name} max count progress`);
-    maxProgressTrack.setAttribute('aria-valuemin', '0');
-    maxProgressTrack.setAttribute('aria-valuemax', '0');
-    maxProgressTrack.setAttribute('aria-valuenow', '0');
-    const maxProgressFill = el('div', 'building-max-progress-fill');
-    maxProgressTrack.append(maxProgressFill);
-
-    if (activeRow) {
-      card.append(mainRow, activeRow, progressTrack, maxProgressTrack);
-    } else {
-      card.append(mainRow, progressTrack, maxProgressTrack);
-    }
-    buildingList.append(card);
-
-    buildingCards.set(def.id, {
-      def,
-      card,
+    domainTabEntries.set(tabMeta.id, {
+      id: tabMeta.id,
       button,
-      countEl,
-      progressFill,
-      maxProgressTrack,
-      maxProgressFill,
-      autoToggle,
-      autoCheckbox,
-      activeRow,
-      activeCountEl,
-      pausedBadge,
-      offBtn,
-      minusBtn,
-      plusBtn,
-      allBtn,
-      autoActiveToggle,
-      autoActiveCheckbox,
-      hideActiveRowWhenFiltered: def.toggleable === true,
-      hideWhenFiltered: false,
+      readyDot,
+      panel,
+      emptyHint,
+      view,
+      lockedByDefault: tabMeta.lockedByDefault,
     });
   }
 
-  buildingBody.append(buildingList);
-  buildingGroup.append(buildingHeading, buildingBody);
-  registerCollapsibleSection({
-    id: 'structures',
-    root: buildingGroup,
-    button: buildingCollapseBtn,
-    body: buildingBody,
-    parentId: 'settlementPanel',
-  });
-
-  // Workforce section
-  const workforceGroup = el('div', 'control-group');
-  const { heading: workforceHeading, button: workforceCollapseBtn } = createCollapsibleHeader({
-    id: 'workforce',
-    headingTag: 'h3',
-    headingClass: 'section-heading',
-    titleClass: 'section-subtitle',
-    titleText: 'Workforce',
-    toggleClass: 'section-collapse-toggle',
-  });
-  const workforceBody = el('div', 'section-body');
-
-  const workforceSummary = el('div', 'workforce-summary');
-  const workforceStats = el('div', 'workforce-stats');
-  workforceStats.tabIndex = 0;
-  const initialFoodName = RESOURCES.food?.name ?? 'Food';
-  const baseMoralePct = Math.round(BASE_MORALE * 100);
-  workforceStats.dataset.tooltip = `Each settler consumes ${decimalFormatter.format(SETTLER_FOOD_UPKEEP_PER_SECOND)} ${initialFoodName}/s.\nBase ${integerFormatter.format(baseMoralePct)}% morale (-${integerFormatter.format(Math.round(OVERPOPULATION_MORALE_PENALTY_PER_SETTLER * 100))}% per settler over ${integerFormatter.format(OVERPOPULATION_FREE_SETTLERS)}). Stocked luxuries raise worker output.`;
-  workforceStats.dataset.tooltipEffect = `Morale: ${integerFormatter.format(baseMoralePct)}% · Job output ×${twoDecimalFormatter.format(BASE_MORALE)}`;
-  setTooltipStatus(workforceStats, `Upkeep: 0.0 ${initialFoodName}/s`, 'muted');
-  setTooltipMaxStatus(workforceStats, 'No active luxuries', 'muted');
-
-  const popStatEl = el('span', 'workforce-stat', 'Settlers: 0');
-  const idleStatEl = el('span', 'workforce-stat', 'Idle: 0');
-  workforceStats.append(popStatEl, idleStatEl);
-
-  const workforceQtyGroup = el('div', 'workforce-qty');
-  workforceQtyGroup.setAttribute('role', 'group');
-  workforceQtyGroup.setAttribute('aria-label', 'Job assignment quantity');
-
-  const qtyButtons = new Map();
-  for (const option of JOB_QUANTITY_OPTIONS) {
-    const label = option === 'all' ? 'All' : String(option);
-    const btn = el('button', 'qty-btn', label);
-    btn.type = 'button';
-    btn.setAttribute(
-      'aria-label',
-      option === 'all'
-        ? 'Assign or remove all settlers'
-        : `Assign or remove ${option} ${option === 1 ? 'settler' : 'settlers'}`,
-    );
-    btn.setAttribute('aria-pressed', 'false');
-    btn.addEventListener('click', () => {
-      jobQuantity = option;
-      syncJobQuantityUI();
-      onChangeJobQuantity?.(option);
-    });
-    qtyButtons.set(option, btn);
-    workforceQtyGroup.append(btn);
-  }
-
-  workforceSummary.append(workforceStats, workforceQtyGroup);
-
-  const jobList = el('div', 'job-list');
-  const jobCards = new Map();
-
-  function getJobStepDelta() {
-    return jobQuantity === 'all' ? JOB_QUANTITY_ALL_DELTA : jobQuantity;
-  }
-
-  function syncJobQuantityUI() {
-    for (const [option, btn] of qtyButtons.entries()) {
-      const isSelected = option === jobQuantity;
-      btn.classList.toggle('is-active', isSelected);
-      btn.setAttribute('aria-pressed', isSelected ? 'true' : 'false');
-    }
-    for (const card of jobCards.values()) {
-      const removeLabel =
-        jobQuantity === 'all'
-          ? `Remove all ${card.def.name}`
-          : jobQuantity === 1
-            ? `Remove ${card.def.name}`
-            : `Remove ${jobQuantity} ${card.def.name}`;
-      const assignLabel =
-        jobQuantity === 'all'
-          ? `Assign all ${card.def.name}`
-          : jobQuantity === 1
-            ? `Assign ${card.def.name}`
-            : `Assign ${jobQuantity} ${card.def.name}`;
-      card.minusBtn.setAttribute('aria-label', removeLabel);
-      card.plusBtn.setAttribute('aria-label', assignLabel);
-    }
-  }
-
-  for (const def of Object.values(JOBS)) {
-    const card = el('div', 'job-card');
-    card.dataset.tooltip = def.description;
-    card.dataset.tooltipEffect = `${formatRateMap(def.productionPerSecond)} each`;
-    setTooltipStatus(card, 'Build a Hut for settlers', 'muted');
-    const mainEl = el('div', 'job-main');
-
-    const jobHeader = el('div', 'job-header');
-    const jobTitleGroup = el('div', 'job-title-group');
-    const jobTitle = el('span', 'btn-title', def.name);
-    const jobCount = el('span', 'building-count', '0');
-    jobTitleGroup.append(jobTitle, jobCount);
-
-    const stepper = el('div', 'job-stepper');
-    const minusBtn = el('button', 'job-step-btn', '−');
-    minusBtn.type = 'button';
-    minusBtn.setAttribute('aria-label', `Remove ${def.name}`);
-
-    const plusBtn = el('button', 'job-step-btn', '+');
-    plusBtn.type = 'button';
-    plusBtn.setAttribute('aria-label', `Assign ${def.name}`);
-
-    const { label: autoToggle, checkbox: autoCheckbox } = createAutoToggle(
-      `Auto-assign ${def.name}`,
-      (checked) => onToggleAutoJob?.(def.id, checked),
-    );
-
-    minusBtn.addEventListener('click', () => {
-      if (autoCheckbox.checked) {
-        onToggleAutoJob?.(def.id, false);
-      }
-      onAssignJob?.(def.id, -getJobStepDelta());
-    });
-
-    plusBtn.addEventListener('click', () => {
-      onAssignJob?.(def.id, getJobStepDelta());
-    });
-
-    stepper.append(minusBtn, plusBtn);
-    jobHeader.append(jobTitleGroup, stepper);
-
-    mainEl.append(jobHeader);
-
-    const mainRow = el('div', 'card-main-row');
-    mainRow.append(mainEl, autoToggle);
-
-    card.append(mainRow);
-    jobList.append(card);
-
-    jobCards.set(def.id, {
-      def,
-      card,
-      countEl: jobCount,
-      minusBtn,
-      plusBtn,
-      autoToggle,
-      autoCheckbox,
-      hideWhenFiltered: false,
-    });
-  }
-
-  syncJobQuantityUI();
-
-  workforceBody.append(workforceSummary, jobList);
-  workforceGroup.append(workforceHeading, workforceBody);
-  registerCollapsibleSection({
-    id: 'workforce',
-    root: workforceGroup,
-    button: workforceCollapseBtn,
-    body: workforceBody,
-    parentId: 'settlementPanel',
-  });
-
-  // Expeditions section
-  const expeditionGroup = el('div', 'control-group');
-  const { heading: expeditionHeading, button: expeditionCollapseBtn } = createCollapsibleHeader({
-    id: 'expeditions',
-    headingTag: 'h3',
-    headingClass: 'section-heading',
-    titleClass: 'section-subtitle',
-    titleText: 'Expeditions',
-    toggleClass: 'section-collapse-toggle',
-  });
-  const expeditionBody = el('div', 'section-body');
-  const expeditionList = el('div', 'expedition-list');
-  const expeditionCards = new Map();
-
-  for (const def of Object.values(EXPEDITIONS)) {
-    const card = createActionCard({
-      def,
-      cardClass: 'expedition-card',
-      effectText: `Yields ${formatResourceList(def.yields)}`,
-      costText: `Cost: ${formatResourceList(def.cost)}`,
-      autoAriaLabel: `Auto-send ${def.name}`,
-      onAction: onLaunchExpedition,
-      onToggleAuto: onToggleAutoExpedition,
-    });
-    expeditionList.append(card.card);
-    expeditionCards.set(def.id, card);
-  }
-
-  expeditionBody.append(expeditionList);
-  expeditionGroup.append(expeditionHeading, expeditionBody);
-  registerCollapsibleSection({
-    id: 'expeditions',
-    root: expeditionGroup,
-    button: expeditionCollapseBtn,
-    body: expeditionBody,
-    parentId: 'settlementPanel',
-  });
-
-  settlementPanelBody.append(buildingGroup, workforceGroup, expeditionGroup);
-  settlementPanel.append(settlementHeading, settlementPanelBody);
-
-  main.append(resourcesPanel, settlementPanel);
+  domainWorkspace.append(domainTabsNav, domainPanelsWrap);
+  main.append(resourcesSidebar.element, domainWorkspace);
 
   // Activity Log panel
   const activityPanel = createActivityPanel({
@@ -1361,78 +819,36 @@ export function mountUI(
   );
   const tooltip = createTooltipController(shell);
   root.replaceChildren(shell);
-  syncCollapseUI();
 
-  function syncCardGroupVisibility(groupEl, cardsMap, filterEnabled) {
-    let visibleCount = 0;
-    for (const card of cardsMap.values()) {
-      const isHidden = filterEnabled && Boolean(card.hideWhenFiltered);
-      card.card.hidden = isHidden;
-      if (!isHidden) {
-        visibleCount += 1;
-      }
+  function syncDomainTabsUI() {
+    for (const entry of domainTabEntries.values()) {
+      const isActive = entry.id === activeTab;
+      const status = entry.view.getTabStatus?.() ?? {
+        unlocked: !entry.lockedByDefault,
+        hasActionable: false,
+      };
+      entry.button.classList.toggle('is-active', isActive);
+      entry.button.classList.toggle('is-locked', !status.unlocked);
+      entry.button.setAttribute('aria-selected', isActive ? 'true' : 'false');
+      entry.readyDot.hidden = !status.hasActionable;
+      entry.panel.hidden = !isActive;
     }
-    groupEl.hidden = filterEnabled && visibleCount === 0;
-  }
-
-  function syncResourceVisibility(filterEnabled) {
-    let visibleCount = 0;
-    for (const card of resourceCards.values()) {
-      const isHidden = filterEnabled && Boolean(card.hideWhenFiltered);
-      card.card.hidden = isHidden;
-      if (!isHidden) {
-        visibleCount += 1;
-      }
-    }
-    const isEmptyFiltered = filterEnabled && visibleCount === 0;
-    resourceList.hidden = isEmptyFiltered;
-    resourcesGroup.hidden = isEmptyFiltered;
-  }
-
-  function syncBuildingVisibility(filterEnabled) {
-    const needsEffectRefresh =
-      latestBuildingContext !== null && lastFormattedBuildingFilter !== filterEnabled;
-    let visibleCount = 0;
-    for (const card of buildingCards.values()) {
-      const isHidden = filterEnabled && Boolean(card.hideWhenFiltered);
-      card.card.hidden = isHidden;
-      if (!isHidden) {
-        visibleCount += 1;
-      }
-      if (needsEffectRefresh) {
-        const effectText = formatBuildingEffect(
-          card.def,
-          latestBuildingContext.state,
-          latestBuildingContext.rates,
-          latestBuildingContext.caps,
-          filterEnabled,
-        );
-        if (card.card.dataset.tooltipEffect !== effectText) {
-          card.card.dataset.tooltipEffect = effectText;
-        }
-      }
-      if (card.activeRow) {
-        card.activeRow.hidden = filterEnabled && Boolean(card.hideActiveRowWhenFiltered);
-      }
-    }
-    if (needsEffectRefresh) {
-      lastFormattedBuildingFilter = filterEnabled;
-    }
-    buildingGroup.hidden = filterEnabled && visibleCount === 0;
   }
 
   function syncVisibility() {
     const filterEnabled = isHideLockedOrMaxEnabled();
-    syncResourceVisibility(filterEnabled);
-    syncCardGroupVisibility(craftingGroup, recipeCards, filterEnabled);
-    syncCardGroupVisibility(researchGroup, techCards, filterEnabled);
-    syncCardGroupVisibility(upgradesGroup, upgradeCards, filterEnabled);
-    syncBuildingVisibility(filterEnabled);
-    syncCardGroupVisibility(workforceGroup, jobCards, filterEnabled);
-    syncCardGroupVisibility(expeditionGroup, expeditionCards, filterEnabled);
+    resourcesSidebar.syncVisibility(filterEnabled);
+    for (const entry of domainTabEntries.values()) {
+      const hasVisibleContent = entry.view.syncVisibility(filterEnabled);
+      entry.emptyHint.hidden = !(filterEnabled && !hasVisibleContent);
+    }
+    syncDomainTabsUI();
     syncCollapseUI();
     tooltip.sync();
   }
+
+  syncDomainTabsUI();
+  syncCollapseUI();
 
   function updateTimelineTabs(snapshot) {
     const timelines = snapshot.timelines ?? [];
@@ -1643,15 +1059,49 @@ export function mountUI(
     timelineRenameBtn.setAttribute('aria-label', `Rename ${activeTimeline.name}`);
 
     const activeClock = getGameClock(state);
+    const seasonCtx = getSeasonalFoodContext(state);
+    const festivalCtx = getFestivalContext(state);
     const clockDateText = formatGameDate(activeClock, { compact: true });
     if (timelineClockDate.textContent !== clockDateText) {
       timelineClockDate.textContent = clockDateText;
     }
+    if (seasonCtx.active) {
+      const foodDeltaPct = Math.round((seasonCtx.foodMultiplier - 1) * 100);
+      const sign = foodDeltaPct >= 0 ? '+' : '';
+      const shortSeason = seasonCtx.seasonName.slice(0, 3);
+      const pillText = `${shortSeason} · ${seasonCtx.weatherName} (${sign}${integerFormatter.format(foodDeltaPct)}% Food)`;
+      if (seasonWeatherPill.textContent !== pillText) {
+        seasonWeatherPill.textContent = pillText;
+      }
+      seasonWeatherPill.hidden = false;
+      seasonWeatherPill.classList.toggle('is-harsh', foodDeltaPct < 0);
+      seasonWeatherPill.classList.toggle('is-boon', foodDeltaPct > 0);
+    } else {
+      seasonWeatherPill.hidden = true;
+      seasonWeatherPill.classList.remove('is-harsh', 'is-boon');
+    }
+    if (festivalCtx.active) {
+      const remText = formatDuration(festivalCtx.remainingSeconds / speed);
+      const festText = `Festival · ${remText}`;
+      if (festivalPill.textContent !== festText) {
+        festivalPill.textContent = festText;
+      }
+      festivalPill.hidden = false;
+    } else {
+      festivalPill.hidden = true;
+    }
+
     const clockElapsedText = formatElapsed(activeClock.elapsedSeconds);
     if (timelineClockElapsed.textContent !== clockElapsedText) {
       timelineClockElapsed.textContent = clockElapsedText;
     }
-    const clockEffectText = `Year ${integerFormatter.format(activeClock.year)} · ${activeClock.seasonName}, Day ${activeClock.dayOfSeason} (Day ${activeClock.dayOfYear}/${DAYS_PER_YEAR})`;
+    const weatherTooltipPart = seasonCtx.active
+      ? ` · ${seasonCtx.weatherName} (Food ×${seasonCtx.foodMultiplier.toFixed(2)})`
+      : '';
+    const festivalTooltipPart = festivalCtx.active
+      ? ` · Festival (+${Math.round(festivalCtx.moraleBonus * 100)}% Morale)`
+      : '';
+    const clockEffectText = `Year ${integerFormatter.format(activeClock.year)} · ${activeClock.seasonName}, Day ${activeClock.dayOfSeason} (Day ${activeClock.dayOfYear}/${DAYS_PER_YEAR})${weatherTooltipPart}${festivalTooltipPart}`;
     if (timelineClock.dataset.tooltipEffect !== clockEffectText) {
       timelineClock.dataset.tooltipEffect = clockEffectText;
     }
@@ -1704,447 +1154,25 @@ export function mountUI(
     const rates =
       activeDerived?.rates ?? getResourceRates(state, { morale, multipliers, population });
     const frameDerived = { caps, rates, multipliers };
-    const activeLuxuries = getActiveLuxuries(state);
-    const buildingMoraleBonus = getBuildingMoraleBonus(state);
     const craftMultiplier = getCraftMultiplier(state);
-    const jobMultipliers = getJobMultipliers(state);
-    const luxuryUpkeepReduction = getLuxuryUpkeepReduction(state);
-    const moralePenaltyReduction = getMoralePenaltyReduction(state);
-    const overpopulationPenalty = getOverpopulationMoralePenalty(state, {
+
+    resourcesSidebar.update({ state, speed, caps, rates, frameDerived });
+    settlementView.update({
+      state,
+      autoplay,
+      speed,
+      caps,
+      rates,
+      morale,
       population,
-      moralePenaltyReduction,
+      idleSettlers,
+      multipliers,
+      frameDerived,
+      filterEnabled,
     });
-
-    const capBonusBySource = new Map();
-    const capBonusByTarget = new Map();
-    for (const capDef of CAP_BONUS_RESOURCES) {
-      const details = getResourceCapBonusDetails(state, capDef.id);
-      capBonusBySource.set(capDef.id, details);
-      if (details.bonus > 0) {
-        const list = capBonusByTarget.get(details.targetResource) ?? [];
-        list.push({ sourceDef: capDef, details });
-        capBonusByTarget.set(details.targetResource, list);
-      }
-    }
-
-    craftingBonusEl.textContent = `Craft output: ×${twoDecimalFormatter.format(craftMultiplier)}`;
-    craftingBonusEl.classList.toggle('is-boosted', craftMultiplier > 1 + 1e-6);
-
-    for (const [resourceId, card] of resourceCards.entries()) {
-      const amount = state.resources?.[resourceId] ?? 0;
-      const cap = caps[resourceId] ?? Infinity;
-      const rate = rates[resourceId] ?? 0;
-      const isRevealed = isResourceVisible(state, card.def, amount, cap, rate);
-
-      const isUncapped = !Number.isFinite(cap);
-      const isFull = !isUncapped && cap > 0 && amount >= cap - 1e-6;
-      const isDeficit = rate < 0;
-      const isLuxury = card.def.luxury === true;
-      const isLuxuryActive = isLuxury && amount > 1e-6;
-      const fillPct = !isUncapped && cap > 0 ? Math.min(100, Math.max(0, (amount / cap) * 100)) : 0;
-      const decimals = card.def.displayDecimals ?? 1;
-
-      card.hideWhenFiltered = !isRevealed || (isFull && !isDeficit);
-      card.card.classList.toggle('is-locked', !isRevealed);
-
-      card.amountEl.textContent = isUncapped
-        ? formatAmount(amount, rate, decimals)
-        : `${formatAmount(amount, rate, decimals)} / ${integerFormatter.format(cap)}`;
-      card.rateEl.textContent = formatRate(rate);
-      card.rateEl.classList.toggle('is-positive', rate > 0);
-      card.rateEl.classList.toggle('is-negative', isDeficit);
-      card.deficitBadge.hidden = isLuxury || !isDeficit;
-      card.card.classList.toggle('is-full', isFull && !isDeficit);
-      card.card.classList.toggle('is-deficit', !isLuxury && isDeficit);
-
-      if (isLuxury) {
-        const bonusPct = Math.round((card.def.moraleBonus ?? 0) * 100);
-        const luxuryEffectText = isLuxuryActive
-          ? `Active · +${integerFormatter.format(bonusPct)}% Morale`
-          : `+${integerFormatter.format(bonusPct)}% Morale while in stock`;
-        if (card.card.dataset.tooltipEffect !== luxuryEffectText) {
-          card.card.dataset.tooltipEffect = luxuryEffectText;
-        }
-      } else if (capBonusBySource.has(resourceId)) {
-        const details = capBonusBySource.get(resourceId);
-        const targetName = RESOURCES[details.targetResource]?.name ?? details.targetResource;
-        const capBonusEffectText =
-          details.maxBonus > 0
-            ? `+${integerFormatter.format(details.bonus)} / +${integerFormatter.format(details.maxBonus)} Max ${targetName} (+${integerFormatter.format(details.perUnit)} each)`
-            : `+${integerFormatter.format(details.perUnit)} Max ${targetName} each (capped at +${integerFormatter.format(Math.round(details.maxRatio * 100))}% building cap)`;
-        if (card.card.dataset.tooltipEffect !== capBonusEffectText) {
-          card.card.dataset.tooltipEffect = capBonusEffectText;
-        }
-      } else if (capBonusByTarget.has(resourceId)) {
-        const entries = capBonusByTarget.get(resourceId);
-        const targetEffectText = entries
-          .map(({ sourceDef, details }) => `Includes +${integerFormatter.format(details.bonus)} from ${sourceDef.name}s`)
-          .join(' · ');
-        if ((card.card.dataset.tooltipEffect ?? '') !== targetEffectText) {
-          card.card.dataset.tooltipEffect = targetEffectText;
-        }
-      } else if (card.card.dataset.tooltipEffect && !card.def.luxury) {
-        delete card.card.dataset.tooltipEffect;
-      }
-
-      card.progressTrack.hidden = isUncapped;
-      card.progressFill.style.width = `${fillPct.toFixed(2)}%`;
-      card.progressTrack.setAttribute('aria-valuemax', String(isUncapped ? 0 : cap));
-      card.progressTrack.setAttribute('aria-valuenow', String(Math.round(amount * 100) / 100));
-
-      if (!isRevealed && card.def.requires) {
-        setTooltipStatus(card.card, formatRequirementText(card.def.requires), 'muted');
-      } else if (isUncapped) {
-        if (isDeficit) {
-          const timeToEmpty = getTimeToEmptySeconds(state, resourceId, frameDerived);
-          const tone = isLuxury && isLuxuryActive ? 'waiting' : 'deficit';
-          if (timeToEmpty === 0) {
-            setTooltipStatus(card.card, 'Depleted', 'deficit');
-          } else {
-            setTooltipStatus(card.card, `Empty in ${formatDuration(timeToEmpty / speed)}`, tone);
-          }
-        } else {
-          setTooltipStatus(card.card, 'Uncapped', 'muted');
-        }
-      } else if (isDeficit) {
-        const timeToEmpty = getTimeToEmptySeconds(state, resourceId, frameDerived);
-        if (timeToEmpty === 0) {
-          setTooltipStatus(card.card, 'Depleted', 'deficit');
-        } else {
-          setTooltipStatus(card.card, `Empty in ${formatDuration(timeToEmpty / speed)}`, 'deficit');
-        }
-      } else {
-        const timeToCap = getTimeToCapSeconds(state, resourceId, frameDerived);
-        if (timeToCap === 0) {
-          setTooltipStatus(card.card, 'Full', 'full');
-        } else if (timeToCap === null) {
-          setTooltipStatus(card.card, 'Full in —', 'muted');
-        } else {
-          setTooltipStatus(card.card, `Full in ${formatDuration(timeToCap / speed)}`, 'active');
-        }
-      }
-    }
-
-    let anyRecipeUnlocked = false;
-    for (const [recipeId, card] of recipeCards.entries()) {
-      const unlocked = isRecipeUnlocked(state, recipeId);
-      if (unlocked) anyRecipeUnlocked = true;
-      const autoEnabled = Boolean(autoplay?.recipes?.[recipeId]);
-      const unitInputs = getRecipeInputs(state, recipeId);
-      const unitOutputs = getRecipeOutputs(state, recipeId, { craftMultiplier });
-      const effectText = `Yields ${formatResourceList(unitOutputs)}`;
-      if (card.card.dataset.tooltipEffect !== effectText) {
-        card.card.dataset.tooltipEffect = effectText;
-      }
-      const costText = `Cost: ${formatResourceList(unitInputs)}`;
-      if (card.card.dataset.tooltipCost !== costText) {
-        card.card.dataset.tooltipCost = costText;
-      }
-
-      if (!unlocked) {
-        updateActionCard(card, { unlocked: false, autoEnabled });
-      } else {
-        const hasRoom = hasRecipeOutputRoom(state, recipeId, { caps, craftMultiplier });
-        const craftable = hasRoom && canAfford(state, unitInputs);
-        const afford = getTimeToAfford(state, unitInputs, frameDerived);
-        const progress = getCostProgress(state, unitInputs);
-        const outputNames = !hasRoom
-          ? Object.keys(unitOutputs)
-              .map((resId) => RESOURCES[resId]?.name ?? resId)
-              .join(', ')
-          : '';
-        updateActionCard(card, {
-          unlocked: true,
-          actionable: craftable,
-          hasRoom,
-          fullLabel: `${outputNames} full`,
-          afford,
-          progress,
-          speed,
-          autoEnabled,
-        });
-      }
-    }
-    craftingSummary.classList.toggle('is-locked', !anyRecipeUnlocked);
-
-    for (const [techId, card] of techCards.entries()) {
-      const researched = isTechResearched(state, techId);
-      const unlocked = isTechUnlocked(state, techId);
-      const researchable = canResearchTech(state, techId);
-      const autoEnabled = Boolean(autoplay?.technologies?.[techId]);
-      const afford = !researched && unlocked ? getTimeToAfford(state, card.def.cost, frameDerived) : null;
-      const progress = !researched && unlocked ? getCostProgress(state, card.def.cost) : 0;
-
-      updateActionCard(card, {
-        unlocked,
-        completed: researched,
-        actionable: researchable,
-        hasRoom: true,
-        afford,
-        progress,
-        speed,
-        autoEnabled,
-      });
-    }
-
-    for (const [upgradeId, card] of upgradeCards.entries()) {
-      const purchased = isUpgradePurchased(state, upgradeId);
-      const unlocked = isUpgradeUnlocked(state, upgradeId);
-      const buyable = canBuyUpgrade(state, upgradeId);
-      const autoEnabled = Boolean(autoplay?.upgrades?.[upgradeId]);
-      const afford = !purchased && unlocked ? getTimeToAfford(state, card.def.cost, frameDerived) : null;
-      const progress = !purchased && unlocked ? getCostProgress(state, card.def.cost) : 0;
-
-      updateActionCard(card, {
-        unlocked,
-        completed: purchased,
-        actionable: buyable,
-        hasRoom: true,
-        afford,
-        progress,
-        speed,
-        autoEnabled,
-      });
-    }
-
-    latestBuildingContext = { state, rates, caps };
-    lastFormattedBuildingFilter = filterEnabled;
-
-    for (const [buildingId, card] of buildingCards.entries()) {
-      const owned = state.buildings?.[buildingId] ?? 0;
-      const unlocked = isBuildingUnlocked(state, buildingId);
-      const nextCost = getBuildingCost(buildingId, owned, state);
-      const autoEnabled = Boolean(autoplay?.buildings?.[buildingId]);
-      const autoActiveEnabled = card.def.toggleable
-        ? Boolean(autoplay?.activeBuildings?.[buildingId])
-        : false;
-
-      card.card.classList.toggle('is-locked', !unlocked);
-      const effectText = formatBuildingEffect(card.def, state, rates, caps, filterEnabled);
-      if (card.card.dataset.tooltipEffect !== effectText) {
-        card.card.dataset.tooltipEffect = effectText;
-      }
-      const costText = `Cost: ${formatResourceList(nextCost)}`;
-      if (card.card.dataset.tooltipCost !== costText) {
-        card.card.dataset.tooltipCost = costText;
-      }
-
-      if (!unlocked) {
-        card.hideWhenFiltered = true;
-        card.countEl.textContent = integerFormatter.format(owned);
-        card.button.disabled = true;
-        card.button.classList.remove('is-affordable');
-        card.progressFill.style.width = '0%';
-        card.progressFill.classList.remove('is-ready', 'is-waiting', 'is-capped');
-        setTooltipStatus(card.card, formatRequirementText(card.def.requires, buildingId), 'muted');
-        setTooltipMaxStatus(card.card, '', '');
-        card.maxProgressTrack.hidden = true;
-      } else {
-        const affordable = canAfford(state, nextCost);
-        const afford = getTimeToAfford(state, nextCost, frameDerived);
-        const progress = getCostProgress(state, nextCost);
-        const maxTime = getTimeToMaxBuilding(state, buildingId, frameDerived);
-        const maxProgress = getBuildingMaxProgress(state, buildingId, {
-          caps,
-          maxCount: maxTime.maxCount,
-          nextProgress: progress,
-        });
-
-        card.hideWhenFiltered = maxTime.status === 'maxed' && !(card.def.toggleable && owned > 0);
-
-        card.countEl.textContent =
-          maxTime.maxCount !== null
-            ? `${integerFormatter.format(owned)} / ${integerFormatter.format(maxTime.maxCount)}`
-            : integerFormatter.format(owned);
-        card.button.disabled = !affordable;
-        card.button.classList.toggle('is-affordable', affordable);
-
-        card.progressFill.style.width = `${(progress * 100).toFixed(2)}%`;
-        card.progressFill.classList.toggle('is-ready', afford.status === 'ready');
-        card.progressFill.classList.toggle('is-waiting', afford.status === 'waiting');
-        card.progressFill.classList.toggle('is-capped', afford.status === 'capped');
-
-        if (afford.status === 'ready') {
-          setTooltipStatus(card.card, 'Ready', 'ready');
-        } else if (afford.status === 'waiting') {
-          setTooltipStatus(card.card, `Ready in ${formatDuration(afford.seconds / speed)}`, 'waiting');
-        } else if (afford.status === 'capped') {
-          setTooltipStatus(card.card, 'Exceeds cap', 'capped');
-        } else {
-          setTooltipStatus(card.card, 'Ready in —', 'muted');
-        }
-
-        if (maxTime.status === 'maxed') {
-          setTooltipMaxStatus(card.card, 'Max', 'full');
-        } else if (maxTime.status === 'waiting') {
-          setTooltipMaxStatus(card.card, `Max in ${formatDuration(maxTime.seconds / speed)}`, 'waiting');
-        } else {
-          setTooltipMaxStatus(card.card, 'Max in —', 'muted');
-        }
-
-        if (maxProgress === null || maxTime.maxCount === null) {
-          card.maxProgressTrack.hidden = true;
-        } else {
-          card.maxProgressTrack.hidden = false;
-          card.maxProgressFill.style.width = `${(maxProgress * 100).toFixed(2)}%`;
-          card.maxProgressFill.classList.toggle('is-maxed', maxTime.status === 'maxed');
-          card.maxProgressFill.classList.toggle('is-waiting', maxTime.status === 'waiting');
-          card.maxProgressTrack.setAttribute('aria-valuemax', String(maxTime.maxCount));
-          card.maxProgressTrack.setAttribute('aria-valuenow', String(owned));
-        }
-      }
-
-      if (card.activeRow) {
-        const hasOwned = unlocked && owned > 0;
-        card.hideActiveRowWhenFiltered = !hasOwned;
-        if (!hasOwned) {
-          card.activeCountEl.textContent = '0 / 0';
-          card.pausedBadge.hidden = true;
-          card.card.classList.remove('is-paused');
-          card.offBtn.disabled = true;
-          card.minusBtn.disabled = true;
-          card.plusBtn.disabled = true;
-          card.allBtn.disabled = true;
-        } else {
-          const active = Math.min(owned, state.activeBuildings?.[buildingId] ?? 0);
-          const isPaused = active > 0 && !hasBuildingOutputRoom(state, buildingId, frameDerived);
-          card.activeCountEl.textContent = `${integerFormatter.format(active)} / ${integerFormatter.format(owned)}`;
-          card.pausedBadge.hidden = !isPaused;
-          card.card.classList.toggle('is-paused', isPaused);
-          card.offBtn.disabled = active <= 0;
-          card.minusBtn.disabled = active <= 0;
-          card.plusBtn.disabled = active >= owned;
-          card.allBtn.disabled = active >= owned;
-        }
-      }
-
-      card.autoCheckbox.checked = autoEnabled;
-      card.autoToggle.classList.toggle('is-auto', autoEnabled);
-      if (card.autoActiveCheckbox) {
-        card.autoActiveCheckbox.checked = autoActiveEnabled;
-        card.autoActiveToggle.classList.toggle('is-auto', autoActiveEnabled);
-      }
-      card.card.classList.toggle('is-auto', autoEnabled || autoActiveEnabled);
-    }
-
-    const foodUpkeepReduction = getFoodUpkeepReduction(state);
-    const totalUpkeep = population * getSettlerFoodUpkeepPerSecond(state, { foodUpkeepReduction });
-    const foodName = RESOURCES.food?.name ?? 'Food';
-
-    popStatEl.textContent = `Settlers: ${integerFormatter.format(population)}`;
-    idleStatEl.textContent = `Idle: ${integerFormatter.format(idleSettlers)}`;
-    idleStatEl.classList.toggle('has-idle', idleSettlers > 0);
-    const upkeepText =
-      totalUpkeep > 0
-        ? foodUpkeepReduction > 1e-6
-          ? `Upkeep: -${upkeepFormatter.format(totalUpkeep)} ${foodName}/s (-${preciseAmountFormatter.format(foodUpkeepReduction * 100)}%)`
-          : `Upkeep: -${decimalFormatter.format(totalUpkeep)} ${foodName}/s`
-        : `Upkeep: 0.0 ${foodName}/s`;
-    setTooltipStatus(workforceStats, upkeepText, totalUpkeep > 0 ? 'deficit' : 'muted');
-
-    const moralePct = Math.round(morale * 100);
-    const moraleModifiers = [];
-    if (buildingMoraleBonus > 1e-6) {
-      moraleModifiers.push(`+${preciseAmountFormatter.format(buildingMoraleBonus * 100)}% buildings`);
-    }
-    if (overpopulationPenalty > 1e-6) {
-      moraleModifiers.push(`−${preciseAmountFormatter.format(overpopulationPenalty * 100)}% crowding`);
-    }
-    const moraleModStr = moraleModifiers.length > 0 ? ` (${moraleModifiers.join(', ')})` : '';
-    const moraleEffectText = `Morale: ${integerFormatter.format(moralePct)}%${moraleModStr} · Job output ×${twoDecimalFormatter.format(morale)}`;
-    if (workforceStats.dataset.tooltipEffect !== moraleEffectText) {
-      workforceStats.dataset.tooltipEffect = moraleEffectText;
-    }
-    if (activeLuxuries.length > 0) {
-      const luxuryBreakdown = activeLuxuries
-        .map((def) => `${def.name} +${integerFormatter.format(Math.round((def.moraleBonus ?? 0) * 100))}%`)
-        .join(' · ');
-      const luxuryReductionSuffix =
-        luxuryUpkeepReduction > 1e-6
-          ? ` (−${preciseAmountFormatter.format(luxuryUpkeepReduction * 100)}% upkeep)`
-          : '';
-      setTooltipMaxStatus(
-        workforceStats,
-        `Luxuries: ${luxuryBreakdown}${luxuryReductionSuffix}`,
-        'ready',
-      );
-    } else {
-      setTooltipMaxStatus(workforceStats, 'No active luxuries', 'muted');
-    }
-
-    let anyJobUnlocked = false;
-    for (const [jobId, card] of jobCards.entries()) {
-      const assigned = state.jobs?.[jobId] ?? 0;
-      const unlocked = isJobUnlocked(state, jobId);
-      if (unlocked) anyJobUnlocked = true;
-      const autoEnabled = Boolean(autoplay?.jobs?.[jobId]);
-
-      card.hideWhenFiltered = !unlocked;
-      card.card.classList.toggle('is-locked', !unlocked);
-      card.countEl.textContent = integerFormatter.format(assigned);
-      card.minusBtn.disabled = !unlocked || assigned <= 0;
-      card.plusBtn.disabled = !unlocked || idleSettlers <= 0;
-
-      const perWorkerRates = {};
-      const totalRates = {};
-      const jobMult = jobMultipliers[jobId] ?? 1;
-      for (const [resourceId, perSecond] of Object.entries(card.def.productionPerSecond)) {
-        const effectivePerSecond = perSecond * jobMult * morale * (multipliers[resourceId] ?? 1);
-        perWorkerRates[resourceId] = effectivePerSecond;
-        totalRates[resourceId] = assigned * effectivePerSecond;
-      }
-      const effectText =
-        assigned > 0
-          ? `${formatRateMap(perWorkerRates)} each · Total: ${formatRateMap(totalRates)}`
-          : `${formatRateMap(perWorkerRates)} each`;
-      if (card.card.dataset.tooltipEffect !== effectText) {
-        card.card.dataset.tooltipEffect = effectText;
-      }
-
-      if (!unlocked) {
-        setTooltipStatus(card.card, formatRequirementText(card.def.requires), 'muted');
-      } else if (population === 0) {
-        setTooltipStatus(card.card, 'Build a Hut for settlers', 'muted');
-      } else if (idleSettlers > 0) {
-        setTooltipStatus(card.card, `${integerFormatter.format(idleSettlers)} idle available`, 'ready');
-      } else {
-        setTooltipStatus(card.card, 'All settlers assigned', 'waiting');
-      }
-
-      card.autoCheckbox.checked = autoEnabled;
-      card.autoToggle.classList.toggle('is-auto', autoEnabled);
-      card.card.classList.toggle('is-auto', autoEnabled);
-    }
-    workforceSummary.classList.toggle('is-locked', !anyJobUnlocked && population <= 0);
-
-    for (const [expeditionId, card] of expeditionCards.entries()) {
-      const unlocked = isExpeditionUnlocked(state, expeditionId);
-      const autoEnabled = Boolean(autoplay?.expeditions?.[expeditionId]);
-      const yields = getExpeditionYields(state, expeditionId);
-      const yieldText = `Yields ${formatResourceList(yields)}`;
-      if (card.card.dataset.tooltipEffect !== yieldText) {
-        card.card.dataset.tooltipEffect = yieldText;
-      }
-
-      if (!unlocked) {
-        updateActionCard(card, { unlocked: false, autoEnabled });
-      } else {
-        const hasRoom = hasExpeditionOutputRoom(state, expeditionId, frameDerived);
-        const launchable = hasRoom && canAfford(state, card.def.cost);
-        const afford = getTimeToAfford(state, card.def.cost, frameDerived);
-        const progress = getCostProgress(state, card.def.cost);
-        updateActionCard(card, {
-          unlocked: true,
-          actionable: launchable,
-          hasRoom,
-          fullLabel: 'Storage full',
-          afford,
-          progress,
-          speed,
-          autoEnabled,
-        });
-      }
-    }
+    industryView.update({ state, autoplay, speed, caps, craftMultiplier, frameDerived });
+    researchView.update({ state, autoplay, speed, frameDerived });
+    faithView.update({ state, autoplay, speed, caps, rates, frameDerived, filterEnabled });
 
     syncVisibility();
     activityPanel.render(activeTimeline.id);

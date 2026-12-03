@@ -1,5 +1,6 @@
 import {
   BUILDINGS,
+  DOCTRINES,
   EXPEDITIONS,
   JOBS,
   RECIPES,
@@ -14,6 +15,9 @@ export const ACTIVITY_FILTER_OPTIONS = Object.freeze(['all', 'autoplay', 'player
 
 const integerFormatter = new Intl.NumberFormat('en-US', {
   maximumFractionDigits: 0,
+});
+const decimalFormatter = new Intl.NumberFormat('en-US', {
+  maximumFractionDigits: 2,
 });
 
 /**
@@ -37,6 +41,12 @@ export function getEventTargetId(event) {
       return typeof event.recipeId === 'string' ? event.recipeId : null;
     case 'EXPEDITION_LAUNCHED':
       return typeof event.expeditionId === 'string' ? event.expeditionId : null;
+    case 'DOCTRINE_ADOPTED':
+      return typeof event.doctrineId === 'string' ? event.doctrineId : null;
+    case 'FESTIVAL_STARTED':
+      return 'holdFestival';
+    case 'FAITH_CONSECRATED':
+      return 'consecrateFaith';
     default:
       return null;
   }
@@ -49,7 +59,11 @@ function canCoalesceEntry(latest, event, source, targetId) {
   if (latest.type !== event.type || latest.source !== source || latest.targetId !== targetId) {
     return false;
   }
-  if (event.type === 'TECH_RESEARCHED' || event.type === 'UPGRADE_PURCHASED') {
+  if (
+    event.type === 'TECH_RESEARCHED' ||
+    event.type === 'UPGRADE_PURCHASED' ||
+    event.type === 'DOCTRINE_ADOPTED'
+  ) {
     return false;
   }
   if (event.type === 'JOB_ASSIGNED') {
@@ -123,6 +137,9 @@ export function appendActivityEvents(
         latest.delta = (latest.delta ?? 0) + (event.delta ?? 0);
         latest.active = event.active;
         latest.owned = event.owned;
+      } else if (event.type === 'FAITH_CONSECRATED') {
+        latest.devotionGained = (latest.devotionGained ?? 0) + (event.devotionGained ?? 0);
+        latest.devotion = event.devotion;
       }
     } else {
       entries.unshift({
@@ -137,6 +154,8 @@ export function appendActivityEvents(
         active: event.active ?? null,
         owned: event.owned ?? null,
         reason: event.reason ?? null,
+        devotionGained: event.devotionGained ?? null,
+        devotion: event.devotion ?? null,
       });
       if (entries.length > maxEntries) {
         entries.length = maxEntries;
@@ -221,6 +240,23 @@ export function formatActivityEntry(entry) {
     case 'EXPEDITION_LAUNCHED': {
       const name = EXPEDITIONS[entry.targetId]?.name ?? entry.targetId;
       message = repeatCount > 1 ? `${name} ×${integerFormatter.format(repeatCount)}` : name;
+      break;
+    }
+    case 'DOCTRINE_ADOPTED': {
+      const name = DOCTRINES[entry.targetId]?.name ?? entry.targetId;
+      message = `Adopted ${name}`;
+      break;
+    }
+    case 'FESTIVAL_STARTED': {
+      message = repeatCount > 1 ? `Held Festival ×${integerFormatter.format(repeatCount)}` : 'Held Festival';
+      break;
+    }
+    case 'FAITH_CONSECRATED': {
+      const gained = decimalFormatter.format(entry.devotionGained ?? 0);
+      message =
+        repeatCount > 1
+          ? `Consecrated Faith ×${integerFormatter.format(repeatCount)} (+${gained} Devotion)`
+          : `Consecrated Faith (+${gained} Devotion)`;
       break;
     }
     default:

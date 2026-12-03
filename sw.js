@@ -1,5 +1,5 @@
 const CACHE_PREFIX = 'chronociv-';
-const CACHE_VERSION = 'v3';
+const CACHE_VERSION = 'v4';
 const CACHE_NAME = `${CACHE_PREFIX}${CACHE_VERSION}`;
 
 const PRECACHE_ASSETS = [
@@ -31,12 +31,18 @@ const PRECACHE_ASSETS = [
   './src/ui/action-card.js',
   './src/ui/activity-log.js',
   './src/ui/activity-panel.js',
+  './src/ui/building-card.js',
   './src/ui/dom.js',
   './src/ui/format.js',
   './src/ui/frame-scheduler.js',
   './src/ui/offline-banner.js',
   './src/ui/render.js',
   './src/ui/tooltip.js',
+  './src/ui/views/faith-view.js',
+  './src/ui/views/industry-view.js',
+  './src/ui/views/research-view.js',
+  './src/ui/views/resources-sidebar.js',
+  './src/ui/views/settlement-view.js',
 ];
 
 self.addEventListener('install', (event) => {

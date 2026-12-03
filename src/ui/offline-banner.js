@@ -1,5 +1,6 @@
 import {
   BUILDINGS,
+  DOCTRINES,
   EXPEDITIONS,
   JOBS,
   RECIPES,
@@ -8,7 +9,7 @@ import {
   UPGRADES,
 } from '../engine/definitions.js';
 import { DEFAULT_TIMELINE_SPEED } from '../runtime/manager.js';
-import { el, formatSignedDelta, integerFormatter } from './dom.js';
+import { el, formatSignedDelta, integerFormatter, preciseAmountFormatter } from './dom.js';
 import { formatDuration } from './format.js';
 
 /**
@@ -125,6 +126,28 @@ export function createOfflineBanner() {
             el('span', 'offline-chip is-action', `${name} ×${integerFormatter.format(count)}`),
           );
         }
+      }
+      for (const doctrineId of entry.doctrines ?? []) {
+        const name = DOCTRINES[doctrineId]?.name ?? doctrineId;
+        actionChips.push(el('span', 'offline-chip is-action', `Adopted ${name}`));
+      }
+      if ((entry.festivals ?? 0) > 0) {
+        actionChips.push(
+          el(
+            'span',
+            'offline-chip is-action',
+            `Festivals ×${integerFormatter.format(entry.festivals)}`,
+          ),
+        );
+      }
+      if ((entry.devotionGained ?? 0) > 1e-6) {
+        actionChips.push(
+          el(
+            'span',
+            'offline-chip is-positive',
+            `+${preciseAmountFormatter.format(entry.devotionGained)} Devotion`,
+          ),
+        );
       }
 
       if (actionChips.length > 0) {

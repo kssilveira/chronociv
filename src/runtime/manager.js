@@ -307,6 +307,10 @@ export function createTimelineManager(initialWorkspace = createInitialWorkspace(
         jobs: result.summary.jobs,
         recipes: result.summary.recipes,
         expeditions: result.summary.expeditions,
+        doctrines: result.summary.doctrines,
+        festivals: result.summary.festivals,
+        consecrations: result.summary.consecrations,
+        devotionGained: result.summary.devotionGained,
       });
     }
 

@@ -8,9 +8,10 @@ An incremental human civilization game built around parallel timelines, configur
 
 - **Parallel Timelines:** Run multiple independent settlements concurrently, rename them inline, and switch or delete timelines on the fly with multi-tab save protection.
 - **Time Scale & Offline Catch-Up:** Run each timeline at `1×`–`100×` speed inside a Web Worker with deterministic fast-forward catch-up and an offline progress summary.
-- **Era I–IV Progression:** Advance from Dawn Camp through Settled Craft, Civic & Masonry, and the Mechanized Age across 22 resources, 17 buildings, 11 crafting recipes, 5 jobs, 12 technologies, and 19 Workshop upgrades.
-- **Configurable Autoplay & Activity Log:** Toggle automation per building, active converter, recipe, job, technology, upgrade, or expedition (or via **Auto all**), and follow live `Auto` / `Manual` actions in the collapsible Activity Log.
-- **In-Game Calendar Clock:** Track each timeline's year, season, day, and elapsed simulation time.
+- **Era I–V Progression:** Advance from Dawn Camp through Settled Craft, Civic & Masonry, Mechanized Age, and Civic Enlightenment across 24 resources, 20 buildings, 11 crafting recipes, 6 jobs (`Priest` included), 15 technologies, 23 Workshop upgrades, 6 Doctrinal Tenets, and Devotion Tiers 0–10.
+- **Active Seasons, Weather, Festivals & Civic Faith:** Seasonal food modifiers and weather cycles after researching `Calendar`, timed settlement `Festivals`, `Faith` consecration into cumulative `Devotion`, and Heritage Sanctuaries (`Sanctuary Grove`, `Monument`) tied to `Antiquities`.
+- **Configurable Autoplay & Activity Log:** Toggle automation per building, active converter, recipe, job, technology, upgrade, expedition, Festival, Faith consecration, or Doctrine (or via **Auto all**), and follow live `Auto` / `Manual` actions in the collapsible Activity Log.
+- **Domain Tabs & In-Game Calendar Clock:** Organized across *Settlement*, *Industry & Craft*, *Research*, and *Faith & Heritage* domain tabs alongside a persistent `Resources` sidebar, live `Year / Season / Day` + weather pill, and active Festival countdown.
 - **Desktop & Touch Friendly:** Responsive dark UI with compact spacing mode, hover/keyboard tooltips, touch tap-to-inspect and long-press support, and per-timeline collapsible sections.
 - **Installable Offline PWA:** Pre-cached static assets and relative GitHub Pages subpath hosting (`./`).
 
@@ -33,8 +34,9 @@ node --test
 ## Project Structure
 
 - `index.html`, `manifest.webmanifest`, `sw.js`, `icons/` — Static entry point and PWA assets
-- `src/engine/` — Pure, deterministic headless simulation (`definitions.js`, `math.js`, `registries.js`, `derived.js`, `autoplay.js`, `actions.js`, `fast-forward.js`, `simulation.js`)
+- `src/engine/` — Pure, deterministic headless simulation (`definitions.js`, `math.js`, `registries.js`, `derived.js`, `step-cache.js`, `autoplay.js`, `actions.js`, `fast-forward.js`, `simulation.js`)
 - `src/runtime/` — Multi-timeline manager, `localStorage` persistence, multi-tab conflict guard, and Web Worker loop
-- `src/ui/` — In-place DOM renderer, shared action cards/banners, ~10 Hz `requestAnimationFrame` scheduler, activity log, formatters, and desktop/touch tooltips
+- `src/ui/` — Modular domain-tabbed DOM renderer (`render.js`, `building-card.js`, `action-card.js`, `views/`), ~10 Hz `requestAnimationFrame` scheduler, activity log, formatters, and desktop/touch tooltips
 - `src/styles/` — Dark theme CSS
+- `docs/` — Master expansion roadmap (`docs/ROADMAP.md`) and per-wave design specs (`docs/waves/`)
 - `test/` — `node:test` unit and integration suites

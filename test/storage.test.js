@@ -7,10 +7,12 @@ import {
   CRAFT_QUANTITY_OPTIONS,
   DEFAULT_CRAFT_QUANTITY,
   DEFAULT_JOB_QUANTITY,
+  DEFAULT_WORKSPACE_TAB,
   JOB_QUANTITY_OPTIONS,
   STORAGE_KEY,
   TIMELINES_STORAGE_KEY,
   UI_PREFS_STORAGE_KEY,
+  WORKSPACE_TAB_IDS,
   clearAutoplayConfig,
   clearSavedState,
   clearTimelinesWorkspace,
@@ -30,6 +32,7 @@ import {
   sanitizeState,
   sanitizeTimelinesWorkspace,
   sanitizeUiPreferences,
+  sanitizeWorkspaceTab,
   saveAutoplayConfig,
   saveState,
   saveTimelinesWorkspace,
@@ -46,6 +49,7 @@ function makeResources(overrides = {}) {
     coal: 0,
     science: 0,
     culture: 0,
+    faith: 0,
     stamina: 0,
     furs: 0,
     ivory: 0,
@@ -60,6 +64,7 @@ function makeResources(overrides = {}) {
     manuscript: 0,
     compendium: 0,
     megalith: 0,
+    antiquities: 0,
     ...overrides,
   };
 }
@@ -83,6 +88,21 @@ function makeBuildings(overrides = {}) {
     amphitheatre: 0,
     tradepost: 0,
     temple: 0,
+    chapel: 0,
+    sanctuaryGrove: 0,
+    monument: 0,
+    ...overrides,
+  };
+}
+
+function makeJobs(overrides = {}) {
+  return {
+    woodcutter: 0,
+    scholar: 0,
+    farmer: 0,
+    hunter: 0,
+    miner: 0,
+    priest: 0,
     ...overrides,
   };
 }
@@ -92,6 +112,7 @@ function makeTechnologies(overrides = {}) {
     agriculture: false,
     archery: false,
     animalHusbandry: false,
+    calendar: false,
     mining: false,
     metalWorking: false,
     mathematics: false,
@@ -99,8 +120,10 @@ function makeTechnologies(overrides = {}) {
     engineering: false,
     machinery: false,
     writing: false,
+    drama: false,
     currency: false,
     philosophy: false,
+    theology: false,
     ...overrides,
   };
 }
@@ -126,6 +149,32 @@ function makeUpgrades(overrides = {}) {
     steelArmor: false,
     reinforcedWarehouses: false,
     ironwoodHuts: false,
+    winterGranaries: false,
+    civicLiturgy: false,
+    antiquaryArchives: false,
+    sacredReliquary: false,
+    ...overrides,
+  };
+}
+
+function makeFaith(overrides = {}) {
+  return {
+    devotion: overrides.devotion ?? 0,
+    tenets: {
+      solarChant: false,
+      harvestBlessing: false,
+      civicHarmony: false,
+      artisanGuilds: false,
+      scholarlyVows: false,
+      sanctuaryAccord: false,
+      ...overrides.tenets,
+    },
+  };
+}
+
+function makeBuffs(overrides = {}) {
+  return {
+    festivalUntilTick: 0,
     ...overrides,
   };
 }
@@ -150,6 +199,9 @@ function makeAutoplayConfig(overrides = {}) {
       amphitheatre: false,
       tradepost: false,
       temple: false,
+      chapel: false,
+      sanctuaryGrove: false,
+      monument: false,
       ...overrides.buildings,
     },
     activeBuildings: {
@@ -176,6 +228,7 @@ function makeAutoplayConfig(overrides = {}) {
       farmer: false,
       hunter: false,
       miner: false,
+      priest: false,
       ...overrides.jobs,
     },
     technologies: {
@@ -189,6 +242,20 @@ function makeAutoplayConfig(overrides = {}) {
     expeditions: {
       sendHunters: false,
       ...overrides.expeditions,
+    },
+    doctrines: {
+      solarChant: false,
+      harvestBlessing: false,
+      civicHarmony: false,
+      artisanGuilds: false,
+      scholarlyVows: false,
+      sanctuaryAccord: false,
+      ...overrides.doctrines,
+    },
+    civic: {
+      holdFestival: false,
+      consecrateFaith: false,
+      ...overrides.civic,
     },
   };
 }
@@ -217,9 +284,11 @@ test('saveState writes under chronociv:state and loadSavedState round-trips exac
     resources: makeResources({ food: 18.44, wood: 3, science: 25, stamina: 40, furs: 30, ivory: 10, whiteStags: 0.05 }),
     buildings: makeBuildings({ gardenPlot: 2, hut: 1, library: 1 }),
     activeBuildings: { smelter: 0 },
-    jobs: { woodcutter: 1, scholar: 1, farmer: 0, hunter: 0, miner: 0 },
+    jobs: makeJobs({ woodcutter: 1, scholar: 1 }),
     technologies: makeTechnologies(),
     upgrades: makeUpgrades(),
+    faith: makeFaith(),
+    buffs: makeBuffs(),
   };
 
   assert.equal(saveState(state, storage), true);
@@ -261,9 +330,11 @@ test('sanitizeState clamps out-of-range resources and resets invalid counts and 
       resources: makeResources({ food: 1000 }),
       buildings: makeBuildings(),
       activeBuildings: { smelter: 0 },
-      jobs: { woodcutter: 0, scholar: 0, farmer: 0, hunter: 0, miner: 0 },
+      jobs: makeJobs(),
       technologies: makeTechnologies(),
       upgrades: makeUpgrades(),
+      faith: makeFaith(),
+      buffs: makeBuffs(),
     },
   );
 
@@ -280,9 +351,11 @@ test('sanitizeState clamps out-of-range resources and resets invalid counts and 
       resources: makeResources(),
       buildings: makeBuildings(),
       activeBuildings: { smelter: 0 },
-      jobs: { woodcutter: 0, scholar: 0, farmer: 0, hunter: 0, miner: 0 },
+      jobs: makeJobs(),
       technologies: makeTechnologies(),
       upgrades: makeUpgrades(),
+      faith: makeFaith(),
+      buffs: makeBuffs(),
     },
   );
 
@@ -300,9 +373,11 @@ test('sanitizeState clamps out-of-range resources and resets invalid counts and 
       resources: makeResources({ food: 12 }),
       buildings: makeBuildings({ gardenPlot: 3 }),
       activeBuildings: { smelter: 0 },
-      jobs: { woodcutter: 0, scholar: 0, farmer: 0, hunter: 0, miner: 0 },
+      jobs: makeJobs(),
       technologies: makeTechnologies(),
       upgrades: makeUpgrades(),
+      faith: makeFaith(),
+      buffs: makeBuffs(),
     },
   );
 
@@ -319,9 +394,11 @@ test('sanitizeState clamps out-of-range resources and resets invalid counts and 
       resources: makeResources({ food: 12 }),
       buildings: makeBuildings({ gardenPlot: 3 }),
       activeBuildings: { smelter: 0 },
-      jobs: { woodcutter: 0, scholar: 0, farmer: 0, hunter: 0, miner: 0 },
+      jobs: makeJobs(),
       technologies: makeTechnologies(),
       upgrades: makeUpgrades(),
+      faith: makeFaith(),
+      buffs: makeBuffs(),
     },
   );
 
@@ -340,9 +417,11 @@ test('sanitizeState clamps out-of-range resources and resets invalid counts and 
       resources: makeResources({ food: 20, wood: 10 }),
       buildings: makeBuildings({ gardenPlot: 2, hut: 1 }),
       activeBuildings: { smelter: 0 },
-      jobs: { woodcutter: 2, scholar: 0, farmer: 0, hunter: 0, miner: 0 },
+      jobs: makeJobs({ woodcutter: 2 }),
       technologies: makeTechnologies(),
       upgrades: makeUpgrades(),
+      faith: makeFaith(),
+      buffs: makeBuffs(),
     },
   );
 
@@ -362,9 +441,11 @@ test('sanitizeState clamps out-of-range resources and resets invalid counts and 
       resources: makeResources({ food: 20, wood: 10, science: 200 }),
       buildings: makeBuildings({ gardenPlot: 2, hut: 1, library: 1 }),
       activeBuildings: { smelter: 0 },
-      jobs: { woodcutter: 2, scholar: 0, farmer: 0, hunter: 0, miner: 0 },
+      jobs: makeJobs({ woodcutter: 2 }),
       technologies: makeTechnologies(),
       upgrades: makeUpgrades(),
+      faith: makeFaith(),
+      buffs: makeBuffs(),
     },
   );
 
@@ -383,9 +464,11 @@ test('sanitizeState clamps out-of-range resources and resets invalid counts and 
       resources: makeResources({ food: 20, wood: 10 }),
       buildings: makeBuildings({ gardenPlot: 2, hut: 1 }),
       activeBuildings: { smelter: 0 },
-      jobs: { woodcutter: 1, scholar: 0, farmer: 1, hunter: 0, miner: 0 },
+      jobs: makeJobs({ woodcutter: 1, farmer: 1 }),
       technologies: makeTechnologies({ agriculture: true }),
       upgrades: makeUpgrades(),
+      faith: makeFaith(),
+      buffs: makeBuffs(),
     },
   );
 
@@ -406,9 +489,11 @@ test('sanitizeState clamps out-of-range resources and resets invalid counts and 
       resources: makeResources({ food: 1000 }),
       buildings: makeBuildings({ gardenPlot: 2, hut: 1 }),
       activeBuildings: { smelter: 0 },
-      jobs: { woodcutter: 1, scholar: 0, farmer: 0, hunter: 0, miner: 0 },
+      jobs: makeJobs({ woodcutter: 1 }),
       technologies: makeTechnologies(),
       upgrades: makeUpgrades(),
+      faith: makeFaith(),
+      buffs: makeBuffs(),
     },
   );
 
@@ -428,9 +513,11 @@ test('sanitizeState clamps out-of-range resources and resets invalid counts and 
       resources: makeResources({ food: 50, wood: 25 }),
       buildings: makeBuildings({ gardenPlot: 2 }),
       activeBuildings: { smelter: 0 },
-      jobs: { woodcutter: 0, scholar: 0, farmer: 0, hunter: 0, miner: 0 },
+      jobs: makeJobs(),
       technologies: makeTechnologies(),
       upgrades: makeUpgrades(),
+      faith: makeFaith(),
+      buffs: makeBuffs(),
     },
   );
 
@@ -450,9 +537,11 @@ test('sanitizeState clamps out-of-range resources and resets invalid counts and 
       resources: makeResources({ food: 3200, wood: 350 }),
       buildings: makeBuildings({ gardenPlot: 2, hut: 1, barn: 1 }),
       activeBuildings: { smelter: 0 },
-      jobs: { woodcutter: 1, scholar: 0, farmer: 1, hunter: 0, miner: 0 },
+      jobs: makeJobs({ woodcutter: 1, farmer: 1 }),
       technologies: makeTechnologies({ agriculture: true }),
       upgrades: makeUpgrades(),
+      faith: makeFaith(),
+      buffs: makeBuffs(),
     },
   );
 
@@ -489,9 +578,11 @@ test('sanitizeState clamps out-of-range resources and resets invalid counts and 
       }),
       buildings: makeBuildings({ gardenPlot: 2, hut: 2, library: 1 }),
       activeBuildings: { smelter: 0 },
-      jobs: { woodcutter: 1, scholar: 0, farmer: 0, hunter: 2, miner: 0 },
+      jobs: makeJobs({ woodcutter: 1, hunter: 2 }),
       technologies: makeTechnologies({ archery: true }),
       upgrades: makeUpgrades(),
+      faith: makeFaith(),
+      buffs: makeBuffs(),
     },
   );
 
@@ -603,9 +694,11 @@ test('saveTimelinesWorkspace, loadTimelinesWorkspace, and clearTimelinesWorkspac
           resources: makeResources({ food: 42.5, wood: 7 }),
           buildings: makeBuildings({ gardenPlot: 2, hut: 1 }),
           activeBuildings: { smelter: 0 },
-          jobs: { woodcutter: 2, scholar: 0, farmer: 0, hunter: 0, miner: 0 },
+          jobs: makeJobs({ woodcutter: 2 }),
           technologies: makeTechnologies(),
           upgrades: makeUpgrades(),
+          faith: makeFaith(),
+          buffs: makeBuffs(),
         },
         autoplay: makeAutoplayConfig({
           buildings: { gardenPlot: true, hut: true },
@@ -623,9 +716,11 @@ test('saveTimelinesWorkspace, loadTimelinesWorkspace, and clearTimelinesWorkspac
           resources: makeResources({ food: 12 }),
           buildings: makeBuildings(),
           activeBuildings: { smelter: 0 },
-          jobs: { woodcutter: 0, scholar: 0, farmer: 0, hunter: 0, miner: 0 },
+          jobs: makeJobs(),
           technologies: makeTechnologies(),
           upgrades: makeUpgrades(),
+          faith: makeFaith(),
+          buffs: makeBuffs(),
         },
         autoplay: makeAutoplayConfig(),
         speed: 100,
@@ -669,9 +764,11 @@ test('loadTimelinesWorkspace migrates legacy chronociv:state and chronociv:autop
           resources: makeResources({ food: 55.2 }),
           buildings: makeBuildings({ gardenPlot: 3 }),
           activeBuildings: { smelter: 0 },
-          jobs: { woodcutter: 0, scholar: 0, farmer: 0, hunter: 0, miner: 0 },
+          jobs: makeJobs(),
           technologies: makeTechnologies(),
           upgrades: makeUpgrades(),
+          faith: makeFaith(),
+          buffs: makeBuffs(),
         },
         autoplay: makeAutoplayConfig({ buildings: { gardenPlot: true } }),
         speed: 1,
@@ -746,9 +843,11 @@ test('sanitizeTimelinesWorkspace rejects corrupt payloads, deduplicates IDs, and
           resources: makeResources({ food: 25 }),
           buildings: makeBuildings({ gardenPlot: 1 }),
           activeBuildings: { smelter: 0 },
-          jobs: { woodcutter: 0, scholar: 0, farmer: 0, hunter: 0, miner: 0 },
+          jobs: makeJobs(),
           technologies: makeTechnologies(),
           upgrades: makeUpgrades(),
+          faith: makeFaith(),
+          buffs: makeBuffs(),
         },
         autoplay: makeAutoplayConfig({ buildings: { gardenPlot: true } }),
         speed: 1,
@@ -762,9 +861,11 @@ test('sanitizeTimelinesWorkspace rejects corrupt payloads, deduplicates IDs, and
           resources: makeResources({ food: 12 }),
           buildings: makeBuildings(),
           activeBuildings: { smelter: 0 },
-          jobs: { woodcutter: 0, scholar: 0, farmer: 0, hunter: 0, miner: 0 },
+          jobs: makeJobs(),
           technologies: makeTechnologies(),
           upgrades: makeUpgrades(),
+          faith: makeFaith(),
+          buffs: makeBuffs(),
         },
         autoplay: makeAutoplayConfig(),
         speed: 1,
@@ -780,6 +881,8 @@ test('saveUiPreferences writes under chronociv:ui and round-trips safely', () =>
   assert.deepEqual(JOB_QUANTITY_OPTIONS, [1, 5, 'all']);
   assert.equal(DEFAULT_CRAFT_QUANTITY, 1);
   assert.deepEqual(CRAFT_QUANTITY_OPTIONS, [1, 5, 25, 'all']);
+  assert.equal(DEFAULT_WORKSPACE_TAB, 'settlement');
+  assert.deepEqual(WORKSPACE_TAB_IDS, ['settlement', 'industry', 'research', 'faith']);
   assert.deepEqual(COLLAPSIBLE_SECTION_IDS, [
     'timelines',
     'timelineControls',
@@ -792,6 +895,10 @@ test('saveUiPreferences writes under chronociv:ui and round-trips safely', () =>
     'structures',
     'workforce',
     'expeditions',
+    'festivals',
+    'faithDevotion',
+    'doctrines',
+    'sanctuaries',
     'activityLog',
   ]);
   assert.deepEqual(createDefaultUiPreferences(), {
@@ -800,6 +907,7 @@ test('saveUiPreferences writes under chronociv:ui and round-trips safely', () =>
     jobQuantity: 1,
     craftQuantity: 1,
     compactMode: false,
+    activeTab: 'settlement',
   });
 
   assert.equal(
@@ -813,6 +921,7 @@ test('saveUiPreferences writes under chronociv:ui and round-trips safely', () =>
         jobQuantity: 5,
         craftQuantity: 25,
         compactMode: true,
+        activeTab: 'faith',
       },
       storage,
     ),
@@ -828,6 +937,7 @@ test('saveUiPreferences writes under chronociv:ui and round-trips safely', () =>
     jobQuantity: 5,
     craftQuantity: 25,
     compactMode: true,
+    activeTab: 'faith',
   });
 
   assert.equal(
@@ -843,6 +953,7 @@ test('saveUiPreferences writes under chronociv:ui and round-trips safely', () =>
     jobQuantity: 'all',
     craftQuantity: 'all',
     compactMode: false,
+    activeTab: 'settlement',
   });
 
   assert.equal(
@@ -855,6 +966,7 @@ test('saveUiPreferences writes under chronociv:ui and round-trips safely', () =>
     jobQuantity: 1,
     craftQuantity: 5,
     compactMode: false,
+    activeTab: 'settlement',
   });
 
   assert.equal(clearUiPreferences(storage), true);
@@ -944,6 +1056,7 @@ test('sanitizeUiPreferences and loadUiPreferences normalize invalid inputs and f
     jobQuantity: 1,
     craftQuantity: 1,
     compactMode: false,
+    activeTab: 'settlement',
   });
   assert.deepEqual(
     sanitizeUiPreferences({
@@ -956,6 +1069,7 @@ test('sanitizeUiPreferences and loadUiPreferences normalize invalid inputs and f
       jobQuantity: 99,
       craftQuantity: 99,
       compactMode: 'true',
+      activeTab: 'invalid-tab',
     }),
     {
       hideLockedOrMaxByTimeline: { 'timeline-2': false },
@@ -963,6 +1077,7 @@ test('sanitizeUiPreferences and loadUiPreferences normalize invalid inputs and f
       jobQuantity: 1,
       craftQuantity: 1,
       compactMode: false,
+      activeTab: 'settlement',
     },
   );
   assert.deepEqual(
@@ -972,6 +1087,7 @@ test('sanitizeUiPreferences and loadUiPreferences normalize invalid inputs and f
       jobQuantity: 'all',
       craftQuantity: 'all',
       compactMode: true,
+      activeTab: 'research',
     }),
     {
       hideLockedOrMaxByTimeline: {},
@@ -979,6 +1095,7 @@ test('sanitizeUiPreferences and loadUiPreferences normalize invalid inputs and f
       jobQuantity: 'all',
       craftQuantity: 'all',
       compactMode: true,
+      activeTab: 'research',
     },
   );
   assert.deepEqual(
@@ -988,6 +1105,7 @@ test('sanitizeUiPreferences and loadUiPreferences normalize invalid inputs and f
       jobQuantity: 5,
       craftQuantity: 25,
       compactMode: 1,
+      activeTab: 'industry',
       extra: 'ignored',
     }),
     {
@@ -996,6 +1114,7 @@ test('sanitizeUiPreferences and loadUiPreferences normalize invalid inputs and f
       jobQuantity: 5,
       craftQuantity: 25,
       compactMode: false,
+      activeTab: 'industry',
     },
   );
   assert.deepEqual(
@@ -1006,6 +1125,7 @@ test('sanitizeUiPreferences and loadUiPreferences normalize invalid inputs and f
       jobQuantity: 1,
       craftQuantity: 1,
       compactMode: false,
+      activeTab: 'settlement',
     },
   );
 
@@ -1313,6 +1433,7 @@ test('sanitizeState migrates pre-construction saves, strips locked log houses an
     farmer: 0, // clamped to 2 settlers from 1 hut
     hunter: 0,
     miner: 0,
+    priest: 0,
   });
 
   // Locked logHouse and lumberMill reset to 0 when construction is false and do not grant housing or stamina cap
@@ -1341,6 +1462,7 @@ test('sanitizeState migrates pre-construction saves, strips locked log houses an
     farmer: 1, // 4 total settlers (2 hut + 2 logHouse)
     hunter: 0,
     miner: 1,
+    priest: 0,
   });
 });
 
@@ -1614,4 +1736,44 @@ test('sanitizeState preserves precision safely for large resources (> 1e9) and p
     buildings: { hut: 1 },
   });
   assert.equal(gatedHut.buildings.hut, 1);
+});
+
+test('Wave 1 storage migration initializes faith, buffs, doctrines, civic, and activeTab cleanly', () => {
+  const preWave1Save = {
+    version: 1,
+    tick: 500,
+    resources: { food: 200, faith: 999 },
+    buildings: { gardenPlot: 4, chapel: 2 },
+    technologies: { theology: false },
+  };
+  const migrated = sanitizeState(preWave1Save);
+  assert.deepEqual(migrated.faith, makeFaith());
+  assert.deepEqual(migrated.buffs, makeBuffs());
+  // Locked chapel stripped and faith clamped to base 100
+  assert.equal(migrated.buildings.chapel, 0);
+  assert.equal(migrated.resources.faith, 100);
+
+  const unlockedWave1 = sanitizeState({
+    version: 1,
+    tick: 500,
+    resources: { food: 200, faith: 220 },
+    buildings: { gardenPlot: 4, library: 2, temple: 2, chapel: 2 },
+    technologies: { writing: true, drama: true, philosophy: true, theology: true },
+    faith: { devotion: 1500, tenets: { solarChant: true, bogus: true } },
+    buffs: { festivalUntilTick: 12000 },
+  });
+  assert.equal(unlockedWave1.buildings.chapel, 2);
+  assert.equal(unlockedWave1.resources.faith, 220);
+  assert.equal(unlockedWave1.faith.devotion, 1500);
+  assert.equal(unlockedWave1.faith.tenets.solarChant, true);
+  assert.equal(unlockedWave1.faith.tenets.bogus, undefined);
+  assert.equal(unlockedWave1.buffs.festivalUntilTick, 12000);
+
+  assert.equal(sanitizeWorkspaceTab('faith'), 'faith');
+  assert.equal(sanitizeWorkspaceTab('bogus'), 'settlement');
+  const autoMigrated = sanitizeAutoplayConfig({ civic: { holdFestival: true }, doctrines: { solarChant: true } });
+  assert.equal(autoMigrated.civic.holdFestival, true);
+  assert.equal(autoMigrated.civic.consecrateFaith, false);
+  assert.equal(autoMigrated.doctrines.solarChant, true);
+  assert.equal(autoMigrated.doctrines.harvestBlessing, false);
 });

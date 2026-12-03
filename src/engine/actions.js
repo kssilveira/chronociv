@@ -1,30 +1,44 @@
 import {
   BUILDINGS,
+  DOCTRINES,
   EXPEDITIONS,
+  FESTIVAL_COST,
+  FESTIVAL_DURATION_TICKS,
   JOBS,
+  MIN_MANUAL_CONSECRATE_FAITH,
   RECIPES,
   TECHNOLOGIES,
   TICKS_PER_SECOND,
   UPGRADES,
 } from './definitions.js';
 import {
+  applyPendingFestivalReserve,
   buildRecipeThresholds,
+  canAutoplayConsecrateFaith,
   canAutoplayCraftRecipe,
+  canAutoplayHoldFestival,
+  getAutoplayFestivalThresholdCost,
   getAutoplayRecipeInputReserves,
+  getAutoplayUnlockReserves,
   resolveStarvingBuildings,
   runAutoplayActiveBuildings,
   runAutoplayJobs,
   wouldBuildingMakeRateNegative,
 } from './autoplay.js';
 import {
+  canAdoptDoctrine,
   canAfford,
   canBuyUpgrade,
+  canConsecrateFaith,
+  canHoldFestival,
   canLaunchExpedition,
   canResearchTech,
   cloneState,
   getActiveLuxuryMask,
   getBuildingCost,
   getCraftMultiplier,
+  getDevotionConversionMultiplier,
+  getDevotionTier,
   getExpeditionYields,
   getIdleSettlers,
   getMaxCraftCount,
@@ -34,18 +48,24 @@ import {
   getResourceMultipliers,
   getResourceRates,
   isBuildingUnlocked,
+  isDoctrineAdopted,
+  isDoctrineUnlocked,
   isExpeditionUnlocked,
+  isFaithUnlocked,
   isJobUnlocked,
   isTechUnlocked,
   isUpgradeUnlocked,
 } from './derived.js';
-import { clamp, roundResource } from './math.js';
+import { EPSILON, clamp, roundResource } from './math.js';
 import {
   AUTOPLAY_RECIPE_IDS,
   BUILDING_IDS,
   CAP_BONUS_RECIPE_IDS,
+  DOCTRINE_ENTRIES,
+  DOCTRINE_IDS,
   EXPEDITION_IDS,
   RESOURCE_GATED_BUILDING_SET,
+  RESOURCE_GATED_DOCTRINE_SET,
   RESOURCE_GATED_EXPEDITION_SET,
   RESOURCE_GATED_TECH_SET,
   RESOURCE_GATED_UPGRADE_SET,
@@ -248,6 +268,101 @@ function tryLaunchExpedition(next, expeditionId, source, events, derived = null)
   return true;
 }
 
+function tryHoldFestival(next, source, events) {
+  if (!canHoldFestival(next)) return false;
+
+  for (const resourceId in FESTIVAL_COST) {
+    const currentAmount = next.resources[resourceId] ?? 0;
+    next.resources[resourceId] = roundResource(Math.max(0, currentAmount - FESTIVAL_COST[resourceId]));
+  }
+
+  const untilTick = next.tick + FESTIVAL_DURATION_TICKS;
+  next.buffs = {
+    ...(next.buffs ?? {}),
+    festivalUntilTick: untilTick,
+  };
+
+  events.push({
+    type: 'FESTIVAL_STARTED',
+    untilTick,
+    durationTicks: FESTIVAL_DURATION_TICKS,
+    cost: FESTIVAL_COST,
+    source,
+  });
+  return true;
+}
+
+function tryAdoptDoctrine(next, doctrineId, source, events) {
+  const doctrine = DOCTRINES[doctrineId];
+  if (!doctrine || !canAdoptDoctrine(next, doctrine.id)) return false;
+
+  for (const resourceId in doctrine.cost) {
+    const currentAmount = next.resources[resourceId] ?? 0;
+    next.resources[resourceId] = roundResource(Math.max(0, currentAmount - doctrine.cost[resourceId]));
+  }
+
+  next.faith = {
+    devotion: next.faith?.devotion ?? 0,
+    tenets: {
+      ...(next.faith?.tenets ?? {}),
+      [doctrine.id]: true,
+    },
+  };
+
+  events.push({
+    type: 'DOCTRINE_ADOPTED',
+    doctrineId: doctrine.id,
+    cost: doctrine.cost,
+    source,
+  });
+  return true;
+}
+
+function tryConsecrateFaith(next, source, events, { minFaith = MIN_MANUAL_CONSECRATE_FAITH } = {}) {
+  if (!isFaithUnlocked(next)) return false;
+  const faithAmount = Math.max(0, next.resources?.faith ?? 0);
+  if (faithAmount + EPSILON < minFaith || faithAmount <= EPSILON) {
+    return false;
+  }
+
+  const beforeTier = getDevotionTier(next).tier;
+  const beforeDevotion = Math.max(0, next.faith?.devotion ?? 0);
+  const conversionMult = getDevotionConversionMultiplier(next);
+  const devotionGained = roundResource(faithAmount * conversionMult);
+  const afterDevotion = roundResource(beforeDevotion + devotionGained);
+
+  next.resources.faith = 0;
+  next.faith = {
+    devotion: afterDevotion,
+    tenets: { ...(next.faith?.tenets ?? {}) },
+  };
+
+  const afterTier = getDevotionTier(next).tier;
+  const tierUp = afterTier > beforeTier;
+  let unlockedDoctrine = false;
+  for (let i = 0; i < DOCTRINE_ENTRIES.length; i += 1) {
+    const [doctrineId, def] = DOCTRINE_ENTRIES[i];
+    if (isDoctrineAdopted(next, doctrineId)) continue;
+    const minDevotion = def.requires?.minDevotion ?? 0;
+    if (beforeDevotion + EPSILON < minDevotion && afterDevotion + EPSILON >= minDevotion) {
+      unlockedDoctrine = true;
+      break;
+    }
+  }
+
+  events.push({
+    type: 'FAITH_CONSECRATED',
+    faithSpent: roundResource(faithAmount),
+    devotionGained,
+    devotion: afterDevotion,
+    tier: afterTier,
+    tierUp,
+    unlockedDoctrine,
+    source,
+  });
+  return true;
+}
+
 export function runTick(
   state,
   actions = [],
@@ -280,6 +395,14 @@ export function runTick(
       tryBuyUpgrade(next, action.upgradeId, 'player', events);
     } else if (action.type === 'LAUNCH_EXPEDITION') {
       tryLaunchExpedition(next, action.expeditionId, 'player', events);
+    } else if (action.type === 'HOLD_FESTIVAL') {
+      tryHoldFestival(next, 'player', events);
+    } else if (action.type === 'ADOPT_DOCTRINE') {
+      tryAdoptDoctrine(next, action.doctrineId, 'player', events);
+    } else if (action.type === 'CONSECRATE_FAITH') {
+      if (canConsecrateFaith(next)) {
+        tryConsecrateFaith(next, 'player', events);
+      }
     }
   }
 
@@ -337,6 +460,34 @@ export function runTick(
     }
   }
 
+  if (autoplay?.doctrines && typeof autoplay.doctrines === 'object') {
+    const usePrefiltered = !structureChanged && initialDerived?.pendingAutoDoctrines != null;
+    const doctrineList = usePrefiltered ? initialDerived.pendingAutoDoctrines : DOCTRINE_IDS;
+    for (let i = 0; i < doctrineList.length; i += 1) {
+      const doctrineId = doctrineList[i];
+      if (
+        autoplay.doctrines[doctrineId] === true &&
+        (!usePrefiltered ||
+          !RESOURCE_GATED_DOCTRINE_SET.has(doctrineId) ||
+          isDoctrineUnlocked(next, doctrineId)) &&
+        tryAdoptDoctrine(next, doctrineId, 'autoplay', events)
+      ) {
+        structureChanged = true;
+        ratesDirty = true;
+        resourcesChanged = true;
+        if (usePrefiltered) {
+          for (let j = DOCTRINE_IDS.indexOf(doctrineId) + 1; j < DOCTRINE_IDS.length; j += 1) {
+            const extraDoctrineId = DOCTRINE_IDS[j];
+            if (autoplay.doctrines[extraDoctrineId] === true) {
+              tryAdoptDoctrine(next, extraDoctrineId, 'autoplay', events);
+            }
+          }
+          break;
+        }
+      }
+    }
+  }
+
   if (autoplay?.buildings && typeof autoplay.buildings === 'object') {
     const usePrefiltered = !structureChanged && initialDerived?.enabledAutoBuildings != null;
     const buildingList = usePrefiltered ? initialDerived.enabledAutoBuildings : BUILDING_IDS;
@@ -385,6 +536,17 @@ export function runTick(
   }
 
   if (
+    autoplay?.civic?.holdFestival === true &&
+    (structureChanged || initialDerived?.hasAutoFestival !== false) &&
+    canAutoplayHoldFestival(next, !structureChanged && initialDerived ? initialDerived : null) &&
+    tryHoldFestival(next, 'autoplay', events)
+  ) {
+    structureChanged = true;
+    ratesDirty = true;
+    resourcesChanged = true;
+  }
+
+  if (
     autoplay?.jobs &&
     typeof autoplay.jobs === 'object' &&
     (structureChanged ||
@@ -418,10 +580,22 @@ export function runTick(
         : AUTOPLAY_RECIPE_IDS;
     if (recipeList.length > 0) {
       const recipeCaps = reusableCaps ?? getResourceCaps(next);
-      const recipeReserves =
+      const baseReserves =
         !structureChanged && initialDerived?.reserves
           ? initialDerived.reserves
           : getAutoplayRecipeInputReserves(next, recipeCaps);
+      const unlockReserves =
+        !structureChanged && initialDerived?.unlockReserves
+          ? initialDerived.unlockReserves
+          : getAutoplayUnlockReserves(next, recipeCaps);
+      const festivalThreshold =
+        !structureChanged && initialDerived?.festivalThreshold
+          ? initialDerived.festivalThreshold
+          : getAutoplayFestivalThresholdCost(next, recipeCaps, unlockReserves);
+      const recipeReserves =
+        !structureChanged && initialDerived?.recipeReserves
+          ? initialDerived.recipeReserves
+          : applyPendingFestivalReserve(next, autoplay, recipeCaps, baseReserves, festivalThreshold);
       const craftMultiplier =
         !structureChanged && initialDerived?.craftMultiplier != null
           ? initialDerived.craftMultiplier
@@ -430,6 +604,9 @@ export function runTick(
       const recipeDerived = {
         caps: recipeCaps,
         reserves: recipeReserves,
+        baseReserves,
+        unlockReserves,
+        festivalThreshold,
         craftMultiplier,
         autoplay,
         recipeInputs: reuseRecipeTables ? initialDerived.recipeInputs : null,
@@ -468,6 +645,24 @@ export function runTick(
         ) {
           resourcesChanged = true;
         }
+      }
+    }
+  }
+
+  if (
+    autoplay?.civic?.consecrateFaith === true &&
+    (structureChanged || initialDerived?.hasAutoConsecrateFaith !== false)
+  ) {
+    const faithCaps = !capsDirty && initialDerived ? initialDerived.caps : getResourceCaps(next);
+    if (
+      canAutoplayConsecrateFaith(next, { caps: faithCaps }) &&
+      tryConsecrateFaith(next, 'autoplay', events, { minFaith: 0 })
+    ) {
+      resourcesChanged = true;
+      const ev = events[events.length - 1];
+      if (ev?.type === 'FAITH_CONSECRATED' && (ev.tierUp || ev.unlockedDoctrine)) {
+        structureChanged = true;
+        ratesDirty = true;
       }
     }
   }
@@ -569,7 +764,10 @@ export function stepTicks(state, count, actions = [], autoplay = null, { include
         ev.type === 'BUILDING_TOGGLED' ||
         ev.type === 'TECH_RESEARCHED' ||
         ev.type === 'UPGRADE_PURCHASED' ||
-        ev.type === 'JOB_ASSIGNED'
+        ev.type === 'JOB_ASSIGNED' ||
+        ev.type === 'DOCTRINE_ADOPTED' ||
+        ev.type === 'FESTIVAL_STARTED' ||
+        (ev.type === 'FAITH_CONSECRATED' && (ev.tierUp || ev.unlockedDoctrine))
       ) {
         anyStructural = true;
       } else if (ev.type === 'RECIPE_CRAFTED' && CAP_BONUS_RECIPE_IDS.has(ev.recipeId)) {

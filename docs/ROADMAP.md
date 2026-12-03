@@ -1,6 +1,6 @@
 # ChronoCiv Expansion Roadmap (`Era IV+` → Endgame)
 
-> **Status:** Living master roadmap for expanding `chronociv` beyond v0.1 (`Era I–IV`).
+> **Status:** Living master roadmap for expanding `chronociv` beyond v0.1 (`Era I–IV`). **Wave 1 (`Era IV–V`) is completed**; Waves 2–7 remain upcoming.
 > **Workflow:**
 > 1. This document defines the **clean-room rules**, **upfront architectural prerequisites**, and **ordered playable waves**.
 > 2. Immediately before implementing each wave, write a focused **per-wave design spec** (exact formulas, registry entries, balance targets, UI layout, and autoplay rules) informed by how the previous wave actually plays.
@@ -156,23 +156,23 @@ Every system below changes core engine, runtime, or UI assumptions. Designing th
 
 ## 4. Wave-by-Wave Expansion Roadmap
 
-### Wave 1 — Seasons, Festivals, Civic Faith & UI Tabs (`Era IV–V`)
-*Completes the early-to-mid civic experience and establishes the UI/engine foundation for all later waves.*
+### Wave 1 — Seasons, Festivals, Civic Faith & UI Tabs (`Era IV–V`) — **Completed**
+*Completes the early-to-mid civic experience and establishes the UI/engine foundation for all later waves. Spec: [`docs/waves/wave-1-seasons-faith-tabs.md`](./waves/wave-1-seasons-faith-tabs.md).*
 
-- **Architecture Prerequisites:** **A1** (UI Tab Split), **A2** (Active Seasons & Timed Buff Horizons), **A3** (Deterministic Cadence Policy), **A4** (Cumulative Devotion Pool).
+- **Architecture Prerequisites:** **A1** (UI Tab Split), **A2** (Active Seasons & Timed Buff Horizons), **A3** (Deterministic Cadence Policy), **A4** (Cumulative Devotion Pool) — *all implemented.*
 - **Features:**
   - **UI Tab Architecture:** Split `src/ui/render.js` into modular tabs (*Settlement*, *Industry & Craft*, *Research*, *Faith & Heritage*, plus persistent Resource & Activity panels).
-  - **Active Seasons & Weather:** `Calendar` technology activates seasonal `food` production modifiers (e.g., lush `Spring`, steady `Summer`, modest `Autumn`, harsh `Winter`) and subtle seasonal weather states (`Warm` / `Normal` / `Harsh`).
-  - **Festivals:** `Festival` civic action (unlocked via `Culture` / `Philosophy` / `Drama` tech) spending `food`, `culture`, and `gold`/`parchment` to activate a timed settlement morale & production boost (`buffs.festivalUntilTick`), with optional autoplay renewal on expiry.
+  - **Active Seasons & Weather:** `Calendar` technology activates seasonal `food` production modifiers (lush `Spring`, steady `Summer`, modest `Autumn`, harsh `Winter`) and deterministic 4-year weather states (`Warm` / `Normal` / `Harsh`).
+  - **Festivals:** `Festival` civic action (unlocked via `Drama` tech) spending `food`, `culture`, and `parchment` to activate a timed settlement morale & production boost (`buffs.festivalUntilTick`), with optional autoplay renewal on expiry.
   - **Civic Faith & Devotion:**
     - New job: `Priest` (generates `faith`).
-    - New resource: `faith` (capped; auto-consecrated into cumulative `devotion` pool when threshold/cap is reached).
-    - New buildings/upgrades: `Chapel` / `Shrine` tiers, `Theology` technology, and **Doctrinal Tenets** (progressive, all-unlockable passive bonuses to production, caps, and morale — no mutually exclusive gates that stall `Auto all`).
-  - **Heritage Sanctuary Expansion:** Deepen `White Stags` / `Stag Pasture` with a non-unicorn **Sanctuary / Antiquities** branch (`Sanctuary Grove`, `Monument` / `Reliquary` upgrades) linking rare hunt yields to Culture and Faith.
+    - New resource: `faith` (capped; auto-consecrated into cumulative `devotion` pool when storage cap is reached).
+    - New buildings/upgrades/systems: `Chapel` tier, `Theology` technology, Devotion Tiers (`Tier 0`–`Tier 10`), and **Doctrinal Tenets** (6 progressive, all-unlockable passive bonuses to production, caps, and morale — zero mutually exclusive gates that stall `Auto all`).
+  - **Heritage Sanctuary Expansion:** Deepens `White Stags` / `Stag Pasture` with a non-unicorn **Sanctuary / Antiquities** branch (`Sanctuary Grove`, `Monument`, and `Reliquary`/`Sanctuary` upgrades) linking hunt/sanctuary yields to Culture and Faith.
 - **Autoplay & Fast-Forward:**
-  - `getTicksUntilNextEvent()` handles season boundaries, weather shifts, and festival expiry.
-  - Autoplay converts `faith -> devotion` only at cap/threshold (no 1-tick oscillation) and optionally maintains Festivals without starving Food/Culture reserves.
-- **Exit Criteria:** All existing mechanics preserved; UI tabs responsive on desktop & mobile; `fastForward()` vs. `stepTicks()` parity across multi-year runs with seasons + festivals + faith autoplay.
+  - `getTicksUntilNextEvent()` handles season/weather boundaries, festival expiry, and faith consecration cap events.
+  - Autoplay converts `faith -> devotion` only at cap (no 1-tick oscillation) and maintains Festivals reserve-safely without starving Food/Culture reserves.
+- **Exit Criteria:** **Verified** — all pre-existing and Wave 1 mechanics pass `node --test`, UI tabs/sidebar are responsive on desktop & mobile, `fastForward()` vs. `stepTicks()` parity holds across multi-year seasonal/festival/faith runs, and `Auto all` reaches 100% of Wave 1 content from tick 0 with 0 resets well under the `5000ms` 365-day `100×` benchmark.
 
 ---
 

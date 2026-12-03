@@ -5,6 +5,7 @@ import {
   loadTimelinesWorkspace,
   loadUiPreferences,
   sanitizeCollapsedSections,
+  sanitizeWorkspaceTab,
   saveTimelinesWorkspace,
   saveUiPreferences,
 } from './runtime/storage.js';
@@ -65,6 +66,7 @@ ui = mountUI(root, {
   initialJobQuantity: uiPreferences.jobQuantity,
   initialCraftQuantity: uiPreferences.craftQuantity,
   initialCompactMode: uiPreferences.compactMode,
+  initialActiveTab: uiPreferences.activeTab,
   onBuyBuilding(buildingId) {
     loop.dispatch({ type: 'BUY_BUILDING', buildingId });
   },
@@ -121,6 +123,24 @@ ui = mountUI(root, {
   onToggleAutoExpedition(expeditionId, enabled) {
     updateAutoplayFlag('expeditions', expeditionId, enabled);
   },
+  onHoldFestival() {
+    loop.dispatch({ type: 'HOLD_FESTIVAL' });
+  },
+  onToggleAutoFestival(enabled) {
+    updateAutoplayFlag('civic', 'holdFestival', enabled);
+  },
+  onConsecrateFaith() {
+    loop.dispatch({ type: 'CONSECRATE_FAITH' });
+  },
+  onToggleAutoConsecrateFaith(enabled) {
+    updateAutoplayFlag('civic', 'consecrateFaith', enabled);
+  },
+  onAdoptDoctrine(doctrineId) {
+    loop.dispatch({ type: 'ADOPT_DOCTRINE', doctrineId });
+  },
+  onToggleAutoDoctrine(doctrineId, enabled) {
+    updateAutoplayFlag('doctrines', doctrineId, enabled);
+  },
   onToggleAllAuto(enabled) {
     loop.setAllAutoplay(enabled);
   },
@@ -157,6 +177,13 @@ ui = mountUI(root, {
     uiPreferences = {
       ...uiPreferences,
       compactMode: enabled === true,
+    };
+    saveUiPreferences(uiPreferences);
+  },
+  onChangeActiveTab(tabId) {
+    uiPreferences = {
+      ...uiPreferences,
+      activeTab: sanitizeWorkspaceTab(tabId),
     };
     saveUiPreferences(uiPreferences);
   },

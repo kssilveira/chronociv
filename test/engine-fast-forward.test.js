@@ -5,7 +5,9 @@ import {
   BUILDINGS,
   COMPENDIUM_SCIENCE_CAP_MAX_RATIO,
   COMPENDIUM_SCIENCE_CAP_PER_UNIT,
+  DOCTRINES,
   EXPEDITIONS,
+  FESTIVAL_COST,
   FOOD_UPKEEP_REDUCTION_SOFT_CAP,
   JOBS,
   LUXURY_UPKEEP_REDUCTION_SOFT_CAP,
@@ -16,6 +18,7 @@ import {
   RESOURCES,
   SETTLER_FOOD_UPKEEP_PER_SECOND,
   TECHNOLOGIES,
+  TICKS_PER_SEASON,
   TICKS_PER_SECOND,
   UPGRADES,
 } from '../src/engine/definitions.js';
@@ -42,6 +45,7 @@ import {
   getCompendiumScienceCapDetails,
   getCostProgress,
   getCraftMultiplier,
+  getDevotionTier,
   getExpeditionYields,
   getFoodUpkeepReduction,
   getGameClock,
@@ -58,6 +62,7 @@ import {
   getResourceMultipliers,
   getResourceRates,
   getSettlerFoodUpkeepPerSecond,
+  getSettlementEra,
   getTimeToAfford,
   getTimeToCapSeconds,
   getTimeToEmptySeconds,
@@ -74,6 +79,7 @@ import {
   isToggleableBuilding,
   isUpgradePurchased,
   isUpgradeUnlocked,
+  stepTicks,
   tick,
   wouldBuildingMakeRateNegative,
 } from '../src/engine/simulation.js';
@@ -94,6 +100,10 @@ test('fastForward handles zero, negative, and invalid ticks without mutating inp
       jobs: {},
       recipes: {},
       expeditions: {},
+      doctrines: [],
+      festivals: 0,
+      consecrations: 0,
+      devotionGained: 0,
     });
   }
   assert.deepEqual(initial, snapshot);
@@ -274,6 +284,21 @@ test('fastForward simulates 365 days at 100x speed with all autoplay enabled qui
   assert.equal(ff.state.technologies.engineering, true);
   assert.ok(ff.state.buildings.aqueduct >= 1);
   assert.equal(ff.state.technologies.machinery, true);
+  assert.equal(ff.state.technologies.calendar, true);
+  assert.equal(ff.state.technologies.drama, true);
+  assert.equal(ff.state.technologies.theology, true);
+  assert.ok(ff.state.buildings.chapel >= 1);
+  assert.ok(ff.state.buildings.sanctuaryGrove >= 1);
+  assert.ok(ff.state.buildings.monument >= 1);
+  assert.ok(ff.state.resources.antiquities > 0);
+  assert.equal(getSettlementEra(ff.state).id, 'era5');
+  assert.equal(getDevotionTier(ff.state).tier, 10);
+  assert.ok(Object.keys(TECHNOLOGIES).every((id) => ff.state.technologies[id] === true));
+  assert.ok(Object.keys(UPGRADES).every((id) => ff.state.upgrades[id] === true));
+  assert.ok(Object.keys(DOCTRINES).every((id) => ff.state.faith.tenets[id] === true));
+  assert.ok(Object.keys(BUILDINGS).every((id) => (ff.state.buildings[id] ?? 0) >= 1));
+  assert.ok(ff.summary.festivals > 0);
+  assert.ok(ff.summary.consecrations > 0);
   assert.ok(ff.state.resources.coal >= 0);
   assert.ok(ff.state.resources.steel > 0 || ff.state.resources.gear > 0);
   assert.ok(Object.values(ff.state.upgrades).every((purchased) => purchased === true));
@@ -290,7 +315,7 @@ test('morale decay triggers farmer rebalance in both tick() and fastForward()', 
     ...createInitialState(),
     resources: { ...createInitialState().resources, food: 200, furs: 0.4, ivory: 0.2 },
     buildings: { ...createInitialState().buildings, gardenPlot: 2, hut: 5, library: 1, barn: 0 },
-    jobs: { woodcutter: 4, scholar: 3, farmer: 3, hunter: 0, miner: 0 },
+    jobs: { woodcutter: 4, scholar: 3, farmer: 3, hunter: 0, miner: 0, priest: 0 },
     technologies: { ...createInitialState().technologies, agriculture: true },
   };
   const autoplay = {
@@ -303,6 +328,7 @@ test('morale decay triggers farmer rebalance in both tick() and fastForward()', 
     farmer: 3,
     hunter: 0,
     miner: 0,
+    priest: 0,
   });
 
   let ref = start;
@@ -317,6 +343,7 @@ test('morale decay triggers farmer rebalance in both tick() and fastForward()', 
     farmer: 4,
     hunter: 0,
     miner: 0,
+    priest: 0,
   });
 
   const ff = fastForward(start, totalTicks, autoplay);
@@ -804,28 +831,29 @@ test('Philosophy, Compendium, and Temple unlocks, effects, caps, auto-craft, and
     upgrades: { ...withGoldOre.upgrades, ironwoodHuts: true },
   };
   // Manuscript reserve = 5 (Temple), Science reserve = max unlocked science consumer (Mineral Axe/Food? Wait: Food Enrichment=0 sci, Mineral Hoes=150 sci)
-  // Actually let's include an unlocked Science tech (Currency = 1400 sci, 2 ms)
+  // Manuscript reserve = 15 (Temple 5 + Chapel/Theology), Science reserve = 2200 (Theology)
   assert.equal(isTechUnlocked(reserveState, 'currency'), true);
-  assert.equal(getAutoplayRecipeInputReserve(reserveState, 'science'), 1400);
-  assert.equal(getAutoplayRecipeInputReserve(reserveState, 'manuscript'), 5);
+  assert.equal(isTechUnlocked(reserveState, 'theology'), true);
+  assert.equal(getAutoplayRecipeInputReserve(reserveState, 'science'), 2200);
+  assert.equal(getAutoplayRecipeInputReserve(reserveState, 'manuscript'), 15);
   assert.deepEqual(getAutoplayRecipeThresholdCost(reserveState, 'craftCompendium'), {
-    manuscript: 15,
-    science: 2400,
+    manuscript: 25,
+    science: 3200,
   });
 
-  // Below threshold (manuscript=12 < 15, science=2000 < 2400): blocked
+  // Below threshold (manuscript=12 < 25, science=2000 < 3200): blocked
   const blockedAuto = tick(reserveState, [], { recipes: { craftCompendium: true } });
   assert.equal(blockedAuto.state.resources.compendium, 1000);
 
-  // Above threshold (manuscript=16 >= 15, science=2500 >= 2400): crafts even with Compendium cap already saturated!
+  // Above threshold (manuscript=26 >= 25, science=3300 >= 3200): crafts even with Compendium cap already saturated!
   const surplusAuto = {
     ...reserveState,
-    resources: { ...reserveState.resources, manuscript: 16, science: 2500 },
+    resources: { ...reserveState.resources, manuscript: 26, science: 3300 },
   };
   const craftedAuto = tick(surplusAuto, [], { recipes: { craftCompendium: true } });
   assert.equal(craftedAuto.state.resources.compendium, 1001.06);
-  assert.equal(craftedAuto.state.resources.manuscript, 6);
-  assert.equal(craftedAuto.state.resources.science, 1500);
+  assert.equal(craftedAuto.state.resources.manuscript, 16);
+  assert.equal(craftedAuto.state.resources.science, 2300);
 
   // 5. fastForward parity test with craftCompendium actively raising Science cap
   const ffStart = {
@@ -978,6 +1006,74 @@ test('Autoplay prioritizes craftSteel over craftPlate when Coal is ready and fas
     assert.ok(
       Math.abs((ff.state.resources[r] ?? 0) - (ref.resources[r] ?? 0)) <= 1e-2,
       `resource ${r} mismatch: ff=${ff.state.resources[r]} vs ref=${ref.resources[r]}`,
+    );
+  }
+});
+
+test('fastForward matches stepTicks bit-for-bit across active seasons, weather shifts, festivals, consecration, and doctrines', () => {
+  const base = createInitialState();
+  const start = {
+    ...base,
+    tick: TICKS_PER_SEASON - 200, // crosses right into next season/weather + spans multiple seasons
+    resources: {
+      ...base.resources,
+      food: 2500,
+      wood: 400,
+      minerals: 200,
+      gold: 100,
+      culture: 1500,
+      science: 15000,
+      parchment: 80,
+      manuscript: 30,
+      faith: 150,
+    },
+    buildings: {
+      ...base.buildings,
+      gardenPlot: 8,
+      hut: 5, // 10 settlers
+      barn: 6,
+      library: 5,
+      amphitheatre: 4,
+      temple: 3,
+      chapel: 1,
+    },
+    technologies: {
+      ...base.technologies,
+      agriculture: true,
+      calendar: true,
+      writing: true,
+      drama: true,
+      philosophy: true,
+      theology: true,
+    },
+    upgrades: {
+      ...base.upgrades,
+      civicLiturgy: true,
+      sacredReliquary: true,
+    },
+  };
+  const autoplay = {
+    ...createDefaultAutoplay(false),
+    jobs: { woodcutter: true, scholar: true, farmer: true, priest: true },
+    civic: { holdFestival: true, consecrateFaith: true },
+    doctrines: { solarChant: true, harvestBlessing: true, civicHarmony: true },
+  };
+
+  const totalTicks = 20_000;
+  const ref = stepTicks(start, totalTicks, [], autoplay);
+  const ff = fastForward(start, totalTicks, autoplay);
+
+  assert.equal(ff.state.tick, ref.state.tick);
+  assert.deepEqual(ff.state.jobs, ref.state.jobs);
+  assert.deepEqual(ff.state.buffs, ref.state.buffs);
+  assert.deepEqual(ff.state.faith, ref.state.faith);
+  assert.ok(ff.summary.festivals >= 2);
+  assert.ok(ff.summary.consecrations >= 2);
+  assert.ok(ff.state.faith.tenets.solarChant);
+  for (const r of Object.keys(RESOURCES)) {
+    assert.ok(
+      Math.abs((ff.state.resources[r] ?? 0) - (ref.state.resources[r] ?? 0)) <= 1e-4,
+      `resource ${r} mismatch: ff=${ff.state.resources[r]} vs ref=${ref.state.resources[r]}`,
     );
   }
 });

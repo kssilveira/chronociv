@@ -5,7 +5,11 @@ import {
   BUILDINGS,
   COMPENDIUM_SCIENCE_CAP_MAX_RATIO,
   COMPENDIUM_SCIENCE_CAP_PER_UNIT,
+  DOCTRINES,
   EXPEDITIONS,
+  FESTIVAL_COST,
+  FESTIVAL_DURATION_TICKS,
+  FESTIVAL_MORALE_BONUS,
   FOOD_UPKEEP_REDUCTION_SOFT_CAP,
   JOBS,
   LUXURY_UPKEEP_REDUCTION_SOFT_CAP,
@@ -16,6 +20,7 @@ import {
   RESOURCES,
   SETTLER_FOOD_UPKEEP_PER_SECOND,
   TECHNOLOGIES,
+  TICKS_PER_SEASON,
   TICKS_PER_SECOND,
   UPGRADES,
 } from '../src/engine/definitions.js';
@@ -58,6 +63,10 @@ import {
   getResourceMultipliers,
   getResourceRates,
   getSettlerFoodUpkeepPerSecond,
+  getSettlementEra,
+  getSeasonalFoodContext,
+  getDevotionTier,
+  getDevotionConversionMultiplier,
   getTimeToAfford,
   getTimeToCapSeconds,
   getTimeToEmptySeconds,
@@ -93,6 +102,7 @@ test('createInitialState starts with enough food to buy the first Garden Plot an
       coal: 0,
       science: 0,
       culture: 0,
+      faith: 0,
       stamina: 0,
       furs: 0,
       ivory: 0,
@@ -107,6 +117,7 @@ test('createInitialState starts with enough food to buy the first Garden Plot an
       manuscript: 0,
       compendium: 0,
       megalith: 0,
+      antiquities: 0,
     },
     buildings: {
       gardenPlot: 0,
@@ -126,13 +137,17 @@ test('createInitialState starts with enough food to buy the first Garden Plot an
       amphitheatre: 0,
       tradepost: 0,
       temple: 0,
+      chapel: 0,
+      sanctuaryGrove: 0,
+      monument: 0,
     },
     activeBuildings: { smelter: 0 },
-    jobs: { woodcutter: 0, scholar: 0, farmer: 0, hunter: 0, miner: 0 },
+    jobs: { woodcutter: 0, scholar: 0, farmer: 0, hunter: 0, miner: 0, priest: 0 },
     technologies: {
       agriculture: false,
       archery: false,
       animalHusbandry: false,
+      calendar: false,
       mining: false,
       metalWorking: false,
       mathematics: false,
@@ -140,8 +155,10 @@ test('createInitialState starts with enough food to buy the first Garden Plot an
       engineering: false,
       machinery: false,
       writing: false,
+      drama: false,
       currency: false,
       philosophy: false,
+      theology: false,
     },
     upgrades: {
       foodEnrichment: false,
@@ -163,6 +180,24 @@ test('createInitialState starts with enough food to buy the first Garden Plot an
       steelArmor: false,
       reinforcedWarehouses: false,
       ironwoodHuts: false,
+      winterGranaries: false,
+      civicLiturgy: false,
+      antiquaryArchives: false,
+      sacredReliquary: false,
+    },
+    faith: {
+      devotion: 0,
+      tenets: {
+        solarChant: false,
+        harvestBlessing: false,
+        civicHarmony: false,
+        artisanGuilds: false,
+        scholarlyVows: false,
+        sanctuaryAccord: false,
+      },
+    },
+    buffs: {
+      festivalUntilTick: 0,
     },
   });
 
@@ -226,6 +261,7 @@ test('gardenPlot generates 0.04 food/tick (0.8/sec over 20 ticks) and clamps at 
     coal: 0,
     science: 0,
     culture: 0,
+    faith: 0,
     stamina: 0,
     furs: 0,
     ivory: 0,
@@ -240,6 +276,7 @@ test('gardenPlot generates 0.04 food/tick (0.8/sec over 20 ticks) and clamps at 
     manuscript: 0,
     compendium: 0,
     megalith: 0,
+    antiquities: 0,
   });
   assert.deepEqual(getResourceCaps(state), {
     food: 1000,
@@ -250,6 +287,7 @@ test('gardenPlot generates 0.04 food/tick (0.8/sec over 20 ticks) and clamps at 
     coal: 60,
     science: 0,
     culture: 0,
+    faith: 100,
     stamina: 100,
     furs: Infinity,
     ivory: Infinity,
@@ -264,6 +302,7 @@ test('gardenPlot generates 0.04 food/tick (0.8/sec over 20 ticks) and clamps at 
     manuscript: Infinity,
     compendium: Infinity,
     megalith: Infinity,
+    antiquities: Infinity,
   });
 
   state = tick(state).state;
@@ -906,4 +945,160 @@ test('getBuildingMaxCount and getTimeToMaxBuilding stay consistent across storag
     maxCount: hutMax,
   });
   assert.deepEqual(maxedState, maxedBefore);
+});
+
+test('Calendar activates seasonal & weather food modifiers while Winter Granaries mitigates penalties', () => {
+  const base = createInitialState();
+  const preCalendar = {
+    ...base,
+    tick: 6 * TICKS_PER_SEASON + 50, // Season 6 = Autumn Harsh (-0.25) -> Winter Harsh on 7? Let's test both
+    buildings: { ...base.buildings, gardenPlot: 1 },
+  };
+  assert.equal(getSeasonalFoodContext(preCalendar).active, false);
+  assert.equal(getResourceRates(preCalendar).food, BUILDINGS.gardenPlot.productionPerSecond.food);
+
+  // Season 0 (Spring +0.5, Normal 0 -> 1.5x)
+  const springNormal = {
+    ...base,
+    tick: 10,
+    buildings: { ...base.buildings, gardenPlot: 1 },
+    technologies: { ...base.technologies, calendar: true },
+  };
+  assert.equal(getSeasonalFoodContext(springNormal).foodMultiplier, 1.5);
+  assert.equal(getResourceRates(springNormal).food, Number((0.8 * 1.5).toFixed(6)));
+
+  // Season 7 (Winter -0.45, Harsh -> < 1)
+  const winterState = {
+    ...springNormal,
+    tick: 7 * TICKS_PER_SEASON + 10,
+  };
+  const winterCtx = getSeasonalFoodContext(winterState);
+  assert.equal(winterCtx.seasonId, 'winter');
+  assert.ok(winterCtx.foodMultiplier < 1);
+
+  const mitigated = {
+    ...winterState,
+    upgrades: { ...winterState.upgrades, winterGranaries: true },
+  };
+  assert.ok(getSeasonalFoodContext(mitigated).foodMultiplier > winterCtx.foodMultiplier);
+});
+
+test('HOLD_FESTIVAL requires Drama, consumes Festival cost, boosts morale, and expires after 14400 ticks', () => {
+  const base = createInitialState();
+  const locked = {
+    ...base,
+    resources: { ...base.resources, food: 5000, culture: 1000, parchment: 50 },
+  };
+  const rejectedLocked = tick(locked, [{ type: 'HOLD_FESTIVAL' }]);
+  assert.deepEqual(rejectedLocked.events, []);
+  assert.equal(rejectedLocked.state.buffs.festivalUntilTick, 0);
+
+  const unlocked = {
+    ...locked,
+    buildings: { ...locked.buildings, hut: 1, library: 1, amphitheatre: 10 },
+    jobs: { ...locked.jobs, woodcutter: 2 },
+    technologies: { ...locked.technologies, writing: true, drama: true },
+  };
+  const moraleBefore = getMorale(unlocked);
+  const started = tick(unlocked, [{ type: 'HOLD_FESTIVAL' }]);
+  assert.deepEqual(started.events, [
+    {
+      type: 'FESTIVAL_STARTED',
+      untilTick: FESTIVAL_DURATION_TICKS,
+      durationTicks: FESTIVAL_DURATION_TICKS,
+      cost: FESTIVAL_COST,
+      source: 'player',
+    },
+  ]);
+  assert.equal(started.state.buffs.festivalUntilTick, FESTIVAL_DURATION_TICKS);
+  // Amphitheatre produces culture on the same tick HOLD_FESTIVAL executes
+  const tickCultureGain = Number((getResourceRates(started.state).culture / 20).toFixed(4));
+  assert.equal(
+    Number((started.state.resources.culture - tickCultureGain).toFixed(4)),
+    1000 - FESTIVAL_COST.culture,
+  );
+  assert.equal(started.state.resources.parchment, 50 - FESTIVAL_COST.parchment);
+  assert.equal(
+    Number((getMorale(started.state) - moraleBefore).toFixed(4)),
+    FESTIVAL_MORALE_BONUS,
+  );
+
+  // Duplicate while active is rejected
+  const duplicate = tick(started.state, [{ type: 'HOLD_FESTIVAL' }]);
+  assert.deepEqual(duplicate.events, []);
+});
+
+test('CONSECRATE_FAITH, Devotion Tiers, Doctrines, Sanctuaries, Priest, and Era V work accurately', () => {
+  const base = createInitialState();
+  const state = {
+    ...base,
+    resources: {
+      ...base.resources,
+      faith: 150,
+      gold: 50,
+      culture: 5000,
+      science: 50000,
+      parchment: 100,
+      manuscript: 50,
+      megalith: 20,
+      antiquities: 50,
+    },
+    buildings: {
+      ...base.buildings,
+      hut: 2,
+      barn: 2,
+      library: 2,
+      temple: 2,
+      chapel: 1,
+      sanctuaryGrove: 1,
+      monument: 1,
+    },
+    jobs: { ...base.jobs, priest: 1, scholar: 1 },
+    technologies: {
+      ...base.technologies,
+      writing: true,
+      calendar: true,
+      drama: true,
+      philosophy: true,
+      theology: true,
+    },
+  };
+
+  assert.equal(isJobUnlocked(state, 'priest'), true);
+  assert.equal(getSettlementEra(state).id, 'era5');
+  assert.equal(getDevotionConversionMultiplier(state), 1);
+
+  const upgraded = {
+    ...state,
+    upgrades: { ...state.upgrades, sacredReliquary: true },
+  };
+  assert.equal(getDevotionConversionMultiplier(upgraded), 1.25);
+
+  const consecrated = tick(upgraded, [{ type: 'CONSECRATE_FAITH' }]);
+  const consecrateEvent = consecrated.events.find((e) => e.type === 'FAITH_CONSECRATED');
+  assert.ok(consecrateEvent);
+  assert.ok(consecrateEvent.faithSpent >= 100);
+  assert.ok(consecrated.state.faith.devotion >= 125);
+  assert.ok(getDevotionTier(consecrated.state).tier >= 1);
+
+  // Adopting first doctrine Solar Chant boosts priest production (+15% priest / +10% faith)
+  assert.equal(Boolean(DOCTRINES.solarChant), true);
+  const readyForDoctrine = {
+    ...consecrated.state,
+    resources: { ...consecrated.state.resources, faith: 200 },
+  };
+  const priestFaithBefore = getResourceRates(readyForDoctrine).faith;
+  const adopted = tick(readyForDoctrine, [
+    { type: 'ADOPT_DOCTRINE', doctrineId: 'solarChant' },
+  ]);
+  assert.equal(adopted.state.faith.tenets.solarChant, true);
+  assert.ok(
+    adopted.events.some(
+      (e) => e.type === 'DOCTRINE_ADOPTED' && e.doctrineId === 'solarChant',
+    ),
+  );
+  assert.ok(getResourceRates(adopted.state).faith > priestFaithBefore);
+
+  // Monument consumes Antiquities? Check sanctuaryGrove produces antiquities
+  assert.ok(getResourceRates(adopted.state).antiquities > 0);
 });

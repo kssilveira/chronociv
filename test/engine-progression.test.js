@@ -314,6 +314,7 @@ test('Scholar requires 1 Library, produces Science boosted by Library multiplier
     coal: 1,
     science: 1.2,
     culture: 1,
+    faith: 1,
     stamina: 1,
     furs: 1,
     ivory: 1,
@@ -328,6 +329,7 @@ test('Scholar requires 1 Library, produces Science boosted by Library multiplier
     manuscript: 1,
     compendium: 1,
     megalith: 1,
+    antiquities: 1,
   });
 
   const rates = getResourceRates(twoLibraries);
@@ -382,6 +384,7 @@ test('Barn scales 50 * 1.75^n, expands Food (+2500) and Wood (+200) caps, and li
     coal: 110,
     science: 0,
     culture: 0,
+    faith: 100,
     stamina: 100,
     furs: Infinity,
     ivory: Infinity,
@@ -396,6 +399,7 @@ test('Barn scales 50 * 1.75^n, expands Food (+2500) and Wood (+200) caps, and li
     manuscript: Infinity,
     compendium: Infinity,
     megalith: Infinity,
+    antiquities: Infinity,
   });
   // Hut costs at n=6,7: 320, 640 -> wood cap 400 allows 7 huts
   assert.equal(getBuildingMaxCount(oneBarn, 'hut'), 7);
@@ -417,6 +421,7 @@ test('Barn scales 50 * 1.75^n, expands Food (+2500) and Wood (+200) caps, and li
     coal: 360,
     science: 0,
     culture: 0,
+    faith: 100,
     stamina: 100,
     furs: Infinity,
     ivory: Infinity,
@@ -431,6 +436,7 @@ test('Barn scales 50 * 1.75^n, expands Food (+2500) and Wood (+200) caps, and li
     manuscript: Infinity,
     compendium: Infinity,
     megalith: Infinity,
+    antiquities: Infinity,
   });
   // Hut costs at n=8,9: 1280, 2560 -> wood cap 1400 allows 9 huts
   assert.equal(getBuildingMaxCount(sixBarns, 'hut'), 9);

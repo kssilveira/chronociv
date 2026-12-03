@@ -5,11 +5,16 @@ import {
   COMPENDIUM_SCIENCE_CAP_PER_UNIT,
   DAYS_PER_SEASON,
   DAYS_PER_YEAR,
+  DEVOTION_TIERS,
+  DOCTRINES,
   ERAS,
   EXPEDITIONS,
+  FESTIVAL_COST,
+  FESTIVAL_MORALE_BONUS,
   FOOD_UPKEEP_REDUCTION_SOFT_CAP,
   JOBS,
   LUXURY_UPKEEP_REDUCTION_SOFT_CAP,
+  MIN_MANUAL_CONSECRATE_FAITH,
   MIN_MORALE,
   MORALE_PENALTY_REDUCTION_SOFT_CAP,
   OVERPOPULATION_FREE_SETTLERS,
@@ -20,8 +25,11 @@ import {
   SECONDS_PER_GAME_DAY,
   SETTLER_FOOD_UPKEEP_PER_SECOND,
   TECHNOLOGIES,
+  TICKS_PER_SEASON,
   TICKS_PER_SECOND,
   UPGRADES,
+  WEATHER_CYCLE,
+  WEATHER_STATES,
 } from './definitions.js';
 import { EPSILON, clamp, roundResource } from './math.js';
 import {
@@ -35,6 +43,14 @@ import {
   CAP_BONUS_RESOURCE_ID_SET,
   CAP_BONUS_RESOURCES,
   CRAFT_BONUS_BUILDINGS,
+  DEVOTION_CONVERSION_UPGRADES,
+  DOCTRINE_CRAFT_BONUS,
+  DOCTRINE_FOOD_UPKEEP,
+  DOCTRINE_IDS,
+  DOCTRINE_JOB_MULT,
+  DOCTRINE_MORALE_BONUS,
+  DOCTRINE_PROD_MULT,
+  DOCTRINE_STORAGE_BONUS,
   EXPEDITION_YIELD_ENTRIES,
   EXPEDITION_YIELD_UPGRADES,
   FOOD_UPKEEP_BUILDINGS,
@@ -53,6 +69,7 @@ import {
   RECIPE_OUTPUT_ENTRIES,
   RESOURCE_ENTRIES,
   RESOURCE_IDS,
+  SEASONAL_MITIGATION_UPGRADES,
   STATIC_PROD_BUILDINGS,
   STORAGE_BUILDINGS,
   STORAGE_BONUS_UPGRADES,
@@ -94,6 +111,11 @@ export function createInitialState() {
     upgrades[id] = false;
   }
 
+  const tenets = {};
+  for (let i = 0; i < DOCTRINE_IDS.length; i += 1) {
+    tenets[DOCTRINE_IDS[i]] = false;
+  }
+
   return {
     version: 1,
     tick: 0,
@@ -103,6 +125,13 @@ export function createInitialState() {
     jobs,
     technologies,
     upgrades,
+    faith: {
+      devotion: 0,
+      tenets,
+    },
+    buffs: {
+      festivalUntilTick: 0,
+    },
   };
 }
 
@@ -119,6 +148,13 @@ export function cloneState(state) {
     jobs: { ...state.jobs },
     technologies: { ...state.technologies },
     upgrades: { ...state.upgrades },
+    faith: {
+      devotion: state.faith?.devotion ?? 0,
+      tenets: { ...(state.faith?.tenets ?? {}) },
+    },
+    buffs: {
+      festivalUntilTick: state.buffs?.festivalUntilTick ?? 0,
+    },
   };
 }
 
@@ -192,6 +228,12 @@ export function isRequirementMet(state, requires) {
     }
   }
 
+  if (typeof requires.minDevotion === 'number') {
+    if ((state.faith?.devotion ?? 0) + EPSILON < requires.minDevotion) {
+      return false;
+    }
+  }
+
   if (Array.isArray(requires.any) && requires.any.length > 0) {
     let matched = false;
     for (let i = 0; i < requires.any.length; i += 1) {
@@ -219,6 +261,248 @@ export function getSettlementEra(state) {
     }
   }
   return current;
+}
+
+/**
+ * Compute fractional mitigation against negative seasonal and weather food penalties.
+ */
+export function getSeasonalPenaltyMitigation(state) {
+  let raw = 0;
+  for (let i = 0; i < SEASONAL_MITIGATION_UPGRADES.length; i += 1) {
+    const [upgradeId, def] = SEASONAL_MITIGATION_UPGRADES[i];
+    if (state.upgrades?.[upgradeId] === true) {
+      raw += def.seasonalMitigation ?? 0;
+    }
+  }
+  return clamp(roundResource(raw), 0, 0.9);
+}
+
+function computeSeasonalFoodMultiplier(seasonModifier, weatherModifier, mitigation) {
+  const rawDelta = seasonModifier + weatherModifier;
+  const effectiveDelta = rawDelta < 0 ? rawDelta * (1 - mitigation) : rawDelta;
+  return roundResource(Math.max(0.1, 1 + effectiveDelta));
+}
+
+/**
+ * Derive current season, deterministic weather state, and active food multiplier from `state`.
+ */
+export function getSeasonalFoodContext(state) {
+  const rawTick = state?.tick;
+  const tick =
+    typeof rawTick === 'number' && Number.isFinite(rawTick) && rawTick >= 0
+      ? Math.floor(rawTick)
+      : 0;
+  const totalSeasonIndex = Math.floor(tick / TICKS_PER_SEASON);
+  const season = SEASONS[totalSeasonIndex % SEASONS.length];
+  const weatherId = WEATHER_CYCLE[totalSeasonIndex % WEATHER_CYCLE.length];
+  const weather = WEATHER_STATES[weatherId];
+  const mitigation = getSeasonalPenaltyMitigation(state);
+  const active = state?.technologies?.calendar === true;
+  const foodMultiplier = active
+    ? computeSeasonalFoodMultiplier(season.foodModifier, weather.foodModifier, mitigation)
+    : 1;
+
+  return {
+    active,
+    seasonId: season.id,
+    seasonName: season.name,
+    weatherId: weather.id,
+    weatherName: weather.name,
+    seasonModifier: season.foodModifier,
+    weatherModifier: weather.foodModifier,
+    mitigation,
+    foodMultiplier,
+    nextSeasonTick: (totalSeasonIndex + 1) * TICKS_PER_SEASON,
+    totalSeasonIndex,
+  };
+}
+
+/**
+ * Return the minimum (worst-case Harsh Winter) food multiplier across the 12-season weather cycle.
+ */
+export function getMinSeasonalFoodMultiplier(state) {
+  if (state?.technologies?.calendar !== true) return 1;
+  const mitigation = getSeasonalPenaltyMitigation(state);
+  let minMult = Infinity;
+  for (let i = 0; i < WEATHER_CYCLE.length; i += 1) {
+    const season = SEASONS[i % SEASONS.length];
+    const weather = WEATHER_STATES[WEATHER_CYCLE[i]];
+    const mult = computeSeasonalFoodMultiplier(
+      season.foodModifier,
+      weather.foodModifier,
+      mitigation,
+    );
+    if (mult < minMult) {
+      minMult = mult;
+    }
+  }
+  return minMult;
+}
+
+/**
+ * Return the exact arithmetic mean food multiplier across the 12-season weather cycle.
+ */
+export function getMeanSeasonalFoodMultiplier(state) {
+  if (state?.technologies?.calendar !== true) return 1;
+  const mitigation = getSeasonalPenaltyMitigation(state);
+  let sum = 0;
+  for (let i = 0; i < WEATHER_CYCLE.length; i += 1) {
+    const season = SEASONS[i % SEASONS.length];
+    const weather = WEATHER_STATES[WEATHER_CYCLE[i]];
+    sum += computeSeasonalFoodMultiplier(
+      season.foodModifier,
+      weather.foodModifier,
+      mitigation,
+    );
+  }
+  return sum / WEATHER_CYCLE.length;
+}
+
+/**
+ * Check whether Festivals are unlocked via Drama technology.
+ */
+export function isFestivalUnlocked(state) {
+  return state?.technologies?.drama === true;
+}
+
+/**
+ * Return true while a settlement Festival buff is currently active.
+ */
+export function isFestivalActive(state) {
+  const until = state?.buffs?.festivalUntilTick ?? 0;
+  const tick = state?.tick ?? 0;
+  return until > tick;
+}
+
+/**
+ * Derive current Festival status, remaining duration, and morale bonus.
+ */
+export function getFestivalContext(state) {
+  const tick = state?.tick ?? 0;
+  const untilTick = Math.max(0, Math.floor(state?.buffs?.festivalUntilTick ?? 0));
+  const remainingTicks = Math.max(0, untilTick - tick);
+  const active = remainingTicks > 0;
+  return {
+    active,
+    untilTick,
+    remainingTicks,
+    remainingSeconds: remainingTicks / TICKS_PER_SECOND,
+    moraleBonus: active ? FESTIVAL_MORALE_BONUS : 0,
+  };
+}
+
+/**
+ * Check whether the player can currently launch a settlement Festival.
+ */
+export function canHoldFestival(state) {
+  return isFestivalUnlocked(state) && !isFestivalActive(state) && canAfford(state, FESTIVAL_COST);
+}
+
+/**
+ * Check whether Civic Faith & Devotion are unlocked via Theology technology.
+ */
+export function isFaithUnlocked(state) {
+  return state?.technologies?.theology === true;
+}
+
+/**
+ * Derive current Devotion Tier and next tier threshold from `state.faith.devotion`.
+ */
+export function getDevotionTier(state) {
+  const devotion = Math.max(0, state?.faith?.devotion ?? 0);
+  let currentIdx = 0;
+  for (let i = 1; i < DEVOTION_TIERS.length; i += 1) {
+    if (devotion + EPSILON >= DEVOTION_TIERS[i].minDevotion) {
+      currentIdx = i;
+    } else {
+      break;
+    }
+  }
+  const current = DEVOTION_TIERS[currentIdx];
+  const nextTier = DEVOTION_TIERS[currentIdx + 1] ?? null;
+  return {
+    tier: current.tier,
+    name: current.name,
+    minDevotion: current.minDevotion,
+    productionBonus: current.productionBonus,
+    nextTier,
+  };
+}
+
+/**
+ * Return global production bonus granted by current Devotion Tier.
+ */
+export function getDevotionProductionBonus(state) {
+  return getDevotionTier(state).productionBonus;
+}
+
+/**
+ * Return multiplier applied to Faith when consecrating into cumulative Devotion.
+ */
+export function getDevotionConversionMultiplier(state) {
+  let mult = 1;
+  for (let i = 0; i < DEVOTION_CONVERSION_UPGRADES.length; i += 1) {
+    const [upgradeId, def] = DEVOTION_CONVERSION_UPGRADES[i];
+    if (state?.upgrades?.[upgradeId] === true) {
+      mult += def.devotionConversionBonus ?? 0;
+    }
+  }
+  return roundResource(mult);
+}
+
+/**
+ * Return true when Theology is unlocked and enough Faith is stockpiled for manual consecration.
+ */
+export function canConsecrateFaith(state) {
+  return (
+    isFaithUnlocked(state) &&
+    (state?.resources?.faith ?? 0) + EPSILON >= MIN_MANUAL_CONSECRATE_FAITH
+  );
+}
+
+/**
+ * Check whether `doctrineId` has already been adopted.
+ */
+export function isDoctrineAdopted(state, doctrineId) {
+  const doctrine = DOCTRINES[doctrineId];
+  if (!doctrine) return false;
+  return state?.faith?.tenets?.[doctrineId] === true;
+}
+
+/**
+ * Check whether `doctrineId` has met its unlock prerequisites.
+ */
+export function isDoctrineUnlocked(state, doctrineId) {
+  const doctrine = DOCTRINES[doctrineId];
+  if (!doctrine) return false;
+  return isRequirementMet(state, doctrine.requires);
+}
+
+/**
+ * Check whether `doctrineId` is unlocked, not yet adopted, and affordable.
+ */
+export function canAdoptDoctrine(state, doctrineId) {
+  const doctrine = DOCTRINES[doctrineId];
+  if (!doctrine) return false;
+  return (
+    !isDoctrineAdopted(state, doctrineId) &&
+    isDoctrineUnlocked(state, doctrineId) &&
+    canAfford(state, doctrine.cost)
+  );
+}
+
+/**
+ * Compute flat morale bonus granted by adopted Doctrinal Tenets.
+ */
+export function getDoctrineMoraleBonus(state) {
+  let bonus = 0;
+  for (let i = 0; i < DOCTRINE_MORALE_BONUS.length; i += 1) {
+    const [doctrineId, def] = DOCTRINE_MORALE_BONUS[i];
+    if (state?.faith?.tenets?.[doctrineId] === true) {
+      bonus += def.moraleBonus ?? 0;
+    }
+  }
+  return roundResource(bonus);
 }
 
 /**
@@ -380,13 +664,21 @@ function applySoftCap(raw, softCap) {
 }
 
 /**
- * Compute storage multiplier for `buildingId` from purchased upgrades.
+ * Compute storage multiplier for `buildingId` from purchased upgrades and adopted doctrines.
  */
 export function getBuildingStorageMultiplier(state, buildingId) {
   let mult = 1;
   for (let i = 0; i < STORAGE_BONUS_UPGRADES.length; i += 1) {
     const [upgradeId, def] = STORAGE_BONUS_UPGRADES[i];
     if (state.upgrades?.[upgradeId] !== true) continue;
+    const bonus = def.buildingStorageBonus?.[buildingId] ?? 0;
+    if (bonus !== 0) {
+      mult += bonus;
+    }
+  }
+  for (let i = 0; i < DOCTRINE_STORAGE_BONUS.length; i += 1) {
+    const [doctrineId, def] = DOCTRINE_STORAGE_BONUS[i];
+    if (state.faith?.tenets?.[doctrineId] !== true) continue;
     const bonus = def.buildingStorageBonus?.[buildingId] ?? 0;
     if (bonus !== 0) {
       mult += bonus;
@@ -438,7 +730,7 @@ export function getBuildingProductionPerSecond(state, buildingId) {
 }
 
 /**
- * Compute additive craft output multiplier from Workshops and similar buildings.
+ * Compute additive craft output multiplier from Workshops and adopted doctrines.
  */
 export function getCraftMultiplier(state) {
   let mult = 1;
@@ -447,6 +739,12 @@ export function getCraftMultiplier(state) {
     const count = state.buildings?.[buildingId] ?? 0;
     if (count > 0) {
       mult += count * def.craftBonus;
+    }
+  }
+  for (let i = 0; i < DOCTRINE_CRAFT_BONUS.length; i += 1) {
+    const [doctrineId, def] = DOCTRINE_CRAFT_BONUS[i];
+    if (state.faith?.tenets?.[doctrineId] === true) {
+      mult += def.craftBonus ?? 0;
     }
   }
   return roundResource(mult);
@@ -494,7 +792,7 @@ export function getRecipeOutputs(state, recipeId, derived = null) {
 }
 
 /**
- * Compute per-job output multipliers from purchased upgrades.
+ * Compute per-job output multipliers from purchased upgrades and adopted doctrines.
  */
 export function getJobMultipliers(state) {
   const multipliers = {};
@@ -505,6 +803,15 @@ export function getJobMultipliers(state) {
   for (let i = 0; i < JOB_MULT_UPGRADES.length; i += 1) {
     const [upgradeId, def] = JOB_MULT_UPGRADES[i];
     if (state.upgrades?.[upgradeId] !== true) continue;
+    const map = def.jobMultiplier;
+    for (const jobId in map) {
+      multipliers[jobId] = roundResource((multipliers[jobId] ?? 1) + map[jobId]);
+    }
+  }
+
+  for (let i = 0; i < DOCTRINE_JOB_MULT.length; i += 1) {
+    const [doctrineId, def] = DOCTRINE_JOB_MULT[i];
+    if (state.faith?.tenets?.[doctrineId] !== true) continue;
     const map = def.jobMultiplier;
     for (const jobId in map) {
       multipliers[jobId] = roundResource((multipliers[jobId] ?? 1) + map[jobId]);
@@ -694,7 +1001,8 @@ export function getBuildingMoraleBonus(state) {
 
 /**
  * Compute current settlement morale multiplier from base morale, stocked luxuries,
- * civic morale buildings, and mitigated overpopulation penalty, clamped at MIN_MORALE.
+ * civic morale buildings, active festivals, adopted doctrines, and mitigated overpopulation penalty,
+ * clamped at MIN_MORALE.
  */
 export function getMorale(state, derived = null) {
   let morale = BASE_MORALE;
@@ -705,6 +1013,12 @@ export function getMorale(state, derived = null) {
     }
   }
   morale += derived?.buildingMoraleBonus ?? getBuildingMoraleBonus(state);
+  morale += derived?.doctrineMoraleBonus ?? getDoctrineMoraleBonus(state);
+  const festivalActive =
+    derived?.festivalActive !== undefined ? derived.festivalActive : isFestivalActive(state);
+  if (festivalActive) {
+    morale += FESTIVAL_MORALE_BONUS;
+  }
   const penalty = getOverpopulationMoralePenalty(state, derived);
   return Math.max(MIN_MORALE, roundResource(morale - penalty));
 }
@@ -713,9 +1027,10 @@ export function getMorale(state, derived = null) {
  * Compute additive production multipliers for all defined resources.
  */
 export function getResourceMultipliers(state) {
+  const baseMult = roundResource(1 + getDevotionProductionBonus(state));
   const multipliers = {};
   for (let i = 0; i < RESOURCE_IDS.length; i += 1) {
-    multipliers[RESOURCE_IDS[i]] = 1;
+    multipliers[RESOURCE_IDS[i]] = baseMult;
   }
 
   for (let i = 0; i < MULTIPLIER_BUILDINGS.length; i += 1) {
@@ -727,8 +1042,19 @@ export function getResourceMultipliers(state) {
     for (let j = 0; j < entries.length; j += 1) {
       const [resourceId, bonus] = entries[j];
       multipliers[resourceId] = roundResource(
-        (multipliers[resourceId] ?? 1) + count * bonus * effectMult,
+        (multipliers[resourceId] ?? baseMult) + count * bonus * effectMult,
       );
+    }
+  }
+
+  for (let i = 0; i < DOCTRINE_PROD_MULT.length; i += 1) {
+    const [doctrineId, def] = DOCTRINE_PROD_MULT[i];
+    if (state.faith?.tenets?.[doctrineId] !== true) continue;
+    for (const resourceId in def.productionMultiplier) {
+      const bonus = def.productionMultiplier[resourceId];
+      if (bonus !== 0) {
+        multipliers[resourceId] = roundResource((multipliers[resourceId] ?? baseMult) + bonus);
+      }
     }
   }
 
@@ -736,7 +1062,7 @@ export function getResourceMultipliers(state) {
 }
 
 /**
- * Compute fractional reduction in settler food upkeep from grazing buildings,
+ * Compute fractional reduction in settler food upkeep from grazing buildings and adopted doctrines,
  * scaling linearly up to FOOD_UPKEEP_REDUCTION_SOFT_CAP and asymptotically toward 1 beyond it.
  */
 export function getFoodUpkeepReduction(state) {
@@ -746,6 +1072,12 @@ export function getFoodUpkeepReduction(state) {
     const count = state.buildings?.[buildingId] ?? 0;
     if (count > 0) {
       raw += count * def.foodUpkeepReduction;
+    }
+  }
+  for (let i = 0; i < DOCTRINE_FOOD_UPKEEP.length; i += 1) {
+    const [doctrineId, def] = DOCTRINE_FOOD_UPKEEP[i];
+    if (state.faith?.tenets?.[doctrineId] === true) {
+      raw += def.foodUpkeepReduction ?? 0;
     }
   }
   return applySoftCap(raw, FOOD_UPKEEP_REDUCTION_SOFT_CAP);
@@ -853,11 +1185,16 @@ export function getBaseResourceRates(state, derived = null) {
   const population = derived?.population ?? getPopulation(state);
   const morale = derived?.morale ?? getMorale(state, { population });
   const multipliers = derived?.multipliers ?? getResourceMultipliers(state);
+  const seasonalFoodMultiplier =
+    derived?.seasonalFoodMultiplier ?? getSeasonalFoodContext(state).foodMultiplier;
   const rates = {};
   for (let i = 0; i < RESOURCE_IDS.length; i += 1) {
     const id = RESOURCE_IDS[i];
     const combined = (buildingProd[id] ?? 0) + (jobProd[id] ?? 0) * morale;
     rates[id] = roundResource(combined * (multipliers[id] ?? 1));
+  }
+  if (seasonalFoodMultiplier !== 1) {
+    rates.food = roundResource((rates.food ?? 0) * seasonalFoodMultiplier);
   }
 
   if (population > 0) {

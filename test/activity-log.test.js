@@ -257,3 +257,36 @@ test('appendActivityEvents formats UPGRADE_PURCHASED without coalescing and accu
     message: 'Wooden Beam ×30',
   });
 });
+
+test('getEventTargetId and appendActivityEvents support Wave 1 Doctrine, Festival, and Faith Consecration events', () => {
+  assert.equal(getEventTargetId({ type: 'DOCTRINE_ADOPTED', doctrineId: 'solarChant' }), 'solarChant');
+  assert.equal(getEventTargetId({ type: 'FESTIVAL_STARTED' }), 'holdFestival');
+  assert.equal(getEventTargetId({ type: 'FAITH_CONSECRATED' }), 'consecrateFaith');
+
+  const logs = new Map();
+  const snapshot = { timelines: [{ id: 't1', state: { tick: 400 } }] };
+  appendActivityEvents(
+    logs,
+    [
+      { type: 'FESTIVAL_STARTED', source: 'player', timelineId: 't1' },
+      {
+        type: 'FAITH_CONSECRATED',
+        faithSpent: 100,
+        devotionGained: 150,
+        tierUp: { tier: 1, name: 'Kindled Altar' },
+        source: 'autoplay',
+        timelineId: 't1',
+      },
+      { type: 'DOCTRINE_ADOPTED', doctrineId: 'solarChant', source: 'autoplay', timelineId: 't1' },
+    ],
+    snapshot,
+  );
+
+  const formatted = logs.get('t1').map(formatActivityEntry);
+  assert.equal(formatted.length, 3);
+  assert.equal(formatted[0].message, 'Adopted Solar Chant');
+  assert.equal(formatted[0].sourceLabel, 'Auto');
+  assert.ok(formatted[1].message.includes('Consecrated Faith'));
+  assert.ok(formatted[1].message.includes('+150'));
+  assert.equal(formatted[2].message, 'Held Festival');
+});

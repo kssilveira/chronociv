@@ -1,6 +1,9 @@
 import {
   BUILDINGS,
+  DOCTRINES,
   EXPEDITIONS,
+  FESTIVAL_COST,
+  FESTIVAL_FOOD_SAFETY_RESERVE,
   JOBS,
   RECIPES,
   TECHNOLOGIES,
@@ -8,6 +11,7 @@ import {
 } from './definitions.js';
 import {
   applyConverterRates,
+  canAdoptDoctrine,
   canAfford,
   canBuyUpgrade,
   canResearchTech,
@@ -23,12 +27,18 @@ import {
   getResourceCaps,
   getResourceMultipliers,
   getResourceRates,
+  getSeasonalFoodContext,
   hasBuildingOutputRoom,
   hasExpeditionOutputRoom,
   hasRecipeOutputRoom,
   isBuildingUnlocked,
   isConverterStarving,
+  isDoctrineAdopted,
+  isDoctrineUnlocked,
   isExpeditionUnlocked,
+  isFaithUnlocked,
+  isFestivalActive,
+  isFestivalUnlocked,
   isJobUnlocked,
   isRecipeUnlocked,
   isTechResearched,
@@ -40,6 +50,11 @@ import { EPSILON, clamp, roundResource } from './math.js';
 import {
   AUTOPLAY_RECIPE_IDS,
   BUILDING_IDS,
+  CIVIC_AUTOPLAY_IDS,
+  CRAFTED_INPUT_RECIPE_SET,
+  DOCTRINE_COST_ENTRIES,
+  DOCTRINE_ENTRIES,
+  DOCTRINE_IDS,
   EXPEDITION_COST_ENTRIES,
   EXPEDITION_IDS,
   HIGHER_PRIORITY_SHARED_INPUT_RECIPES,
@@ -117,6 +132,22 @@ export function getAutoplayRecipeInputReserves(state, caps = null, derived = nul
     }
   }
 
+  for (let i = 0; i < DOCTRINE_ENTRIES.length; i += 1) {
+    const [doctrineId] = DOCTRINE_ENTRIES[i];
+    if (isDoctrineAdopted(state, doctrineId) || !isDoctrineUnlocked(state, doctrineId)) continue;
+    const costEntries = DOCTRINE_COST_ENTRIES[doctrineId];
+    for (let j = 0; j < costEntries.length; j += 1) {
+      const [resourceId, required] = costEntries[j];
+      const cap = resolvedCaps[resourceId] ?? Infinity;
+      if (
+        required > (reserves[resourceId] ?? 0) &&
+        (!Number.isFinite(cap) || required <= cap + EPSILON)
+      ) {
+        reserves[resourceId] = required;
+      }
+    }
+  }
+
   for (let i = 0; i < LUXURY_RESOURCES.length; i += 1) {
     const id = LUXURY_RESOURCES[i].id;
     if ((reserves[id] ?? 0) < 1) {
@@ -125,6 +156,164 @@ export function getAutoplayRecipeInputReserves(state, caps = null, derived = nul
   }
 
   return reserves;
+}
+
+/**
+ * Compute input reserves strictly across unlocked one-time unlocks (technologies, upgrades,
+ * and doctrines) so Festival renewal and crafted-input demand are not blocked by exponentially
+ * scaling building costs.
+ */
+export function getAutoplayUnlockReserves(state, caps = null) {
+  const resolvedCaps = caps ?? getResourceCaps(state);
+  const reserves = {};
+
+  for (let i = 0; i < TECH_ENTRIES.length; i += 1) {
+    const [techId] = TECH_ENTRIES[i];
+    if (isTechResearched(state, techId) || !isTechUnlocked(state, techId)) continue;
+    const costEntries = TECH_COST_ENTRIES[techId];
+    for (let j = 0; j < costEntries.length; j += 1) {
+      const [resourceId, required] = costEntries[j];
+      const cap = resolvedCaps[resourceId] ?? Infinity;
+      if (
+        required > (reserves[resourceId] ?? 0) &&
+        (!Number.isFinite(cap) || required <= cap + EPSILON)
+      ) {
+        reserves[resourceId] = required;
+      }
+    }
+  }
+
+  for (let i = 0; i < UPGRADE_ENTRIES.length; i += 1) {
+    const [upgradeId] = UPGRADE_ENTRIES[i];
+    if (isUpgradePurchased(state, upgradeId) || !isUpgradeUnlocked(state, upgradeId)) continue;
+    const costEntries = UPGRADE_COST_ENTRIES[upgradeId];
+    for (let j = 0; j < costEntries.length; j += 1) {
+      const [resourceId, required] = costEntries[j];
+      const cap = resolvedCaps[resourceId] ?? Infinity;
+      if (
+        required > (reserves[resourceId] ?? 0) &&
+        (!Number.isFinite(cap) || required <= cap + EPSILON)
+      ) {
+        reserves[resourceId] = required;
+      }
+    }
+  }
+
+  for (let i = 0; i < DOCTRINE_ENTRIES.length; i += 1) {
+    const [doctrineId] = DOCTRINE_ENTRIES[i];
+    if (isDoctrineAdopted(state, doctrineId) || !isDoctrineUnlocked(state, doctrineId)) continue;
+    const costEntries = DOCTRINE_COST_ENTRIES[doctrineId];
+    for (let j = 0; j < costEntries.length; j += 1) {
+      const [resourceId, required] = costEntries[j];
+      const cap = resolvedCaps[resourceId] ?? Infinity;
+      if (
+        required > (reserves[resourceId] ?? 0) &&
+        (!Number.isFinite(cap) || required <= cap + EPSILON)
+      ) {
+        reserves[resourceId] = required;
+      }
+    }
+  }
+
+  return reserves;
+}
+
+/**
+ * Extend recipe input reserves with pending Festival costs while Festivals are unlocked
+ * and automated so auto-crafting does not starve festival launches or renewals.
+ */
+export function applyPendingFestivalReserve(
+  state,
+  autoplay,
+  caps,
+  baseReserves,
+  festivalThreshold = null,
+) {
+  if (autoplay?.civic?.holdFestival !== true || !isFestivalUnlocked(state)) {
+    return baseReserves;
+  }
+  const thresh =
+    festivalThreshold ?? getAutoplayFestivalThresholdCost(state, caps, null, null);
+  const merged = { ...baseReserves };
+  for (const resourceId in FESTIVAL_COST) {
+    const required = thresh[resourceId] ?? FESTIVAL_COST[resourceId];
+    const cap = caps[resourceId] ?? Infinity;
+    if (
+      required > (merged[resourceId] ?? 0) &&
+      (!Number.isFinite(cap) || required <= cap + EPSILON)
+    ) {
+      merged[resourceId] = required;
+    }
+  }
+  return merged;
+}
+
+/**
+ * Return true when `recipeId` crafts purely from crafted inputs and at least one output
+ * is currently needed by an unlocked consumer reserve (e.g. Megalith for Sanctuary Grove).
+ */
+export function isCraftedRecipeInConsumerDemand(state, recipeId, reserves) {
+  if (!CRAFTED_INPUT_RECIPE_SET.has(recipeId) || !reserves) {
+    return false;
+  }
+  const outputs = RECIPES[recipeId]?.outputs;
+  if (!outputs) return false;
+  for (const rOut in outputs) {
+    if ((reserves[rOut] ?? 0) > (state.resources?.[rOut] ?? 0) + EPSILON) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Compute threshold costs required for autoplay to launch a settlement Festival
+ * without starving one-time unlock reserves or basic food safety margin.
+ */
+export function getAutoplayFestivalThresholdCost(
+  state,
+  caps = null,
+  unlockReserves = null,
+  derived = null,
+) {
+  const resolvedCaps = caps ?? derived?.caps ?? getResourceCaps(state);
+  const resolvedUnlockReserves =
+    unlockReserves ?? derived?.unlockReserves ?? getAutoplayUnlockReserves(state, resolvedCaps);
+  const thresholds = {};
+  for (const resourceId in FESTIVAL_COST) {
+    const costAmt = FESTIVAL_COST[resourceId];
+    const extraSafety = resourceId === 'food' ? FESTIVAL_FOOD_SAFETY_RESERVE : 0;
+    const reserve = (resolvedUnlockReserves[resourceId] ?? 0) + extraSafety;
+    const cap = resolvedCaps[resourceId] ?? Infinity;
+    const raw = roundResource(costAmt + reserve);
+    thresholds[resourceId] = Number.isFinite(cap) ? Math.min(cap, raw) : raw;
+  }
+  return thresholds;
+}
+
+/**
+ * Return true when Festival autoplay should fire on the current tick.
+ */
+export function canAutoplayHoldFestival(state, derived = null) {
+  if (!isFestivalUnlocked(state) || isFestivalActive(state)) return false;
+  if (!canAfford(state, FESTIVAL_COST)) return false;
+  const caps = derived?.caps ?? getResourceCaps(state);
+  const threshold =
+    derived?.festivalThreshold ??
+    getAutoplayFestivalThresholdCost(state, caps, derived?.unlockReserves, derived);
+  return canAfford(state, threshold);
+}
+
+/**
+ * Return true when Theology is unlocked and Faith has reached its storage cap
+ * for non-oscillating automatic consecration.
+ */
+export function canAutoplayConsecrateFaith(state, derived = null) {
+  if (!isFaithUnlocked(state)) return false;
+  const caps = derived?.caps ?? getResourceCaps(state);
+  const faithCap = caps.faith ?? 0;
+  if (!Number.isFinite(faithCap) || faithCap <= 0) return false;
+  return (state.resources?.faith ?? 0) >= faithCap - EPSILON;
 }
 
 /**
@@ -141,7 +330,12 @@ export function getAutoplayRecipeInputReserve(state, resourceId, caps = null) {
  */
 export function getAutoplayRecipeThresholdCost(state, recipeId, caps = null, reserves = null, derived = null) {
   const resolvedCaps = caps ?? derived?.caps ?? getResourceCaps(state);
-  const resolvedReserves = reserves ?? derived?.reserves ?? getAutoplayRecipeInputReserves(state, resolvedCaps);
+  const baseReserves =
+    derived?.baseReserves ?? reserves ?? derived?.reserves ?? getAutoplayRecipeInputReserves(state, resolvedCaps);
+  const inDemand = isCraftedRecipeInConsumerDemand(state, recipeId, baseReserves);
+  const resolvedReserves = inDemand
+    ? (derived?.unlockReserves ?? getAutoplayUnlockReserves(state, resolvedCaps))
+    : (reserves ?? derived?.reserves ?? baseReserves);
   const inputs = derived?.recipeInputs?.[recipeId] ?? getRecipeInputs(state, recipeId);
   const thresholds = {};
   for (const resourceId in inputs) {
@@ -154,16 +348,26 @@ export function getAutoplayRecipeThresholdCost(state, recipeId, caps = null, res
   return thresholds;
 }
 
-export function buildRecipeThresholds(caps, reserves, recipeInputs) {
+export function buildRecipeThresholds(
+  state,
+  caps,
+  recipeReserves,
+  unlockReserves,
+  recipeInputs,
+  baseReserves,
+) {
   const thresholds = {};
   for (let i = 0; i < RECIPE_IDS.length; i += 1) {
     const recipeId = RECIPE_IDS[i];
     const inputs = recipeInputs[recipeId];
+    const activeReserves = isCraftedRecipeInConsumerDemand(state, recipeId, baseReserves)
+      ? unlockReserves
+      : recipeReserves;
     const map = {};
     for (const resourceId in inputs) {
       const inputCost = inputs[resourceId];
       const cap = caps[resourceId] ?? Infinity;
-      const reserve = reserves?.[resourceId] ?? 0;
+      const reserve = activeReserves?.[resourceId] ?? 0;
       const rawThreshold = roundResource(inputCost + reserve);
       map[resourceId] = Number.isFinite(cap) ? Math.min(cap, rawThreshold) : rawThreshold;
     }
@@ -187,6 +391,9 @@ export function isInputReservedForHigherPriorityRecipe(
   derived = null,
 ) {
   if (!autoplay?.recipes || typeof autoplay.recipes !== 'object') {
+    return false;
+  }
+  if (isCraftedRecipeInConsumerDemand(state, recipeId, derived?.baseReserves ?? reserves)) {
     return false;
   }
   const higherIds = HIGHER_PRIORITY_SHARED_INPUT_RECIPES[recipeId];
@@ -274,9 +481,23 @@ export function canAutoplayCraftRecipe(state, recipeId, derived = null) {
   if (!hasRecipeOutputRoom(state, recipeId, derived ?? { caps })) return false;
   const rawInputs = derived?.recipeInputs?.[recipeId] ?? getRecipeInputs(state, recipeId);
   if (!canAfford(state, rawInputs)) return false;
-  const threshold =
-    derived?.recipeThresholds?.[recipeId] ??
-    getAutoplayRecipeThresholdCost(state, recipeId, caps, derived?.reserves, derived);
+  let threshold = derived?.recipeThresholds?.[recipeId];
+  if (!threshold) {
+    const baseReserves =
+      derived?.baseReserves ??
+      derived?.reserves ??
+      getAutoplayRecipeInputReserves(state, caps, derived);
+    const unlockReserves = derived?.unlockReserves ?? getAutoplayUnlockReserves(state, caps);
+    const festivalThreshold = derived?.festivalThreshold ?? null;
+    const effectiveReserves = derived?.autoplay
+      ? applyPendingFestivalReserve(state, derived.autoplay, caps, baseReserves, festivalThreshold)
+      : baseReserves;
+    threshold = getAutoplayRecipeThresholdCost(state, recipeId, caps, effectiveReserves, {
+      ...derived,
+      baseReserves,
+      unlockReserves,
+    });
+  }
   if (!canAfford(state, threshold)) {
     return false;
   }
@@ -331,12 +552,30 @@ export function createDefaultAutoplay(defaultEnabled = false) {
   for (let i = 0; i < EXPEDITION_IDS.length; i += 1) {
     expeditions[EXPEDITION_IDS[i]] = value;
   }
-  return { buildings, activeBuildings, recipes, jobs, technologies, upgrades, expeditions };
+  const doctrines = {};
+  for (let i = 0; i < DOCTRINE_IDS.length; i += 1) {
+    doctrines[DOCTRINE_IDS[i]] = value;
+  }
+  const civic = {};
+  for (let i = 0; i < CIVIC_AUTOPLAY_IDS.length; i += 1) {
+    civic[CIVIC_AUTOPLAY_IDS[i]] = value;
+  }
+  return {
+    buildings,
+    activeBuildings,
+    recipes,
+    jobs,
+    technologies,
+    upgrades,
+    expeditions,
+    doctrines,
+    civic,
+  };
 }
 
 /**
  * Summarize enabled autoplay flags across all buildings, active buildings,
- * recipes, jobs, technologies, upgrades, and expeditions.
+ * recipes, jobs, technologies, upgrades, expeditions, doctrines, and civic directives.
  */
 export function getAutoplaySummary(autoplay) {
   const sections = [
@@ -347,6 +586,7 @@ export function getAutoplaySummary(autoplay) {
     [TECHNOLOGIES, autoplay?.technologies],
     [UPGRADES, autoplay?.upgrades],
     [EXPEDITIONS, autoplay?.expeditions],
+    [DOCTRINES, autoplay?.doctrines],
   ];
 
   let total = 0;
@@ -358,6 +598,12 @@ export function getAutoplaySummary(autoplay) {
       if (flags?.[id] === true) {
         enabled += 1;
       }
+    }
+  }
+  for (let i = 0; i < CIVIC_AUTOPLAY_IDS.length; i += 1) {
+    total += 1;
+    if (autoplay?.civic?.[CIVIC_AUTOPLAY_IDS[i]] === true) {
+      enabled += 1;
     }
   }
 
@@ -505,7 +751,8 @@ export function computeAutoplayJobTargets(state, autoplay) {
         (JOBS.farmer.productionPerSecond.food ?? 0) *
         farmerMult *
         getMorale(draft) *
-        (getResourceMultipliers(draft).food ?? 1);
+        (getResourceMultipliers(draft).food ?? 1) *
+        getSeasonalFoodContext(draft).foodMultiplier;
       if (farmerOutput > EPSILON) {
         minFarmers = Math.min(totalPool, Math.max(0, Math.ceil((-baseFoodRate - EPSILON) / farmerOutput)));
         targetJobs.farmer = minFarmers;
@@ -873,6 +1120,16 @@ export function hasImmediateAutoplayAction(state, autoplay, derived = null) {
     }
   }
 
+  if (autoplay.doctrines && typeof autoplay.doctrines === 'object') {
+    const doctrineList = derived?.pendingAutoDoctrines ?? DOCTRINE_IDS;
+    for (let i = 0; i < doctrineList.length; i += 1) {
+      const doctrineId = doctrineList[i];
+      if (autoplay.doctrines[doctrineId] === true && canAdoptDoctrine(state, doctrineId)) {
+        return true;
+      }
+    }
+  }
+
   if (autoplay.buildings && typeof autoplay.buildings === 'object') {
     const buildingList = derived?.enabledAutoBuildings ?? BUILDING_IDS;
     const prefilteredBuildings = derived?.enabledAutoBuildings != null;
@@ -956,6 +1213,22 @@ export function hasImmediateAutoplayAction(state, autoplay, derived = null) {
         return true;
       }
     }
+  }
+
+  if (
+    autoplay.civic?.holdFestival === true &&
+    derived?.hasAutoFestival !== false &&
+    canAutoplayHoldFestival(state, derived)
+  ) {
+    return true;
+  }
+
+  if (
+    autoplay.civic?.consecrateFaith === true &&
+    derived?.hasAutoConsecrateFaith !== false &&
+    canAutoplayConsecrateFaith(state, derived)
+  ) {
+    return true;
   }
 
   return false;

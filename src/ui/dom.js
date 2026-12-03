@@ -292,6 +292,9 @@ export function formatRequirementParts(requires, parts = [], selfBuildingId = nu
     const name = RESOURCES[resourceId]?.name ?? resourceId;
     parts.push(`${integerFormatter.format(minAmount)} ${name}`);
   }
+  if (typeof requires.minDevotion === 'number' && requires.minDevotion > 0) {
+    parts.push(`${integerFormatter.format(requires.minDevotion)} Devotion`);
+  }
   if (Array.isArray(requires.any) && requires.any.length > 0) {
     const branches = requires.any
       .filter((branch) => !isSelfBuildingBranch(branch, selfBuildingId))

@@ -2,13 +2,18 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   BUILDINGS,
+  DEVOTION_TIERS,
+  DOCTRINES,
   ERAS,
   EXPEDITIONS,
+  FESTIVAL_COST,
   JOBS,
   RECIPES,
   RESOURCES,
   TECHNOLOGIES,
   UPGRADES,
+  WEATHER_CYCLE,
+  WEATHER_STATES,
 } from '../src/engine/definitions.js';
 
 function assertResourceMapValid(map, context) {
@@ -41,6 +46,10 @@ function assertRequiresValid(requires, context) {
   if (requires.resources) {
     assertResourceMapValid(requires.resources, `${context}.requires.resources`);
   }
+  if (requires.minDevotion !== undefined) {
+    assert.equal(typeof requires.minDevotion, 'number', `${context}: invalid minDevotion`);
+    assert.ok(requires.minDevotion >= 0, `${context}: negative minDevotion`);
+  }
   if (requires.any) {
     assert.ok(Array.isArray(requires.any), `${context}: requires.any must be an array`);
     for (const branch of requires.any) {
@@ -71,6 +80,9 @@ function collectMandatoryEdges(requires, edges) {
       edges.push(`resource:${resourceId}`);
     }
   }
+  if (typeof requires.minDevotion === 'number' && requires.minDevotion > 0) {
+    edges.push('devotion');
+  }
 }
 
 function isUnlockSatisfied(requires, unlocked) {
@@ -94,6 +106,9 @@ function isUnlockSatisfied(requires, unlocked) {
     for (const id of Object.keys(requires.resources)) {
       if (!unlocked.has(`resource:${id}`)) return false;
     }
+  }
+  if (typeof requires.minDevotion === 'number' && requires.minDevotion > 0) {
+    if (!unlocked.has('devotion')) return false;
   }
   if (Array.isArray(requires.any) && requires.any.length > 0) {
     if (!requires.any.some((branch) => isUnlockSatisfied(branch, unlocked))) {
@@ -198,6 +213,23 @@ test('definitions cross-references in costs, yields, modifiers, and requires are
   for (const era of ERAS) {
     assertRequiresValid(era.requires, `ERAS.${era.id}`);
   }
+
+  // Wave 1: Weather, Festivals, Devotion Tiers, and Doctrinal Tenets
+  assert.ok(WEATHER_CYCLE.length === 12);
+  for (const weatherId of WEATHER_CYCLE) {
+    assert.ok(WEATHER_STATES[weatherId], `Unknown weather "${weatherId}" in WEATHER_CYCLE`);
+  }
+  assertResourceMapValid(FESTIVAL_COST, 'FESTIVAL_COST');
+  assert.equal(DEVOTION_TIERS[0].minDevotion, 0);
+  for (let i = 1; i < DEVOTION_TIERS.length; i += 1) {
+    assert.ok(DEVOTION_TIERS[i].minDevotion > DEVOTION_TIERS[i - 1].minDevotion);
+    assert.ok(DEVOTION_TIERS[i].productionBonus > DEVOTION_TIERS[i - 1].productionBonus);
+  }
+  for (const [id, def] of Object.entries(DOCTRINES)) {
+    assert.equal(def.id, id);
+    assertResourceMapValid(def.cost, `DOCTRINES.${id}.cost`);
+    assertRequiresValid(def.requires, `DOCTRINES.${id}`);
+  }
 });
 
 test('definitions mandatory requires graph is acyclic and every entity is reachable from start', () => {
@@ -218,6 +250,8 @@ test('definitions mandatory requires graph is acyclic and every entity is reacha
   addNodes('tech', TECHNOLOGIES);
   addNodes('upgrade', UPGRADES);
   addNodes('expedition', EXPEDITIONS);
+  addNodes('doctrine', DOCTRINES);
+  graph.set('devotion', ['tech:theology', 'resource:faith']);
 
   const visiting = new Set();
   const visited = new Set();
@@ -317,6 +351,10 @@ test('definitions mandatory requires graph is acyclic and every entity is reacha
     }
     for (const [id, def] of Object.entries(RESOURCES)) {
       tryUnlock(`resource:${id}`, def.requires);
+    }
+    tryUnlock('devotion', { technologies: ['theology'], resources: { faith: 1 } });
+    for (const [id, def] of Object.entries(DOCTRINES)) {
+      tryUnlock(`doctrine:${id}`, def.requires);
     }
   }
 

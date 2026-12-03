@@ -5,7 +5,9 @@ import {
   BUILDINGS,
   COMPENDIUM_SCIENCE_CAP_MAX_RATIO,
   COMPENDIUM_SCIENCE_CAP_PER_UNIT,
+  DOCTRINES,
   EXPEDITIONS,
+  FESTIVAL_COST,
   FOOD_UPKEEP_REDUCTION_SOFT_CAP,
   JOBS,
   LUXURY_UPKEEP_REDUCTION_SOFT_CAP,
@@ -16,6 +18,7 @@ import {
   RESOURCES,
   SETTLER_FOOD_UPKEEP_PER_SECOND,
   TECHNOLOGIES,
+  TICKS_PER_SEASON,
   TICKS_PER_SECOND,
   UPGRADES,
 } from '../src/engine/definitions.js';
@@ -99,6 +102,9 @@ test('createDefaultAutoplay defaults all buildings, activeBuildings, recipes, jo
       amphitheatre: false,
       tradepost: false,
       temple: false,
+      chapel: false,
+      sanctuaryGrove: false,
+      monument: false,
     },
     activeBuildings: { smelter: false },
     recipes: {
@@ -114,11 +120,19 @@ test('createDefaultAutoplay defaults all buildings, activeBuildings, recipes, jo
       craftCompendium: false,
       craftMegalith: false,
     },
-    jobs: { woodcutter: false, scholar: false, farmer: false, hunter: false, miner: false },
+    jobs: {
+      woodcutter: false,
+      scholar: false,
+      farmer: false,
+      hunter: false,
+      miner: false,
+      priest: false,
+    },
     technologies: {
       agriculture: false,
       archery: false,
       animalHusbandry: false,
+      calendar: false,
       mining: false,
       metalWorking: false,
       mathematics: false,
@@ -126,8 +140,10 @@ test('createDefaultAutoplay defaults all buildings, activeBuildings, recipes, jo
       engineering: false,
       machinery: false,
       writing: false,
+      drama: false,
       currency: false,
       philosophy: false,
+      theology: false,
     },
     upgrades: {
       foodEnrichment: false,
@@ -149,8 +165,24 @@ test('createDefaultAutoplay defaults all buildings, activeBuildings, recipes, jo
       steelArmor: false,
       reinforcedWarehouses: false,
       ironwoodHuts: false,
+      winterGranaries: false,
+      civicLiturgy: false,
+      antiquaryArchives: false,
+      sacredReliquary: false,
     },
     expeditions: { sendHunters: false },
+    doctrines: {
+      solarChant: false,
+      harvestBlessing: false,
+      civicHarmony: false,
+      artisanGuilds: false,
+      scholarlyVows: false,
+      sanctuaryAccord: false,
+    },
+    civic: {
+      holdFestival: false,
+      consecrateFaith: false,
+    },
   });
 });
 
@@ -414,6 +446,7 @@ test('job autoplay assigns Farmers first to cover food deficit, round-robins rem
     farmer: 2,
     hunter: 0,
     miner: 0,
+    priest: 0,
   });
   assert.ok(getResourceRates(balanced.state).food >= 0);
 
@@ -431,6 +464,7 @@ test('job autoplay assigns Farmers first to cover food deficit, round-robins rem
     farmer: 2,
     hunter: 0,
     miner: 0,
+    priest: 0,
   });
 
   // Auto-buy Hut succeeds when Auto-assign Farmer is enabled & unlocked because the 2 new settlers cover food upkeep
@@ -650,6 +684,7 @@ test('autoplay rebalances enabled jobs when zero idle settlers exist and is idem
     farmer: 0,
     hunter: 0,
     miner: 0,
+    priest: 0,
   });
 
   const first = tick(state, [], autoplay);
@@ -785,7 +820,9 @@ test('createDefaultAutoplay supports defaultEnabled boolean and getAutoplaySumma
     Object.keys(JOBS).length +
     Object.keys(TECHNOLOGIES).length +
     Object.keys(UPGRADES).length +
-    Object.keys(EXPEDITIONS).length;
+    Object.keys(EXPEDITIONS).length +
+    Object.keys(DOCTRINES).length +
+    2;
 
   for (const section of [
     allOn.buildings,
@@ -795,6 +832,8 @@ test('createDefaultAutoplay supports defaultEnabled boolean and getAutoplaySumma
     allOn.technologies,
     allOn.upgrades,
     allOn.expeditions,
+    allOn.doctrines,
+    allOn.civic,
   ]) {
     assert.ok(Object.values(section).every((v) => v === true));
   }
@@ -1212,4 +1251,115 @@ test('consumer-aware auto-craft preserves unlocked building/tech/upgrade reserve
   const atCap = tick(smallCapState, [], { recipes: { craftBeam: true } });
   assert.equal(atCap.state.resources.beam, 1.06);
   assert.equal(atCap.state.resources.wood, 100);
+});
+
+test('autoplay rebalances extra Farmers during Harsh Winter when Calendar is active', () => {
+  const base = createInitialState();
+  const state = {
+    ...base,
+    tick: 3 * TICKS_PER_SEASON + 5, // Winter
+    resources: { ...base.resources, food: 500 },
+    buildings: { ...base.buildings, gardenPlot: 2, hut: 3, library: 1 }, // 6 settlers
+    technologies: { ...base.technologies, agriculture: true, calendar: true },
+  };
+  const targets = computeAutoplayJobTargets(state, {
+    jobs: { woodcutter: true, scholar: true, farmer: true },
+  });
+  // During winter with reduced gardenPlot output, farmer priority ensures non-negative food
+  const post = { ...state, jobs: targets };
+  assert.ok(getResourceRates(post).food >= 0);
+  assert.ok(targets.farmer >= 2);
+});
+
+test('autoplay civic directives launch Festivals reserve-safely, consecrate Faith only at cap, and adopt Doctrines', () => {
+  const base = createInitialState();
+  const festState = {
+    ...base,
+    resources: {
+      ...base.resources,
+      food: FESTIVAL_COST.food + 250,
+      culture: FESTIVAL_COST.culture + 10,
+      parchment: FESTIVAL_COST.parchment + 1,
+    },
+    technologies: { ...base.technologies, drama: true },
+  };
+  const festRes = tick(festState, [], { civic: { holdFestival: true } });
+  assert.ok(festRes.events.some((e) => e.type === 'FESTIVAL_STARTED' && e.source === 'autoplay'));
+  assert.ok(festRes.state.buffs.festivalUntilTick > festRes.state.tick);
+
+  // Consecrate Faith waits until cap and does not oscillate
+  const subCapFaith = {
+    ...base,
+    resources: { ...base.resources, faith: 50 },
+    buildings: { ...base.buildings, temple: 2 },
+    technologies: { ...base.technologies, theology: true },
+  };
+  const waitFaith = tick(subCapFaith, [], { civic: { consecrateFaith: true } });
+  assert.equal(waitFaith.events.length, 0);
+  assert.equal(waitFaith.state.faith.devotion, 0);
+
+  const faithCap = getResourceCaps(subCapFaith).faith;
+  const atCapFaith = {
+    ...subCapFaith,
+    resources: { ...subCapFaith.resources, faith: faithCap },
+  };
+  const consecrated = tick(atCapFaith, [], { civic: { consecrateFaith: true } });
+  assert.ok(
+    consecrated.events.some((e) => e.type === 'FAITH_CONSECRATED' && e.source === 'autoplay'),
+  );
+  assert.equal(consecrated.state.faith.devotion, faithCap);
+  assert.equal(consecrated.state.resources.faith, 0);
+
+  // Doctrine autoplay adopts unlocked doctrine when affordable
+  const docReady = {
+    ...base,
+    resources: {
+      ...base.resources,
+      faith: DOCTRINES.solarChant.cost.faith ?? 150,
+      gold: DOCTRINES.solarChant.cost.gold ?? 15,
+    },
+    buildings: { ...base.buildings, barn: 2, temple: 5, chapel: 2, library: 5 },
+    technologies: { ...base.technologies, theology: true },
+    faith: { devotion: DOCTRINES.solarChant.requires.minDevotion + 10, tenets: {} },
+  };
+  const docRes = tick(docReady, [], { doctrines: { solarChant: true } });
+  assert.equal(docRes.state.faith.tenets.solarChant, true);
+  assert.ok(
+    docRes.events.some(
+      (e) => e.type === 'DOCTRINE_ADOPTED' && e.doctrineId === 'solarChant' && e.source === 'autoplay',
+    ),
+  );
+});
+
+test('consumer-aware auto-craft lets craftMegalith craft ahead of craftScaffold when Monument is unlocked and unlocked reserves want megalith', () => {
+  const base = createInitialState();
+  const state = {
+    ...base,
+    resources: {
+      ...base.resources,
+      beam: 30,
+      slab: 70,
+      plate: 25,
+      scaffold: 10,
+      culture: 1500,
+      science: 15000,
+    },
+    buildings: { ...base.buildings, workshop: 3, barn: 5, warehouse: 1, temple: 2, sanctuaryGrove: 1 },
+    technologies: {
+      ...base.technologies,
+      agriculture: true,
+      mining: true,
+      metalWorking: true,
+      construction: true,
+      engineering: true,
+      writing: true,
+      philosophy: true,
+      theology: true,
+    },
+  };
+  // Monument unlocked with scaffold demand satisfied -> megalith stays in consumer demand (threshold 20 beam),
+  // while craftScaffold falls back to full beam reserve (threshold 43 > 30), so craftMegalith runs first.
+  const res = tick(state, [], { recipes: { craftScaffold: true, craftMegalith: true } });
+  assert.ok(res.state.resources.megalith > 0);
+  assert.equal(res.state.resources.scaffold, 10);
 });

@@ -1,5 +1,7 @@
 import {
   BUILDINGS,
+  CIVIC_AUTOPLAY_KEYS,
+  DOCTRINES,
   EXPEDITIONS,
   JOBS,
   RECIPES,
@@ -110,6 +112,13 @@ export const RECIPE_INPUT_ENTRIES = Object.freeze(
 export const RECIPE_OUTPUT_ENTRIES = Object.freeze(
   Object.fromEntries(RECIPE_IDS.map((id) => [id, Object.entries(RECIPES[id].outputs ?? {})])),
 );
+export const CRAFTED_INPUT_RECIPE_IDS = Object.freeze(
+  RECIPE_IDS.filter((id) => {
+    const inputs = Object.keys(RECIPES[id].inputs ?? {});
+    return inputs.length > 0 && inputs.every((r) => RESOURCES[r]?.crafted === true);
+  }),
+);
+export const CRAFTED_INPUT_RECIPE_SET = new Set(CRAFTED_INPUT_RECIPE_IDS);
 
 export const TECH_IDS = Object.freeze(Object.keys(TECHNOLOGIES));
 export const TECH_ENTRIES = Object.freeze(Object.entries(TECHNOLOGIES));
@@ -270,3 +279,45 @@ export const RESOURCE_GATED_RECIPE_SET = new Set(
 export const RESOURCE_GATED_EXPEDITION_SET = new Set(
   EXPEDITION_ENTRIES.filter(([, def]) => hasResourceRequirement(def.requires)).map(([id]) => id),
 );
+
+export const SETTLEMENT_BUILDING_IDS = Object.freeze(
+  BUILDING_ENTRIES.filter(([, def]) => def.domain !== 'faith').map(([id]) => id),
+);
+export const FAITH_BUILDING_IDS = Object.freeze(
+  BUILDING_ENTRIES.filter(([, def]) => def.domain === 'faith').map(([id]) => id),
+);
+
+export const DOCTRINE_IDS = Object.freeze(Object.keys(DOCTRINES));
+export const DOCTRINE_ENTRIES = Object.freeze(Object.entries(DOCTRINES));
+export const DOCTRINE_COST_ENTRIES = Object.freeze(
+  Object.fromEntries(DOCTRINE_ENTRIES.map(([id, def]) => [id, Object.entries(def.cost ?? {})])),
+);
+export const RESOURCE_GATED_DOCTRINE_SET = new Set(
+  DOCTRINE_ENTRIES.filter(([, def]) => hasResourceRequirement(def.requires)).map(([id]) => id),
+);
+export const DOCTRINE_STORAGE_BONUS = Object.freeze(
+  DOCTRINE_ENTRIES.filter(([, def]) => def.buildingStorageBonus),
+);
+export const DOCTRINE_CRAFT_BONUS = Object.freeze(
+  DOCTRINE_ENTRIES.filter(([, def]) => (def.craftBonus ?? 0) > 0),
+);
+export const DOCTRINE_JOB_MULT = Object.freeze(
+  DOCTRINE_ENTRIES.filter(([, def]) => def.jobMultiplier),
+);
+export const DOCTRINE_PROD_MULT = Object.freeze(
+  DOCTRINE_ENTRIES.filter(([, def]) => def.productionMultiplier),
+);
+export const DOCTRINE_FOOD_UPKEEP = Object.freeze(
+  DOCTRINE_ENTRIES.filter(([, def]) => (def.foodUpkeepReduction ?? 0) > 0),
+);
+export const DOCTRINE_MORALE_BONUS = Object.freeze(
+  DOCTRINE_ENTRIES.filter(([, def]) => (def.moraleBonus ?? 0) > 0),
+);
+
+export const SEASONAL_MITIGATION_UPGRADES = Object.freeze(
+  UPGRADE_ENTRIES.filter(([, def]) => (def.seasonalMitigation ?? 0) > 0),
+);
+export const DEVOTION_CONVERSION_UPGRADES = Object.freeze(
+  UPGRADE_ENTRIES.filter(([, def]) => (def.devotionConversionBonus ?? 0) > 0),
+);
+export const CIVIC_AUTOPLAY_IDS = CIVIC_AUTOPLAY_KEYS;

@@ -3,16 +3,17 @@
 ## 1. Current Repository State & Tooling
 - **Repository:** `/home/kaue/perso/chronociv` (`origin`: `git@github.com:kssilveira/chronociv.git`, branch `main`).
 - **Target Deployment URL:** `https://kssilveira.github.io/chronociv/` (GitHub Pages, served directly from `main` root with `.nojekyll`).
-- **Codebase Status:** Live v0.1 (`Era I–IV`, Dawn Camp through Mechanized Age), built with zero-build vanilla ES modules (`"type": "module"` in `package.json`, zero external npm dependencies).
+- **Codebase Status:** Live Wave 1 (`Era I–V`, Dawn Camp through Civic Enlightenment), built with zero-build vanilla ES modules (`"type": "module"` in `package.json`, zero external npm dependencies).
 - **Commands:**
   - Local dev server: `./run.sh` or `npm run dev` (`node scripts/serve.js`, defaults to `http://127.0.0.1:8080/`)
   - Test suite: `node --test` or `npm test` (uses Node's built-in `node:test` runner)
 - **Project Layout:**
   - `index.html`, `manifest.webmanifest`, `sw.js`, `.nojekyll`, `icons/` — Static entry point, PWA assets, and Open Graph banner (`1200×630` `icons/og-image.png`)
-  - `src/engine/` — Pure headless deterministic simulation (`definitions.js`, `math.js`, `registries.js`, `derived.js`, `autoplay.js`, `actions.js`, `fast-forward.js`, `simulation.js` facade)
+  - `src/engine/` — Pure headless deterministic simulation (`definitions.js`, `math.js`, `registries.js`, `derived.js`, `step-cache.js`, `autoplay.js`, `actions.js`, `fast-forward.js`, `simulation.js` facade)
   - `src/runtime/` — Multi-timeline manager (`manager.js`), fixed-timestep loop (`loop.js`), Web Worker wrapper/client (`worker.js`, `worker-client.js`), `localStorage` persistence (`storage.js`), and multi-tab conflict guard (`tab-guard.js`)
-  - `src/ui/` — In-place DOM UI (`render.js`, `dom.js`, `action-card.js`, `offline-banner.js`, `activity-panel.js`), ~10 Hz `requestAnimationFrame` render scheduler (`frame-scheduler.js`), per-timeline activity log (`activity-log.js`), desktop/keyboard/touch tooltip controller (`tooltip.js`), and formatters (`format.js`)
+  - `src/ui/` — Modular domain-tabbed DOM UI (`render.js`, `dom.js`, `action-card.js`, `building-card.js`, `offline-banner.js`, `activity-panel.js`, `views/{resources-sidebar,settlement-view,industry-view,research-view,faith-view}.js`), ~10 Hz `requestAnimationFrame` render scheduler (`frame-scheduler.js`), per-timeline activity log (`activity-log.js`), desktop/keyboard/touch tooltip controller (`tooltip.js`), and formatters (`format.js`)
   - `src/styles/main.css` — Dark theme responsive stylesheet with compact mode
+  - `docs/` — Master expansion roadmap (`docs/ROADMAP.md`) and per-wave specs (`docs/waves/wave-1-seasons-faith-tabs.md`)
   - `test/` — `node:test` unit and integration suites (`activity-log`, `definitions`, `engine-autoplay`, `engine-core`, `engine-fast-forward`, `engine-progression`, `format`, `frame-scheduler`, `loop`, `manager`, `pwa`, `render`, `storage`, `tab-guard`, `tooltip`)
 
 ---
@@ -20,7 +21,7 @@
 ## 2. Vision, Theme & Core Requirements
 - **Concept:** A clean-room browser incremental civilization game inspired by the genre depth of *Kittens Game*, built incrementally feature-by-feature.
 - **Theme — Parallel Timelines / Human Civilization (`chronociv`):**
-  Guide settlements across Era I–IV (`Dawn Camp` through `Mechanized Age`) across multiple concurrent timelines:
+  Guide settlements across Era I–V (`Dawn Camp` through `Civic Enlightenment`) across multiple concurrent timelines:
   - **Multiple simultaneous games** = **Parallel Timelines** (create, switch, rename, and delete independent settlements running concurrently).
   - **Game speed-up** = **Chronometer / Time Scale** (`1×`, `2×`, `5×`, `10×`, `100×` speed multipliers plus deterministic offline fast-forward catch-up).
   - **Configurable autoplay** = **Civic Policies / Directives** (per-timeline automation toggles with a live activity log so the player can watch the game play itself).
@@ -53,30 +54,30 @@ All core requirements lock together around a **pure, headless, deterministic sim
 
 1. **Pure Headless Simulation Kernel (`src/engine/`)**
    - Zero DOM/browser APIs, zero global singletons, zero `Date.now()` or `Math.random()`.
-   - Entire run state lives in a single plain, JSON-serializable `GameState` object (`version: 1`, `tick`, `resources`, `buildings`, `activeBuildings`, `jobs`, `technologies`, `upgrades`).
+   - Entire run state lives in a single plain, JSON-serializable `GameState` object (`version: 1`, `tick`, `resources`, `buildings`, `activeBuildings`, `jobs`, `technologies`, `upgrades`, `buffs`, `faith`).
    - Fixed-timestep simulation (`TICKS_PER_SECOND = 20`, `TICK_DURATION_MS = 50`):
      ```js
      tick(state, actions = [], autoplay = null) // -> { state, events }
      stepTicks(state, count, actions = [], autoplay = null, options) // -> { state, events }
      ```
      Using fixed simulation ticks keeps `1×`, `100×`, and `fastForward()` offline catch-up bit-for-bit identical.
-   - `fastForward(state, totalTicks, autoplay)` accelerates long idle/offline spans via event-jumping, Case I (constant-rate), Case II (oscillating-luxury cycle), and analytical multi-action acceleration.
-   - Declarative registries in `definitions.js`: 22 `RESOURCES`, 17 `BUILDINGS` (including toggleable `smelter`), 11 `RECIPES`, 5 `JOBS`, 12 `TECHNOLOGIES`, 19 `UPGRADES`, 1 `EXPEDITIONS` (`sendHunters`), 4 `ERAS`, and 4 `SEASONS` (`Spring`, `Summer`, `Autumn`, `Winter`; 90 days/season, 360 days/year at `SECONDS_PER_GAME_DAY = 2`).
-   - `getGameClock(state)` derives elapsed seconds and calendar date purely from `state.tick`; `getSettlementEra(state)` derives the current Era badge.
-   - Read helpers (`getResourceRates`, `getTimeToCapSeconds`, `getTimeToEmptySeconds`, `getTimeToAfford`, `getBuildingMaxCount`, `getTimeToMaxBuilding`, `getBuildingMaxProgress`, `hasRecipeOutputRoom`, `hasExpeditionOutputRoom`) accept an optional trailing `derived` bundle so UI frames and `stepTicks` reuse precomputed `caps`/`rates`/`morale`/`multipliers`/`population`.
+   - `fastForward(state, totalTicks, autoplay)` accelerates long idle/offline spans via event-jumping (season/weather boundaries, festival expiry, faith consecration cap, unlocks, starvation), Case I (constant-rate), Case II (oscillating-luxury cycle), analytical multi-action acceleration, and seasonal super-cycle jumping.
+   - Declarative registries in `definitions.js`: 24 `RESOURCES`, 20 `BUILDINGS` (including toggleable `smelter` and Sanctuary structures), 11 `RECIPES`, 6 `JOBS` (including `priest`), 15 `TECHNOLOGIES` (including `calendar`, `drama`, `theology`), 23 `UPGRADES`, 6 `DOCTRINES`, 11 `DEVOTION_TIERS` (Tier 0–10), 1 `EXPEDITIONS` (`sendHunters`), 5 `ERAS` (`Era I`–`Era V`), and 4 active `SEASONS` (`Spring`, `Summer`, `Autumn`, `Winter` with deterministic 4-year `Warm` / `Normal` / `Harsh` weather cycles; 90 days/season, 360 days/year at `SECONDS_PER_GAME_DAY = 2`).
+   - `getGameClock(state)` and `getSeasonalWeatherContext(state)` derive elapsed seconds, calendar date, weather state, and food/festival modifiers purely from `state.tick` and `state.buffs`; `getSettlementEra(state)` derives the current Era badge.
+   - Read helpers (`getResourceRates`, `getTimeToCapSeconds`, `getTimeToEmptySeconds`, `getTimeToAfford`, `getBuildingMaxCount`, `getTimeToMaxBuilding`, `getBuildingMaxProgress`, `hasRecipeOutputRoom`, `hasExpeditionOutputRoom`) accept an optional trailing `derived` bundle so UI frames and `stepTicks` reuse precomputed `caps`/`rates`/`morale`/`multipliers`/`population`/`devotionTier`/`festival`.
 
 2. **Multi-Timeline Runtime (`src/runtime/`)**
    - `createTimelineManager` (`manager.js`) manages concurrent timelines (`{ id, name, state, autoplay, speed }`) with `createTimeline`, `selectTimeline`, `deleteTimeline`, `renameTimeline` (`MAX_TIMELINE_NAME_LENGTH = 40`, `sanitizeTimelineName`), `setTimelineSpeed` (`[1, 2, 5, 10, 100]`), `setAutoplay` / `setAutoplayFlag` / `setAllAutoplay`, `dispatch`, `stepTick` (using `stepTicks` with per-event `tick` stamps), and `fastForward`.
    - `createGameLoop` (`loop.js`) + `worker.js` + `worker-client.js` run active timeline loops inside a module **Web Worker** (with automatic in-thread fallback), batching backgrounded ticks and fast-forwarding wake-from-sleep gaps `>= 60s`.
-   - `storage.js` handles namespaced `localStorage` persistence (`chronociv:timelines`, `chronociv:ui`, and legacy `chronociv:state`/`chronociv:autoplay` migration), payload sanitization (using shared `roundResource`), and `COLLAPSIBLE_SECTION_IDS`.
+   - `storage.js` handles namespaced `localStorage` persistence (`chronociv:timelines`, `chronociv:ui` including `activeTab` across `WORKSPACE_TAB_IDS`, and legacy `chronociv:state`/`chronociv:autoplay` migration), payload sanitization (using shared `roundResource`), and `COLLAPSIBLE_SECTION_IDS`.
    - `tab-guard.js` uses `BroadcastChannel` + `storage` events to detect competing tabs and prevent stale tabs from overwriting newer saves.
 
 3. **Autoplay Policy Engine (`src/engine/autoplay.js`)**
-   - Executes inside `tick()` / `stepTicks()` from per-timeline `AutoplayConfig` (`buildings`, `activeBuildings`, `recipes`, `jobs`, `technologies`, `upgrades`, `expeditions`) with negative-rate safety (`wouldBuildingMakeRateNegative`), consumer-aware crafting reserves, sustainable converter scaling (`computeAutoplayActiveBuildingTargets`), and food-first job rebalancing (`computeAutoplayJobTargets`).
-   - Emits structured events (`BUILDING_PURCHASED`, `BUILDING_TOGGLED`, `TECH_RESEARCHED`, `UPGRADE_PURCHASED`, `JOB_ASSIGNED`, `RECIPE_CRAFTED`, `EXPEDITION_LAUNCHED`) tagged with `source: 'player' | 'autoplay'`. *(Note: keep `tick()` event shapes backward-compatible; `stepTick()` in `manager.js` includes exact per-event `tick`.)*
+   - Executes inside `tick()` / `stepTicks()` from per-timeline `AutoplayConfig` (`buildings`, `activeBuildings`, `recipes`, `jobs`, `technologies`, `upgrades`, `doctrines`, `expeditions`, `civic: { holdFestival, consecrateFaith }`) with negative-rate safety (`wouldBuildingMakeRateNegative`, weather-aware for food upkeep), consumer-aware crafting & Festival reserves, sustainable converter scaling (`computeAutoplayActiveBuildingTargets`), food-first job rebalancing (`computeAutoplayJobTargets`), cap-gated `Faith -> Devotion` consecration, and Festival renewal.
+   - Emits structured events (`BUILDING_PURCHASED`, `BUILDING_TOGGLED`, `TECH_RESEARCHED`, `UPGRADE_PURCHASED`, `DOCTRINE_ADOPTED`, `JOB_ASSIGNED`, `RECIPE_CRAFTED`, `EXPEDITION_LAUNCHED`, `FESTIVAL_STARTED`, `FAITH_CONSECRATED`) tagged with `source: 'player' | 'autoplay'`. *(Note: keep `tick()` event shapes backward-compatible; `stepTick()` in `manager.js` includes exact per-event `tick`.)*
 
 4. **Custom UI (`src/ui/`, `src/styles/main.css`, `src/main.js`)**
-   - `mountUI` (`render.js`) + `dom.js` + `action-card.js` + `offline-banner.js` + `activity-panel.js` build DOM nodes once and mutate them in place, reusing per-frame derived values computed in `updateTimelineTabs`, supporting compact view, bulk job/craft selectors, and dynamic Era badge updates.
+   - `mountUI` (`render.js`) + `dom.js` + `action-card.js` + `building-card.js` + `offline-banner.js` + `activity-panel.js` + `views/{resources-sidebar,settlement-view,industry-view,research-view,faith-view}.js` build DOM nodes once and mutate them in place behind 4 workspace domain tabs (`settlement`, `industry`, `research`, `faith`) alongside a persistent Resources sidebar, reusing per-frame derived values computed in `updateTimelineTabs`, supporting compact view, bulk job/craft selectors, season/weather & festival clock pills, and dynamic Era badge updates.
    - `createRenderScheduler` (`frame-scheduler.js`) gates routine snapshot renders to `requestAnimationFrame` at ~10 Hz (`DEFAULT_UI_FRAME_INTERVAL_MS = 100`), flushes interactive/event updates on the next animation frame, and suppresses work while backgrounded.
    - `activity-log.js` maintains an in-memory, coalesced, per-timeline feed (`MAX_ACTIVITY_LOG_ENTRIES = 15`) with `All` / `Auto` / `Manual` filters and clear support.
    - `tooltip.js` provides a shared viewport-clamped floating tooltip supporting mouse hover, keyboard `:focus-visible`, and touch devices (tap-to-toggle on non-interactive/disabled targets; `400ms` long-press with `contextmenu`/click suppression on enabled interactive controls).
@@ -99,7 +100,7 @@ Because `kssilveira.github.io` hosts multiple sibling projects on the same origi
 - **Subpath hosting (`/chronociv/`):** PWA `id`, `start_url`, and `scope` in `manifest.webmanifest`, asset links in `index.html`, and `PRECACHE_ASSETS` in `sw.js` are all strictly `./`-relative.
 - **Strict namespacing:**
   - `localStorage` keys: `'chronociv:*'` (`chronociv:timelines`, `chronociv:ui`, legacy `chronociv:state`, `chronociv:autoplay`)
-  - Service Worker cache prefix: `'chronociv-'` (`CACHE_NAME = 'chronociv-v2'`; `activate` only deletes caches starting with `'chronociv-'`, and `fetch` only intercepts same-origin `GET` requests under `self.registration.scope`, using network-first with cache/`./index.html` fallback).
+  - Service Worker cache prefix: `'chronociv-'` (`CACHE_VERSION = 'v4'`, `CACHE_NAME = 'chronociv-v4'`; `activate` only deletes caches starting with `'chronociv-'`, and `fetch` only intercepts same-origin `GET` requests under `self.registration.scope`, using network-first with cache/`./index.html` fallback).
 - **Unload persistence:** Uses `pagehide` and `visibilitychange` (`hidden`) for urgent flushes (avoiding deprecated `unload` listeners).
 - **Maintenance Invariants (enforced by tests):**
   - Any new `.js` or `.css` file added under `src/` **must** be added to `PRECACHE_ASSETS` in `sw.js` (verified by `test/pwa.test.js`).
@@ -110,8 +111,8 @@ Because `kssilveira.github.io` hosts multiple sibling projects on the same origi
 ## 6. Supported Features
 - **Foundation & PWA Deployment:** Zero-build ES module scaffold, deterministic `tick()`/`stepTicks()`, `localStorage` save/load, offline fast-forward catch-up with summary banner, PWA manifest + icons + `og-image.png` + service worker + `.nojekyll`, GitHub Pages subpath hosting (`./`).
 - **Multi-Timeline Runtime & Time Scale:** Web Worker simulation loop with in-thread fallback, concurrent timeline creation/switching/deletion, inline timeline rename, `1×`–`100×` speed multipliers, tab status/clock overview, and multi-tab `storage` / `BroadcastChannel` guard (`tab-guard.js`).
-- **Core Civilization Systems (Era I–IV):** `Dawn Camp` through `Mechanized Age` progression across 22 resources (`Food`, `Wood`, `Minerals`, `Iron`, `Gold`, `Coal`, `Science`, `Culture`, `Stamina`, luxuries, crafted goods), 17 buildings (including toggleable `Smelter`), 11 crafting recipes with bulk crafting (`1 / 5 / 25 / All`), 5 jobs with bulk assignment, 12 technologies, 19 Workshop upgrades, 1 expedition (`Send Hunters`), storage caps, net rates, ETAs, progressive unlocks, `Hide locked/max`, collapsible sections, compact mode, desktop/keyboard/touch tooltips, and `Year / Season / Day` calendar clock.
-- **Configurable Autoplay & Activity Log:** Per-item and bulk (`Auto all`) autoplay flags, negative-rate safety, consumer-aware crafting reserves, sustainable toggleable building management, food-first job rebalancing, and coalesced per-timeline `Activity Log` (`All` / `Auto` / `Manual` filters and clear action).
+- **Core Civilization Systems (Era I–V):** `Dawn Camp` through `Civic Enlightenment` progression across 24 resources (`Food`, `Wood`, `Minerals`, `Iron`, `Gold`, `Coal`, `Science`, `Culture`, `Faith`, `Stamina`, luxuries, `Antiquities`, crafted goods), 20 buildings (including toggleable `Smelter`, `Chapel`, `Sanctuary Grove`, `Monument`), 11 crafting recipes with bulk crafting (`1 / 5 / 25 / All`), 6 jobs (including `Priest`) with bulk assignment, 15 technologies (including `Calendar`, `Drama`, `Theology`), 23 Workshop upgrades, 6 Doctrinal Tenets, 11 Devotion Tiers (`Tier 0`–`Tier 10`), 1 expedition (`Send Hunters`), storage caps, net rates, ETAs, progressive unlocks, domain workspace tabs (`Settlement`, `Industry & Craft`, `Research`, `Faith & Heritage`) + persistent `Resources` sidebar, `Hide locked/max`, collapsible sections, compact mode, desktop/keyboard/touch tooltips, `Year / Season / Day` + weather clock pills, and timed `Festivals`.
+- **Configurable Autoplay & Activity Log:** Per-item and bulk (`Auto all`) autoplay flags (including Festivities, Faith consecration at cap, and Doctrines), negative-rate safety, consumer-aware crafting & festival reserves, sustainable toggleable building management, food-first weather-aware job rebalancing, and coalesced per-timeline `Activity Log` (`All` / `Auto` / `Manual` filters and clear action).
 
 ---
 

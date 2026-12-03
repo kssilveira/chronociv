@@ -1,17 +1,32 @@
-import { buildRecipeThresholds, getAutoplayRecipeInputReserves } from './autoplay.js';
+import {
+  applyPendingFestivalReserve,
+  buildRecipeThresholds,
+  getAutoplayFestivalThresholdCost,
+  getAutoplayRecipeInputReserves,
+  getAutoplayUnlockReserves,
+  isCraftedRecipeInConsumerDemand,
+} from './autoplay.js';
+import { TICKS_PER_SEASON } from './definitions.js';
 import {
   getActiveLuxuryMask,
   getBaseResourceRates,
   getBuildingCost,
   getBuildingProductionPerSecond,
   getCraftMultiplier,
+  getDevotionTier,
   getRecipeInputs,
   getRecipeOutputs,
   getResourceCaps,
   getResourceMultipliers,
   getResourceRates,
+  getSeasonalFoodContext,
   isBuildingUnlocked,
+  isDoctrineAdopted,
+  isDoctrineUnlocked,
   isExpeditionUnlocked,
+  isFaithUnlocked,
+  isFestivalActive,
+  isFestivalUnlocked,
   isJobUnlocked,
   isRecipeUnlocked,
   isTechResearched,
@@ -22,11 +37,14 @@ import {
 import {
   AUTOPLAY_RECIPE_IDS,
   BUILDING_IDS,
+  CRAFTED_INPUT_RECIPE_IDS,
+  DOCTRINE_IDS,
   EXPEDITION_IDS,
   JOB_IDS,
   RECIPE_IDS,
   RESOURCE_GATED_BUILDINGS,
   RESOURCE_GATED_BUILDING_SET,
+  RESOURCE_GATED_DOCTRINE_SET,
   RESOURCE_GATED_EXPEDITION_SET,
   RESOURCE_GATED_RECIPE_SET,
   RESOURCE_GATED_TECH_SET,
@@ -60,6 +78,17 @@ function computeResourceGatedUnlockMask(state) {
   return mask;
 }
 
+function computeCraftedDemandMask(state, reserves) {
+  if (!reserves) return 0;
+  let mask = 0;
+  for (let i = 0; i < CRAFTED_INPUT_RECIPE_IDS.length; i += 1) {
+    if (isCraftedRecipeInConsumerDemand(state, CRAFTED_INPUT_RECIPE_IDS[i], reserves)) {
+      mask |= 1 << i;
+    }
+  }
+  return mask;
+}
+
 /**
  * Create a per-run derived-table and pre-filtered autoplay cache shared by
  * `stepTicks` and `fastForward`.
@@ -70,12 +99,16 @@ export function createStepCache(autoplay) {
       typeof autoplay.recipes === 'object' &&
       RECIPE_IDS.some((id) => autoplay.recipes[id] === true),
   );
+  const hasAutoFestivalConfig = autoplay?.civic?.holdFestival === true;
 
   let structureDirty = true;
   let caps = null;
   let multipliers = null;
   let craftMultiplier = 1;
   let reserves = null;
+  let unlockReserves = null;
+  let recipeReserves = null;
+  let festivalThreshold = null;
   let buildingCosts = null;
   let buildingProd = null;
   let recipeInputs = null;
@@ -83,16 +116,24 @@ export function createStepCache(autoplay) {
   let recipeThresholds = null;
   let anyActiveToggleable = false;
   let resourceGatedUnlockMask = 0;
+  let craftedDemandMask = 0;
 
   let pendingAutoTechs = [];
   let pendingAutoUpgrades = [];
+  let pendingAutoDoctrines = [];
   let enabledAutoBuildings = [];
   let enabledAutoRecipes = [];
   let enabledAutoExpeditions = [];
   let hasAutoJobs = false;
   let hasAutoActiveBuildings = false;
+  let hasAutoFestival = false;
+  let hasAutoConsecrateFaith = false;
 
   let luxuryMask = null;
+  let seasonKey = null;
+  let seasonalFoodMultiplier = 1;
+  let festivalActive = false;
+  let devotionTier = 0;
   let baseRates = null;
   let jobsBalanced = false;
   let negativeRateBlocked = {};
@@ -123,6 +164,20 @@ export function createStepCache(autoplay) {
           (RESOURCE_GATED_UPGRADE_SET.has(id) || isUpgradeUnlocked(state, id))
         ) {
           pendingAutoUpgrades.push(id);
+        }
+      }
+    }
+
+    pendingAutoDoctrines = [];
+    if (autoplay?.doctrines && typeof autoplay.doctrines === 'object') {
+      for (let i = 0; i < DOCTRINE_IDS.length; i += 1) {
+        const id = DOCTRINE_IDS[i];
+        if (
+          autoplay.doctrines[id] === true &&
+          !isDoctrineAdopted(state, id) &&
+          (RESOURCE_GATED_DOCTRINE_SET.has(id) || isDoctrineUnlocked(state, id))
+        ) {
+          pendingAutoDoctrines.push(id);
         }
       }
     }
@@ -190,13 +245,25 @@ export function createStepCache(autoplay) {
         }
       }
     }
+
+    hasAutoFestival = hasAutoFestivalConfig && isFestivalUnlocked(state) && !isFestivalActive(state);
+    hasAutoConsecrateFaith =
+      autoplay?.civic?.consecrateFaith === true && isFaithUnlocked(state);
   }
 
   function prepare(state) {
+    const loopFestivalActive = isFestivalActive(state);
+    const loopDevotionTier = getDevotionTier(state).tier;
+    if (!structureDirty && (loopFestivalActive !== festivalActive || loopDevotionTier !== devotionTier)) {
+      structureDirty = true;
+    }
+
     if (structureDirty) {
       caps = getResourceCaps(state);
       multipliers = getResourceMultipliers(state);
       craftMultiplier = hasEnabledRecipes ? getCraftMultiplier(state) : 1;
+      festivalActive = loopFestivalActive;
+      devotionTier = loopDevotionTier;
 
       buildingCosts = {};
       for (let i = 0; i < BUILDING_IDS.length; i += 1) {
@@ -226,8 +293,34 @@ export function createStepCache(autoplay) {
 
       resourceGatedUnlockMask = computeResourceGatedUnlockMask(state);
 
+      if (hasEnabledRecipes || (hasAutoFestivalConfig && isFestivalUnlocked(state))) {
+        unlockReserves = getAutoplayUnlockReserves(state, caps);
+      } else {
+        unlockReserves = null;
+      }
+
       if (hasEnabledRecipes) {
         reserves = getAutoplayRecipeInputReserves(state, caps, { buildingCosts });
+      } else {
+        reserves = null;
+      }
+
+      if (hasAutoFestivalConfig && isFestivalUnlocked(state)) {
+        festivalThreshold = getAutoplayFestivalThresholdCost(state, caps, unlockReserves, {
+          buildingCosts,
+        });
+      } else {
+        festivalThreshold = null;
+      }
+
+      if (hasEnabledRecipes) {
+        recipeReserves = applyPendingFestivalReserve(
+          state,
+          autoplay,
+          caps,
+          reserves,
+          festivalThreshold,
+        );
         recipeInputs = {};
         recipeOutputs = {};
         const craftDerived = { craftMultiplier };
@@ -236,9 +329,18 @@ export function createStepCache(autoplay) {
           recipeInputs[rId] = getRecipeInputs(state, rId);
           recipeOutputs[rId] = getRecipeOutputs(state, rId, craftDerived);
         }
-        recipeThresholds = buildRecipeThresholds(caps, reserves, recipeInputs);
+        craftedDemandMask = computeCraftedDemandMask(state, reserves);
+        recipeThresholds = buildRecipeThresholds(
+          state,
+          caps,
+          recipeReserves,
+          unlockReserves,
+          recipeInputs,
+          reserves,
+        );
       } else {
-        reserves = null;
+        craftedDemandMask = 0;
+        recipeReserves = null;
         recipeInputs = null;
         recipeOutputs = null;
         recipeThresholds = null;
@@ -247,25 +349,68 @@ export function createStepCache(autoplay) {
       rebuildAutoplayLists(state);
 
       baseRates = null;
+      seasonKey = null;
       jobsBalanced = false;
       negativeRateBlocked = {};
       prevStepRates = null;
       structureDirty = false;
-    } else if (hasEnabledRecipes) {
+    } else if (hasEnabledRecipes || hasAutoFestival) {
       const nextMask = computeResourceGatedUnlockMask(state);
+      const nextDemandMask = hasEnabledRecipes ? computeCraftedDemandMask(state, reserves) : 0;
       if (nextMask !== resourceGatedUnlockMask) {
         resourceGatedUnlockMask = nextMask;
-        reserves = getAutoplayRecipeInputReserves(state, caps, { buildingCosts });
-        recipeThresholds = buildRecipeThresholds(caps, reserves, recipeInputs);
+        unlockReserves = getAutoplayUnlockReserves(state, caps);
+        if (hasEnabledRecipes) {
+          reserves = getAutoplayRecipeInputReserves(state, caps, { buildingCosts });
+        }
+        if (hasAutoFestivalConfig && isFestivalUnlocked(state)) {
+          festivalThreshold = getAutoplayFestivalThresholdCost(state, caps, unlockReserves, {
+            buildingCosts,
+          });
+        }
+        if (hasEnabledRecipes) {
+          recipeReserves = applyPendingFestivalReserve(
+            state,
+            autoplay,
+            caps,
+            reserves,
+            festivalThreshold,
+          );
+          craftedDemandMask = computeCraftedDemandMask(state, reserves);
+          recipeThresholds = buildRecipeThresholds(
+            state,
+            caps,
+            recipeReserves,
+            unlockReserves,
+            recipeInputs,
+            reserves,
+          );
+        }
+      } else if (hasEnabledRecipes && nextDemandMask !== craftedDemandMask) {
+        craftedDemandMask = nextDemandMask;
+        recipeThresholds = buildRecipeThresholds(
+          state,
+          caps,
+          recipeReserves,
+          unlockReserves,
+          recipeInputs,
+          reserves,
+        );
       }
     }
 
     const loopLuxuryMask = getActiveLuxuryMask(state);
-    if (baseRates === null || loopLuxuryMask !== luxuryMask) {
+    const loopSeasonKey =
+      state.technologies?.calendar === true ? Math.floor(state.tick / TICKS_PER_SEASON) : -1;
+    if (baseRates === null || loopLuxuryMask !== luxuryMask || loopSeasonKey !== seasonKey) {
       luxuryMask = loopLuxuryMask;
+      seasonKey = loopSeasonKey;
+      seasonalFoodMultiplier =
+        loopSeasonKey >= 0 ? getSeasonalFoodContext(state).foodMultiplier : 1;
       baseRates = getBaseResourceRates(state, {
         multipliers,
         buildingProd,
+        seasonalFoodMultiplier,
       });
       jobsBalanced = false;
       negativeRateBlocked = {};
@@ -278,6 +423,7 @@ export function createStepCache(autoplay) {
           multipliers,
           baseRates,
           buildingProd,
+          seasonalFoodMultiplier,
         })
       : baseRates;
     if (prevStepRates !== null && !ratesMatch(prevStepRates, stepRates)) {
@@ -291,7 +437,13 @@ export function createStepCache(autoplay) {
       baseRates,
       rates: stepRates,
       reserves,
+      unlockReserves,
+      recipeReserves,
+      festivalThreshold,
       craftMultiplier,
+      seasonalFoodMultiplier,
+      festivalActive,
+      devotionTier,
       buildingCosts,
       buildingProd,
       recipeInputs,
@@ -302,11 +454,14 @@ export function createStepCache(autoplay) {
       anyActiveToggleable,
       pendingAutoTechs,
       pendingAutoUpgrades,
+      pendingAutoDoctrines,
       enabledAutoBuildings,
       enabledAutoRecipes,
       enabledAutoExpeditions,
       hasAutoJobs,
       hasAutoActiveBuildings,
+      hasAutoFestival,
+      hasAutoConsecrateFaith,
     };
   }
 
@@ -320,8 +475,32 @@ export function createStepCache(autoplay) {
 
   function refreshCaps(state) {
     caps = getResourceCaps(state);
+    if (hasEnabledRecipes || (hasAutoFestivalConfig && isFestivalUnlocked(state))) {
+      unlockReserves = getAutoplayUnlockReserves(state, caps);
+    }
+    if (hasAutoFestivalConfig && isFestivalUnlocked(state)) {
+      festivalThreshold = getAutoplayFestivalThresholdCost(state, caps, unlockReserves, {
+        buildingCosts,
+      });
+    }
     if (hasEnabledRecipes) {
-      recipeThresholds = buildRecipeThresholds(caps, reserves, recipeInputs);
+      reserves = getAutoplayRecipeInputReserves(state, caps, { buildingCosts });
+      recipeReserves = applyPendingFestivalReserve(
+        state,
+        autoplay,
+        caps,
+        reserves,
+        festivalThreshold,
+      );
+      craftedDemandMask = computeCraftedDemandMask(state, reserves);
+      recipeThresholds = buildRecipeThresholds(
+        state,
+        caps,
+        recipeReserves,
+        unlockReserves,
+        recipeInputs,
+        reserves,
+      );
     }
   }
 
