@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  TICKS_PER_GAME_DAY,
+  TICKS_PER_SEASON,
+} from '../src/engine/definitions.js';
+import {
   ACTIVITY_FILTER_OPTIONS,
   MAX_ACTIVITY_LOG_ENTRIES,
   appendActivityEvents,
@@ -25,7 +29,7 @@ test('appendActivityEvents formats all 5 event types with compact game dates and
   const logs = new Map();
   const snapshot = {
     activeTimelineId: 'timeline-1',
-    timelines: [{ id: 'timeline-1', state: { tick: 40 } }],
+    timelines: [{ id: 'timeline-1', state: { tick: TICKS_PER_GAME_DAY } }],
   };
 
   const changed = appendActivityEvents(
@@ -94,12 +98,12 @@ test('appendActivityEvents coalesces consecutive matching events and respects no
       { type: 'RECIPE_CRAFTED', recipeId: 'refineFood', source: 'autoplay', timelineId: 't1' },
       { type: 'RECIPE_CRAFTED', recipeId: 'refineFood', source: 'autoplay', timelineId: 't1' },
     ],
-    { timelines: [{ id: 't1', state: { tick: 100 } }] },
+    { timelines: [{ id: 't1', state: { tick: 2 * TICKS_PER_GAME_DAY } }] },
   );
   appendActivityEvents(
     logs,
     [{ type: 'RECIPE_CRAFTED', recipeId: 'refineFood', source: 'autoplay', timelineId: 't1' }],
-    { timelines: [{ id: 't1', state: { tick: 120 } }] },
+    { timelines: [{ id: 't1', state: { tick: 3 * TICKS_PER_GAME_DAY } }] },
   );
 
   assert.equal(logs.get('t1').length, 1);
@@ -110,7 +114,7 @@ test('appendActivityEvents coalesces consecutive matching events and respects no
   appendActivityEvents(
     logs,
     [{ type: 'RECIPE_CRAFTED', recipeId: 'refineFood', source: 'player', timelineId: 't1' }],
-    { timelines: [{ id: 't1', state: { tick: 125 } }] },
+    { timelines: [{ id: 't1', state: { tick: 3 * TICKS_PER_GAME_DAY + 2 } }] },
   );
   assert.equal(logs.get('t1').length, 2);
 
@@ -121,7 +125,7 @@ test('appendActivityEvents coalesces consecutive matching events and respects no
       { type: 'BUILDING_PURCHASED', buildingId: 'gardenPlot', count: 1, source: 'autoplay', timelineId: 't1' },
       { type: 'BUILDING_PURCHASED', buildingId: 'gardenPlot', count: 2, source: 'autoplay', timelineId: 't1' },
     ],
-    { timelines: [{ id: 't1', state: { tick: 140 } }] },
+    { timelines: [{ id: 't1', state: { tick: 3 * TICKS_PER_GAME_DAY + 5 } }] },
   );
   assert.equal(formatActivityEntry(logs.get('t1')[0]).message, 'Built Garden Plot ×2 (#2)');
 
@@ -133,18 +137,23 @@ test('appendActivityEvents coalesces consecutive matching events and respects no
       { type: 'JOB_ASSIGNED', jobId: 'woodcutter', delta: 2, assigned: 3, source: 'player', timelineId: 't1' },
       { type: 'JOB_ASSIGNED', jobId: 'woodcutter', delta: -1, assigned: 2, source: 'player', timelineId: 't1' },
     ],
-    { timelines: [{ id: 't1', state: { tick: 160 } }] },
+    { timelines: [{ id: 't1', state: { tick: 4 * TICKS_PER_GAME_DAY } }] },
   );
   assert.equal(formatActivityEntry(logs.get('t1')[0]).message, 'Woodcutter −1 (2)');
   assert.equal(formatActivityEntry(logs.get('t1')[1]).message, 'Woodcutter +3 (3)');
 
-  // Interleaved event breaks coalescing for subsequent identical events
+  // Interleaved event breaks coalescing for subsequent identical events; bulk expeditions accumulate count
   appendActivityEvents(
     logs,
-    [{ type: 'RECIPE_CRAFTED', recipeId: 'refineFood', source: 'autoplay', timelineId: 't1' }],
-    { timelines: [{ id: 't1', state: { tick: 180 } }] },
+    [
+      { type: 'RECIPE_CRAFTED', recipeId: 'refineFood', source: 'autoplay', timelineId: 't1' },
+      { type: 'EXPEDITION_LAUNCHED', expeditionId: 'sendHunters', count: 4, source: 'autoplay', timelineId: 't1' },
+      { type: 'EXPEDITION_LAUNCHED', expeditionId: 'sendHunters', count: 2, source: 'autoplay', timelineId: 't1' },
+    ],
+    { timelines: [{ id: 't1', state: { tick: 4 * TICKS_PER_GAME_DAY + 5 } }] },
   );
-  assert.equal(formatActivityEntry(logs.get('t1')[0]).message, 'Refine Food');
+  assert.equal(formatActivityEntry(logs.get('t1')[0]).message, 'Send Hunters ×6');
+  assert.equal(formatActivityEntry(logs.get('t1')[1]).message, 'Refine Food');
 });
 
 test('appendActivityEvents caps logs at MAX_ACTIVITY_LOG_ENTRIES, isolates timelines, and filters by source', () => {
@@ -173,7 +182,7 @@ test('appendActivityEvents caps logs at MAX_ACTIVITY_LOG_ENTRIES, isolates timel
   const changed = appendActivityEvents(logs, events, {
     timelines: [
       { id: 't1', state: { tick: 200 } },
-      { id: 't2', state: { tick: 3600 } },
+      { id: 't2', state: { tick: TICKS_PER_SEASON } },
     ],
   });
 
@@ -216,7 +225,7 @@ test('appendActivityEvents formats and coalesces BUILDING_TOGGLED across normal 
 
 test('appendActivityEvents formats UPGRADE_PURCHASED without coalescing and accumulates bulk RECIPE_CRAFTED counts', () => {
   const logs = new Map();
-  const snapshot = { timelines: [{ id: 't1', state: { tick: 320 } }] };
+  const snapshot = { timelines: [{ id: 't1', state: { tick: 8 * TICKS_PER_GAME_DAY } }] };
 
   appendActivityEvents(
     logs,

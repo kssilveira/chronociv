@@ -20,8 +20,10 @@ import {
   RESOURCES,
   SETTLER_FOOD_UPKEEP_PER_SECOND,
   TECHNOLOGIES,
+  TICKS_PER_GAME_DAY,
   TICKS_PER_SEASON,
   TICKS_PER_SECOND,
+  TICKS_PER_YEAR,
   UPGRADES,
 } from '../src/engine/definitions.js';
 import {
@@ -225,9 +227,10 @@ test('BUY_BUILDING succeeds from initial state and is rejected when unaffordable
   const initial = createInitialState();
   const bought = tick(initial, [{ type: 'BUY_BUILDING', buildingId: 'gardenPlot' }]);
 
+  const gardenTickFood = Number((0.8 / TICKS_PER_SECOND).toFixed(4));
   assert.equal(bought.state.buildings.gardenPlot, 1);
-  // 12 paid, then 1 tick of production from 1 Garden Plot (+0.04)
-  assert.equal(bought.state.resources.food, 0.04);
+  // 12 paid, then 1 tick of production from 1 Garden Plot
+  assert.equal(bought.state.resources.food, gardenTickFood);
   assert.deepEqual(bought.events, [
     {
       type: 'BUILDING_PURCHASED',
@@ -238,14 +241,14 @@ test('BUY_BUILDING succeeds from initial state and is rejected when unaffordable
     },
   ]);
 
-  // Second Garden Plot costs 14, only 0.04 available
+  // Second Garden Plot costs 14
   const rejected = tick(bought.state, [{ type: 'BUY_BUILDING', buildingId: 'gardenPlot' }]);
   assert.equal(rejected.state.buildings.gardenPlot, 1);
-  assert.equal(rejected.state.resources.food, 0.08);
+  assert.equal(rejected.state.resources.food, Number((gardenTickFood * 2).toFixed(4)));
   assert.deepEqual(rejected.events, []);
 });
 
-test('gardenPlot generates 0.04 food/tick (0.8/sec over 20 ticks) and clamps at cap', () => {
+test('gardenPlot generates 0.8/sec across TICKS_PER_SECOND ticks and clamps at cap', () => {
   let state = {
     ...createInitialState(),
     resources: { food: 0, wood: 0 },
@@ -306,7 +309,7 @@ test('gardenPlot generates 0.04 food/tick (0.8/sec over 20 ticks) and clamps at 
   });
 
   state = tick(state).state;
-  assert.equal(state.resources.food, 0.04);
+  assert.equal(state.resources.food, Number((0.8 / TICKS_PER_SECOND).toFixed(4)));
 
   for (let i = 1; i < TICKS_PER_SECOND; i += 1) {
     state = tick(state).state;
@@ -323,23 +326,26 @@ test('gardenPlot generates 0.04 food/tick (0.8/sec over 20 ticks) and clamps at 
   assert.equal(cappedState.resources.food, 1000);
 });
 
-test('350 ticks of 1 Garden Plot yields 14.0 food and permits buying the 2nd Garden Plot cleanly', () => {
+test('enough ticks of 1 Garden Plot yield >= 14.0 food and permit buying the 2nd Garden Plot cleanly', () => {
   let state = {
     ...createInitialState(),
     resources: { food: 0 },
     buildings: { gardenPlot: 1 },
   };
 
-  for (let i = 0; i < 350; i += 1) {
+  const perTick = 0.8 / TICKS_PER_SECOND;
+  const ticksNeeded = Math.ceil(14 / perTick);
+  for (let i = 0; i < ticksNeeded; i += 1) {
     state = tick(state).state;
   }
 
-  assert.equal(state.resources.food, 14);
+  const expectedBeforeBuy = Number((ticksNeeded * perTick).toFixed(4));
+  assert.equal(state.resources.food, expectedBeforeBuy);
   assert.equal(canAfford(state, getBuildingCost('gardenPlot', 1)), true);
 
   const purchase = tick(state, [{ type: 'BUY_BUILDING', buildingId: 'gardenPlot' }]);
   assert.equal(purchase.state.buildings.gardenPlot, 2);
-  assert.equal(purchase.state.resources.food, 0.08);
+  assert.equal(purchase.state.resources.food, Number((expectedBeforeBuy - 14 + 2 * perTick).toFixed(4)));
   assert.deepEqual(purchase.events, [
     {
       type: 'BUILDING_PURCHASED',
@@ -609,15 +615,15 @@ test('getGameClock derives deterministic calendar dates, season rollovers, and e
     dayOfYear: 1,
   });
 
-  // 40 ticks = 2 seconds = 1 game day (tick 39 is still Day 1, tick 40 is Day 2)
-  assert.equal(getGameClock({ tick: 39 }).dayOfSeason, 1);
-  assert.equal(getGameClock({ tick: 40 }).dayOfSeason, 2);
-  assert.equal(getGameClock({ tick: 40 }).elapsedSeconds, 2);
+  // TICKS_PER_GAME_DAY = 2 seconds = 1 game day
+  assert.equal(getGameClock({ tick: TICKS_PER_GAME_DAY - 1 }).dayOfSeason, 1);
+  assert.equal(getGameClock({ tick: TICKS_PER_GAME_DAY }).dayOfSeason, 2);
+  assert.equal(getGameClock({ tick: TICKS_PER_GAME_DAY }).elapsedSeconds, 2);
 
-  // Season rollovers (90 days/season * 40 ticks/day = 3600 ticks/season)
-  assert.deepEqual(getGameClock({ tick: 3599 }), {
-    tick: 3599,
-    elapsedSeconds: 3599 / 20,
+  // Season rollovers (90 days/season)
+  assert.deepEqual(getGameClock({ tick: TICKS_PER_SEASON - 1 }), {
+    tick: TICKS_PER_SEASON - 1,
+    elapsedSeconds: (TICKS_PER_SEASON - 1) / TICKS_PER_SECOND,
     totalDays: 89,
     year: 1,
     seasonId: 'spring',
@@ -627,9 +633,9 @@ test('getGameClock derives deterministic calendar dates, season rollovers, and e
     dayOfYear: 90,
   });
 
-  assert.deepEqual(getGameClock({ tick: 3600 }), {
-    tick: 3600,
-    elapsedSeconds: 180,
+  assert.deepEqual(getGameClock({ tick: TICKS_PER_SEASON }), {
+    tick: TICKS_PER_SEASON,
+    elapsedSeconds: TICKS_PER_SEASON / TICKS_PER_SECOND,
     totalDays: 90,
     year: 1,
     seasonId: 'summer',
@@ -639,13 +645,13 @@ test('getGameClock derives deterministic calendar dates, season rollovers, and e
     dayOfYear: 91,
   });
 
-  assert.equal(getGameClock({ tick: 7200 }).seasonId, 'autumn');
-  assert.equal(getGameClock({ tick: 10800 }).seasonId, 'winter');
+  assert.equal(getGameClock({ tick: 2 * TICKS_PER_SEASON }).seasonId, 'autumn');
+  assert.equal(getGameClock({ tick: 3 * TICKS_PER_SEASON }).seasonId, 'winter');
 
-  // Year rollover (360 days * 40 ticks/day = 14400 ticks/year)
-  assert.deepEqual(getGameClock({ tick: 14400 }), {
-    tick: 14400,
-    elapsedSeconds: 720,
+  // Year rollover (360 days/year)
+  assert.deepEqual(getGameClock({ tick: TICKS_PER_YEAR }), {
+    tick: TICKS_PER_YEAR,
+    elapsedSeconds: TICKS_PER_YEAR / TICKS_PER_SECOND,
     totalDays: 360,
     year: 2,
     seasonId: 'spring',
@@ -1012,7 +1018,7 @@ test('HOLD_FESTIVAL requires Drama, consumes Festival cost, boosts morale, and e
   ]);
   assert.equal(started.state.buffs.festivalUntilTick, FESTIVAL_DURATION_TICKS);
   // Amphitheatre produces culture on the same tick HOLD_FESTIVAL executes
-  const tickCultureGain = Number((getResourceRates(started.state).culture / 20).toFixed(4));
+  const tickCultureGain = Number((getResourceRates(started.state).culture / TICKS_PER_SECOND).toFixed(4));
   assert.equal(
     Number((started.state.resources.culture - tickCultureGain).toFixed(4)),
     1000 - FESTIVAL_COST.culture,

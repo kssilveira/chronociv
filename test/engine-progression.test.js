@@ -100,8 +100,9 @@ test('CRAFT_RECIPE refineFood requires 1 Garden Plot, converts 100 food to 1 woo
   assert.equal(isRecipeUnlocked(unlockedPoor, 'refineFood'), true);
   assert.equal(canCraftRecipe(unlockedPoor, 'refineFood'), false);
 
+  const foodTick = Number((0.8 / TICKS_PER_SECOND).toFixed(4));
   const rejectedPoor = tick(unlockedPoor, [{ type: 'CRAFT_RECIPE', recipeId: 'refineFood' }]);
-  assert.equal(rejectedPoor.state.resources.food, 12.04);
+  assert.equal(rejectedPoor.state.resources.food, Number((12 + foodTick).toFixed(4)));
   assert.equal(rejectedPoor.state.resources.wood, 0);
   assert.deepEqual(rejectedPoor.events, []);
 
@@ -111,7 +112,7 @@ test('CRAFT_RECIPE refineFood requires 1 Garden Plot, converts 100 food to 1 woo
   };
   assert.equal(canCraftRecipe(readyState, 'refineFood'), true);
   const crafted = tick(readyState, [{ type: 'CRAFT_RECIPE', recipeId: 'refineFood' }]);
-  assert.equal(crafted.state.resources.food, 5.04);
+  assert.equal(crafted.state.resources.food, Number((5 + foodTick).toFixed(4)));
   assert.equal(crafted.state.resources.wood, 1);
   assert.deepEqual(crafted.events, [
     {
@@ -130,7 +131,7 @@ test('CRAFT_RECIPE refineFood requires 1 Garden Plot, converts 100 food to 1 woo
   assert.equal(hasRecipeOutputRoom(fullWoodState, 'refineFood'), false);
   assert.equal(canCraftRecipe(fullWoodState, 'refineFood'), false);
   const rejectedFull = tick(fullWoodState, [{ type: 'CRAFT_RECIPE', recipeId: 'refineFood' }]);
-  assert.equal(rejectedFull.state.resources.food, 250.04);
+  assert.equal(rejectedFull.state.resources.food, Number((250 + foodTick).toFixed(4)));
   assert.equal(rejectedFull.state.resources.wood, RESOURCES.wood.baseCap);
   assert.deepEqual(rejectedFull.events, []);
 });
@@ -201,15 +202,16 @@ test('Hut scales 5 * 2^n up to max 6, adds 2 immediate settlers, and applies foo
   assert.equal(getAssignedWorkers(boughtHut.state), 0);
   assert.equal(getIdleSettlers(boughtHut.state), 2);
 
-  // 2 settlers consume 2 * 0.6 = 1.2 food/s (0.06/tick)
+  // 2 settlers consume 2 * 0.6 = 1.2 food/s
   const rates = getResourceRates(boughtHut.state);
   assert.equal(rates.food, -(2 * SETTLER_FOOD_UPKEEP_PER_SECOND));
-  assert.equal(boughtHut.state.resources.food, 1.14);
-  assert.equal(getTimeToEmptySeconds(boughtHut.state, 'food'), 1.14 / 1.2);
+  const afterOneTickFood = Number((1.2 - 1.2 / TICKS_PER_SECOND).toFixed(4));
+  assert.equal(boughtHut.state.resources.food, afterOneTickFood);
+  assert.equal(getTimeToEmptySeconds(boughtHut.state, 'food'), afterOneTickFood / 1.2);
 
   // Depletes cleanly to 0 without going negative
   let starving = boughtHut.state;
-  for (let i = 0; i < 25; i += 1) {
+  for (let i = 0; i < TICKS_PER_SECOND + 5; i += 1) {
     starving = tick(starving).state;
   }
   assert.equal(starving.resources.food, 0);
@@ -238,11 +240,11 @@ test('ASSIGN_JOB assigns and unassigns Woodcutters within bounds and produces wo
     },
   ]);
 
-  // 2 woodcutters * 0.2/s = 0.4 wood/s (0.02/tick); 2 gardenPlots (1.6) - 2 settlers (1.2) = +0.4 food/s
+  // 2 woodcutters * 0.2/s = 0.4 wood/s; 2 gardenPlots (1.6) - 2 settlers (1.2) = +0.4 food/s
   const rates = getResourceRates(step1.state);
   assert.equal(rates.wood, 2 * JOBS.woodcutter.productionPerSecond.wood);
   assert.equal(rates.food, 0.4);
-  assert.equal(step1.state.resources.wood, 0.02);
+  assert.equal(step1.state.resources.wood, Number((0.4 / TICKS_PER_SECOND).toFixed(4)));
 
   // Unassign 1 woodcutter
   const step2 = tick(step1.state, [{ type: 'ASSIGN_JOB', jobId: 'woodcutter', delta: -1 }]);
@@ -284,7 +286,7 @@ test('Library scales 25 * 1.15^n up to max 15, raises Science cap dynamically on
   ]);
   assert.equal(sameTick.state.buildings.library, 1);
   assert.equal(sameTick.state.jobs.scholar, 1);
-  assert.equal(sameTick.state.resources.science, 0.022); // 0.4 * 1.1 / 20
+  assert.equal(sameTick.state.resources.science, Number((0.4 * 1.1 / TICKS_PER_SECOND).toFixed(4)));
   assert.ok(getTimeToCapSeconds(sameTick.state, 'science') > 0);
 });
 
@@ -558,8 +560,8 @@ test('Hunter requires Archery, produces 0.5 Stamina/s, and scales with morale', 
   const assigned = tick(postTech, [{ type: 'ASSIGN_JOB', jobId: 'hunter', delta: 2 }]);
   assert.equal(assigned.state.jobs.hunter, 2);
   assert.equal(getResourceRates(assigned.state).stamina, 2 * JOBS.hunter.productionPerSecond.stamina);
-  // 2 hunters * 0.5/s = 1.0/s -> 0.05 per tick
-  assert.equal(assigned.state.resources.stamina, 0.05);
+  // 2 hunters * 0.5/s = 1.0/s
+  assert.equal(assigned.state.resources.stamina, Number((1.0 / TICKS_PER_SECOND).toFixed(4)));
 
   const boosted = {
     ...assigned.state,
@@ -698,7 +700,7 @@ test('Mine scales 100 * 1.15^n, acts as a pure +20% minerals multiplier, unlocks
   assert.equal(getResourceRates(withMinerAndTwoMines).minerals, 0.84);
 
   const stepped = tick(withMinerAndTwoMines);
-  assert.equal(stepped.state.resources.minerals, 0.042);
+  assert.equal(stepped.state.resources.minerals, Number((0.84 / TICKS_PER_SECOND).toFixed(4)));
 });
 
 test('Metal Working requires Mining + 800 Science, unlocks Smelter and Iron, and Barn adds +50 Iron cap', () => {
@@ -779,10 +781,10 @@ test('SET_BUILDING_ACTIVE toggles Smelters within 0..owned and converts Wood + M
       source: 'player',
     },
   ]);
-  // 2 active smelters: -0.2 wood/s (-0.01/tick), -0.4 minerals/s (-0.02/tick), +0.1 iron/s (+0.005/tick)
-  assert.equal(turnedOn.state.resources.wood, 49.99);
-  assert.equal(turnedOn.state.resources.minerals, 49.98);
-  assert.equal(turnedOn.state.resources.iron, 0.005);
+  // 2 active smelters: -0.2 wood/s, -0.4 minerals/s, +0.1 iron/s
+  assert.equal(turnedOn.state.resources.wood, Number((50 - 0.2 / TICKS_PER_SECOND).toFixed(4)));
+  assert.equal(turnedOn.state.resources.minerals, Number((50 - 0.4 / TICKS_PER_SECOND).toFixed(4)));
+  assert.equal(turnedOn.state.resources.iron, Number((0.1 / TICKS_PER_SECOND).toFixed(4)));
 
   const rates = getResourceRates(turnedOn.state);
   assert.equal(rates.wood, -0.2);
@@ -850,9 +852,9 @@ test('Smelter pauses at Iron storage cap without turning off and resumes when ca
   assert.equal(hasBuildingOutputRoom(withBarn, 'smelter'), true);
   const resumed = tick(withBarn);
   assert.equal(resumed.state.activeBuildings.smelter, 2);
-  assert.equal(resumed.state.resources.wood, 49.99);
-  assert.equal(resumed.state.resources.minerals, 49.98);
-  assert.equal(resumed.state.resources.iron, 50.005);
+  assert.equal(resumed.state.resources.wood, Number((50 - 0.2 / TICKS_PER_SECOND).toFixed(4)));
+  assert.equal(resumed.state.resources.minerals, Number((50 - 0.4 / TICKS_PER_SECOND).toFixed(4)));
+  assert.equal(resumed.state.resources.iron, Number((50 + 0.1 / TICKS_PER_SECOND).toFixed(4)));
 });
 
 test('manual Smelter starvation permanently shuts off only excess units and drops to 0 with no inflow', () => {
@@ -1342,10 +1344,10 @@ test('Workshop unlocks at Agriculture, scales 100 * 1.15^n wood, and boosts all 
     { type: 'CRAFT_RECIPE', recipeId: 'craftBeam' },
     { type: 'CRAFT_RECIPE', recipeId: 'refineFood' },
   ]);
-  // craftBeam spends 100 wood (making room) -> 1.18 beam; refineFood then yields 1.18 wood; gardenPlot -> +0.04 food
+  // craftBeam spends 100 wood (making room) -> 1.18 beam; refineFood then yields 1.18 wood; gardenPlot -> +0.8/s food
   assert.equal(crafted.state.resources.wood, 101.18);
   assert.equal(crafted.state.resources.beam, 1.18);
-  assert.equal(crafted.state.resources.food, 100.04);
+  assert.equal(crafted.state.resources.food, Number((100 + 0.8 / TICKS_PER_SECOND).toFixed(4)));
   assert.equal('count' in crafted.events[0], false);
   assert.deepEqual(crafted.events[0].outputs, { beam: 1.18 });
   assert.deepEqual(crafted.events[1].outputs, { wood: 1.18 });
@@ -1430,7 +1432,7 @@ test('Workshop crafting recipes unlock properly and support bulk crafting capped
     { type: 'CRAFT_RECIPE', recipeId: 'refineFood', count: Number.MAX_SAFE_INTEGER },
   ]);
   assert.equal(refined.state.resources.wood, 1200);
-  assert.equal(refined.state.resources.food, 700.04); // spent 300 food + 0.04 tick from gardenPlot
+  assert.equal(refined.state.resources.food, Number((700 + 0.8 / TICKS_PER_SECOND).toFixed(4))); // spent 300 food + 1 tick from gardenPlot
   assert.equal(refined.events[0].count, 3);
 
   // Chain scaffold & megalith recipes

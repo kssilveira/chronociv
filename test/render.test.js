@@ -1,6 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import {
+  FESTIVAL_DURATION_TICKS,
+  TICKS_PER_GAME_DAY,
+  TICKS_PER_SEASON,
+  TICKS_PER_SECOND,
+} from '../src/engine/definitions.js';
 import { createDefaultAutoplay, createInitialState } from '../src/engine/simulation.js';
 import { mountUI } from '../src/ui/render.js';
 
@@ -2065,7 +2071,7 @@ test('timeline clock and tab clock readouts track game date, elapsed time, and s
 
   const s1 = createInitialState();
   const s2 = createInitialState();
-  s2.tick = 3600; // 180s = 3m 00s -> Year 1 · Summer 1
+  s2.tick = TICKS_PER_SEASON; // 180s = 3m 00s -> Year 1 · Summer 1
 
   const timelines = [
     { id: 't1', name: 'Slow 1x', state: s1, autoplay: createDefaultAutoplay(), speed: 1 },
@@ -2090,8 +2096,8 @@ test('timeline clock and tab clock readouts track game date, elapsed time, and s
   assert.equal(tabClocks[0].textContent, 'Y1 · Spr 1 · 0s');
   assert.equal(tabClocks[1].textContent, 'Y1 · Sum 1 · 3m 00s');
 
-  // Advance t1 by 185s (3700 ticks -> Year 1 · Summer 3) and switch to t2
-  s1.tick = 3700;
+  // Advance t1 by 185s (92.5 days -> Year 1 · Summer 3) and switch to t2
+  s1.tick = TICKS_PER_SEASON + 2 * TICKS_PER_GAME_DAY + Math.round(TICKS_PER_SECOND);
   ui.update({ version: 1, activeTimelineId: 't2', nextNumber: 3, timelines });
 
   assert.equal(clockDateEl.textContent, 'Y1 · Sum 1');
@@ -2116,9 +2122,9 @@ test('activity log panel records coalesced per-timeline events, filters All/Auto
   });
 
   const s1 = createInitialState();
-  s1.tick = 40; // Y1 · Spr 2
+  s1.tick = TICKS_PER_GAME_DAY; // Y1 · Spr 2
   const s2 = createInitialState();
-  s2.tick = 3600; // Y1 · Sum 1
+  s2.tick = TICKS_PER_SEASON; // Y1 · Sum 1
 
   const timelines = [
     { id: 't1', name: 'T1', state: s1, autoplay: createDefaultAutoplay(), speed: 1 },
@@ -3680,7 +3686,7 @@ test('Wave 1 domain tabs, persistent Resources sidebar, season/weather/festival 
   assert.deepEqual(calls.autoFestival, [true]);
 
   // Activate Festival and confirm clock pill shows and button disables
-  state.buffs.festivalUntilTick = 7200;
+  state.buffs.festivalUntilTick = Math.floor(FESTIVAL_DURATION_TICKS / 2);
   renderNow();
   assert.equal(festivalPill.hidden, false);
   assert.ok(festivalPill.textContent.startsWith('Festival ·'));

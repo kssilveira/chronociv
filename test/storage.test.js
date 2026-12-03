@@ -1767,7 +1767,7 @@ test('Wave 1 storage migration initializes faith, buffs, doctrines, civic, and a
   assert.equal(unlockedWave1.faith.devotion, 1500);
   assert.equal(unlockedWave1.faith.tenets.solarChant, true);
   assert.equal(unlockedWave1.faith.tenets.bogus, undefined);
-  assert.equal(unlockedWave1.buffs.festivalUntilTick, 12000);
+  assert.equal(unlockedWave1.buffs.festivalUntilTick, 500 + 3600);
 
   assert.equal(sanitizeWorkspaceTab('faith'), 'faith');
   assert.equal(sanitizeWorkspaceTab('bogus'), 'settlement');

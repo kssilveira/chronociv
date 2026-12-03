@@ -68,11 +68,11 @@ test('stepTick advances all parallel timelines simultaneously and isolates actio
   manager.createTimeline();
   assert.equal(manager.getActiveTimeline().id, 'timeline-2');
 
-  // Run 360 ticks while Timeline 2 is active:
-  // Timeline 1 should continue producing food and auto-buy its 2nd Garden Plot.
+  // Run enough ticks while Timeline 2 is active for Timeline 1 to auto-buy its 2nd Garden Plot.
   // Timeline 2 has no buildings and autoplay disabled, so it stays at 12 food and 0 plots.
   const allEvents = [];
-  for (let i = 1; i < 360; i += 1) {
+  const targetTicks = Math.ceil(14 / (0.8 / TICKS_PER_SECOND)) + 5;
+  for (let i = 1; i < targetTicks; i += 1) {
     const res = manager.stepTick();
     allEvents.push(...res.events);
   }
@@ -245,11 +245,11 @@ test('stepTick advances each timeline independently by its own speed multiplier'
 
   assert.equal(t1.state.tick, 10);
   assert.equal(t1.state.buildings.gardenPlot, 1);
-  assert.equal(t1.state.resources.food, 0.4);
+  assert.equal(t1.state.resources.food, Number((10 * (0.8 / TICKS_PER_SECOND)).toFixed(4)));
 
   assert.equal(t2.state.tick, 1);
   assert.equal(t2.state.buildings.gardenPlot, 1);
-  assert.equal(t2.state.resources.food, 0.04);
+  assert.equal(t2.state.resources.food, Number((0.8 / TICKS_PER_SECOND).toFixed(4)));
 });
 
 test('running a timeline at 10x for 36 base ticks matches 1x for 360 base ticks bit-for-bit', () => {
@@ -347,12 +347,13 @@ test('fastForward advances all timelines using each timeline speed and autoplay 
   manager.createTimeline(); // timeline-2 (active)
   manager.dispatch({ type: 'BUY_BUILDING', buildingId: 'gardenPlot' }, 'timeline-2');
   manager.setTimelineSpeed(100, 'timeline-2');
-  manager.stepTick(); // timeline-2 advances 100 ticks -> 1 plot, 4 food
+  manager.stepTick(); // timeline-2 advances 100 ticks -> 1 plot, 16 food
 
   const beforeT1Tick = manager.getSnapshot().timelines[0].state.tick;
   const beforeT2Tick = manager.getSnapshot().timelines[1].state.tick;
 
-  const res = manager.fastForward(60_000); // 60s = 1200 base ticks
+  const baseTicks60s = 60 * TICKS_PER_SECOND;
+  const res = manager.fastForward(60_000);
   assert.ok(res);
   assert.equal(res.report.elapsedMs, 60_000);
   assert.equal(res.report.elapsedSeconds, 60);
@@ -361,17 +362,17 @@ test('fastForward advances all timelines using each timeline speed and autoplay 
 
   const [r1, r2] = res.report.timelines;
   assert.equal(r1.speed, 1);
-  assert.equal(r1.ticksSimulated, 1200);
+  assert.equal(r1.ticksSimulated, baseTicks60s);
   assert.equal(r1.simulatedSeconds, 60);
   assert.ok(r1.buildings.gardenPlot >= 1);
-  assert.equal(res.snapshot.timelines[0].state.tick, beforeT1Tick + 1200);
+  assert.equal(res.snapshot.timelines[0].state.tick, beforeT1Tick + baseTicks60s);
 
   assert.equal(r2.speed, 100);
-  assert.equal(r2.ticksSimulated, 120_000);
+  assert.equal(r2.ticksSimulated, baseTicks60s * 100);
   assert.equal(r2.simulatedSeconds, 6000);
-  assert.equal(res.snapshot.timelines[1].state.tick, beforeT2Tick + 120_000);
+  assert.equal(res.snapshot.timelines[1].state.tick, beforeT2Tick + baseTicks60s * 100);
   assert.equal(res.snapshot.timelines[1].state.resources.food, 1000);
-  assert.equal(r2.resourceDeltas.food, 996);
+  assert.equal(r2.resourceDeltas.food, 1000 - Number((100 * (0.8 / TICKS_PER_SECOND)).toFixed(4)));
 
   assert.equal(manager.fastForward(0), null);
   assert.equal(manager.fastForward(-100), null);
@@ -453,15 +454,13 @@ test('stepTick at 100x stamps exact per-event tick numbers across multi-tick ste
   assert.ok(result.events.length >= 1);
   assert.equal(result.events[0].tick, 1);
 
+  // Step 2 crosses into ticks 101..200 where 3rd plot (ceil(17 / 0.32) ticks after plot 2) arrives
   const result2 = manager.stepTick();
   assert.equal(result2.snapshot.timelines[0].state.tick, 200);
-  // First 100 ticks don't buy 2nd plot; 2nd plot happens around tick 351 -> step 4
-  const res3 = manager.stepTick();
-  const res4 = manager.stepTick();
-  const all = [...result.events, ...result2.events, ...res3.events, ...res4.events];
-  const secondPlotEvent = all.find((ev) => ev.type === 'BUILDING_PURCHASED' && ev.count === 2);
-  assert.ok(secondPlotEvent);
-  assert.ok(secondPlotEvent.tick > 300 && secondPlotEvent.tick < 400);
+  const all = [...result.events, ...result2.events];
+  const thirdPlotEvent = all.find((ev) => ev.type === 'BUILDING_PURCHASED' && ev.count === 3);
+  assert.ok(thirdPlotEvent);
+  assert.ok(thirdPlotEvent.tick > 100 && thirdPlotEvent.tick < 200);
 });
 
 test('stepTicks matches repeated tick() bit-for-bit on late-game state with all autoplay enabled', () => {

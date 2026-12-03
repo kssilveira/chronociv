@@ -3,7 +3,7 @@
  * Pure data definitions with zero browser or runtime dependencies.
  */
 
-export const TICKS_PER_SECOND = 20;
+export const TICKS_PER_SECOND = 5;
 export const TICK_DURATION_MS = 1000 / TICKS_PER_SECOND;
 export const SECONDS_PER_GAME_DAY = 2;
 export const DAYS_PER_SEASON = 90;

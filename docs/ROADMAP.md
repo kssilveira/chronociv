@@ -13,7 +13,7 @@
 As defined in [`src/engine/definitions.js`](../src/engine/definitions.js), `chronociv` currently provides:
 
 - **Eras (4):** `era1` (`Dawn Camp`), `era2` (`Settled Craft`), `era3` (`Civic & Masonry`), `era4` (`Mechanized Age`).
-- **Calendar:** 4 cosmetic seasons (`Spring`, `Summer`, `Autumn`, `Winter`), `DAYS_PER_SEASON = 90` (`DAYS_PER_YEAR = 360`) at `SECONDS_PER_GAME_DAY = 2` and `TICKS_PER_SECOND = 20`.
+- **Calendar:** 4 seasons (`Spring`, `Summer`, `Autumn`, `Winter`), `DAYS_PER_SEASON = 90` (`DAYS_PER_YEAR = 360`) at `SECONDS_PER_GAME_DAY = 2` and `TICKS_PER_SECOND = 5` (`TICK_DURATION_MS = 200`).
 - **Resources (22):**
   - Core & extracted: `food`, `wood`, `minerals`, `iron`, `gold`, `coal`, `science`, `culture`, `stamina`
   - Luxuries & rare: `furs`, `ivory`, `whiteStags`
@@ -25,7 +25,7 @@ As defined in [`src/engine/definitions.js`](../src/engine/definitions.js), `chro
 - **Workshop Upgrades (19):** `foodEnrichment`, `mineralHoes`, `ironHoes`, `mineralAxe`, `ironAxe`, `expandedBarns`, `reinforcedBarns`, `compositeBow`, `bolas`, `huntingArmor`, `reinforcedSaw`, `goldOre`, `deepMining`, `coalFurnace`, `steelAxe`, `crossbow`, `steelArmor`, `reinforcedWarehouses`, `ironwoodHuts`.
 - **Expeditions (1):** `sendHunters`.
 - **Simulation, Runtime & UI:**
-  - Pure headless kernel (`src/engine/`): `tick()`, `stepTicks()`, `step-cache.js`, `autoplay.js`, and analytical/event-jumping `fastForward()` (`src/engine/fast-forward.js`).
+  - Pure headless kernel (`src/engine/`): `tick()`, `stepTicks()`, `step-cache.js`, `autoplay.js`, and event-driven + flow-through macro-step `fastForward()` (`src/engine/fast-forward.js`).
   - Multi-timeline runtime (`src/runtime/`): concurrent timelines (`manager.js`), `1×`–`100×` speed multipliers, Web Worker loop (`worker.js`, `worker-client.js`, `loop.js`), `localStorage` persistence (`storage.js`), and multi-tab guard (`tab-guard.js`).
   - Custom UI (`src/ui/`): in-place DOM updates (`render.js`, `action-card.js`, `dom.js`), ~10 Hz `requestAnimationFrame` gating (`frame-scheduler.js`), per-timeline coalesced `Activity Log` (`activity-log.js`, `activity-panel.js`), desktop/keyboard/touch tooltips (`tooltip.js`), offline catch-up banner (`offline-banner.js`), and PWA precaching (`sw.js`).
 
@@ -82,9 +82,9 @@ The 7 cross-wave architectural choices below are locked so all waves can proceed
 
 Every system below changes core engine, runtime, or UI assumptions. Designing them upfront prevents late-stage rewrites and preserves `chronociv`'s non-negotiable invariants:
 - **Zero `Date.now()` / `Math.random()`** inside `src/engine/`.
-- **Bit-for-bit parity** between `stepTicks()` and `fastForward()`.
+- **Deterministic bounded-tolerance parity** between `stepTicks()` and the unified event-driven + flow-through macro-step `fastForward()` (exact on linear segments, tight bounded tolerance on macro-steps).
 - **Long-horizon speed** (`365` game days at `100×` well under `5000ms` in `test/engine-fast-forward.test.js`).
-- **Piecewise-constant rates** between discrete state/threshold transitions.
+- **Piecewise-constant rates** between discrete state/threshold transitions (or smooth duty-cycle averaging in macro-steps).
 - **`Auto all` 0-reset reachability** across 100% of implemented in-run content from `createInitialState()`.
 - **Zero reset-gated content or caps** (Reset grants only speed/QoL acceleration and cosmetics).
 
@@ -104,9 +104,9 @@ Every system below changes core engine, runtime, or UI assumptions. Designing th
 - **Fast-Forward Constraint:** Add **next season boundary** and **next buff expiry tick** to `getTicksUntilNextEvent()` in `src/engine/fast-forward.js`. Because multipliers stay constant within each season/buff window, `advanceResourcesLinear()` stays $O(1)$ per segment.
 
 ### A3. Pure Deterministic Cadence Policy *(Settled — Waves 1–4)*
-- **Problem:** `src/engine/` forbids `Math.random()`. Naive PRNG calls on ticks, crafts, or trades would break linear rate assumptions and destroy `fastForward()` Case I/II multi-jump performance.
+- **Problem:** `src/engine/` forbids `Math.random()`. Naive PRNG calls on ticks, crafts, or trades would break deterministic macro-step flow assumptions in `fastForward()`.
 - **Locked Policy:**
-  - **All repeatable actions (trades, hunts, sky observations):** Use **pure deterministic expected yields, fixed-cadence intervals, or deterministic pity counters** so `fastForward()` Case I/II multi-jump remains exact and analytical.
+  - **All repeatable actions (trades, hunts, sky observations):** Use **pure deterministic expected yields, fixed-cadence intervals, or deterministic pity counters** so `fastForward()` macro-step flow propagation remains accurate and deterministic.
   - **Seasonal cycles & weather:** Use deterministic cycles/modifiers (no seeded PRNG needed anywhere in `src/engine/`).
 
 ### A4. Cumulative Devotion / Tier Pools *(Prerequisite in Wave 1)*
@@ -120,7 +120,7 @@ Every system below changes core engine, runtime, or UI assumptions. Designing th
 - **Change:**
   - Add `diplomacy` to `GameState` (discovered polities, standing, embassy counts, unlocked trade deals).
   - Add `TRADE`, `BUILD_EMBASSY`, and `GRANT_CONCESSION` (or envoy) actions in `src/engine/actions.js`.
-- **Fast-Forward Constraint:** Register automated repeatable trades in `REPEATABLE_TOPO_ORDER` (`src/engine/registries.js`) with acyclic input/output ordering and reserve rules in `autoplay.js` so `fastForward()` accelerates trade loops in Case I/II/analytical multi-jump.
+- **Fast-Forward Constraint:** Register automated repeatable trades in `REPEATABLE_TOPO_ORDER` (`src/engine/registries.js`) with acyclic input/output ordering and reserve rules in `autoplay.js` so `fastForward()` macro-step flow propagation accelerates trade loops automatically.
 
 ### A6. Energy / Power Grid Flow Resource *(Prerequisite in Wave 3)*
 - **Problem:** Buildings like `Steamworks`, `Magneto`, `Factory`, `Reactor`, and `Orbital Array` produce or consume **Power (Watts)** continuously without stockpiling it.
@@ -297,7 +297,7 @@ Every wave **must** satisfy all of the following before moving to the next wave:
 1. **Wave Spec First:** Write a short per-wave design note (`docs/waves/wave-N-*.md` or section update) detailing exact IDs, formulas, unlock graph, and UI placement before coding.
 2. **Pure Determinism:** Zero `Date.now()` or `Math.random()` in `src/engine/`.
 3. **Fast-Forward Parity, Budget & `Auto all` 0-Reset Reachability:**
-   - Add `fastForward()` vs. `stepTicks()` bit-for-bit equivalence tests covering every new mechanic.
+   - Add `fastForward()` vs. `stepTicks()` deterministic parity / tolerance tests covering every new mechanic.
    - Extend the end-to-end `fastForward(createInitialState(), ..., createDefaultAutoplay(true))` test in [`test/engine-fast-forward.test.js`](../test/engine-fast-forward.test.js) to prove `Auto all` reaches every newly added Era, tech, upgrade, building, polity, space mission/colony, and endgame milestone from tick 0 with **0 resets**, while keeping the 365-day `100×` benchmark well under `5000ms`.
 4. **Autoplay Safety:** Verify negative-rate protection, consumer reserves, brownout safety (Wave 3+), zero tick-to-tick oscillation when `Auto all` is enabled, and that `Auto all` never triggers irreversible meta actions.
 5. **Save Migration & Runtime Compatibility:**

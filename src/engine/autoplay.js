@@ -20,6 +20,7 @@ import {
   getBuildingProductionPerSecond,
   getCraftMultiplier,
   getJobMultipliers,
+  getMaxCraftCount,
   getMaxSustainableActiveBuildings,
   getMorale,
   getRecipeInputs,
@@ -516,6 +517,148 @@ export function canAutoplayCraftRecipe(state, recipeId, derived = null) {
     return false;
   }
   return true;
+}
+
+function computeSafeCraftCountForReserves(state, inputs, caps, reserves, maxPhysical) {
+  let safeCount = maxPhysical;
+  for (const r in inputs) {
+    const unitCost = inputs[r];
+    if (unitCost <= 0) continue;
+    const cap = caps[r] ?? Infinity;
+    const reserve = reserves?.[r] ?? 0;
+    if (Number.isFinite(cap) && reserve >= cap - EPSILON) {
+      safeCount = Math.min(safeCount, 1);
+    } else {
+      const current = state.resources?.[r] ?? 0;
+      const countForInput = Math.floor((current - reserve + EPSILON) / unitCost);
+      safeCount = Math.min(safeCount, countForInput);
+    }
+    if (safeCount <= 0) {
+      return 0;
+    }
+  }
+  return Math.max(0, safeCount);
+}
+
+/**
+ * Compute how many units of `recipeId` autoplay should craft in one tick above reserves
+ * without exceeding finite output caps. Returns 0 when not eligible.
+ */
+export function getAutoplayRecipeCraftCount(state, recipeId, derived = null) {
+  if (!canAutoplayCraftRecipe(state, recipeId, derived)) {
+    return 0;
+  }
+
+  const caps = derived?.caps ?? getResourceCaps(state);
+  const craftMultiplier = derived?.craftMultiplier ?? getCraftMultiplier(state);
+  const craftDerived = {
+    caps,
+    craftMultiplier,
+    recipeInputs: derived?.recipeInputs ?? null,
+    recipeOutputs: derived?.recipeOutputs ?? null,
+  };
+  const maxPhysical = getMaxCraftCount(state, recipeId, craftDerived);
+  if (maxPhysical <= 0) {
+    return 0;
+  }
+
+  const baseReserves =
+    derived?.baseReserves ??
+    derived?.reserves ??
+    getAutoplayRecipeInputReserves(state, caps, derived);
+  const unlockReserves = derived?.unlockReserves ?? getAutoplayUnlockReserves(state, caps);
+  const festivalThreshold = derived?.festivalThreshold ?? null;
+  const recipeReserves =
+    derived?.reserves ??
+    (derived?.autoplay
+      ? applyPendingFestivalReserve(state, derived.autoplay, caps, baseReserves, festivalThreshold)
+      : baseReserves);
+  const rawInputs = derived?.recipeInputs?.[recipeId] ?? getRecipeInputs(state, recipeId);
+  const unitOutputs =
+    derived?.recipeOutputs?.[recipeId] ?? getRecipeOutputs(state, recipeId, craftDerived);
+
+  let count;
+  if (isCraftedRecipeInConsumerDemand(state, recipeId, baseReserves)) {
+    let demandCrafts = 1;
+    for (const rOut in unitOutputs) {
+      const needed = baseReserves[rOut] ?? 0;
+      const currentOut = state.resources?.[rOut] ?? 0;
+      const unitOut = unitOutputs[rOut] ?? 0;
+      if (needed > currentOut + EPSILON && unitOut > EPSILON) {
+        demandCrafts = Math.max(
+          demandCrafts,
+          Math.ceil((needed - currentOut - EPSILON) / unitOut),
+        );
+      }
+    }
+    const unlockCount = Math.min(
+      computeSafeCraftCountForReserves(state, rawInputs, caps, unlockReserves, maxPhysical),
+      Math.max(1, demandCrafts),
+    );
+    let meetsBaseThreshold = true;
+    for (const r in rawInputs) {
+      const cap = caps[r] ?? Infinity;
+      const rawThresh = roundResource(rawInputs[r] + (recipeReserves[r] ?? 0));
+      const threshR = Number.isFinite(cap) ? Math.min(cap, rawThresh) : rawThresh;
+      if ((state.resources?.[r] ?? 0) + EPSILON < threshR) {
+        meetsBaseThreshold = false;
+        break;
+      }
+    }
+    const baseCount = meetsBaseThreshold
+      ? computeSafeCraftCountForReserves(state, rawInputs, caps, recipeReserves, maxPhysical)
+      : 0;
+    count = Math.max(1, unlockCount, baseCount);
+  } else {
+    count = Math.max(
+      1,
+      computeSafeCraftCountForReserves(state, rawInputs, caps, recipeReserves, maxPhysical),
+    );
+  }
+
+  let allFiniteCaps = true;
+  let maxRoomCrafts = 1;
+  for (const rOut in unitOutputs) {
+    const unitOut = unitOutputs[rOut];
+    if (unitOut <= 0) continue;
+    const cap = caps[rOut] ?? Infinity;
+    if (!Number.isFinite(cap)) {
+      allFiniteCaps = false;
+      break;
+    }
+    const room = Math.max(0, cap - (state.resources?.[rOut] ?? 0) - EPSILON);
+    maxRoomCrafts = Math.max(maxRoomCrafts, Math.ceil(room / unitOut));
+  }
+  if (allFiniteCaps) {
+    count = Math.min(count, Math.max(1, maxRoomCrafts));
+  }
+
+  return Math.min(maxPhysical, count);
+}
+
+/**
+ * Compute how many times autoplay can launch `expeditionId` in one tick while output has room.
+ */
+export function getAutoplayExpeditionLaunchCount(state, expeditionId, derived = null) {
+  const expedition = EXPEDITIONS[expeditionId];
+  if (!expedition || !isExpeditionUnlocked(state, expeditionId)) {
+    return 0;
+  }
+  const caps = derived?.caps ?? getResourceCaps(state);
+  if (!hasExpeditionOutputRoom(state, expeditionId, { caps })) {
+    return 0;
+  }
+  let maxAffordable = Infinity;
+  for (const resourceId in expedition.cost) {
+    const unitCost = expedition.cost[resourceId];
+    if (unitCost <= 0) continue;
+    const available = (state.resources?.[resourceId] ?? 0) + EPSILON;
+    maxAffordable = Math.min(maxAffordable, Math.floor(available / unitCost));
+  }
+  if (!Number.isFinite(maxAffordable) || maxAffordable <= 0) {
+    return 0;
+  }
+  return maxAffordable;
 }
 
 /**

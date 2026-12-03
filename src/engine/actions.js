@@ -17,7 +17,9 @@ import {
   canAutoplayConsecrateFaith,
   canAutoplayCraftRecipe,
   canAutoplayHoldFestival,
+  getAutoplayExpeditionLaunchCount,
   getAutoplayFestivalThresholdCost,
+  getAutoplayRecipeCraftCount,
   getAutoplayRecipeInputReserves,
   getAutoplayUnlockReserves,
   resolveStarvingBuildings,
@@ -240,31 +242,65 @@ function tryBuyUpgrade(next, upgradeId, source, events) {
   return true;
 }
 
-function tryLaunchExpedition(next, expeditionId, source, events, derived = null) {
+function tryLaunchExpedition(
+  next,
+  expeditionId,
+  source,
+  events,
+  derived = null,
+  requestedCount = 1,
+) {
   const expedition = EXPEDITIONS[expeditionId];
   if (!expedition) return false;
 
   const caps = derived?.caps ?? getResourceCaps(next);
   if (!canLaunchExpedition(next, expedition.id, { caps })) return false;
 
-  const yields = getExpeditionYields(next, expedition.id);
+  const countLimit = Number.isInteger(requestedCount) && requestedCount > 0 ? requestedCount : 1;
+  let actualCount = countLimit;
   for (const resourceId in expedition.cost) {
-    const currentAmount = next.resources[resourceId] ?? 0;
-    next.resources[resourceId] = roundResource(Math.max(0, currentAmount - expedition.cost[resourceId]));
+    const unitCost = expedition.cost[resourceId];
+    if (unitCost <= 0) continue;
+    actualCount = Math.min(
+      actualCount,
+      Math.floor(((next.resources[resourceId] ?? 0) + EPSILON) / unitCost),
+    );
   }
-  for (const resourceId in yields) {
+  if (actualCount <= 0) return false;
+
+  const unitYields = getExpeditionYields(next, expedition.id);
+  const totalCost = actualCount === 1 ? expedition.cost : {};
+  const totalYields = actualCount === 1 ? unitYields : {};
+
+  for (const resourceId in expedition.cost) {
+    const spent = roundResource(expedition.cost[resourceId] * actualCount);
+    if (actualCount > 1) {
+      totalCost[resourceId] = spent;
+    }
+    const currentAmount = next.resources[resourceId] ?? 0;
+    next.resources[resourceId] = roundResource(Math.max(0, currentAmount - spent));
+  }
+  for (const resourceId in unitYields) {
+    const gained = roundResource(unitYields[resourceId] * actualCount);
+    if (actualCount > 1) {
+      totalYields[resourceId] = gained;
+    }
     const currentAmount = next.resources[resourceId] ?? 0;
     const cap = caps[resourceId] ?? Infinity;
-    next.resources[resourceId] = roundResource(clamp(currentAmount + yields[resourceId], 0, cap));
+    next.resources[resourceId] = roundResource(clamp(currentAmount + gained, 0, cap));
   }
 
-  events.push({
+  const event = {
     type: 'EXPEDITION_LAUNCHED',
     expeditionId: expedition.id,
-    cost: expedition.cost,
-    yields,
+    cost: totalCost,
+    yields: totalYields,
     source,
-  });
+  };
+  if (actualCount > 1) {
+    event.count = actualCount;
+  }
+  events.push(event);
   return true;
 }
 
@@ -615,10 +651,11 @@ export function runTick(
       };
       for (let i = 0; i < recipeList.length; i += 1) {
         const recipeId = recipeList[i];
+        if (autoplay.recipes[recipeId] !== true) continue;
+        const craftCount = getAutoplayRecipeCraftCount(next, recipeId, recipeDerived);
         if (
-          autoplay.recipes[recipeId] === true &&
-          canAutoplayCraftRecipe(next, recipeId, recipeDerived) &&
-          tryCraftRecipe(next, recipeId, 'autoplay', events, 1, recipeDerived)
+          craftCount > 0 &&
+          tryCraftRecipe(next, recipeId, 'autoplay', events, craftCount, recipeDerived)
         ) {
           resourcesChanged = true;
           if (CAP_BONUS_RECIPE_IDS.has(recipeId)) {
@@ -637,11 +674,17 @@ export function runTick(
       for (let i = 0; i < expList.length; i += 1) {
         const expeditionId = expList[i];
         if (
-          autoplay.expeditions[expeditionId] === true &&
-          (!usePrefiltered ||
-            !RESOURCE_GATED_EXPEDITION_SET.has(expeditionId) ||
-            isExpeditionUnlocked(next, expeditionId)) &&
-          tryLaunchExpedition(next, expeditionId, 'autoplay', events, { caps: expCaps })
+          autoplay.expeditions[expeditionId] !== true ||
+          (usePrefiltered &&
+            RESOURCE_GATED_EXPEDITION_SET.has(expeditionId) &&
+            !isExpeditionUnlocked(next, expeditionId))
+        ) {
+          continue;
+        }
+        const launchCount = getAutoplayExpeditionLaunchCount(next, expeditionId, { caps: expCaps });
+        if (
+          launchCount > 0 &&
+          tryLaunchExpedition(next, expeditionId, 'autoplay', events, { caps: expCaps }, launchCount)
         ) {
           resourcesChanged = true;
         }

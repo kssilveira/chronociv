@@ -157,8 +157,8 @@ test('background catch-up executes full elapsed backlog across multiple timeline
   loop.setTimelineSpeed(10, 'timeline-2');
   loop.dispatch({ type: 'BUY_BUILDING', buildingId: 'gardenPlot' }, 'timeline-2');
 
-  // Simulate a throttled 5-second background timer wakeup (100 base ticks)
-  scheduler.advanceBy(5000);
+  // Simulate a throttled 100-tick background timer wakeup
+  scheduler.advanceBy(100 * TICK_DURATION_MS);
   scheduler.runNextTimer();
 
   assert.deepEqual(loop.getSnapshot(), reference.getSnapshot());
@@ -201,8 +201,8 @@ test('work-budget chunking yields after maxStepWorkMs, schedules 0ms continuatio
   });
 
   chunkLoop.start();
-  // Simulate 500ms backlog (10 ticks at 50ms/tick)
-  baseMs += 500;
+  // Simulate 10-tick backlog
+  baseMs += TICK_DURATION_MS * 10;
   const firstTimer = [...chunkedTimers.values()][0];
   chunkedTimers.delete(firstTimer.id);
 
@@ -237,7 +237,7 @@ test('maxCatchUpMs caps runaway accumulated backlog', () => {
     now: scheduler.now,
     setTimer: scheduler.setTimer,
     clearTimer: scheduler.clearTimer,
-    maxCatchUpMs: 500, // max 10 ticks
+    maxCatchUpMs: TICK_DURATION_MS * 10, // max 10 ticks
     maxStepWorkMs: 10_000,
   });
 
@@ -272,40 +272,42 @@ test('setBackground batches quiet hidden ticks to interval, flushes immediately 
 
   loop.setBackground(true);
 
-  // Run 19 quiet ticks while hidden: no snapshot emitted yet
-  for (let i = 0; i < 19; i += 1) {
+  // Run TICKS_PER_SECOND - 1 quiet ticks while hidden: no snapshot emitted yet
+  const quietBatch = TICKS_PER_SECOND - 1;
+  for (let i = 0; i < quietBatch; i += 1) {
     scheduler.runNextTimer();
   }
   assert.equal(emissions.length, 1);
-  assert.equal(loop.getSnapshot().timelines[0].state.tick, 19);
+  assert.equal(loop.getSnapshot().timelines[0].state.tick, quietBatch);
 
-  // 20th tick crosses hiddenSnapshotIntervalTicks -> flushes batched ticks
+  // Crossing hiddenSnapshotIntervalTicks -> flushes batched ticks
   scheduler.runNextTimer();
   assert.equal(emissions.length, 2);
-  assert.equal(emissions[1].tick, 20);
-  assert.equal(emissions[1].meta.ticksRun, 20);
+  assert.equal(emissions[1].tick, TICKS_PER_SECOND);
+  assert.equal(emissions[1].meta.ticksRun, TICKS_PER_SECOND);
 
-  // Dispatching an action that emits an event flushes immediately even before 20 ticks
+  // Dispatching an action that emits an event flushes immediately before interval
   loop.dispatch({ type: 'BUY_BUILDING', buildingId: 'gardenPlot' });
   scheduler.runNextTimer();
   assert.equal(emissions.length, 3);
-  assert.equal(emissions[2].tick, 21);
+  assert.equal(emissions[2].tick, TICKS_PER_SECOND + 1);
   assert.equal(emissions[2].meta.ticksRun, 1);
   assert.equal(emissions[2].events.length, 1);
 
-  // Run 5 quiet hidden ticks, then return to foreground after 150ms elapsed
-  for (let i = 0; i < 5; i += 1) {
+  // Run 3 quiet hidden ticks (< TICKS_PER_SECOND), then return to foreground after 3 ticks elapsed
+  const bufferedQuiet = Math.min(3, TICKS_PER_SECOND - 1);
+  for (let i = 0; i < bufferedQuiet; i += 1) {
     scheduler.runNextTimer();
   }
   assert.equal(emissions.length, 3);
 
-  scheduler.advanceBy(150);
+  scheduler.advanceBy(3 * TICK_DURATION_MS);
   loop.setBackground(false);
 
-  // Should immediately flush the 5 buffered ticks + 3 newly caught-up ticks = 8 ticks
+  // Should immediately flush buffered quiet ticks + 3 newly caught-up ticks
   assert.equal(emissions.length, 4);
-  assert.equal(emissions[3].tick, 29);
-  assert.equal(emissions[3].meta.ticksRun, 8);
+  assert.equal(emissions[3].tick, TICKS_PER_SECOND + 1 + bufferedQuiet + 3);
+  assert.equal(emissions[3].meta.ticksRun, bufferedQuiet + 3);
   loop.stop();
 });
 
@@ -323,7 +325,7 @@ test('wake catches up elapsed time immediately without waiting for the scheduled
   scheduler.advanceBy(1000);
   loop.wake();
 
-  assert.equal(loop.getSnapshot().timelines[0].state.tick, 20);
+  assert.equal(loop.getSnapshot().timelines[0].state.tick, TICKS_PER_SECOND);
   assert.equal(scheduler.getScheduledTimers().length, 1);
   loop.stop();
 });
@@ -379,13 +381,14 @@ test('createWorkerMessageHandler handles full worker protocol including rapid SE
   assert.equal(posted[posted.length - 1].snapshot.timelines[0].state.buildings.gardenPlot, 1);
 
   handler.handleMessage({ type: 'SET_BACKGROUND', backgrounded: true });
-  scheduler.advanceBy(TICK_DURATION_MS * 5);
+  const hiddenQuietTicks = Math.min(3, TICKS_PER_SECOND - 1);
+  scheduler.advanceBy(TICK_DURATION_MS * hiddenQuietTicks);
   handler.handleMessage({ type: 'WAKE' });
   // Quiet background ticks are buffered until foregrounded
   const countBeforeForeground = posted.length;
   handler.handleMessage({ type: 'SET_BACKGROUND', backgrounded: false });
   assert.equal(posted.length, countBeforeForeground + 1);
-  assert.equal(posted[posted.length - 1].ticksRun, 5);
+  assert.equal(posted[posted.length - 1].ticksRun, hiddenQuietTicks);
 
   handler.handleMessage({ type: 'DELETE_TIMELINE', timelineId: 'timeline-2' });
   assert.equal(posted[posted.length - 1].snapshot.timelines.length, 1);

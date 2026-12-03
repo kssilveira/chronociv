@@ -126,7 +126,10 @@ export function appendActivityEvents(
 
     const latest = entries[0];
     if (canCoalesceEntry(latest, event, source, targetId)) {
-      latest.repeatCount += event.type === 'RECIPE_CRAFTED' ? (event.count ?? 1) : 1;
+      latest.repeatCount +=
+        event.type === 'RECIPE_CRAFTED' || event.type === 'EXPEDITION_LAUNCHED'
+          ? (event.count ?? 1)
+          : 1;
       latest.tick = tick;
       if (event.type === 'BUILDING_PURCHASED') {
         latest.count = event.count;
@@ -147,7 +150,10 @@ export function appendActivityEvents(
         source,
         targetId,
         tick,
-        repeatCount: event.type === 'RECIPE_CRAFTED' ? (event.count ?? 1) : 1,
+        repeatCount:
+          event.type === 'RECIPE_CRAFTED' || event.type === 'EXPEDITION_LAUNCHED'
+            ? (event.count ?? 1)
+            : 1,
         count: event.count ?? null,
         delta: event.delta ?? null,
         assigned: event.assigned ?? null,

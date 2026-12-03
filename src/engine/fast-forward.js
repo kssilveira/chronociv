@@ -4,30 +4,27 @@ import {
   EXPEDITIONS,
   FESTIVAL_COST,
   FESTIVAL_DURATION_TICKS,
+  FESTIVAL_FOOD_SAFETY_RESERVE,
   RECIPES,
   RESOURCES,
-  SEASONS,
   TECHNOLOGIES,
   TICKS_PER_SEASON,
   TICKS_PER_SECOND,
   UPGRADES,
-  WEATHER_CYCLE,
   WEATHER_CYCLE_TICKS,
-  WEATHER_STATES,
 } from './definitions.js';
 import { runTick } from './actions.js';
 import {
   applyPendingFestivalReserve,
+  canAutoplayCraftRecipe,
   computeAutoplayJobTargets,
   getAutoplayFestivalThresholdCost,
   getAutoplayRecipeInputReserves,
   getAutoplayRecipeThresholdCost,
   getAutoplayUnlockReserves,
   hasImmediateAutoplayAction,
-  hasStarvingActiveBuilding,
   isCraftedRecipeInConsumerDemand,
   isInputReservedForHigherPriorityRecipe,
-  needsAutoplayActiveBuildingRebalance,
   wouldBuildingMakeRateNegative,
 } from './autoplay.js';
 import {
@@ -40,15 +37,19 @@ import {
   getDevotionConversionMultiplier,
   getDevotionTier,
   getExpeditionYields,
+  getFestivalContext,
+  getLuxuryUpkeepReduction,
   getMeanSeasonalFoodMultiplier,
-  getMinSeasonalFoodMultiplier,
+  getMorale,
+  getPopulation,
   getRecipeInputs,
   getRecipeOutputs,
   getResourceCapBonusDetails,
   getResourceCaps,
   getResourceMultipliers,
   getResourceRates,
-  getSeasonalPenaltyMitigation,
+  getSeasonalFoodContext,
+  getSettlerFoodUpkeepPerSecond,
   hasBuildingOutputRoom,
   hasExpeditionOutputRoom,
   hasRecipeOutputRoom,
@@ -102,17 +103,8 @@ const TERMINAL_REPEATABLE_KEY_SET = new Set(
     return !Object.keys(outs).some((rOut) => RECIPE_INPUT_RESOURCE_SET.has(rOut));
   }),
 );
-
-const TOGGLEABLE_OUTPUT_RESOURCE_SET = new Set(
-  TOGGLEABLE_BUILDING_IDS.flatMap((id) =>
-    Object.entries(BUILDINGS[id]?.productionPerSecond ?? {})
-      .filter(([, perSec]) => perSec > 0)
-      .map(([resId]) => resId),
-  ),
-);
-
 const CAP_BONUS_TARGET_RESOURCE_SET = new Set(
-  CAP_BONUS_RESOURCES.map((entry) => entry.capBonus?.targetResource).filter(Boolean),
+  CAP_BONUS_RESOURCES.map((entry) => entry.targetResource).filter(Boolean),
 );
 
 const RESOURCE_GATE_WAITERS = (() => {
@@ -146,35 +138,6 @@ const RESOURCE_GATE_WAITERS = (() => {
   return waiters;
 })();
 
-function hasPendingResourceGate(state, resourceId, curAmount) {
-  const list = RESOURCE_GATE_WAITERS[resourceId];
-  if (!list) return false;
-  for (let i = 0; i < list.length; i += 1) {
-    const entry = list[i];
-    if (curAmount + EPSILON < entry.minAmount && !entry.isUnlockedFn(state)) {
-      return true;
-    }
-  }
-  return false;
-}
-
-function getMultiJumpActionOrder(state, reserves) {
-  const head = [];
-  const demandedTail = [];
-  const otherTail = [];
-  for (let i = 0; i < REPEATABLE_TOPO_ORDER.length; i += 1) {
-    const key = REPEATABLE_TOPO_ORDER[i];
-    if (!TERMINAL_REPEATABLE_KEY_SET.has(key)) {
-      head.push(key);
-    } else if (isCraftedRecipeInConsumerDemand(state, key.slice(2), reserves)) {
-      demandedTail.push(key);
-    } else {
-      otherTail.push(key);
-    }
-  }
-  return [...head, ...demandedTail, ...otherTail];
-}
-
 function createEmptyFastForwardSummary() {
   return {
     buildings: {},
@@ -191,170 +154,82 @@ function createEmptyFastForwardSummary() {
 }
 
 function recordEventsInSummary(events, summary) {
+  let hasStructural = false;
+  let capBonusCrafted = false;
+  let hasRepeatable = false;
   for (let i = 0; i < events.length; i += 1) {
     const event = events[i];
     if (event.type === 'BUILDING_PURCHASED') {
       summary.buildings[event.buildingId] = (summary.buildings[event.buildingId] ?? 0) + 1;
+      hasStructural = true;
+    } else if (event.type === 'BUILDING_TOGGLED') {
+      hasStructural = true;
     } else if (event.type === 'TECH_RESEARCHED') {
       summary.technologies.push(event.techId);
+      hasStructural = true;
     } else if (event.type === 'UPGRADE_PURCHASED') {
       summary.upgrades.push(event.upgradeId);
+      hasStructural = true;
     } else if (event.type === 'JOB_ASSIGNED') {
       summary.jobs[event.jobId] = (summary.jobs[event.jobId] ?? 0) + event.delta;
+      hasStructural = true;
+    } else if (event.type === 'DOCTRINE_ADOPTED') {
+      summary.doctrines.push(event.doctrineId);
+      hasStructural = true;
     } else if (event.type === 'RECIPE_CRAFTED') {
       summary.recipes[event.recipeId] =
         (summary.recipes[event.recipeId] ?? 0) + (event.count ?? 1);
+      hasRepeatable = true;
+      if (CAP_BONUS_RECIPE_IDS.has(event.recipeId)) {
+        capBonusCrafted = true;
+      }
     } else if (event.type === 'EXPEDITION_LAUNCHED') {
-      summary.expeditions[event.expeditionId] = (summary.expeditions[event.expeditionId] ?? 0) + 1;
-    } else if (event.type === 'DOCTRINE_ADOPTED') {
-      summary.doctrines.push(event.doctrineId);
+      summary.expeditions[event.expeditionId] =
+        (summary.expeditions[event.expeditionId] ?? 0) + (event.count ?? 1);
+      hasRepeatable = true;
     } else if (event.type === 'FESTIVAL_STARTED') {
       summary.festivals += 1;
+      hasStructural = true;
     } else if (event.type === 'FAITH_CONSECRATED') {
       summary.consecrations += 1;
       summary.devotionGained = roundResource(
         (summary.devotionGained ?? 0) + (event.devotionGained ?? 0),
       );
+      if (event.tierUp || event.unlockedDoctrine) {
+        hasStructural = true;
+      } else {
+        hasRepeatable = true;
+      }
     }
   }
+  return { hasStructural, capBonusCrafted, hasRepeatable };
 }
 
-function getTicksUntilNextSeasonOrFestival(state) {
-  let minTicks = Infinity;
-  if (state.technologies?.calendar === true) {
-    const remSeason = TICKS_PER_SEASON - (state.tick % TICKS_PER_SEASON);
-    if (remSeason < minTicks) {
-      minTicks = remSeason;
+function getOrderedRepeatableKeys(state, reserves) {
+  const head = [];
+  const demandedTail = [];
+  const otherTail = [];
+  for (let i = 0; i < REPEATABLE_TOPO_ORDER.length; i += 1) {
+    const key = REPEATABLE_TOPO_ORDER[i];
+    if (!TERMINAL_REPEATABLE_KEY_SET.has(key)) {
+      head.push(key);
+    } else if (isCraftedRecipeInConsumerDemand(state, key.slice(2), reserves)) {
+      demandedTail.push(key);
+    } else {
+      otherTail.push(key);
     }
   }
-  if (isFestivalActive(state)) {
-    const remFest = (state.buffs?.festivalUntilTick ?? 0) - state.tick;
-    if (remFest < minTicks) {
-      minTicks = remFest;
-    }
-  }
-  return minTicks;
+  return [...head, ...demandedTail, ...otherTail];
 }
 
-function getNextDevotionMilestone(state) {
-  const curDevotion = Math.max(0, state.faith?.devotion ?? 0);
-  let nextMilestone = getDevotionTier(state).nextTier?.minDevotion ?? Infinity;
-  for (let i = 0; i < DOCTRINE_ENTRIES.length; i += 1) {
-    const [doctrineId, def] = DOCTRINE_ENTRIES[i];
-    if (isDoctrineAdopted(state, doctrineId)) continue;
-    const minDev = def.requires?.minDevotion ?? 0;
-    if (minDev > curDevotion + EPSILON && minDev < nextMilestone) {
-      nextMilestone = minDev;
-    }
-  }
-  return nextMilestone;
-}
-
-function getToggleableHorizonTicks(
+function getTicksUntilCostUnderRateMap(
   state,
-  {
-    caps,
-    rates,
-    effPerTick,
-    baseRates = null,
-    buildingProd = null,
-    safetyTicks = 0,
-    exactFloor = false,
-    checkConsumption = true,
-  },
+  cost,
+  caps,
+  ratesPerSecond,
+  effRatesPerSecond = null,
+  startupInfo = null,
 ) {
-  let minTicks = Infinity;
-
-  for (let i = 0; i < TOGGLEABLE_BUILDING_IDS.length; i += 1) {
-    const id = TOGGLEABLE_BUILDING_IDS[i];
-    const owned = Math.max(0, state.buildings?.[id] ?? 0);
-    const active = clamp(state.activeBuildings?.[id] ?? 0, 0, owned);
-    if (active <= 0) continue;
-    if (!hasBuildingOutputRoom(state, id, { caps, baseRates, buildingProd })) {
-      continue;
-    }
-
-    if (checkConsumption) {
-      const consEntries = BUILDING_CONSUMPTION_ENTRIES[id];
-      for (let j = 0; j < consEntries.length; j += 1) {
-        const [resId, perUnit] = consEntries[j];
-        if (perUnit <= 0) continue;
-        if (exactFloor) {
-          const rate = rates[resId] ?? 0;
-          if (rate < -EPSILON) {
-            const drainPerTick = -rate / TICKS_PER_SECOND;
-            const amount = state.resources?.[resId] ?? 0;
-            const ticks = Math.max(1, Math.floor((amount + EPSILON) / drainPerTick));
-            if (ticks < minTicks) {
-              minTicks = ticks;
-            }
-          }
-        } else {
-          const effRate = effPerTick[resId] ?? 0;
-          if (effRate < -EPSILON) {
-            const amount = state.resources?.[resId] ?? 0;
-            const drainPerTick = -(rates[resId] ?? 0) / TICKS_PER_SECOND;
-            const threshold = 2 * safetyTicks * Math.max(0, drainPerTick);
-            const avail = amount - threshold;
-            if (avail <= 0) return -Infinity;
-            minTicks = Math.min(minTicks, Math.floor(avail / -effRate) - safetyTicks);
-          }
-        }
-      }
-    }
-
-    const prodMap = buildingProd?.[id] ?? getBuildingProductionPerSecond(state, id);
-    let hasPositive = false;
-    let allFinite = true;
-    let maxFillTicks = 0;
-    let anyRoom = false;
-    for (const resId in prodMap) {
-      if (prodMap[resId] <= 0) continue;
-      hasPositive = true;
-      const cap = caps[resId];
-      if (!Number.isFinite(cap)) {
-        allFinite = false;
-        break;
-      }
-      const amount = state.resources?.[resId] ?? 0;
-      const room = cap - amount;
-      if (exactFloor ? amount >= cap - EPSILON : room <= EPSILON) continue;
-      anyRoom = true;
-      if (exactFloor) {
-        const rate = rates[resId] ?? 0;
-        if (rate <= EPSILON) {
-          maxFillTicks = Infinity;
-          break;
-        }
-        const perTick = rate / TICKS_PER_SECOND;
-        const fillTicks = Math.max(1, Math.ceil((cap - amount - EPSILON) / perTick));
-        if (fillTicks > maxFillTicks) {
-          maxFillTicks = fillTicks;
-        }
-      } else {
-        const effRate = effPerTick[resId] ?? 0;
-        if (effRate <= EPSILON) {
-          maxFillTicks = Infinity;
-          break;
-        }
-        maxFillTicks = Math.max(maxFillTicks, Math.floor(room / effRate));
-      }
-    }
-    if (hasPositive && allFinite && anyRoom && Number.isFinite(maxFillTicks)) {
-      if (exactFloor) {
-        if (maxFillTicks > 0 && maxFillTicks < minTicks) {
-          minTicks = maxFillTicks;
-        }
-      } else {
-        minTicks = Math.min(minTicks, maxFillTicks - safetyTicks);
-      }
-    }
-  }
-
-  return minTicks;
-}
-
-function getTicksUntilCostAffordable(state, cost, caps, rates) {
   let maxTicks = 0;
   for (const resourceId in cost) {
     const required = cost[resourceId];
@@ -367,13 +242,25 @@ function getTicksUntilCostAffordable(state, cost, caps, rates) {
       return Infinity;
     }
 
-    const rate = rates[resourceId] ?? 0;
+    const directRate = ratesPerSecond?.[resourceId] ?? 0;
+    const effRate = effRatesPerSecond ? (effRatesPerSecond[resourceId] ?? directRate) : directRate;
+    const rate = effRatesPerSecond ? Math.max(directRate, effRate) : directRate;
     if (rate <= EPSILON) {
       return Infinity;
     }
 
-    const perTick = rate / TICKS_PER_SECOND;
-    const ticks = Math.max(1, Math.ceil((deficit - EPSILON) / perTick));
+    let ticks;
+    if (directRate <= EPSILON && startupInfo?.startupTicksByResource?.[resourceId] !== undefined) {
+      const startup = startupInfo.startupTicksByResource[resourceId];
+      const firstYield = startupInfo.firstYieldByResource[resourceId] ?? 0;
+      const remDeficit = Math.max(0, deficit - firstYield);
+      ticks =
+        remDeficit <= EPSILON
+          ? Math.max(1, startup)
+          : startup + Math.max(1, Math.ceil((remDeficit - EPSILON) / (rate / TICKS_PER_SECOND)));
+    } else {
+      ticks = Math.max(1, Math.ceil((deficit - EPSILON) / (rate / TICKS_PER_SECOND)));
+    }
     if (ticks > maxTicks) {
       maxTicks = ticks;
     }
@@ -381,97 +268,190 @@ function getTicksUntilCostAffordable(state, cost, caps, rates) {
   return maxTicks;
 }
 
-function getTicksUntilNextEvent(state, autoplay, derived = null) {
+function getResourceGateWakeTicks(state, caps, rates, effRates = null) {
+  let minTicks = Infinity;
+  for (const resourceId in RESOURCE_GATE_WAITERS) {
+    const list = RESOURCE_GATE_WAITERS[resourceId];
+    const cur = state.resources?.[resourceId] ?? 0;
+    const cap = caps[resourceId] ?? Infinity;
+    const r1 = rates?.[resourceId] ?? 0;
+    const r2 = effRates ? (effRates[resourceId] ?? r1) : r1;
+    const rate = effRates ? Math.max(r1, r2) : r1;
+    if (rate <= EPSILON) continue;
+    for (let i = 0; i < list.length; i += 1) {
+      const entry = list[i];
+      if (cur + EPSILON >= entry.minAmount || entry.isUnlockedFn(state)) continue;
+      if (Number.isFinite(cap) && entry.minAmount > cap + EPSILON) continue;
+      const ticks = Math.max(
+        1,
+        Math.ceil((entry.minAmount - cur - EPSILON) / (rate / TICKS_PER_SECOND)),
+      );
+      if (ticks < minTicks) minTicks = ticks;
+    }
+  }
+  return minTicks;
+}
+
+function getToggleableWakeTicks(state, caps, rates, baseRates, buildingProd, checkCapWake = false) {
+  let minTicks = Infinity;
+  for (let i = 0; i < TOGGLEABLE_BUILDING_IDS.length; i += 1) {
+    const id = TOGGLEABLE_BUILDING_IDS[i];
+    const owned = Math.max(0, state.buildings?.[id] ?? 0);
+    const active = clamp(state.activeBuildings?.[id] ?? 0, 0, owned);
+    if (active <= 0) continue;
+    if (!hasBuildingOutputRoom(state, id, { caps, baseRates, buildingProd })) continue;
+
+    const consEntries = BUILDING_CONSUMPTION_ENTRIES[id];
+    for (let j = 0; j < consEntries.length; j += 1) {
+      const [resId, perUnit] = consEntries[j];
+      if (perUnit <= 0) continue;
+      const rate = rates[resId] ?? 0;
+      if (rate < -EPSILON) {
+        const ticks = Math.max(
+          1,
+          Math.floor(((state.resources?.[resId] ?? 0) + EPSILON) / (-rate / TICKS_PER_SECOND)),
+        );
+        if (ticks < minTicks) minTicks = ticks;
+      }
+    }
+
+    if (checkCapWake) {
+      const prodMap = buildingProd?.[id] ?? getBuildingProductionPerSecond(state, id);
+      let hasPositive = false;
+      let allFinite = true;
+      let maxFill = 0;
+      let anyRoom = false;
+      for (const resId in prodMap) {
+        if (prodMap[resId] <= 0) continue;
+        hasPositive = true;
+        const cap = caps[resId];
+        if (!Number.isFinite(cap)) {
+          allFinite = false;
+          break;
+        }
+        const cur = state.resources?.[resId] ?? 0;
+        if (cur >= cap - EPSILON) continue;
+        anyRoom = true;
+        const rate = rates[resId] ?? 0;
+        if (rate <= EPSILON) {
+          maxFill = Infinity;
+          break;
+        }
+        maxFill = Math.max(
+          maxFill,
+          Math.max(1, Math.ceil((cap - cur - EPSILON) / (rate / TICKS_PER_SECOND))),
+        );
+      }
+      if (hasPositive && allFinite && anyRoom && Number.isFinite(maxFill) && maxFill < minTicks) {
+        minTicks = maxFill;
+      }
+    }
+  }
+  return minTicks;
+}
+
+function getTicksUntilNextEvent(state, autoplay, derived) {
   const caps = derived?.caps ?? getResourceCaps(state);
   const multipliers = derived?.multipliers ?? getResourceMultipliers(state);
   const baseRates = derived?.baseRates ?? getBaseResourceRates(state, { multipliers });
-  const buildingProdCache = derived?.buildingProd ?? null;
+  const buildingProd = derived?.buildingProd ?? null;
   const rates =
-    derived?.rates ?? getResourceRates(state, { caps, multipliers, baseRates, buildingProd: buildingProdCache });
-  let minTicks = getTicksUntilNextSeasonOrFestival(state);
+    derived?.rates ?? getResourceRates(state, { caps, multipliers, baseRates, buildingProd });
+
+  let minTicks = Infinity;
+  let wakeKind = 'none';
+  const consider = (ticks, kind) => {
+    if (ticks < minTicks) {
+      minTicks = ticks;
+      wakeKind = kind;
+    }
+  };
+
+  if (state.technologies?.calendar === true) {
+    consider(TICKS_PER_SEASON - (state.tick % TICKS_PER_SEASON), 'season');
+  }
+  if (isFestivalActive(state)) {
+    consider((state.buffs?.festivalUntilTick ?? 0) - state.tick, 'festivalExpiry');
+  }
 
   for (let i = 0; i < LUXURY_RESOURCES.length; i += 1) {
     const id = LUXURY_RESOURCES[i].id;
     const amount = state.resources?.[id] ?? 0;
     const rate = rates[id] ?? 0;
     if (amount > EPSILON && rate < -EPSILON) {
-      const drainPerTick = -rate / TICKS_PER_SECOND;
-      const ticks = Math.max(1, Math.ceil((amount - EPSILON) / drainPerTick));
-      if (ticks < minTicks) {
-        minTicks = ticks;
-      }
+      consider(
+        Math.max(1, Math.ceil((amount - EPSILON) / (-rate / TICKS_PER_SECOND))),
+        'luxury',
+      );
     }
   }
 
+  consider(getResourceGateWakeTicks(state, caps, rates), 'structural');
+
   if (derived?.anyActiveToggleable !== false) {
-    const toggleableTicks = getToggleableHorizonTicks(state, {
-      caps,
-      rates,
-      baseRates,
-      buildingProd: buildingProdCache,
-      exactFloor: true,
-      checkConsumption: true,
-    });
-    if (toggleableTicks < minTicks) {
-      minTicks = toggleableTicks;
-    }
+    consider(
+      getToggleableWakeTicks(state, caps, rates, baseRates, buildingProd, true),
+      'structural',
+    );
   }
 
   if (autoplay?.technologies && typeof autoplay.technologies === 'object') {
     const techList = derived?.pendingAutoTechs ?? TECH_IDS;
-    const prefilteredTechs = derived?.pendingAutoTechs != null;
+    const prefiltered = derived?.pendingAutoTechs != null;
     for (let i = 0; i < techList.length; i += 1) {
-      const techId = techList[i];
-      if (autoplay.technologies[techId] !== true) continue;
-      if (
-        isTechResearched(state, techId) ||
-        ((!prefilteredTechs || RESOURCE_GATED_TECH_SET.has(techId)) && !isTechUnlocked(state, techId))
-      ) {
-        continue;
-      }
-      const ticks = getTicksUntilCostAffordable(state, TECHNOLOGIES[techId].cost, caps, rates);
-      if (ticks < minTicks) {
-        minTicks = ticks;
-      }
+      const id = techList[i];
+      if (autoplay.technologies[id] !== true) continue;
+      if (isTechResearched(state, id)) continue;
+      if ((!prefiltered || RESOURCE_GATED_TECH_SET.has(id)) && !isTechUnlocked(state, id)) continue;
+      consider(getTicksUntilCostUnderRateMap(state, TECHNOLOGIES[id].cost, caps, rates), 'structural');
     }
   }
 
   if (autoplay?.upgrades && typeof autoplay.upgrades === 'object') {
     const upgradeList = derived?.pendingAutoUpgrades ?? UPGRADE_IDS;
-    const prefilteredUpgrades = derived?.pendingAutoUpgrades != null;
+    const prefiltered = derived?.pendingAutoUpgrades != null;
     for (let i = 0; i < upgradeList.length; i += 1) {
-      const upgradeId = upgradeList[i];
-      if (autoplay.upgrades[upgradeId] !== true) continue;
-      if (
-        isUpgradePurchased(state, upgradeId) ||
-        ((!prefilteredUpgrades || RESOURCE_GATED_UPGRADE_SET.has(upgradeId)) &&
-          !isUpgradeUnlocked(state, upgradeId))
-      ) {
+      const id = upgradeList[i];
+      if (autoplay.upgrades[id] !== true) continue;
+      if (isUpgradePurchased(state, id)) continue;
+      if ((!prefiltered || RESOURCE_GATED_UPGRADE_SET.has(id)) && !isUpgradeUnlocked(state, id)) {
         continue;
       }
-      const ticks = getTicksUntilCostAffordable(state, UPGRADES[upgradeId].cost, caps, rates);
-      if (ticks < minTicks) {
-        minTicks = ticks;
-      }
+      consider(getTicksUntilCostUnderRateMap(state, UPGRADES[id].cost, caps, rates), 'structural');
     }
   }
 
   if (autoplay?.doctrines && typeof autoplay.doctrines === 'object') {
-    const doctrineList = derived?.pendingAutoDoctrines ?? DOCTRINE_IDS;
-    const prefilteredDoctrines = derived?.pendingAutoDoctrines != null;
-    for (let i = 0; i < doctrineList.length; i += 1) {
-      const doctrineId = doctrineList[i];
-      if (autoplay.doctrines[doctrineId] !== true) continue;
-      if (
-        isDoctrineAdopted(state, doctrineId) ||
-        ((!prefilteredDoctrines || RESOURCE_GATED_DOCTRINE_SET.has(doctrineId)) &&
-          !isDoctrineUnlocked(state, doctrineId))
-      ) {
+    const docList = derived?.pendingAutoDoctrines ?? DOCTRINE_IDS;
+    const prefiltered = derived?.pendingAutoDoctrines != null;
+    for (let i = 0; i < docList.length; i += 1) {
+      const id = docList[i];
+      if (autoplay.doctrines[id] !== true) continue;
+      if (isDoctrineAdopted(state, id)) continue;
+      if ((!prefiltered || RESOURCE_GATED_DOCTRINE_SET.has(id)) && !isDoctrineUnlocked(state, id)) {
         continue;
       }
-      const ticks = getTicksUntilCostAffordable(state, DOCTRINES[doctrineId].cost, caps, rates);
-      if (ticks < minTicks) {
-        minTicks = ticks;
+      consider(getTicksUntilCostUnderRateMap(state, DOCTRINES[id].cost, caps, rates), 'structural');
+    }
+  }
+
+  if (
+    autoplay?.buildings &&
+    typeof autoplay.buildings === 'object'
+  ) {
+    const bList = derived?.enabledAutoBuildings ?? BUILDING_IDS;
+    const prefiltered = derived?.enabledAutoBuildings != null;
+    for (let i = 0; i < bList.length; i += 1) {
+      const id = bList[i];
+      if (autoplay.buildings[id] !== true) continue;
+      if ((!prefiltered || RESOURCE_GATED_BUILDING_SET.has(id)) && !isBuildingUnlocked(state, id)) {
+        continue;
+      }
+      const cost =
+        derived?.buildingCosts?.[id] ?? getBuildingCost(id, state.buildings?.[id] ?? 0, state);
+      const t = getTicksUntilCostUnderRateMap(state, cost, caps, rates);
+      if (t < minTicks && !wouldBuildingMakeRateNegative(state, id, autoplay, derived)) {
+        consider(t, 'structural');
       }
     }
   }
@@ -482,13 +462,10 @@ function getTicksUntilNextEvent(state, autoplay, derived = null) {
     isFestivalUnlocked(state) &&
     !isFestivalActive(state)
   ) {
-    const festivalThreshold =
+    const threshold =
       derived?.festivalThreshold ??
       getAutoplayFestivalThresholdCost(state, caps, derived?.unlockReserves, derived);
-    const ticks = getTicksUntilCostAffordable(state, festivalThreshold, caps, rates);
-    if (ticks < minTicks) {
-      minTicks = ticks;
-    }
+    consider(getTicksUntilCostUnderRateMap(state, threshold, caps, rates), 'repeatable');
   }
 
   if (
@@ -500,33 +477,29 @@ function getTicksUntilNextEvent(state, autoplay, derived = null) {
     const faithRate = rates.faith ?? 0;
     if (Number.isFinite(faithCap) && faithCap > 0 && faithRate > EPSILON) {
       const deficit = faithCap - (state.resources?.faith ?? 0);
-      const ticks =
-        deficit <= EPSILON
-          ? 1
-          : Math.max(1, Math.ceil((deficit - EPSILON) / (faithRate / TICKS_PER_SECOND)));
-      if (ticks < minTicks) {
-        minTicks = ticks;
-      }
+      consider(
+        deficit <= EPSILON ? 1 : Math.max(1, Math.ceil((deficit - EPSILON) / (faithRate / TICKS_PER_SECOND))),
+        'repeatable',
+      );
     }
   }
 
   if (autoplay?.recipes && typeof autoplay.recipes === 'object') {
-    const recipeList = derived?.enabledAutoRecipes ?? AUTOPLAY_RECIPE_IDS;
-    if (recipeList.length > 0) {
+    const rList = derived?.enabledAutoRecipes ?? AUTOPLAY_RECIPE_IDS;
+    if (rList.length > 0) {
       const reserves = derived?.reserves ?? getAutoplayRecipeInputReserves(state, caps, derived);
       const craftMultiplier = derived?.craftMultiplier ?? getCraftMultiplier(state);
       const recipeOutputsCache = derived?.recipeOutputs ?? null;
       const recipeThresholdsCache = derived?.recipeThresholds ?? null;
-      for (let i = 0; i < recipeList.length; i += 1) {
-        const recipeId = recipeList[i];
-        if (autoplay.recipes[recipeId] !== true) continue;
-        if (!isRecipeUnlocked(state, recipeId)) continue;
+      for (let i = 0; i < rList.length; i += 1) {
+        const recipeId = rList[i];
+        if (autoplay.recipes[recipeId] !== true || !isRecipeUnlocked(state, recipeId)) continue;
         if (!hasRecipeOutputRoom(state, recipeId, { caps, craftMultiplier, recipeOutputs: recipeOutputsCache })) {
           const outputs =
             recipeOutputsCache?.[recipeId] ?? getRecipeOutputs(state, recipeId, { craftMultiplier });
           for (const resId in outputs) {
             if (outputs[resId] > 0 && (rates[resId] ?? 0) < -EPSILON) {
-              minTicks = Math.min(minTicks, 1);
+              consider(1, 'repeatable');
             }
           }
           continue;
@@ -544,67 +517,40 @@ function getTicksUntilNextEvent(state, autoplay, derived = null) {
         ) {
           continue;
         }
-        const thresholdCost =
+        const threshold =
           recipeThresholdsCache?.[recipeId] ??
           getAutoplayRecipeThresholdCost(state, recipeId, caps, reserves, derived);
-        const ticks = getTicksUntilCostAffordable(state, thresholdCost, caps, rates);
-        if (ticks < minTicks) {
-          minTicks = ticks;
-        }
+        consider(getTicksUntilCostUnderRateMap(state, threshold, caps, rates), 'repeatable');
       }
     }
   }
 
   if (autoplay?.expeditions && typeof autoplay.expeditions === 'object') {
     const expList = derived?.enabledAutoExpeditions ?? EXPEDITION_IDS;
-    const prefilteredExps = derived?.enabledAutoExpeditions != null;
+    const prefiltered = derived?.enabledAutoExpeditions != null;
     for (let i = 0; i < expList.length; i += 1) {
-      const expeditionId = expList[i];
-      if (autoplay.expeditions[expeditionId] !== true) continue;
-      if (
-        (!prefilteredExps || RESOURCE_GATED_EXPEDITION_SET.has(expeditionId)) &&
-        !isExpeditionUnlocked(state, expeditionId)
-      ) {
+      const expId = expList[i];
+      if (autoplay.expeditions[expId] !== true) continue;
+      if ((!prefiltered || RESOURCE_GATED_EXPEDITION_SET.has(expId)) && !isExpeditionUnlocked(state, expId)) {
         continue;
       }
-      const def = EXPEDITIONS[expeditionId];
-      if (!hasExpeditionOutputRoom(state, expeditionId, { caps })) {
+      const def = EXPEDITIONS[expId];
+      if (!hasExpeditionOutputRoom(state, expId, { caps })) {
         for (const resId in def.yields) {
           if (def.yields[resId] > 0 && (rates[resId] ?? 0) < -EPSILON) {
-            minTicks = Math.min(minTicks, 1);
+            consider(1, 'repeatable');
           }
         }
         continue;
       }
-      const ticks = getTicksUntilCostAffordable(state, def.cost, caps, rates);
-      if (ticks < minTicks) {
-        minTicks = ticks;
-      }
+      consider(getTicksUntilCostUnderRateMap(state, def.cost, caps, rates), 'repeatable');
     }
   }
 
-  if (autoplay?.buildings && typeof autoplay.buildings === 'object') {
-    const buildingList = derived?.enabledAutoBuildings ?? BUILDING_IDS;
-    const prefilteredBuildings = derived?.enabledAutoBuildings != null;
-    for (let i = 0; i < buildingList.length; i += 1) {
-      const buildingId = buildingList[i];
-      if (autoplay.buildings[buildingId] !== true) continue;
-      if (
-        (!prefilteredBuildings || RESOURCE_GATED_BUILDING_SET.has(buildingId)) &&
-        !isBuildingUnlocked(state, buildingId)
-      ) {
-        continue;
-      }
-      const owned = state.buildings?.[buildingId] ?? 0;
-      const cost = derived?.buildingCosts?.[buildingId] ?? getBuildingCost(buildingId, owned, state);
-      const ticks = getTicksUntilCostAffordable(state, cost, caps, rates);
-      if (ticks < minTicks && !wouldBuildingMakeRateNegative(state, buildingId, autoplay, derived)) {
-        minTicks = ticks;
-      }
-    }
-  }
-
-  return Number.isFinite(minTicks) ? Math.max(1, minTicks) : Infinity;
+  return {
+    ticks: Number.isFinite(minTicks) ? Math.max(1, minTicks) : Infinity,
+    wakeKind,
+  };
 }
 
 function advanceResourcesLinear(state, ticks, derived = null) {
@@ -614,2137 +560,953 @@ function advanceResourcesLinear(state, ticks, derived = null) {
     const perSecond = rates[resourceId];
     const before = state.resources[resourceId] ?? 0;
     const cap = caps[resourceId] ?? Infinity;
-    const totalDelta = (perSecond / TICKS_PER_SECOND) * ticks;
-    state.resources[resourceId] = roundResource(clamp(before + totalDelta, 0, cap));
+    state.resources[resourceId] = roundResource(
+      clamp(before + (perSecond / TICKS_PER_SECOND) * ticks, 0, cap),
+    );
   }
   state.tick += ticks;
 }
 
-function getTicksUntilCostUnderRates(state, cost, caps, effPerTick) {
-  let maxTicks = 0;
-  for (const resourceId in cost) {
-    const required = cost[resourceId];
-    const available = state.resources?.[resourceId] ?? 0;
-    const deficit = required - available;
-    if (deficit <= EPSILON) continue;
+/**
+ * Compute smooth steady-state production/flow rates for macro-stepping,
+ * replacing oscillating luxury zero-crossings with continuous duty-cycle averaging.
+ */
+function computeMacroFlowContext(state, autoplay, derived, { useMeanSeason = false, festivalActive = null } = {}) {
+  const caps = derived?.caps ?? getResourceCaps(state);
+  const multipliers = derived?.multipliers ?? getResourceMultipliers(state);
+  const population = derived?.population ?? getPopulation(state);
+  const buildingProd = derived?.buildingProd ?? null;
 
-    const cap = caps[resourceId] ?? Infinity;
-    if (Number.isFinite(cap) && required > cap + EPSILON) {
-      return Infinity;
-    }
+  // Seasonal & festival override for macro food / morale rates
+  const foodSeasonalCur = derived?.seasonalFoodMultiplier ?? getSeasonalFoodContext(state).foodMultiplier;
+  const foodSeasonalTarget = useMeanSeason ? getMeanSeasonalFoodMultiplier(state) : foodSeasonalCur;
+  const curFestActive = festivalActive ?? isFestivalActive(state);
+  const curLuxuryMask = getActiveLuxuryMask(state);
 
-    const perTick = effPerTick[resourceId] ?? 0;
-    if (perTick <= EPSILON) {
-      return Infinity;
-    }
-
-    const ticks = deficit / perTick;
-    if (ticks > maxTicks) {
-      maxTicks = ticks;
-    }
-  }
-  return maxTicks;
-}
-
-function getSafeTicksBeforeOtherAutoplay(
-  state,
-  autoplay,
-  caps,
-  effPerTick,
-  excludedActions,
-  safetyTicks,
-  derived = null,
-) {
-  const isExcluded = (key) =>
-    excludedActions instanceof Set ? excludedActions.has(key) : key === excludedActions;
-  let limit = Infinity;
-
-  if (autoplay?.technologies && typeof autoplay.technologies === 'object') {
-    const techList = derived?.pendingAutoTechs ?? TECH_IDS;
-    const prefilteredTechs = derived?.pendingAutoTechs != null;
-    for (let i = 0; i < techList.length; i += 1) {
-      const techId = techList[i];
-      if (autoplay.technologies[techId] !== true) continue;
-      if (
-        isTechResearched(state, techId) ||
-        ((!prefilteredTechs || RESOURCE_GATED_TECH_SET.has(techId)) && !isTechUnlocked(state, techId))
-      ) {
-        continue;
-      }
-      const t = getTicksUntilCostUnderRates(state, TECHNOLOGIES[techId].cost, caps, effPerTick);
-      if (Number.isFinite(t)) {
-        limit = Math.min(limit, Math.floor(t) - safetyTicks);
-      }
+  const enabledExpeditions = [];
+  for (let i = 0; i < EXPEDITION_IDS.length; i += 1) {
+    const id = EXPEDITION_IDS[i];
+    if (
+      autoplay?.expeditions?.[id] === true &&
+      isExpeditionUnlocked(state, id) &&
+      hasExpeditionOutputRoom(state, id, { caps })
+    ) {
+      enabledExpeditions.push(id);
     }
   }
 
-  if (autoplay?.upgrades && typeof autoplay.upgrades === 'object') {
-    const upgradeList = derived?.pendingAutoUpgrades ?? UPGRADE_IDS;
-    const prefilteredUpgrades = derived?.pendingAutoUpgrades != null;
-    for (let i = 0; i < upgradeList.length; i += 1) {
-      const upgradeId = upgradeList[i];
-      if (autoplay.upgrades[upgradeId] !== true) continue;
-      if (
-        isUpgradePurchased(state, upgradeId) ||
-        ((!prefilteredUpgrades || RESOURCE_GATED_UPGRADE_SET.has(upgradeId)) &&
-          !isUpgradeUnlocked(state, upgradeId))
-      ) {
-        continue;
+  let macroState = state;
+  const festChanged = curFestActive !== isFestivalActive(state);
+  if (festChanged) {
+    macroState = {
+      ...state,
+      buffs: { ...(state.buffs ?? {}), festivalUntilTick: curFestActive ? state.tick + 1000 : 0 },
+    };
+  }
+
+  const luxuryReduction = population > 0 ? getLuxuryUpkeepReduction(state) : 0;
+  const luxuryUpkeepByLux = {};
+  for (let i = 0; i < LUXURY_RESOURCES.length; i += 1) {
+    const def = LUXURY_RESOURCES[i];
+    luxuryUpkeepByLux[def.id] =
+      population > 0 && (def.upkeepPerSettlerPerSecond ?? 0) > 0
+        ? roundResource(population * def.upkeepPerSettlerPerSecond * (1 - luxuryReduction))
+        : 0;
+  }
+
+  const totalSettlerFoodUpkeep =
+    population > 0 ? roundResource(population * getSettlerFoodUpkeepPerSecond(macroState, derived)) : 0;
+  const adjustMeanSeasonalFood = (ratesObj) => {
+    if (
+      useMeanSeason &&
+      Math.abs(foodSeasonalTarget - foodSeasonalCur) > EPSILON &&
+      foodSeasonalCur > EPSILON
+    ) {
+      const grossFoodCur = (ratesObj.food ?? 0) + totalSettlerFoodUpkeep;
+      const grossFoodMean = grossFoodCur * (foodSeasonalTarget / foodSeasonalCur);
+      ratesObj.food = roundResource(grossFoodMean - totalSettlerFoodUpkeep);
+    }
+  };
+
+  const computeDutiesFromRates = (flowRates) => {
+    const luxSupply = {};
+    for (let i = 0; i < enabledExpeditions.length; i += 1) {
+      const expId = enabledExpeditions[i];
+      const def = EXPEDITIONS[expId];
+      const yields = getExpeditionYields(state, expId);
+      let cadence = Infinity;
+      for (const r in def.cost) {
+        const c = def.cost[r];
+        if (c <= 0) continue;
+        const availRate = flowRates[r] ?? 0;
+        if (availRate <= EPSILON) {
+          cadence = 0;
+          break;
+        }
+        cadence = Math.min(cadence, availRate / c);
       }
-      const t = getTicksUntilCostUnderRates(state, UPGRADES[upgradeId].cost, caps, effPerTick);
-      if (Number.isFinite(t)) {
-        limit = Math.min(limit, Math.floor(t) - safetyTicks);
+      if (cadence > EPSILON && Number.isFinite(cadence)) {
+        for (const rOut in yields) {
+          luxSupply[rOut] = (luxSupply[rOut] ?? 0) + yields[rOut] * cadence;
+        }
+      }
+    }
+    const nextDuties = {};
+    for (let i = 0; i < LUXURY_RESOURCES.length; i += 1) {
+      const id = LUXURY_RESOURCES[i].id;
+      const supply = luxSupply[id] ?? 0;
+      const upkeep = luxuryUpkeepByLux[id] ?? 0;
+      if (supply > EPSILON) {
+        nextDuties[id] = upkeep > EPSILON ? clamp(supply / upkeep, 0, 1) : 1;
+      } else {
+        nextDuties[id] = (curLuxuryMask & (1 << i)) !== 0 ? 1 : 0;
+      }
+    }
+    return nextDuties;
+  };
+
+  const baseCurrentRates = !festChanged && derived?.rates
+    ? derived.rates
+    : getResourceRates(macroState, { caps, multipliers, population, buildingProd });
+
+  let dutyByLux = computeDutiesFromRates(baseCurrentRates);
+  let dutiesMatchCurrent = true;
+  for (let i = 0; i < LUXURY_RESOURCES.length; i += 1) {
+    const id = LUXURY_RESOURCES[i].id;
+    const curDuty = (curLuxuryMask & (1 << i)) !== 0 ? 1 : 0;
+    if (Math.abs((dutyByLux[id] ?? 0) - curDuty) > EPSILON) {
+      dutiesMatchCurrent = false;
+      break;
+    }
+  }
+
+  let rawFlowRates;
+  if (dutiesMatchCurrent) {
+    rawFlowRates = { ...baseCurrentRates };
+    adjustMeanSeasonalFood(rawFlowRates);
+  } else {
+    // 2-point linear morale interpolation across partial luxury duty cycles
+    const noLuxRes = { ...macroState.resources };
+    const fullLuxRes = { ...macroState.resources };
+    for (let i = 0; i < LUXURY_RESOURCES.length; i += 1) {
+      const id = LUXURY_RESOURCES[i].id;
+      noLuxRes[id] = 0;
+      fullLuxRes[id] = 10;
+    }
+    const noLuxState = { ...macroState, resources: noLuxRes };
+    const fullLuxState = { ...macroState, resources: fullLuxRes };
+    const noLuxMorale = getMorale(noLuxState, { population });
+    const fullMorale = getMorale(fullLuxState, { population });
+    const exactNoLuxRates = getResourceRates(noLuxState, { caps, multipliers, population, buildingProd });
+    const exactFullRates = getResourceRates(fullLuxState, { caps, multipliers, population, buildingProd });
+
+    const computeRatesForDuties = (duties) => {
+      let luxMoraleBonus = 0;
+      for (let i = 0; i < LUXURY_RESOURCES.length; i += 1) {
+        const def = LUXURY_RESOURCES[i];
+        luxMoraleBonus += (duties[def.id] ?? 0) * (def.moraleBonus ?? 0);
+      }
+      const effMorale = roundResource(noLuxMorale + luxMoraleBonus);
+      const t =
+        fullMorale > noLuxMorale + EPSILON
+          ? clamp((effMorale - noLuxMorale) / (fullMorale - noLuxMorale), 0, 2)
+          : 0;
+      const out = {};
+      for (let i = 0; i < RESOURCE_IDS.length; i += 1) {
+        const r = RESOURCE_IDS[i];
+        if (RESOURCES[r]?.luxury) {
+          out[r] = exactNoLuxRates[r] ?? 0;
+        } else {
+          out[r] = roundResource(
+            (exactNoLuxRates[r] ?? 0) + t * ((exactFullRates[r] ?? 0) - (exactNoLuxRates[r] ?? 0)),
+          );
+        }
+      }
+      adjustMeanSeasonalFood(out);
+      return out;
+    };
+
+    rawFlowRates = computeRatesForDuties(dutyByLux);
+    if (enabledExpeditions.length > 0) {
+      dutyByLux = computeDutiesFromRates(rawFlowRates);
+      rawFlowRates = computeRatesForDuties(dutyByLux);
+    }
+  }
+
+  // Flow rates for resource pool propagation (without luxury upkeep; luxury upkeep is settled after yields)
+  const macroLinearRates = { ...rawFlowRates };
+  for (let i = 0; i < LUXURY_RESOURCES.length; i += 1) {
+    macroLinearRates[LUXURY_RESOURCES[i].id] = 0;
+  }
+
+  // Propagate effective rates across enabled repeatable actions in topological order
+  const effRates = { ...rawFlowRates };
+  const baseReserves = derived?.reserves ?? getAutoplayRecipeInputReserves(state, caps, derived);
+  const unlockReserves = derived?.unlockReserves ?? getAutoplayUnlockReserves(state, caps);
+  const actionOrder = getOrderedRepeatableKeys(state, baseReserves);
+
+  // Also account for Festival continuous cost if Festivals can renew continuously
+  if (autoplay?.civic?.holdFestival === true && isFestivalUnlocked(state)) {
+    const festDurationSec = FESTIVAL_DURATION_TICKS / TICKS_PER_SECOND;
+    const canSustainFestival = Object.entries(FESTIVAL_COST).every(
+      ([r, c]) => (macroLinearRates[r] ?? 0) * festDurationSec >= c - EPSILON,
+    );
+    if (canSustainFestival) {
+      for (const r in FESTIVAL_COST) {
+        effRates[r] = (effRates[r] ?? 0) - FESTIVAL_COST[r] / festDurationSec;
       }
     }
   }
 
-  if (autoplay?.doctrines && typeof autoplay.doctrines === 'object') {
-    const doctrineList = derived?.pendingAutoDoctrines ?? DOCTRINE_IDS;
-    const prefilteredDoctrines = derived?.pendingAutoDoctrines != null;
-    for (let i = 0; i < doctrineList.length; i += 1) {
-      const doctrineId = doctrineList[i];
-      if (autoplay.doctrines[doctrineId] !== true) continue;
-      if (
-        isDoctrineAdopted(state, doctrineId) ||
-        ((!prefilteredDoctrines || RESOURCE_GATED_DOCTRINE_SET.has(doctrineId)) &&
-          !isDoctrineUnlocked(state, doctrineId))
-      ) {
-        continue;
+  for (let i = 0; i < actionOrder.length; i += 1) {
+    const key = actionOrder[i];
+    if (key.startsWith('E:')) {
+      const expId = key.slice(2);
+      if (autoplay?.expeditions?.[expId] !== true || !isExpeditionUnlocked(state, expId)) continue;
+      if (!hasExpeditionOutputRoom(state, expId, { caps })) continue;
+      const def = EXPEDITIONS[expId];
+      const yields = getExpeditionYields(state, expId);
+      let launchesPerSec = Infinity;
+      for (const rIn in def.cost) {
+        const c = def.cost[rIn];
+        if (c <= 0) continue;
+        const rate = effRates[rIn] ?? 0;
+        if (rate <= EPSILON) {
+          launchesPerSec = 0;
+          break;
+        }
+        launchesPerSec = Math.min(launchesPerSec, rate / c);
       }
-      const t = getTicksUntilCostUnderRates(state, DOCTRINES[doctrineId].cost, caps, effPerTick);
-      if (Number.isFinite(t)) {
-        limit = Math.min(limit, Math.floor(t) - safetyTicks);
+      if (launchesPerSec > EPSILON && Number.isFinite(launchesPerSec)) {
+        for (const rIn in def.cost) {
+          effRates[rIn] = (effRates[rIn] ?? 0) - def.cost[rIn] * launchesPerSec;
+        }
+        for (const rOut in yields) {
+          effRates[rOut] = (effRates[rOut] ?? 0) + yields[rOut] * launchesPerSec;
+        }
       }
-    }
-  }
-
-  if (
-    autoplay?.civic?.holdFestival === true &&
-    !isExcluded('C:holdFestival') &&
-    derived?.hasAutoFestival !== false &&
-    isFestivalUnlocked(state) &&
-    !isFestivalActive(state)
-  ) {
-    const festivalThreshold =
-      derived?.festivalThreshold ??
-      getAutoplayFestivalThresholdCost(state, caps, derived?.unlockReserves, derived);
-    const t = getTicksUntilCostUnderRates(state, festivalThreshold, caps, effPerTick);
-    if (Number.isFinite(t)) {
-      limit = Math.min(limit, Math.floor(t) - safetyTicks);
-    }
-  }
-
-  if (
-    autoplay?.civic?.consecrateFaith === true &&
-    !isExcluded('C:consecrateFaith') &&
-    derived?.hasAutoConsecrateFaith !== false &&
-    isFaithUnlocked(state)
-  ) {
-    const faithCap = caps.faith ?? 0;
-    const faithPerTick = effPerTick.faith ?? 0;
-    if (Number.isFinite(faithCap) && faithCap > 0 && faithPerTick > EPSILON) {
-      const deficit = Math.max(0, faithCap - (state.resources?.faith ?? 0));
-      const t = deficit / faithPerTick;
-      if (Number.isFinite(t)) {
-        limit = Math.min(limit, Math.floor(t) - safetyTicks);
-      }
-    }
-  }
-
-  if (autoplay?.recipes && typeof autoplay.recipes === 'object') {
-    const recipeList = derived?.enabledAutoRecipes ?? AUTOPLAY_RECIPE_IDS;
-    if (recipeList.length > 0) {
-      const reserves = derived?.reserves ?? getAutoplayRecipeInputReserves(state, caps, derived);
+    } else {
+      const recipeId = key.slice(2);
+      if (autoplay?.recipes?.[recipeId] !== true || !isRecipeUnlocked(state, recipeId)) continue;
       const craftMultiplier = derived?.craftMultiplier ?? getCraftMultiplier(state);
-      const recipeOutputsCache = derived?.recipeOutputs ?? null;
-      const recipeThresholdsCache = derived?.recipeThresholds ?? null;
-      for (let i = 0; i < recipeList.length; i += 1) {
-        const recipeId = recipeList[i];
-        if (autoplay.recipes[recipeId] !== true) continue;
-        if (isExcluded(`R:${recipeId}`)) continue;
-        if (!isRecipeUnlocked(state, recipeId)) continue;
-        if (!hasRecipeOutputRoom(state, recipeId, { caps, craftMultiplier, recipeOutputs: recipeOutputsCache })) {
-          const outputs =
-            recipeOutputsCache?.[recipeId] ?? getRecipeOutputs(state, recipeId, { craftMultiplier });
-          let roomOpening = false;
-          for (const resId in outputs) {
-            if (outputs[resId] > 0 && (effPerTick[resId] ?? 0) < -EPSILON) {
-              roomOpening = true;
-              break;
-            }
-          }
-          if (!roomOpening) continue;
-          return 0;
-        }
-        if (
-          isInputReservedForHigherPriorityRecipe(
-            state,
-            recipeId,
-            autoplay,
-            caps,
-            reserves,
-            craftMultiplier,
-            derived,
-          )
-        ) {
-          continue;
-        }
-        const thresholdCost =
-          recipeThresholdsCache?.[recipeId] ??
-          getAutoplayRecipeThresholdCost(state, recipeId, caps, reserves, derived);
-        const t = getTicksUntilCostUnderRates(state, thresholdCost, caps, effPerTick);
-        if (Number.isFinite(t)) {
-          limit = Math.min(limit, Math.floor(t) - safetyTicks);
-        }
-      }
-    }
-  }
-
-  if (autoplay?.expeditions && typeof autoplay.expeditions === 'object') {
-    const expList = derived?.enabledAutoExpeditions ?? EXPEDITION_IDS;
-    const prefilteredExps = derived?.enabledAutoExpeditions != null;
-    for (let i = 0; i < expList.length; i += 1) {
-      const expeditionId = expList[i];
-      if (autoplay.expeditions[expeditionId] !== true) continue;
-      if (isExcluded(`E:${expeditionId}`)) continue;
+      const inputs = derived?.recipeInputs?.[recipeId] ?? getRecipeInputs(state, recipeId);
+      const outputs =
+        derived?.recipeOutputs?.[recipeId] ?? getRecipeOutputs(state, recipeId, { craftMultiplier });
       if (
-        (!prefilteredExps || RESOURCE_GATED_EXPEDITION_SET.has(expeditionId)) &&
-        !isExpeditionUnlocked(state, expeditionId)
+        !hasRecipeOutputRoom(state, recipeId, {
+          caps,
+          craftMultiplier,
+          recipeOutputs: derived?.recipeOutputs,
+        })
       ) {
         continue;
       }
-      const def = EXPEDITIONS[expeditionId];
-      if (!hasExpeditionOutputRoom(state, expeditionId, { caps })) {
-        let roomOpening = false;
-        for (const resId in def.yields) {
-          if (def.yields[resId] > 0 && (effPerTick[resId] ?? 0) < -EPSILON) {
-            roomOpening = true;
+      // If a shared-input higher-priority recipe consumes the same input and isn't starved, let it take its share first
+      let craftsPerSec = Infinity;
+      for (const rIn in inputs) {
+        const c = inputs[rIn];
+        if (c <= 0) continue;
+        const rate = effRates[rIn] ?? 0;
+        if (rate <= EPSILON) {
+          craftsPerSec = 0;
+          break;
+        }
+        craftsPerSec = Math.min(craftsPerSec, rate / c);
+      }
+      if (craftsPerSec > EPSILON && Number.isFinite(craftsPerSec)) {
+        // Respect finite output caps if no downstream recipe consumes it
+        let allFiniteCapFull = true;
+        for (const rOut in outputs) {
+          const cap = caps[rOut] ?? Infinity;
+          if (!Number.isFinite(cap)) {
+            allFiniteCapFull = false;
+            break;
+          }
+          if ((state.resources?.[rOut] ?? 0) < cap - EPSILON) {
+            allFiniteCapFull = false;
             break;
           }
         }
-        if (!roomOpening) continue;
-        return 0;
-      }
-      const t = getTicksUntilCostUnderRates(state, def.cost, caps, effPerTick);
-      if (Number.isFinite(t)) {
-        limit = Math.min(limit, Math.floor(t) - safetyTicks);
+        if (allFiniteCapFull) {
+          continue;
+        }
+        for (const rIn in inputs) {
+          effRates[rIn] = (effRates[rIn] ?? 0) - inputs[rIn] * craftsPerSec;
+        }
+        for (const rOut in outputs) {
+          effRates[rOut] = (effRates[rOut] ?? 0) + outputs[rOut] * craftsPerSec;
+        }
       }
     }
   }
 
-  if (autoplay?.buildings && typeof autoplay.buildings === 'object') {
-    const buildingList = derived?.enabledAutoBuildings ?? BUILDING_IDS;
-    const prefilteredBuildings = derived?.enabledAutoBuildings != null;
-    for (let i = 0; i < buildingList.length; i += 1) {
-      const buildingId = buildingList[i];
-      if (autoplay.buildings[buildingId] !== true) continue;
-      if (
-        (!prefilteredBuildings || RESOURCE_GATED_BUILDING_SET.has(buildingId)) &&
-        !isBuildingUnlocked(state, buildingId)
-      ) {
-        continue;
-      }
-      const owned = state.buildings?.[buildingId] ?? 0;
-      const cost = derived?.buildingCosts?.[buildingId] ?? getBuildingCost(buildingId, owned, state);
-      const t = getTicksUntilCostUnderRates(state, cost, caps, effPerTick);
-      if (Number.isFinite(t)) {
-        const candidate = Math.floor(t) - safetyTicks;
-        if (candidate < limit && !wouldBuildingMakeRateNegative(state, buildingId, autoplay, derived)) {
-          limit = candidate;
+  const startupTicksByResource = {};
+  const firstYieldByResource = {};
+  const startupInfo = { startupTicksByResource, firstYieldByResource };
+  const recipeThresholdsCache = derived?.recipeThresholds ?? null;
+  for (let i = 0; i < actionOrder.length; i += 1) {
+    const key = actionOrder[i];
+    if (key.startsWith('E:')) {
+      const expId = key.slice(2);
+      if (autoplay?.expeditions?.[expId] !== true || !isExpeditionUnlocked(state, expId)) continue;
+      if (!hasExpeditionOutputRoom(state, expId, { caps })) continue;
+      const def = EXPEDITIONS[expId];
+      const delay = getTicksUntilCostUnderRateMap(
+        state,
+        def.cost,
+        caps,
+        rawFlowRates,
+        effRates,
+        startupInfo,
+      );
+      if (Number.isFinite(delay)) {
+        const yields = getExpeditionYields(state, expId);
+        for (const rOut in yields) {
+          const prev = startupTicksByResource[rOut] ?? Infinity;
+          if (delay < prev) {
+            startupTicksByResource[rOut] = delay;
+            firstYieldByResource[rOut] = yields[rOut];
+          }
         }
       }
+    } else {
+      const recipeId = key.slice(2);
+      if (autoplay?.recipes?.[recipeId] !== true || !isRecipeUnlocked(state, recipeId)) continue;
+      const thresholdCost =
+        recipeThresholdsCache?.[recipeId] ??
+        getAutoplayRecipeThresholdCost(state, recipeId, caps, baseReserves, derived);
+      const delay = getTicksUntilCostUnderRateMap(
+        state,
+        thresholdCost,
+        caps,
+        rawFlowRates,
+        effRates,
+        startupInfo,
+      );
+      if (Number.isFinite(delay)) {
+        const outputs =
+          derived?.recipeOutputs?.[recipeId] ??
+          getRecipeOutputs(state, recipeId, {
+            craftMultiplier: derived?.craftMultiplier ?? getCraftMultiplier(state),
+          });
+        for (const rOut in outputs) {
+          const prev = startupTicksByResource[rOut] ?? Infinity;
+          if (delay < prev) {
+            startupTicksByResource[rOut] = delay;
+            firstYieldByResource[rOut] = outputs[rOut];
+          }
+        }
+      }
+    }
+  }
+
+  return {
+    caps,
+    rawFlowRates,
+    macroLinearRates,
+    effRates,
+    luxuryUpkeepByLux,
+    dutyByLux,
+    baseReserves,
+    unlockReserves,
+    startupInfo,
+    actionOrder,
+    useMeanSeason,
+    festivalActive: curFestActive,
+  };
+}
+
+function getMacroStepLimitTicks(state, autoplay, derived, macroFlow, maxTicks) {
+  const { caps, rawFlowRates, effRates, startupInfo } = macroFlow;
+  let limit = maxTicks;
+  const capTicks = (t) => {
+    if (t > 0 && t < limit) {
+      limit = t;
+    }
+  };
+
+  // Festival expiry (if Festival won't be kept continuously active by macro step)
+  if (isFestivalActive(state) && !macroFlow.festivalActive) {
+    capTicks((state.buffs?.festivalUntilTick ?? 0) - state.tick);
+  } else if (
+    autoplay?.civic?.holdFestival === true &&
+    isFestivalUnlocked(state) &&
+    !isFestivalActive(state)
+  ) {
+    const festThresh =
+      derived?.festivalThreshold ??
+      getAutoplayFestivalThresholdCost(state, caps, macroFlow.unlockReserves, derived);
+    capTicks(
+      getTicksUntilCostUnderRateMap(
+        state,
+        festThresh,
+        caps,
+        rawFlowRates,
+        effRates,
+        startupInfo,
+      ),
+    );
+  }
+
+  // Compendium / cap-bonus growth step so cap-locked techs/upgrades unlock cleanly
+  let capGrowingTarget = false;
+  for (let i = 0; i < CAP_BONUS_RESOURCES.length; i += 1) {
+    const entry = CAP_BONUS_RESOURCES[i];
+    if ((effRates[entry.id] ?? 0) <= EPSILON) continue;
+    const details = getResourceCapBonusDetails(state, entry.id);
+    if (details.bonus < details.maxBonus - EPSILON) {
+      capGrowingTarget = true;
+      break;
+    }
+  }
+  if (capGrowingTarget) {
+    // Check pending techs / upgrades / doctrines / buildings blocked only by science cap
+    const checkCapBlockedCost = (cost) => {
+      for (const resId in cost) {
+        if (!CAP_BONUS_TARGET_RESOURCE_SET.has(resId)) continue;
+        const required = cost[resId];
+        const curCap = caps[resId] ?? Infinity;
+        if (Number.isFinite(curCap) && required > curCap + EPSILON) {
+          for (let i = 0; i < CAP_BONUS_RESOURCES.length; i += 1) {
+            const entry = CAP_BONUS_RESOURCES[i];
+            if (entry.targetResource !== resId) continue;
+            const rate = effRates[entry.id] ?? 0;
+            if (rate <= EPSILON) continue;
+            const details = getResourceCapBonusDetails(state, entry.id);
+            const neededBonus = required - (curCap - details.bonus);
+            if (neededBonus <= details.maxBonus + EPSILON) {
+              const neededUnits = Math.ceil(neededBonus / details.perUnit);
+              const curUnits = state.resources?.[entry.id] ?? 0;
+              if (neededUnits > curUnits) {
+                capTicks(Math.ceil((neededUnits - curUnits) / (rate / TICKS_PER_SECOND)));
+              }
+            }
+          }
+        }
+      }
+    };
+    if (autoplay?.technologies) {
+      for (const id of derived?.pendingAutoTechs ?? TECH_IDS) {
+        if (autoplay.technologies[id] === true && !isTechResearched(state, id) && isTechUnlocked(state, id)) {
+          checkCapBlockedCost(TECHNOLOGIES[id].cost);
+        }
+      }
+    }
+    if (autoplay?.upgrades) {
+      for (const id of derived?.pendingAutoUpgrades ?? UPGRADE_IDS) {
+        if (autoplay.upgrades[id] === true && !isUpgradePurchased(state, id) && isUpgradeUnlocked(state, id)) {
+          checkCapBlockedCost(UPGRADES[id].cost);
+        }
+      }
+    }
+    if (autoplay?.buildings) {
+      for (const id of derived?.enabledAutoBuildings ?? BUILDING_IDS) {
+        if (autoplay.buildings[id] === true && isBuildingUnlocked(state, id)) {
+          checkCapBlockedCost(
+            derived?.buildingCosts?.[id] ?? getBuildingCost(id, state.buildings?.[id] ?? 0, state),
+          );
+        }
+      }
+    }
+  }
+
+  // Devotion tier & doctrine minDevotion milestones
+  if (
+    autoplay?.civic?.consecrateFaith === true &&
+    isFaithUnlocked(state) &&
+    (effRates.faith ?? 0) > EPSILON
+  ) {
+    const curDev = Math.max(0, state.faith?.devotion ?? 0);
+    let nextMilestone = getDevotionTier(state).nextTier?.minDevotion ?? Infinity;
+    for (let i = 0; i < DOCTRINE_ENTRIES.length; i += 1) {
+      const [id, def] = DOCTRINE_ENTRIES[i];
+      if (isDoctrineAdopted(state, id)) continue;
+      const minDev = def.requires?.minDevotion ?? 0;
+      if (minDev > curDev + EPSILON && minDev < nextMilestone) {
+        nextMilestone = minDev;
+      }
+    }
+    if (Number.isFinite(nextMilestone)) {
+      const devMult = getDevotionConversionMultiplier(state);
+      const faithCap = caps.faith ?? 0;
+      const faithNeeded = Math.max(0, nextMilestone - curDev) / devMult;
+      const netFaithDeficit = Math.max(faithCap, faithNeeded) - (state.resources?.faith ?? 0);
+      if (netFaithDeficit > EPSILON) {
+        capTicks(Math.ceil(netFaithDeficit / ((effRates.faith ?? 0) / TICKS_PER_SECOND)));
+      }
+    }
+  }
+
+  // Upcoming structural unlocks, techs, upgrades, doctrines, buildings
+  capTicks(getResourceGateWakeTicks(state, caps, rawFlowRates, effRates));
+
+  if (autoplay?.technologies) {
+    for (const id of derived?.pendingAutoTechs ?? TECH_IDS) {
+      if (autoplay.technologies[id] === true && !isTechResearched(state, id) && isTechUnlocked(state, id)) {
+        capTicks(
+          getTicksUntilCostUnderRateMap(
+            state,
+            TECHNOLOGIES[id].cost,
+            caps,
+            rawFlowRates,
+            effRates,
+            startupInfo,
+          ),
+        );
+      }
+    }
+  }
+  if (autoplay?.upgrades) {
+    for (const id of derived?.pendingAutoUpgrades ?? UPGRADE_IDS) {
+      if (autoplay.upgrades[id] === true && !isUpgradePurchased(state, id) && isUpgradeUnlocked(state, id)) {
+        capTicks(
+          getTicksUntilCostUnderRateMap(
+            state,
+            UPGRADES[id].cost,
+            caps,
+            rawFlowRates,
+            effRates,
+            startupInfo,
+          ),
+        );
+      }
+    }
+  }
+  if (autoplay?.doctrines) {
+    for (const id of derived?.pendingAutoDoctrines ?? DOCTRINE_IDS) {
+      if (autoplay.doctrines[id] === true && !isDoctrineAdopted(state, id) && isDoctrineUnlocked(state, id)) {
+        capTicks(
+          getTicksUntilCostUnderRateMap(
+            state,
+            DOCTRINES[id].cost,
+            caps,
+            rawFlowRates,
+            effRates,
+            startupInfo,
+          ),
+        );
+      }
+    }
+  }
+  if (autoplay?.buildings) {
+    for (const id of derived?.enabledAutoBuildings ?? BUILDING_IDS) {
+      if (autoplay.buildings[id] !== true || !isBuildingUnlocked(state, id)) continue;
+      if (wouldBuildingMakeRateNegative(state, id, autoplay, derived)) continue;
+      const cost =
+        derived?.buildingCosts?.[id] ?? getBuildingCost(id, state.buildings?.[id] ?? 0, state);
+      capTicks(
+        getTicksUntilCostUnderRateMap(
+          state,
+          cost,
+          caps,
+          rawFlowRates,
+          effRates,
+          startupInfo,
+        ),
+      );
     }
   }
 
   return limit;
 }
 
-function tryCaseOneJumpForAction(state, autoplay, actionKey, remainingTicks, summary, derived = null) {
-  const isRecipe = actionKey.startsWith('R:');
-  const actionId = actionKey.slice(2);
-  const def = isRecipe ? RECIPES[actionId] : EXPEDITIONS[actionId];
-  if (!def) return null;
+function applyMacroStep(state, dt, macroFlow, summary, autoplay, derived) {
+  if (dt <= 0) return false;
+  const dtSec = dt / TICKS_PER_SECOND;
+  const { caps, macroLinearRates, luxuryUpkeepByLux, actionOrder } = macroFlow;
 
-  const inputs = isRecipe
-    ? (derived?.recipeInputs?.[actionId] ?? getRecipeInputs(state, actionId))
-    : def.cost;
-  const outputs = isRecipe
-    ? (derived?.recipeOutputs?.[actionId] ?? getRecipeOutputs(state, actionId, derived))
-    : getExpeditionYields(state, actionId);
-  const inputEntries = Object.entries(inputs);
-  if (inputEntries.length !== 1) {
-    return null;
-  }
-
-  const [rIn, costAmount] = inputEntries[0];
-  if (!(costAmount > 0)) return null;
-
-  const caps = derived?.caps ?? getResourceCaps(state);
-  const multipliers = derived?.multipliers ?? getResourceMultipliers(state);
-  const triggerCost = isRecipe
-    ? (derived?.recipeThresholds?.[actionId] ??
-        getAutoplayRecipeThresholdCost(state, actionId, caps, derived?.reserves, derived))
-    : def.cost;
-  const triggerAmount = triggerCost[rIn] ?? costAmount;
-  const rates = derived?.rates ?? getResourceRates(state, { caps, multipliers });
-  const rateIn = rates[rIn] ?? 0;
-  if (rateIn <= EPSILON) return null;
-
-  const perTickIn = rateIn / TICKS_PER_SECOND;
-  if (perTickIn >= costAmount) return null;
-  if ((state.resources[rIn] ?? 0) >= triggerAmount - EPSILON) return null;
-  if (Number.isFinite(caps[rIn]) && caps[rIn] < triggerAmount + perTickIn - EPSILON) return null;
-
-  const periodTicks = Math.ceil(costAmount / perTickIn) + 1;
-  if (remainingTicks < periodTicks * 2) {
-    return null;
-  }
-
-  const avgLaunchesPerTick = perTickIn / costAmount;
-  const effPerTick = {};
+  // Build unclamped flow pool over dtSec
+  const pool = {};
   for (let i = 0; i < RESOURCE_IDS.length; i += 1) {
     const r = RESOURCE_IDS[i];
-    const basePerTick = (rates[r] ?? 0) / TICKS_PER_SECOND;
-    const netPerLaunch = (outputs[r] ?? 0) - (inputs[r] ?? 0);
-    effPerTick[r] = basePerTick + avgLaunchesPerTick * netPerLaunch;
+    pool[r] = Math.max(0, (state.resources?.[r] ?? 0) + (macroLinearRates[r] ?? 0) * dtSec);
   }
 
-  let maxSafeTicks = remainingTicks;
-  maxSafeTicks = Math.min(
-    maxSafeTicks,
-    getSafeTicksBeforeOtherAutoplay(
-      state,
-      autoplay,
-      caps,
-      effPerTick,
-      actionKey,
-      periodTicks,
-      derived,
-    ),
-  );
+  // 1. Festivals launched during [tick, tick + dt)
+  if (autoplay?.civic?.holdFestival === true && isFestivalUnlocked(state)) {
+    const nextStartTick = Math.max(state.tick, state.buffs?.festivalUntilTick ?? 0);
+    if (nextStartTick < state.tick + dt) {
+      const possibleByTime = 1 + Math.floor((state.tick + dt - 1 - nextStartTick) / FESTIVAL_DURATION_TICKS);
+      let affordable = possibleByTime;
+      for (const r in FESTIVAL_COST) {
+        const reserve =
+          (macroFlow.unlockReserves[r] ?? 0) + (r === 'food' ? FESTIVAL_FOOD_SAFETY_RESERVE : 0);
+        const cap = caps[r] ?? Infinity;
+        const unitCost = FESTIVAL_COST[r];
+        const effectiveAvail =
+          unitCost + reserve <= (cap + EPSILON)
+            ? pool[r] - reserve
+            : Math.max(0, pool[r] - Math.max(0, cap - unitCost));
+        affordable = Math.min(affordable, Math.floor((effectiveAvail + EPSILON) / unitCost));
+      }
+      if (affordable > 0) {
+        for (const r in FESTIVAL_COST) {
+          pool[r] = Math.max(0, pool[r] - affordable * FESTIVAL_COST[r]);
+        }
+        const lastStart = nextStartTick + (affordable - 1) * FESTIVAL_DURATION_TICKS;
+        state.buffs = {
+          ...(state.buffs ?? {}),
+          festivalUntilTick: lastStart + FESTIVAL_DURATION_TICKS,
+        };
+        summary.festivals += affordable;
+      }
+    }
+  }
 
-  for (const rOut in outputs) {
-    const gain = outputs[rOut];
-    if (gain <= 0) continue;
-    const cap = caps[rOut] ?? Infinity;
-    if (!Number.isFinite(cap)) continue;
-    const effRate = effPerTick[rOut] ?? 0;
-    if (effRate > EPSILON) {
-      const room = cap - (state.resources[rOut] ?? 0);
-      if (room <= 0) return null;
-      maxSafeTicks = Math.min(maxSafeTicks, Math.floor(room / effRate) - periodTicks);
+  // Build recipe drain check so refineFood only overflows wood if craftBeam can actually consume it
+  const isWoodDrainedByBeam =
+    autoplay?.recipes?.craftBeam === true && isRecipeUnlocked(state, 'craftBeam');
+  const craftMultiplier = derived?.craftMultiplier ?? getCraftMultiplier(state);
+  const festivalThreshold =
+    derived?.festivalThreshold ??
+    getAutoplayFestivalThresholdCost(state, caps, macroFlow.unlockReserves, derived);
+  const recipeReserves =
+    derived?.reserves ??
+    applyPendingFestivalReserve(state, autoplay, caps, macroFlow.baseReserves, festivalThreshold);
+
+  let capBonusCrafted = false;
+  let devotionStructural = false;
+
+  // 2. Expeditions first, then luxury upkeep, then Recipes in priority/topo order
+  for (let i = 0; i < actionOrder.length; i += 1) {
+    const key = actionOrder[i];
+    if (!key.startsWith('E:')) continue;
+    const expId = key.slice(2);
+    if (autoplay?.expeditions?.[expId] !== true || !isExpeditionUnlocked(state, expId)) continue;
+    if (!hasExpeditionOutputRoom(state, expId, { caps })) continue;
+    const def = EXPEDITIONS[expId];
+    let k = Infinity;
+    for (const rIn in def.cost) {
+      const c = def.cost[rIn];
+      if (c > 0) k = Math.min(k, Math.floor((pool[rIn] + EPSILON) / c));
+    }
+    if (k > 0 && Number.isFinite(k)) {
+      const yields = getExpeditionYields(state, expId);
+      for (const rIn in def.cost) {
+        pool[rIn] = Math.max(0, pool[rIn] - k * def.cost[rIn]);
+      }
+      for (const rOut in yields) {
+        pool[rOut] += k * yields[rOut];
+      }
+      summary.expeditions[expId] = (summary.expeditions[expId] ?? 0) + k;
     }
   }
 
   for (let i = 0; i < LUXURY_RESOURCES.length; i += 1) {
     const id = LUXURY_RESOURCES[i].id;
-    const amount = state.resources[id] ?? 0;
-    if (amount <= EPSILON) continue;
-    const drainPerTick = -(rates[id] ?? 0) / TICKS_PER_SECOND;
-    if (drainPerTick > EPSILON && amount <= periodTicks * drainPerTick + EPSILON) {
-      return null;
-    }
-    const effRate = effPerTick[id] ?? 0;
-    if (effRate < -EPSILON) {
-      const threshold = 2 * periodTicks * Math.max(0, drainPerTick);
-      const avail = amount - threshold;
-      if (avail <= 0) return null;
-      maxSafeTicks = Math.min(maxSafeTicks, Math.floor(avail / -effRate) - periodTicks);
+    const upkeep = luxuryUpkeepByLux[id] ?? 0;
+    if (upkeep > EPSILON) {
+      pool[id] = Math.max(0, pool[id] - upkeep * dtSec);
     }
   }
 
-  if (derived?.anyActiveToggleable !== false) {
-    const toggleableHorizon = getToggleableHorizonTicks(state, {
-      caps,
-      rates,
-      effPerTick,
-      buildingProd: derived?.buildingProd,
-      safetyTicks: periodTicks,
-      exactFloor: false,
-      checkConsumption: true,
-    });
-    if (toggleableHorizon === -Infinity) return null;
-    maxSafeTicks = Math.min(maxSafeTicks, toggleableHorizon);
-  }
-
-  const seasonOrFestTicks = getTicksUntilNextSeasonOrFestival(state);
-  if (Number.isFinite(seasonOrFestTicks)) {
-    maxSafeTicks = Math.min(maxSafeTicks, seasonOrFestTicks - periodTicks);
-  }
-
-  const T = Math.floor(maxSafeTicks);
-  if (T < periodTicks * 2) {
-    return null;
-  }
-
-  const startAmount = state.resources[rIn] ?? 0;
-  const K = Math.min(
-    T,
-    Math.floor((startAmount + perTickIn * (T - 1) - (triggerAmount - costAmount) + EPSILON) / costAmount),
-  );
-  if (K < 2) {
-    return null;
-  }
-
-  for (let i = 0; i < RESOURCE_IDS.length; i += 1) {
-    const r = RESOURCE_IDS[i];
-    const basePerTick = (rates[r] ?? 0) / TICKS_PER_SECOND;
-    const netPerLaunch = (outputs[r] ?? 0) - (inputs[r] ?? 0);
-    const netDelta = basePerTick * T + K * netPerLaunch;
-    const cap = caps[r] ?? Infinity;
-    state.resources[r] = roundResource(clamp((state.resources[r] ?? 0) + netDelta, 0, cap));
-  }
-
-  state.tick += T;
-  if (isRecipe) {
-    summary.recipes[actionId] = (summary.recipes[actionId] ?? 0) + K;
-  } else {
-    summary.expeditions[actionId] = (summary.expeditions[actionId] ?? 0) + K;
-  }
-
-  return { ticks: T, count: K };
-}
-
-function tryCaseOneJump(state, autoplay, cp, remainingTicks, summary, derived = null) {
-  if (cp.luxuryChanged || cp.actionsSeen.size !== 1) {
-    return 0;
-  }
-  const [actionKey] = cp.actionsSeen;
-  const res = tryCaseOneJumpForAction(state, autoplay, actionKey, remainingTicks, summary, derived);
-  return res ? res.ticks : 0;
-}
-
-function tryCaseTwoJump(state, autoplay, cp, cycleTicks, remainingTicks, summary, derived = null) {
-  const currentSeasonKey =
-    state.technologies?.calendar === true ? Math.floor(state.tick / TICKS_PER_SEASON) : -1;
-  if (
-    getActiveLuxuryMask(state) !== cp.luxuryMask ||
-    cp.seasonKey !== currentSeasonKey ||
-    cp.festivalActive !== isFestivalActive(state) ||
-    cp.devotionTier !== getDevotionTier(state).tier ||
-    (cp.countsSinceCp.consecrations ?? 0) > 0
-  ) {
-    return 0;
-  }
-  for (const recipeId of CAP_BONUS_RECIPE_IDS) {
-    if ((cp.countsSinceCp.recipes[recipeId] ?? 0) > 0) {
-      for (const rOut in RECIPES[recipeId].outputs) {
-        if (RESOURCES[rOut]?.capBonus || (RESOURCES[rOut]?.scienceCapBonusPerUnit ?? 0) > 0) {
-          const details = getResourceCapBonusDetails(state, rOut);
-          if (details.bonus < details.maxBonus - EPSILON) {
-            return 0;
-          }
-        }
-      }
-    }
-  }
-
-  const caps = derived?.caps ?? getResourceCaps(state);
-  const rates = derived?.rates ?? getResourceRates(state, { caps });
-  const effDelta = {};
-  const inputJitterBounds = [];
-
-  for (let i = 0; i < RESOURCE_IDS.length; i += 1) {
-    const r = RESOURCE_IDS[i];
-    const before = cp.resources[r] ?? 0;
-    const after = state.resources[r] ?? 0;
-    const delta = after - before;
-    const perTick = Math.max(0, (rates[r] ?? 0) / TICKS_PER_SECOND);
-
-    if (cp.inputIds.has(r)) {
-      if (Math.abs(delta) <= EPSILON) {
-        effDelta[r] = 0;
-      } else if (
-        before <= perTick + EPSILON &&
-        after <= perTick + EPSILON &&
-        Math.abs(delta) <= Math.max(EPSILON, perTick + EPSILON)
-      ) {
-        effDelta[r] = delta;
-        if (delta > EPSILON) {
-          inputJitterBounds.push(Math.floor((perTick - after + EPSILON) / delta));
-        } else if (delta < -EPSILON) {
-          inputJitterBounds.push(Math.floor((after + EPSILON) / -delta));
-        }
-      } else {
-        return 0;
-      }
-    } else {
-      effDelta[r] = delta;
-    }
-  }
-
-  let maxCycles = Math.floor(remainingTicks / cycleTicks) - 1;
-  const seasonOrFestTicks = getTicksUntilNextSeasonOrFestival(state);
-  if (Number.isFinite(seasonOrFestTicks)) {
-    maxCycles = Math.min(maxCycles, Math.floor((seasonOrFestTicks - 1) / cycleTicks));
-  }
-  for (let i = 0; i < inputJitterBounds.length; i += 1) {
-    maxCycles = Math.min(maxCycles, inputJitterBounds[i]);
-  }
-  if (maxCycles < 1) {
-    return 0;
-  }
-
-  for (let i = 0; i < RESOURCE_IDS.length; i += 1) {
-    const r = RESOURCE_IDS[i];
-    const d = effDelta[r] ?? 0;
-    const current = state.resources[r] ?? 0;
-    const cap = caps[r] ?? Infinity;
-    if (d > EPSILON && Number.isFinite(cap)) {
-      maxCycles = Math.min(maxCycles, Math.floor((cap - current) / d) - 1);
-    } else if (d < -EPSILON) {
-      maxCycles = Math.min(maxCycles, Math.floor(current / -d) - 1);
-    }
-  }
-
-  const cycleEffPerTick = {};
-  for (let i = 0; i < RESOURCE_IDS.length; i += 1) {
-    const r = RESOURCE_IDS[i];
-    cycleEffPerTick[r] = (effDelta[r] ?? 0) / cycleTicks;
-  }
-  const safeCycles = getSafeTicksBeforeOtherAutoplay(
-    state,
-    autoplay,
-    caps,
-    cycleEffPerTick,
-    null,
-    cycleTicks,
-    derived,
-  );
-  if (Number.isFinite(safeCycles)) {
-    maxCycles = Math.min(maxCycles, Math.floor(safeCycles / cycleTicks));
-  }
-
-  if (maxCycles < 1) {
-    return 0;
-  }
-
-  const T = maxCycles * cycleTicks;
-  for (let i = 0; i < RESOURCE_IDS.length; i += 1) {
-    const r = RESOURCE_IDS[i];
-    const cap = caps[r] ?? Infinity;
-    const nextAmount = (state.resources[r] ?? 0) + maxCycles * (effDelta[r] ?? 0);
-    state.resources[r] = roundResource(clamp(nextAmount, 0, cap));
-  }
-  state.tick += T;
-
-  for (const recipeId in cp.countsSinceCp.recipes) {
-    summary.recipes[recipeId] =
-      (summary.recipes[recipeId] ?? 0) + maxCycles * cp.countsSinceCp.recipes[recipeId];
-  }
-  for (const expeditionId in cp.countsSinceCp.expeditions) {
-    summary.expeditions[expeditionId] =
-      (summary.expeditions[expeditionId] ?? 0) +
-      maxCycles * cp.countsSinceCp.expeditions[expeditionId];
-  }
-
-  return T;
-}
-
-function getCapBonusOutputDescriptor(outputs) {
-  for (let i = 0; i < CAP_BONUS_RESOURCES.length; i += 1) {
-    const entry = CAP_BONUS_RESOURCES[i];
-    if ((outputs[entry.id] ?? 0) > 0) {
-      return {
-        sourceResource: entry.id,
-        targetResource: entry.targetResource,
-        perCraft: (outputs[entry.id] ?? 0) * entry.perUnit,
-      };
-    }
-  }
-  return null;
-}
-
-function tryAnalyticalMultiJump(state, autoplay, remainingTicks, summary, derived = null) {
-  if (remainingTicks < 60 || !autoplay) return 0;
-
-  const caps = derived?.caps ?? getResourceCaps(state);
-  const multipliers = derived?.multipliers ?? getResourceMultipliers(state);
-  const craftMultiplier = derived?.craftMultiplier ?? getCraftMultiplier(state);
-  const reserves = derived?.reserves ?? getAutoplayRecipeInputReserves(state, caps, derived);
-  const unlockReserves = derived?.unlockReserves ?? getAutoplayUnlockReserves(state, caps);
-  const buildingProdCache = derived?.buildingProd ?? null;
-  const recipeInputsCache = derived?.recipeInputs ?? null;
-  const recipeOutputsCache = derived?.recipeOutputs ?? null;
-  const recipeThresholdsCache = derived?.recipeThresholds ?? null;
-  const rates =
-    derived?.rates ?? getResourceRates(state, { caps, multipliers, buildingProd: buildingProdCache });
-
-  const netPerTick = {};
-  for (let i = 0; i < RESOURCE_IDS.length; i += 1) {
-    const r = RESOURCE_IDS[i];
-    netPerTick[r] = (rates[r] ?? 0) / TICKS_PER_SECOND;
-  }
-
-  const activeActions = [];
-  const activeKeys = new Set();
-  const activeOutputResources = new Set();
-  const maxActiveInputCost = {};
-  const peakResources = { ...state.resources };
-  const sharedBandFloor = {};
-  const drainFloorByResource = {};
-  const capBonusActive = [];
-
-  const actionOrder = getMultiJumpActionOrder(state, reserves);
   for (let i = 0; i < actionOrder.length; i += 1) {
     const key = actionOrder[i];
-    const isRecipe = key.startsWith('R:');
-    const actionId = key.slice(2);
-    if (isRecipe) {
-      if (autoplay.recipes?.[actionId] !== true || !isRecipeUnlocked(state, actionId)) continue;
-      if (!hasRecipeOutputRoom(state, actionId, { caps, craftMultiplier, recipeOutputs: recipeOutputsCache })) {
-        continue;
+    if (key.startsWith('E:')) continue;
+    const recipeId = key.slice(2);
+    if (autoplay?.recipes?.[recipeId] !== true || !isRecipeUnlocked(state, recipeId)) continue;
+    const inputs = derived?.recipeInputs?.[recipeId] ?? getRecipeInputs(state, recipeId);
+    const outputs =
+      derived?.recipeOutputs?.[recipeId] ?? getRecipeOutputs(state, recipeId, { craftMultiplier });
+
+    const inDemand = isCraftedRecipeInConsumerDemand(state, recipeId, macroFlow.baseReserves);
+    const maxForReserves = (resMap) => {
+      let count = Infinity;
+      for (const rIn in inputs) {
+        const unitCost = inputs[rIn];
+        if (unitCost <= 0) continue;
+        const cap = caps[rIn] ?? Infinity;
+        const reserve = resMap?.[rIn] ?? 0;
+        const effReserve =
+          Number.isFinite(cap) && reserve + unitCost > cap + EPSILON
+            ? Math.max(0, cap - unitCost)
+            : reserve;
+        count = Math.min(count, Math.floor((pool[rIn] - effReserve + EPSILON) / unitCost));
       }
-      if (
-        isInputReservedForHigherPriorityRecipe(
-          state,
-          actionId,
-          autoplay,
-          caps,
-          reserves,
-          craftMultiplier,
-          derived,
-        )
-      ) {
-        continue;
-      }
-    } else {
-      if (autoplay.expeditions?.[actionId] !== true || !isExpeditionUnlocked(state, actionId)) {
-        continue;
-      }
-      if (!hasExpeditionOutputRoom(state, actionId, { caps })) continue;
-    }
+      return Number.isFinite(count) ? Math.max(0, count) : 0;
+    };
 
-    const inputs = isRecipe
-      ? (recipeInputsCache?.[actionId] ?? getRecipeInputs(state, actionId))
-      : EXPEDITIONS[actionId].cost;
-    const outputs = isRecipe
-      ? (recipeOutputsCache?.[actionId] ?? getRecipeOutputs(state, actionId, { craftMultiplier }))
-      : getExpeditionYields(state, actionId);
-    const triggerCost = isRecipe
-      ? (recipeThresholdsCache?.[actionId] ??
-          getAutoplayRecipeThresholdCost(state, actionId, caps, derived?.recipeReserves ?? reserves, {
-            ...derived,
-            baseReserves: reserves,
-            unlockReserves,
-          }))
-      : EXPEDITIONS[actionId].cost;
-
-    const capBonusDesc = isRecipe && CAP_BONUS_RECIPE_IDS.has(actionId)
-      ? getCapBonusOutputDescriptor(outputs)
-      : null;
-    let capGrowthTarget = null;
-    let capGrowthPerCraft = 0;
-    if (capBonusDesc) {
-      const capDetails = getResourceCapBonusDetails(state, capBonusDesc.sourceResource);
-      const targetRes = capBonusDesc.targetResource;
-      const rawThreshold = roundResource((inputs[targetRes] ?? 0) + (reserves[targetRes] ?? 0));
-      if (
-        capDetails.bonus < capDetails.maxBonus - EPSILON &&
-        rawThreshold > (caps[targetRes] ?? Infinity) + EPSILON
-      ) {
-        capGrowthTarget = targetRes;
-        capGrowthPerCraft = capBonusDesc.perCraft;
-      }
-    }
-
-    let inBand = true;
-    let lambda = 1;
-    for (const rIn in inputs) {
-      const costAmt = inputs[rIn];
-      if (costAmt <= 0) continue;
-      const trig = triggerCost[rIn] ?? costAmt;
-      const floor = Math.max(0, trig - costAmt);
-      const effectiveFloor =
-        sharedBandFloor[rIn] !== undefined ? Math.min(floor, sharedBandFloor[rIn]) : floor;
-      const curAmt = state.resources[rIn] ?? 0;
-      if (curAmt + EPSILON < effectiveFloor) {
-        inBand = false;
-        break;
-      }
-      const hasSurplusStockpile = curAmt > trig + costAmt * 2 + EPSILON;
-      const supply = netPerTick[rIn] ?? 0;
-      const effectiveCostPerCraft =
-        rIn === capGrowthTarget ? costAmt + capGrowthPerCraft : costAmt;
-      if (!hasSurplusStockpile) {
-        if (supply <= EPSILON) {
-          lambda = 0;
-          break;
-        }
-        lambda = Math.min(lambda, supply / effectiveCostPerCraft);
-      }
-    }
-    if (!inBand || lambda <= EPSILON) continue;
-
-    const actionEntry = { key, isRecipe, actionId, inputs, outputs, triggerCost, lambda, capBonusDesc };
-    activeActions.push(actionEntry);
-    activeKeys.add(key);
-    if (capBonusDesc) {
-      capBonusActive.push(actionEntry);
-    }
-
-    for (const rIn in inputs) {
-      const costAmt = inputs[rIn];
-      if (costAmt <= 0) continue;
-      if (costAmt > (maxActiveInputCost[rIn] ?? 0)) {
-        maxActiveInputCost[rIn] = costAmt;
-      }
-      const trig = triggerCost[rIn] ?? costAmt;
-      const floor = Math.max(0, trig - costAmt);
-      sharedBandFloor[rIn] =
-        sharedBandFloor[rIn] !== undefined ? Math.min(sharedBandFloor[rIn], floor) : floor;
-      const drainStop = trig + costAmt;
-      if (drainStop > (drainFloorByResource[rIn] ?? 0)) {
-        drainFloorByResource[rIn] = drainStop;
-      }
-      if (trig > (peakResources[rIn] ?? 0)) peakResources[rIn] = trig;
-      netPerTick[rIn] = (netPerTick[rIn] ?? 0) - lambda * costAmt;
-    }
-    for (const rOut in outputs) {
-      const gain = outputs[rOut];
-      if (gain > 0) {
-        activeOutputResources.add(rOut);
-        netPerTick[rOut] = (netPerTick[rOut] ?? 0) + lambda * gain;
-      }
-    }
-  }
-
-  const faithCap = caps.faith ?? 0;
-  const faithPerTick = netPerTick.faith ?? 0;
-  const hasFaithAction =
-    autoplay?.civic?.consecrateFaith === true &&
-    isFaithUnlocked(state) &&
-    Number.isFinite(faithCap) &&
-    faithCap > 0 &&
-    faithPerTick > EPSILON;
-  if (hasFaithAction) {
-    activeKeys.add('C:consecrateFaith');
-  }
-
-  if (activeActions.length + (hasFaithAction ? 1 : 0) < 2 && !hasFaithAction) return 0;
-
-  let safetyTicks = 12;
-  for (let i = 0; i < activeActions.length; i += 1) {
-    const p = Math.ceil(1 / activeActions[i].lambda) + 1;
-    if (p <= 20 && p > safetyTicks) safetyTicks = p;
-  }
-
-  let maxSafeTicks = remainingTicks;
-
-  for (let i = 0; i < activeActions.length; i += 1) {
-    const a = activeActions[i];
-    if (!a.isRecipe || !isCraftedRecipeInConsumerDemand(state, a.actionId, reserves)) continue;
-    for (const rOut in a.outputs) {
-      const gain = a.outputs[rOut];
-      const targetOut = reserves[rOut] ?? 0;
-      const curOut = state.resources?.[rOut] ?? 0;
-      if (gain > 0 && targetOut > curOut + EPSILON) {
-        const outRate = a.lambda * gain;
-        if (outRate > EPSILON) {
-          maxSafeTicks = Math.min(
-            maxSafeTicks,
-            Math.floor((targetOut - curOut) / outRate) - safetyTicks,
+    let k = 0;
+    if (inDemand) {
+      let demandNeeded = 0;
+      for (const rOut in outputs) {
+        const needed = macroFlow.baseReserves[rOut] ?? 0;
+        const unitOut = outputs[rOut] ?? 0;
+        if (needed > pool[rOut] + EPSILON && unitOut > EPSILON) {
+          demandNeeded = Math.max(
+            demandNeeded,
+            Math.ceil((needed - pool[rOut] - EPSILON) / unitOut),
           );
         }
       }
+      const kDemand = Math.min(maxForReserves(macroFlow.unlockReserves), demandNeeded);
+      if (kDemand > 0) {
+        for (const rIn in inputs) pool[rIn] = Math.max(0, pool[rIn] - kDemand * inputs[rIn]);
+        for (const rOut in outputs) pool[rOut] += kDemand * outputs[rOut];
+        k += kDemand;
+      }
     }
-  }
-  const seasonOrFestTicks = getTicksUntilNextSeasonOrFestival(state);
-  if (Number.isFinite(seasonOrFestTicks)) {
-    maxSafeTicks = Math.min(maxSafeTicks, seasonOrFestTicks - 1);
-  }
 
-  let faithCycleTicks = 0;
-  let firstConsecrateTicks = 0;
-  let faithConversionMult = 1;
-  if (hasFaithAction) {
-    faithCycleTicks = Math.max(1, Math.ceil((faithCap - EPSILON) / faithPerTick));
-    const curFaith = state.resources?.faith ?? 0;
-    firstConsecrateTicks =
-      curFaith >= faithCap - EPSILON
-        ? 0
-        : Math.max(1, Math.ceil((faithCap - curFaith - EPSILON) / faithPerTick));
-    faithConversionMult = getDevotionConversionMultiplier(state);
-    const nextMilestone = getNextDevotionMilestone(state);
-    const maxGainPerCycle = roundResource(faithCap * faithConversionMult);
-    if (Number.isFinite(nextMilestone) && maxGainPerCycle > EPSILON) {
-      const headroom = Math.max(0, nextMilestone - Math.max(0, state.faith?.devotion ?? 0));
-      const maxBeforeMilestone = Math.max(0, Math.ceil((headroom - EPSILON) / maxGainPerCycle) - 1);
-      if (maxBeforeMilestone === 0) {
-        maxSafeTicks = Math.min(maxSafeTicks, firstConsecrateTicks);
-      } else {
-        maxSafeTicks = Math.min(
-          maxSafeTicks,
-          firstConsecrateTicks + maxBeforeMilestone * faithCycleTicks - 1,
+    let kSurplus = maxForReserves(recipeReserves);
+    if (kSurplus > 0) {
+      // Prevent refineFood / capped-output recipes from crafting past finite output cap when undrained
+      let allFinite = true;
+      let maxRoomCrafts = 0;
+      for (const rOut in outputs) {
+        const unitOut = outputs[rOut] ?? 0;
+        if (unitOut <= 0) continue;
+        const cap = caps[rOut] ?? Infinity;
+        if (!Number.isFinite(cap) || (rOut === 'wood' && isWoodDrainedByBeam)) {
+          allFinite = false;
+          break;
+        }
+        maxRoomCrafts = Math.max(
+          maxRoomCrafts,
+          Math.max(0, Math.ceil((cap - pool[rOut] - EPSILON) / unitOut)),
         );
       }
+      if (allFinite) {
+        kSurplus = Math.min(kSurplus, maxRoomCrafts);
+      }
+      if (kSurplus > 0) {
+        for (const rIn in inputs) pool[rIn] = Math.max(0, pool[rIn] - kSurplus * inputs[rIn]);
+        for (const rOut in outputs) pool[rOut] += kSurplus * outputs[rOut];
+        k += kSurplus;
+      }
     }
-  }
-  const capGrowingTargetResources = new Set();
-  for (let c = 0; c < capBonusActive.length; c += 1) {
-    const capAction = capBonusActive[c];
-    const desc = capAction.capBonusDesc;
-    const capDetails = getResourceCapBonusDetails(state, desc.sourceResource);
-    if (capDetails.bonus < capDetails.maxBonus - EPSILON) {
-      const targetRes = desc.targetResource;
-      const targetCap = caps[targetRes] ?? Infinity;
-      const capGrowthPerTick = capAction.lambda * desc.perCraft;
-      const rawThreshold = roundResource(
-        (capAction.inputs[targetRes] ?? 0) + (reserves[targetRes] ?? 0),
-      );
-      if (rawThreshold > targetCap + EPSILON) {
-        if ((netPerTick[targetRes] ?? 0) + EPSILON < capGrowthPerTick) {
-          return 0;
-        }
-        capGrowingTargetResources.add(targetRes);
-      }
 
-      const maxReachableTarget = targetCap + (capDetails.maxBonus - capDetails.bonus);
-      let neededTarget = Infinity;
-      if (autoplay?.technologies && typeof autoplay.technologies === 'object') {
-        const techList = derived?.pendingAutoTechs ?? TECH_IDS;
-        const prefilteredTechs = derived?.pendingAutoTechs != null;
-        for (let i = 0; i < techList.length; i += 1) {
-          const techId = techList[i];
-          if (autoplay.technologies[techId] !== true) continue;
-          if (
-            isTechResearched(state, techId) ||
-            ((!prefilteredTechs || RESOURCE_GATED_TECH_SET.has(techId)) &&
-              !isTechUnlocked(state, techId))
-          ) {
-            continue;
-          }
-          const costAmt = TECHNOLOGIES[techId].cost?.[targetRes] ?? 0;
-          if (costAmt > targetCap + EPSILON && costAmt <= maxReachableTarget + EPSILON) {
-            neededTarget = Math.min(neededTarget, costAmt);
-          }
-        }
-      }
-      if (autoplay?.upgrades && typeof autoplay.upgrades === 'object') {
-        const upgradeList = derived?.pendingAutoUpgrades ?? UPGRADE_IDS;
-        const prefilteredUpgrades = derived?.pendingAutoUpgrades != null;
-        for (let i = 0; i < upgradeList.length; i += 1) {
-          const upgradeId = upgradeList[i];
-          if (autoplay.upgrades[upgradeId] !== true) continue;
-          if (
-            isUpgradePurchased(state, upgradeId) ||
-            ((!prefilteredUpgrades || RESOURCE_GATED_UPGRADE_SET.has(upgradeId)) &&
-              !isUpgradeUnlocked(state, upgradeId))
-          ) {
-            continue;
-          }
-          const costAmt = UPGRADES[upgradeId].cost?.[targetRes] ?? 0;
-          if (costAmt > targetCap + EPSILON && costAmt <= maxReachableTarget + EPSILON) {
-            neededTarget = Math.min(neededTarget, costAmt);
-          }
-        }
-      }
-      const buildingList = derived?.enabledAutoBuildings ?? BUILDING_IDS;
-      const prefilteredBuildings = derived?.enabledAutoBuildings != null;
-      if (autoplay?.buildings && typeof autoplay.buildings === 'object') {
-        for (let i = 0; i < buildingList.length; i += 1) {
-          const buildingId = buildingList[i];
-          if (autoplay.buildings[buildingId] !== true) continue;
-          if (
-            (!prefilteredBuildings || RESOURCE_GATED_BUILDING_SET.has(buildingId)) &&
-            !isBuildingUnlocked(state, buildingId)
-          ) {
-            continue;
-          }
-          const owned = state.buildings?.[buildingId] ?? 0;
-          const cost =
-            derived?.buildingCosts?.[buildingId] ?? getBuildingCost(buildingId, owned, state);
-          const costAmt = cost[targetRes] ?? 0;
-          if (costAmt > targetCap + EPSILON && costAmt <= maxReachableTarget + EPSILON) {
-            neededTarget = Math.min(neededTarget, costAmt);
-          }
-        }
-      }
-
-      const unitPerCraft = RESOURCES[desc.sourceResource]?.capBonus?.perUnit ?? desc.perCraft;
-      const rateOfCap = capAction.lambda * desc.perCraft;
-      if (rateOfCap > EPSILON) {
-        if (Number.isFinite(neededTarget)) {
-          const neededBonus = Math.ceil((neededTarget - targetCap) / unitPerCraft) * unitPerCraft;
-          maxSafeTicks = Math.min(
-            maxSafeTicks,
-            Math.floor(neededBonus / rateOfCap) - safetyTicks,
-          );
-        }
-        // Stop before hitting maxBonus (or rawThreshold) so threshold regime transition stays exact
-        const bonusHeadroom = capDetails.maxBonus - capDetails.bonus;
-        if (rawThreshold > targetCap + EPSILON) {
-          const ceilingBonus = Math.min(bonusHeadroom, rawThreshold - targetCap);
-          maxSafeTicks = Math.min(
-            maxSafeTicks,
-            Math.floor(ceilingBonus / rateOfCap) - safetyTicks,
-          );
-        }
+    if (k > 0) {
+      summary.recipes[recipeId] = (summary.recipes[recipeId] ?? 0) + k;
+      if (CAP_BONUS_RECIPE_IDS.has(recipeId)) {
+        capBonusCrafted = true;
       }
     }
   }
 
-  const peakState = { ...state, resources: peakResources };
-  maxSafeTicks = Math.min(
-    maxSafeTicks,
-    getSafeTicksBeforeOtherAutoplay(
-      peakState,
-      autoplay,
-      caps,
-      netPerTick,
-      activeKeys,
-      safetyTicks,
-      derived,
-    ),
-  );
-
-  for (let i = 0; i < RESOURCE_IDS.length; i += 1) {
-    const r = RESOURCE_IDS[i];
-    if (r === 'faith' && hasFaithAction) continue;
-    const eff = netPerTick[r] ?? 0;
-    const cur = state.resources[r] ?? 0;
-    const cap = caps[r] ?? Infinity;
-    if (eff > EPSILON && Number.isFinite(cap) && !capGrowingTargetResources.has(r)) {
-      const isPassiveCapHit =
-        !activeOutputResources.has(r) &&
-        !TOGGLEABLE_OUTPUT_RESOURCE_SET.has(r) &&
-        !hasPendingResourceGate(state, r, cur);
-      const inDipAtCap =
-        (maxActiveInputCost[r] ?? 0) === 0 ||
-        (cur >= cap - maxActiveInputCost[r] - EPSILON && !CAP_BONUS_TARGET_RESOURCE_SET.has(r));
-      if (cur < cap - EPSILON && !(isPassiveCapHit && inDipAtCap)) {
-        maxSafeTicks = Math.min(maxSafeTicks, Math.floor((cap - cur) / eff) - safetyTicks);
-      }
-    } else if (eff < -EPSILON) {
-      const margin = RESOURCES[r]?.luxury === true ? safetyTicks * 2 : safetyTicks;
-      const stopFloor = drainFloorByResource[r] ?? 0;
-      maxSafeTicks = Math.min(
-        maxSafeTicks,
-        Math.floor(Math.max(0, cur - stopFloor) / -eff) - margin,
-      );
-    }
-    if (RESOURCES[r]?.luxury === true && cur > EPSILON) {
-      const drainPerTick = -(rates[r] ?? 0) / TICKS_PER_SECOND;
-      if (drainPerTick > EPSILON && cur <= safetyTicks * drainPerTick + EPSILON) {
-        return 0;
-      }
-    }
-  }
-
-  if (derived?.anyActiveToggleable !== false) {
-    maxSafeTicks = Math.min(
-      maxSafeTicks,
-      getToggleableHorizonTicks(state, {
-        caps,
-        rates,
-        effPerTick: netPerTick,
-        buildingProd: buildingProdCache,
-        safetyTicks,
-        exactFloor: false,
-        checkConsumption: false,
-      }),
-    );
-  }
-
-  const T = Math.floor(maxSafeTicks);
-  if (T < Math.max(25, safetyTicks)) return 0;
-
-  const simRes = { ...state.resources };
-  for (let i = 0; i < RESOURCE_IDS.length; i += 1) {
-    const r = RESOURCE_IDS[i];
-    simRes[r] = (simRes[r] ?? 0) + ((rates[r] ?? 0) / TICKS_PER_SECOND) * T;
-  }
-
-  let totalLaunches = 0;
-  const launchCounts = [];
-  for (let i = 0; i < activeActions.length; i += 1) {
-    const a = activeActions[i];
-    let k = Math.min(T, Math.floor(T * a.lambda));
-    for (const rIn in a.inputs) {
-      const costAmt = a.inputs[rIn];
-      if (costAmt <= 0) continue;
-      const trig = a.triggerCost[rIn] ?? costAmt;
-      const floor = Math.max(0, trig - costAmt);
-      const avail = Math.max(0, (simRes[rIn] ?? 0) - floor);
-      k = Math.min(k, Math.floor((avail + EPSILON) / costAmt));
-    }
-    if (k <= 0) {
-      launchCounts.push(0);
-      continue;
-    }
-    launchCounts.push(k);
-    totalLaunches += k;
-    for (const rIn in a.inputs) {
-      simRes[rIn] = Math.max(0, (simRes[rIn] ?? 0) - k * a.inputs[rIn]);
-    }
-    for (const rOut in a.outputs) {
-      simRes[rOut] = (simRes[rOut] ?? 0) + k * a.outputs[rOut];
-    }
-  }
-
-  let kFaith = 0;
-  let faithDevotionGain = 0;
-  if (hasFaithAction) {
-    const curFaith = state.resources?.faith ?? 0;
-    kFaith =
-      T > firstConsecrateTicks
-        ? 1 + Math.floor((T - 1 - firstConsecrateTicks) / faithCycleTicks)
-        : 0;
-    if (kFaith > 0) {
-      const firstSpent = roundResource(clamp(curFaith + firstConsecrateTicks * faithPerTick, 0, faithCap));
-      const cycleSpent = roundResource(clamp(faithCycleTicks * faithPerTick, 0, faithCap));
-      const firstGain = roundResource(firstSpent * faithConversionMult);
-      const cycleGain = roundResource(cycleSpent * faithConversionMult);
-      faithDevotionGain = roundResource(firstGain + (kFaith - 1) * cycleGain);
-      const lastOffset = firstConsecrateTicks + (kFaith - 1) * faithCycleTicks;
-      simRes.faith = clamp((T - lastOffset) * faithPerTick, 0, faithCap);
-    }
-  }
-
-  if (totalLaunches < 4 && kFaith < 2) return 0;
-
-  const postCaps = capBonusActive.length > 0 ? getResourceCaps({ ...state, resources: simRes }) : caps;
-  for (let i = 0; i < RESOURCE_IDS.length; i += 1) {
-    const r = RESOURCE_IDS[i];
-    const cap = postCaps[r] ?? Infinity;
-    state.resources[r] = roundResource(clamp(simRes[r] ?? 0, 0, cap));
-  }
-  if (kFaith > 0) {
-    state.faith = {
-      devotion: roundResource((state.faith?.devotion ?? 0) + faithDevotionGain),
-      tenets: { ...(state.faith?.tenets ?? {}) },
-    };
-    summary.consecrations += kFaith;
-    summary.devotionGained = roundResource((summary.devotionGained ?? 0) + faithDevotionGain);
-  }
-  state.tick += T;
-  for (let i = 0; i < activeActions.length; i += 1) {
-    const k = launchCounts[i];
-    if (k <= 0) continue;
-    const a = activeActions[i];
-    if (a.isRecipe) {
-      summary.recipes[a.actionId] = (summary.recipes[a.actionId] ?? 0) + k;
-    } else {
-      summary.expeditions[a.actionId] = (summary.expeditions[a.actionId] ?? 0) + k;
-    }
-  }
-  return T;
-}
-
-function trySeasonalSuperCycleJump(state, autoplay, remainingTicks, summary, derived = null) {
-  const MIN_SUPER_CYCLE_JUMP = 2 * TICKS_PER_SEASON;
-  if (
-    state.technologies?.calendar !== true ||
-    remainingTicks < 2 * WEATHER_CYCLE_TICKS ||
-    !autoplay
-  ) {
-    return 0;
-  }
-
-  if (
-    derived?.jobsBalanced !== true ||
-    hasStarvingActiveBuilding(state, derived) ||
-    needsAutoplayActiveBuildingRebalance(state, autoplay, derived)
-  ) {
-    return 0;
-  }
-
-  const caps = derived?.caps ?? getResourceCaps(state);
-  const multipliers = derived?.multipliers ?? getResourceMultipliers(state);
-  const craftMultiplier = derived?.craftMultiplier ?? getCraftMultiplier(state);
-  const reserves = derived?.reserves ?? getAutoplayRecipeInputReserves(state, caps, derived);
-  const unlockReserves = derived?.unlockReserves ?? getAutoplayUnlockReserves(state, caps);
-  const buildingProdCache = derived?.buildingProd ?? null;
-  const recipeInputsCache = derived?.recipeInputs ?? null;
-  const recipeOutputsCache = derived?.recipeOutputs ?? null;
-  const recipeThresholdsCache = derived?.recipeThresholds ?? null;
-
-  const minFoodMult = getMinSeasonalFoodMultiplier(state);
-  const worstRates = getResourceRates(state, {
-    caps,
-    multipliers,
-    buildingProd: buildingProdCache,
-    seasonalFoodMultiplier: minFoodMult,
-  });
-  if ((worstRates.food ?? 0) < -EPSILON) {
-    return 0;
-  }
-
-  const festActive = isFestivalActive(state);
-  const autoFest = autoplay.civic?.holdFestival === true && isFestivalUnlocked(state);
-  if (festActive !== autoFest) {
-    return 0;
-  }
-
-  let festivalThreshold = null;
-  if (festActive) {
-    festivalThreshold =
-      derived?.festivalThreshold ??
-      getAutoplayFestivalThresholdCost(state, caps, unlockReserves, derived);
-    const festRem = (state.buffs?.festivalUntilTick ?? 0) - state.tick;
-    if (festRem <= 0) return 0;
-  }
-
-  const meanFoodMult = getMeanSeasonalFoodMultiplier(state);
-  const meanRates = getResourceRates(state, {
-    caps,
-    multipliers,
-    buildingProd: buildingProdCache,
-    seasonalFoodMultiplier: meanFoodMult,
-  });
-
-  const netPerTick = {};
-  for (let i = 0; i < RESOURCE_IDS.length; i += 1) {
-    const r = RESOURCE_IDS[i];
-    netPerTick[r] = (meanRates[r] ?? 0) / TICKS_PER_SECOND;
-  }
-
-  const pendingFestCrafted = new Set();
-  const festCraftProducerKey = {};
-  if (festActive) {
-    for (const r in FESTIVAL_COST) {
-      if (RESOURCES[r]?.crafted === true) {
-        pendingFestCrafted.add(r);
-      } else {
-        netPerTick[r] = (netPerTick[r] ?? 0) - FESTIVAL_COST[r] / FESTIVAL_DURATION_TICKS;
-        if ((netPerTick[r] ?? 0) < -EPSILON) {
-          return 0;
-        }
-      }
-    }
-  }
-
-  const activeActions = [];
-  const activeKeys = new Set();
-  const activeOutputResources = new Set();
-  const maxActiveInputCost = {};
-  if (festActive) {
-    activeKeys.add('C:holdFestival');
-  }
-  const peakResources = { ...state.resources };
-  const sharedBandFloor = {};
-  const drainFloorByResource = {};
-  const capBonusActive = [];
-
-  const actionOrder = getMultiJumpActionOrder(state, reserves);
-  for (let i = 0; i < actionOrder.length; i += 1) {
-    const key = actionOrder[i];
-    const isRecipe = key.startsWith('R:');
-    const actionId = key.slice(2);
-    if (isRecipe) {
-      if (autoplay.recipes?.[actionId] !== true || !isRecipeUnlocked(state, actionId)) continue;
-      if (!hasRecipeOutputRoom(state, actionId, { caps, craftMultiplier, recipeOutputs: recipeOutputsCache })) {
-        continue;
-      }
-      if (
-        isInputReservedForHigherPriorityRecipe(
-          state,
-          actionId,
-          autoplay,
-          caps,
-          reserves,
-          craftMultiplier,
-          derived,
-        )
-      ) {
-        continue;
-      }
-    } else {
-      if (autoplay.expeditions?.[actionId] !== true || !isExpeditionUnlocked(state, actionId)) {
-        continue;
-      }
-      if (!hasExpeditionOutputRoom(state, actionId, { caps })) continue;
-    }
-
-    const inputs = isRecipe
-      ? (recipeInputsCache?.[actionId] ?? getRecipeInputs(state, actionId))
-      : EXPEDITIONS[actionId].cost;
-    const outputs = isRecipe
-      ? (recipeOutputsCache?.[actionId] ?? getRecipeOutputs(state, actionId, { craftMultiplier }))
-      : getExpeditionYields(state, actionId);
-    const triggerCost = isRecipe
-      ? (recipeThresholdsCache?.[actionId] ??
-          getAutoplayRecipeThresholdCost(state, actionId, caps, derived?.recipeReserves ?? reserves, {
-            ...derived,
-            baseReserves: reserves,
-            unlockReserves,
-          }))
-      : EXPEDITIONS[actionId].cost;
-
-    const capBonusDesc =
-      isRecipe && CAP_BONUS_RECIPE_IDS.has(actionId) ? getCapBonusOutputDescriptor(outputs) : null;
-    let capGrowthTarget = null;
-    let capGrowthPerCraft = 0;
-    if (capBonusDesc) {
-      const capDetails = getResourceCapBonusDetails(state, capBonusDesc.sourceResource);
-      const targetRes = capBonusDesc.targetResource;
-      const rawThreshold = roundResource(
-        (inputs[targetRes] ?? 0) + ((derived?.recipeReserves ?? reserves)[targetRes] ?? 0),
-      );
-      if (
-        capDetails.bonus < capDetails.maxBonus - EPSILON &&
-        rawThreshold > (caps[targetRes] ?? Infinity) + EPSILON
-      ) {
-        capGrowthTarget = targetRes;
-        capGrowthPerCraft = capBonusDesc.perCraft;
-      }
-    }
-
-    let inBand = true;
-    let lambda = 1;
-    for (const rIn in inputs) {
-      const costAmt = inputs[rIn];
-      if (costAmt <= 0) continue;
-      const trig = triggerCost[rIn] ?? costAmt;
-      const floor = Math.max(0, trig - costAmt);
-      const effectiveFloor =
-        sharedBandFloor[rIn] !== undefined ? Math.min(floor, sharedBandFloor[rIn]) : floor;
-      const curAmt = state.resources[rIn] ?? 0;
-      if (curAmt + EPSILON < effectiveFloor) {
-        inBand = false;
-        break;
-      }
-      const hasSurplusStockpile = curAmt > trig + costAmt * 2 + EPSILON;
-      const supply = netPerTick[rIn] ?? 0;
-      const effectiveCostPerCraft =
-        rIn === capGrowthTarget ? costAmt + capGrowthPerCraft : costAmt;
-      if (!hasSurplusStockpile) {
-        if (supply <= EPSILON) {
-          lambda = 0;
-          break;
-        }
-        lambda = Math.min(lambda, supply / effectiveCostPerCraft);
-      }
-    }
-    if (!inBand || lambda <= EPSILON) continue;
-
-    const actionEntry = { key, isRecipe, actionId, inputs, outputs, triggerCost, lambda, capBonusDesc };
-    activeActions.push(actionEntry);
-    activeKeys.add(key);
-    if (capBonusDesc) {
-      capBonusActive.push(actionEntry);
-    }
-
-    for (const rIn in inputs) {
-      const costAmt = inputs[rIn];
-      if (costAmt <= 0) continue;
-      if (costAmt > (maxActiveInputCost[rIn] ?? 0)) {
-        maxActiveInputCost[rIn] = costAmt;
-      }
-      const trig = triggerCost[rIn] ?? costAmt;
-      const floor = Math.max(0, trig - costAmt);
-      sharedBandFloor[rIn] =
-        sharedBandFloor[rIn] !== undefined ? Math.min(sharedBandFloor[rIn], floor) : floor;
-      const drainStop = trig + costAmt;
-      if (drainStop > (drainFloorByResource[rIn] ?? 0)) {
-        drainFloorByResource[rIn] = drainStop;
-      }
-      if (trig > (peakResources[rIn] ?? 0)) peakResources[rIn] = trig;
-      netPerTick[rIn] = (netPerTick[rIn] ?? 0) - lambda * costAmt;
-    }
-    for (const rOut in outputs) {
-      const gain = outputs[rOut];
-      if (gain > 0) {
-        activeOutputResources.add(rOut);
-        netPerTick[rOut] = (netPerTick[rOut] ?? 0) + lambda * gain;
-        if (festActive && pendingFestCrafted.has(rOut) && (netPerTick[rOut] ?? 0) > EPSILON) {
-          const festDrain = FESTIVAL_COST[rOut] / FESTIVAL_DURATION_TICKS;
-          netPerTick[rOut] -= festDrain;
-          pendingFestCrafted.delete(rOut);
-          festCraftProducerKey[rOut] = key;
-        }
-      }
-    }
-  }
-
-  if (festActive) {
-    for (const r of pendingFestCrafted) {
-      const costAmt = FESTIVAL_COST[r];
-      netPerTick[r] = (netPerTick[r] ?? 0) - costAmt / FESTIVAL_DURATION_TICKS;
-      const stopFloor = (festivalThreshold?.[r] ?? costAmt) + costAmt;
-      if (stopFloor > (drainFloorByResource[r] ?? 0)) {
-        drainFloorByResource[r] = stopFloor;
-      }
-    }
-    const festRem = (state.buffs?.festivalUntilTick ?? 0) - state.tick;
-    for (const r in FESTIVAL_COST) {
-      if ((state.resources?.[r] ?? 0) + EPSILON < (festivalThreshold?.[r] ?? FESTIVAL_COST[r])) {
-        const rateBeforeRenewal =
-          r === 'food'
-            ? (worstRates.food ?? 0) / TICKS_PER_SECOND
-            : (netPerTick[r] ?? 0) + FESTIVAL_COST[r] / FESTIVAL_DURATION_TICKS;
-        if (rateBeforeRenewal <= EPSILON) return 0;
-        if (
-          (state.resources?.[r] ?? 0) + rateBeforeRenewal * festRem + EPSILON <
-          (festivalThreshold?.[r] ?? FESTIVAL_COST[r])
-        ) {
-          return 0;
-        }
-      }
-    }
-  }
-
-  const faithCap = caps.faith ?? 0;
-  const faithPerTick = netPerTick.faith ?? 0;
-  const hasFaithAction =
-    autoplay?.civic?.consecrateFaith === true &&
-    isFaithUnlocked(state) &&
-    Number.isFinite(faithCap) &&
-    faithCap > 0 &&
-    faithPerTick > EPSILON;
-  if (hasFaithAction) {
-    activeKeys.add('C:consecrateFaith');
-  }
-
-  let safetyTicks = 12;
-  for (let i = 0; i < activeActions.length; i += 1) {
-    const p = Math.ceil(1 / activeActions[i].lambda) + 1;
-    if (p <= 20 && p > safetyTicks) safetyTicks = p;
-  }
-
-  let maxSafeTicks = remainingTicks;
-
-  for (let i = 0; i < activeActions.length; i += 1) {
-    const a = activeActions[i];
-    if (!a.isRecipe || !isCraftedRecipeInConsumerDemand(state, a.actionId, reserves)) continue;
-    for (const rOut in a.outputs) {
-      const gain = a.outputs[rOut];
-      const targetOut = reserves[rOut] ?? 0;
-      const curOut = state.resources?.[rOut] ?? 0;
-      if (gain > 0 && targetOut > curOut + EPSILON) {
-        const outRate = a.lambda * gain;
-        if (outRate > EPSILON) {
-          maxSafeTicks = Math.min(
-            maxSafeTicks,
-            Math.floor((targetOut - curOut) / outRate) - safetyTicks,
-          );
-        }
-      }
-    }
-  }
-
-  let faithCycleTicks = 0;
-  let firstConsecrateTicks = 0;
-  let faithConversionMult = 1;
-  if (hasFaithAction) {
-    faithCycleTicks = Math.max(1, Math.ceil((faithCap - EPSILON) / faithPerTick));
-    const curFaith = state.resources?.faith ?? 0;
-    firstConsecrateTicks =
-      curFaith >= faithCap - EPSILON
-        ? 0
-        : Math.max(1, Math.ceil((faithCap - curFaith - EPSILON) / faithPerTick));
-    faithConversionMult = getDevotionConversionMultiplier(state);
-    const nextMilestone = getNextDevotionMilestone(state);
-    const maxGainPerCycle = roundResource(faithCap * faithConversionMult);
-    if (Number.isFinite(nextMilestone) && maxGainPerCycle > EPSILON) {
-      const headroom = Math.max(0, nextMilestone - Math.max(0, state.faith?.devotion ?? 0));
-      const maxBeforeMilestone = Math.max(0, Math.ceil((headroom - EPSILON) / maxGainPerCycle) - 1);
-      if (maxBeforeMilestone === 0) {
-        return 0;
-      }
-      maxSafeTicks = Math.min(
-        maxSafeTicks,
-        firstConsecrateTicks + maxBeforeMilestone * faithCycleTicks - 1,
-      );
-    }
-  }
-
-  const capGrowingTargetResources = new Set();
-  for (let c = 0; c < capBonusActive.length; c += 1) {
-    const capAction = capBonusActive[c];
-    const desc = capAction.capBonusDesc;
-    const capDetails = getResourceCapBonusDetails(state, desc.sourceResource);
-    if (capDetails.bonus < capDetails.maxBonus - EPSILON) {
-      const targetRes = desc.targetResource;
-      const targetCap = caps[targetRes] ?? Infinity;
-      const capGrowthPerTick = capAction.lambda * desc.perCraft;
-      const rawThreshold = roundResource(
-        (capAction.inputs[targetRes] ?? 0) + ((derived?.recipeReserves ?? reserves)[targetRes] ?? 0),
-      );
-      if (rawThreshold > targetCap + EPSILON) {
-        if ((netPerTick[targetRes] ?? 0) + EPSILON < capGrowthPerTick) {
-          return 0;
-        }
-        capGrowingTargetResources.add(targetRes);
-      }
-
-      const maxReachableTarget = targetCap + (capDetails.maxBonus - capDetails.bonus);
-      let neededTarget = Infinity;
-      if (autoplay?.technologies && typeof autoplay.technologies === 'object') {
-        const techList = derived?.pendingAutoTechs ?? TECH_IDS;
-        const prefilteredTechs = derived?.pendingAutoTechs != null;
-        for (let i = 0; i < techList.length; i += 1) {
-          const techId = techList[i];
-          if (autoplay.technologies[techId] !== true) continue;
-          if (
-            isTechResearched(state, techId) ||
-            ((!prefilteredTechs || RESOURCE_GATED_TECH_SET.has(techId)) && !isTechUnlocked(state, techId))
-          ) {
-            continue;
-          }
-          const costAmt = TECHNOLOGIES[techId].cost?.[targetRes] ?? 0;
-          if (costAmt > targetCap + EPSILON && costAmt <= maxReachableTarget + EPSILON) {
-            neededTarget = Math.min(neededTarget, costAmt);
-          }
-        }
-      }
-      if (autoplay?.upgrades && typeof autoplay.upgrades === 'object') {
-        const upgradeList = derived?.pendingAutoUpgrades ?? UPGRADE_IDS;
-        const prefilteredUpgrades = derived?.pendingAutoUpgrades != null;
-        for (let i = 0; i < upgradeList.length; i += 1) {
-          const upgradeId = upgradeList[i];
-          if (autoplay.upgrades[upgradeId] !== true) continue;
-          if (
-            isUpgradePurchased(state, upgradeId) ||
-            ((!prefilteredUpgrades || RESOURCE_GATED_UPGRADE_SET.has(upgradeId)) &&
-              !isUpgradeUnlocked(state, upgradeId))
-          ) {
-            continue;
-          }
-          const costAmt = UPGRADES[upgradeId].cost?.[targetRes] ?? 0;
-          if (costAmt > targetCap + EPSILON && costAmt <= maxReachableTarget + EPSILON) {
-            neededTarget = Math.min(neededTarget, costAmt);
-          }
-        }
-      }
-      if (autoplay?.doctrines && typeof autoplay.doctrines === 'object') {
-        const doctrineList = derived?.pendingAutoDoctrines ?? DOCTRINE_IDS;
-        const prefilteredDoctrines = derived?.pendingAutoDoctrines != null;
-        for (let i = 0; i < doctrineList.length; i += 1) {
-          const doctrineId = doctrineList[i];
-          if (autoplay.doctrines[doctrineId] !== true) continue;
-          if (
-            isDoctrineAdopted(state, doctrineId) ||
-            ((!prefilteredDoctrines || RESOURCE_GATED_DOCTRINE_SET.has(doctrineId)) &&
-              !isDoctrineUnlocked(state, doctrineId))
-          ) {
-            continue;
-          }
-          const costAmt = DOCTRINES[doctrineId].cost?.[targetRes] ?? 0;
-          if (costAmt > targetCap + EPSILON && costAmt <= maxReachableTarget + EPSILON) {
-            neededTarget = Math.min(neededTarget, costAmt);
-          }
-        }
-      }
-      if (autoplay?.buildings && typeof autoplay.buildings === 'object') {
-        const buildingList = derived?.enabledAutoBuildings ?? BUILDING_IDS;
-        const prefilteredBuildings = derived?.enabledAutoBuildings != null;
-        for (let i = 0; i < buildingList.length; i += 1) {
-          const buildingId = buildingList[i];
-          if (autoplay.buildings[buildingId] !== true) continue;
-          if (
-            (!prefilteredBuildings || RESOURCE_GATED_BUILDING_SET.has(buildingId)) &&
-            !isBuildingUnlocked(state, buildingId)
-          ) {
-            continue;
-          }
-          const owned = state.buildings?.[buildingId] ?? 0;
-          const cost =
-            derived?.buildingCosts?.[buildingId] ?? getBuildingCost(buildingId, owned, state);
-          const costAmt = cost[targetRes] ?? 0;
-          if (costAmt > targetCap + EPSILON && costAmt <= maxReachableTarget + EPSILON) {
-            neededTarget = Math.min(neededTarget, costAmt);
-          }
-        }
-      }
-
-      const unitPerCraft = RESOURCES[desc.sourceResource]?.capBonus?.perUnit ?? desc.perCraft;
-      const rateOfCap = capAction.lambda * desc.perCraft;
-      if (rateOfCap > EPSILON) {
-        if (Number.isFinite(neededTarget)) {
-          const neededBonus = Math.ceil((neededTarget - targetCap) / unitPerCraft) * unitPerCraft;
-          maxSafeTicks = Math.min(
-            maxSafeTicks,
-            Math.floor(neededBonus / rateOfCap) - safetyTicks,
-          );
-        }
-        const bonusHeadroom = capDetails.maxBonus - capDetails.bonus;
-        if (rawThreshold > targetCap + EPSILON) {
-          const ceilingBonus = Math.min(bonusHeadroom, rawThreshold - targetCap);
-          maxSafeTicks = Math.min(
-            maxSafeTicks,
-            Math.floor(ceilingBonus / rateOfCap) - safetyTicks,
-          );
-        }
-      }
-    }
-  }
-
-  const peakState = { ...state, resources: peakResources };
-  maxSafeTicks = Math.min(
-    maxSafeTicks,
-    getSafeTicksBeforeOtherAutoplay(
-      peakState,
-      autoplay,
-      caps,
-      netPerTick,
-      activeKeys,
-      safetyTicks,
-      derived,
-    ),
-  );
-  if (maxSafeTicks < MIN_SUPER_CYCLE_JUMP) return 0;
-
-  for (let i = 0; i < RESOURCE_IDS.length; i += 1) {
-    const r = RESOURCE_IDS[i];
-    if (r === 'faith' && hasFaithAction) continue;
-    if (r === 'food') continue;
-    const eff = netPerTick[r] ?? 0;
-    const cur = state.resources[r] ?? 0;
-    const cap = caps[r] ?? Infinity;
-    if (eff > EPSILON && Number.isFinite(cap) && !capGrowingTargetResources.has(r)) {
-      const isPassiveCapHit =
-        !activeOutputResources.has(r) &&
-        !TOGGLEABLE_OUTPUT_RESOURCE_SET.has(r) &&
-        !hasPendingResourceGate(state, r, cur);
-      if (cur < cap - EPSILON && !isPassiveCapHit) {
-        maxSafeTicks = Math.min(maxSafeTicks, Math.floor((cap - cur) / eff) - safetyTicks);
-      }
-    } else if (eff < -EPSILON) {
-      const margin = RESOURCES[r]?.luxury === true ? safetyTicks * 2 : safetyTicks;
-      const stopFloor = drainFloorByResource[r] ?? 0;
-      maxSafeTicks = Math.min(
-        maxSafeTicks,
-        Math.floor(Math.max(0, cur - stopFloor) / -eff) - margin,
-      );
-    }
-    if (RESOURCES[r]?.luxury === true && cur > EPSILON) {
-      const drainPerTick = -(meanRates[r] ?? 0) / TICKS_PER_SECOND;
-      if (drainPerTick > EPSILON && cur <= safetyTicks * drainPerTick + EPSILON) {
-        return 0;
-      }
-    }
-  }
-  if (maxSafeTicks < MIN_SUPER_CYCLE_JUMP) return 0;
-
-  if (derived?.anyActiveToggleable !== false) {
-    maxSafeTicks = Math.min(
-      maxSafeTicks,
-      getToggleableHorizonTicks(state, {
-        caps,
-        rates: meanRates,
-        effPerTick: netPerTick,
-        buildingProd: buildingProdCache,
-        safetyTicks,
-        exactFloor: false,
-        checkConsumption: false,
-      }),
-    );
-    if (maxSafeTicks < MIN_SUPER_CYCLE_JUMP) return 0;
-  }
-
-  if (autoplay.jobs && typeof autoplay.jobs === 'object' && derived?.hasAutoJobs !== false) {
-    const harshWinterState = { ...state, tick: 6 * TICKS_PER_SEASON };
-    const harshJobs = computeAutoplayJobTargets(harshWinterState, autoplay);
-    if (harshJobs) {
-      for (const jobId in harshJobs) {
-        if ((state.jobs?.[jobId] ?? 0) !== (harshJobs[jobId] ?? 0)) {
-          return 0;
-        }
-      }
-    }
-  }
-
-  const foodCap = caps.food ?? Infinity;
-  const curFood = state.resources?.food ?? 0;
-  const foodPinnedAtCap =
-    Number.isFinite(foodCap) &&
-    curFood >= foodCap - EPSILON &&
-    (worstRates.food ?? 0) >= 0 &&
-    !activeKeys.has('R:refineFood');
-  const refineAbsorbsFood =
-    activeKeys.has('R:refineFood') &&
-    Math.abs(netPerTick.food ?? 0) <= EPSILON &&
-    (!Number.isFinite(foodCap) || curFood + 200 <= foodCap);
-
-  const mitigation = getSeasonalPenaltyMitigation(state);
-  if (Number.isFinite(foodCap) && !foodPinnedAtCap && !refineAbsorbsFood) {
-    const startSeason = Math.floor(state.tick / TICKS_PER_SEASON);
-    const firstSeasonRem = TICKS_PER_SEASON - (state.tick % TICKS_PER_SEASON);
-    const meanFoodRate = meanRates.food ?? 0;
-    let cumDev = 0;
-    let maxFoodDev = 0;
-    const totalSeasonsInCycle = WEATHER_CYCLE.length;
-    for (let offset = 0; offset <= totalSeasonsInCycle; offset += 1) {
-      const segTicks =
-        offset === 0
-          ? firstSeasonRem
-          : offset === totalSeasonsInCycle
-            ? TICKS_PER_SEASON - firstSeasonRem
-            : TICKS_PER_SEASON;
-      if (segTicks <= 0) continue;
-      const idx = (startSeason + offset) % totalSeasonsInCycle;
-      const season = SEASONS[idx % SEASONS.length];
-      const weather = WEATHER_STATES[WEATHER_CYCLE[idx]];
-      const rawDelta = season.foodModifier + weather.foodModifier;
-      const effDelta = rawDelta < 0 ? rawDelta * (1 - mitigation) : rawDelta;
-      const seasonMult = roundResource(Math.max(0.1, 1 + effDelta));
-      const seasonFoodRate =
-        getResourceRates(state, {
-          caps,
-          multipliers,
-          buildingProd: buildingProdCache,
-          seasonalFoodMultiplier: seasonMult,
-        }).food ?? 0;
-      cumDev += ((seasonFoodRate - meanFoodRate) / TICKS_PER_SECOND) * segTicks;
-      if (cumDev > maxFoodDev) maxFoodDev = cumDev;
-    }
-    const effFood = netPerTick.food ?? 0;
-    if (curFood + maxFoodDev >= foodCap - EPSILON) {
-      return 0;
-    }
-    if (effFood > EPSILON) {
-      maxSafeTicks = Math.min(
-        maxSafeTicks,
-        Math.floor((foodCap - curFood - maxFoodDev) / effFood) - safetyTicks,
-      );
-    }
-  }
-
-  const T = Math.floor(maxSafeTicks);
-  if (T < MIN_SUPER_CYCLE_JUMP) return 0;
-
-  const fullCycles = Math.floor(T / WEATHER_CYCLE_TICKS);
-  let remTicks = T - fullCycles * WEATHER_CYCLE_TICKS;
-  let totalFoodGain = fullCycles * WEATHER_CYCLE_TICKS * ((meanRates.food ?? 0) / TICKS_PER_SECOND);
-  if (remTicks > 0) {
-    let seasonIdx = Math.floor(state.tick / TICKS_PER_SEASON);
-    let remInSeason = TICKS_PER_SEASON - (state.tick % TICKS_PER_SEASON);
-    while (remTicks > 0) {
-      const segTicks = Math.min(remTicks, remInSeason);
-      const cycleIdx = seasonIdx % WEATHER_CYCLE.length;
-      const season = SEASONS[cycleIdx % SEASONS.length];
-      const weather = WEATHER_STATES[WEATHER_CYCLE[cycleIdx]];
-      const rawDelta = season.foodModifier + weather.foodModifier;
-      const effDelta = rawDelta < 0 ? rawDelta * (1 - mitigation) : rawDelta;
-      const seasonMult = roundResource(Math.max(0.1, 1 + effDelta));
-      const seasonFoodRate =
-        getResourceRates(state, {
-          caps,
-          multipliers,
-          buildingProd: buildingProdCache,
-          seasonalFoodMultiplier: seasonMult,
-        }).food ?? 0;
-      totalFoodGain += (seasonFoodRate / TICKS_PER_SECOND) * segTicks;
-      remTicks -= segTicks;
-      seasonIdx += 1;
-      remInSeason = TICKS_PER_SEASON;
-    }
-  }
-
-  const simRes = { ...state.resources };
-  for (let i = 0; i < RESOURCE_IDS.length; i += 1) {
-    const r = RESOURCE_IDS[i];
-    if (r === 'food') {
-      simRes.food = (simRes.food ?? 0) + totalFoodGain;
-    } else {
-      simRes[r] = (simRes[r] ?? 0) + ((meanRates[r] ?? 0) / TICKS_PER_SECOND) * T;
-    }
-  }
-
-  const festRem = (state.buffs?.festivalUntilTick ?? 0) - state.tick;
-  const festRenewals =
-    festActive && T > festRem ? 1 + Math.floor((T - 1 - festRem) / FESTIVAL_DURATION_TICKS) : 0;
-  if (festRenewals > 0) {
-    for (const r in FESTIVAL_COST) {
-      if (!festCraftProducerKey[r] && RESOURCES[r]?.crafted !== true) {
-        simRes[r] = Math.max(0, (simRes[r] ?? 0) - festRenewals * FESTIVAL_COST[r]);
-      }
-    }
-  }
-
-  const launchCounts = [];
-  for (let i = 0; i < activeActions.length; i += 1) {
-    const a = activeActions[i];
-    let k = a.isRecipe && a.actionId === 'refineFood' ? T : Math.min(T, Math.floor(T * a.lambda));
-    for (const rIn in a.inputs) {
-      const costAmt = a.inputs[rIn];
-      if (costAmt <= 0) continue;
-      const trig = a.triggerCost[rIn] ?? costAmt;
-      const floor = Math.max(0, trig - costAmt);
-      const avail = Math.max(0, (simRes[rIn] ?? 0) - floor);
-      k = Math.min(k, Math.floor((avail + EPSILON) / costAmt));
-    }
-    if (k <= 0) {
-      launchCounts.push(0);
-      continue;
-    }
-    launchCounts.push(k);
-    for (const rIn in a.inputs) {
-      simRes[rIn] = Math.max(0, (simRes[rIn] ?? 0) - k * a.inputs[rIn]);
-    }
-    for (const rOut in a.outputs) {
-      simRes[rOut] = (simRes[rOut] ?? 0) + k * a.outputs[rOut];
-      if (festRenewals > 0 && festCraftProducerKey[rOut] === a.key) {
-        simRes[rOut] = Math.max(0, simRes[rOut] - festRenewals * FESTIVAL_COST[rOut]);
-      }
-    }
-  }
-  if (festRenewals > 0) {
-    for (const r in FESTIVAL_COST) {
-      if (!festCraftProducerKey[r] && RESOURCES[r]?.crafted === true) {
-        simRes[r] = Math.max(0, (simRes[r] ?? 0) - festRenewals * FESTIVAL_COST[r]);
-      }
-    }
-  }
-
-  let kFaith = 0;
-  let faithDevotionGain = 0;
-  if (hasFaithAction) {
-    const curFaith = state.resources?.faith ?? 0;
-    kFaith =
-      T > firstConsecrateTicks
-        ? 1 + Math.floor((T - 1 - firstConsecrateTicks) / faithCycleTicks)
-        : 0;
-    if (kFaith > 0) {
-      const firstSpent = roundResource(clamp(curFaith + firstConsecrateTicks * faithPerTick, 0, faithCap));
-      const cycleSpent = roundResource(clamp(faithCycleTicks * faithPerTick, 0, faithCap));
-      const firstGain = roundResource(firstSpent * faithConversionMult);
-      const cycleGain = roundResource(cycleSpent * faithConversionMult);
-      faithDevotionGain = roundResource(firstGain + (kFaith - 1) * cycleGain);
-      const lastOffset = firstConsecrateTicks + (kFaith - 1) * faithCycleTicks;
-      simRes.faith = clamp((T - lastOffset) * faithPerTick, 0, faithCap);
-    }
-  }
-
-  const postCaps = capBonusActive.length > 0 ? getResourceCaps({ ...state, resources: simRes }) : caps;
-  for (let i = 0; i < RESOURCE_IDS.length; i += 1) {
-    const r = RESOURCE_IDS[i];
-    const cap = postCaps[r] ?? Infinity;
-    state.resources[r] = roundResource(clamp(simRes[r] ?? 0, 0, cap));
-  }
-  if (festRenewals > 0) {
-    state.buffs = {
-      ...(state.buffs ?? {}),
-      festivalUntilTick:
-        (state.buffs?.festivalUntilTick ?? state.tick) + festRenewals * FESTIVAL_DURATION_TICKS,
-    };
-    summary.festivals += festRenewals;
-  }
-  if (kFaith > 0) {
-    state.faith = {
-      devotion: roundResource((state.faith?.devotion ?? 0) + faithDevotionGain),
-      tenets: { ...(state.faith?.tenets ?? {}) },
-    };
-    summary.consecrations += kFaith;
-    summary.devotionGained = roundResource((summary.devotionGained ?? 0) + faithDevotionGain);
-  }
-  state.tick += T;
-  for (let i = 0; i < activeActions.length; i += 1) {
-    const k = launchCounts[i];
-    if (k <= 0) continue;
-    const a = activeActions[i];
-    if (a.isRecipe) {
-      summary.recipes[a.actionId] = (summary.recipes[a.actionId] ?? 0) + k;
-    } else {
-      summary.expeditions[a.actionId] = (summary.expeditions[a.actionId] ?? 0) + k;
-    }
-  }
-  return T;
-}
-
-function getCapBonusSignature(state) {
-  let sig = '';
-  for (let i = 0; i < CAP_BONUS_RESOURCES.length; i += 1) {
-    const entry = CAP_BONUS_RESOURCES[i];
-    sig += `${getResourceCapBonusDetails(state, entry.id).bonus},`;
-  }
-  return sig;
-}
-
-/**
- * Fast-forward `state` by `totalTicks` using event-jumping and cycle acceleration
- * while preserving deterministic autoplay semantics and without mutating `state`.
- */
-export function fastForward(state, totalTicks, autoplay = null) {
-  let next = cloneState(state);
-  const summary = createEmptyFastForwardSummary();
-
-  if (typeof totalTicks !== 'number' || !Number.isFinite(totalTicks) || totalTicks <= 0) {
-    return { state: next, ticksSimulated: 0, summary };
-  }
-
-  const targetTicks = Math.floor(totalTicks);
-  if (targetTicks <= 0) {
-    return { state: next, ticksSimulated: 0, summary };
-  }
-
-  let remainingTicks = targetTicks;
-  let cp = null;
-  let singleStreak = null;
-  let repeatableTicksSinceStructural = 0;
-  let lastSeasonKey = -1;
-  let nextMultiJumpTick = 0;
-  let nextSuperCycleTick = 0;
-  let iterations = 0;
-  const stepCache = createStepCache(autoplay);
-  let cachedCapBonusSig = null;
-
-  while (remainingTicks > 0 && iterations < MAX_FAST_FORWARD_ITERATIONS) {
-    iterations += 1;
-
-    const loopSeasonKey =
-      next.technologies?.calendar === true ? Math.floor(next.tick / TICKS_PER_SEASON) : -1;
-    if (loopSeasonKey !== lastSeasonKey) {
-      lastSeasonKey = loopSeasonKey;
-      nextMultiJumpTick = 0;
-    }
-
-    const stepDerived = stepCache.prepare(next);
-    if (cachedCapBonusSig === null) {
-      cachedCapBonusSig = getCapBonusSignature(next);
-    }
-
-    if (hasImmediateAutoplayAction(next, autoplay, stepDerived)) {
-      const result = runTick(next, [], autoplay, stepDerived, { mutate: true });
-      next = result.state;
-      stepCache.markJobsBalanced();
-      remainingTicks -= 1;
-      recordEventsInSummary(result.events, summary);
-
-      let hasStructural = false;
-      const repeatableEvents = [];
-      for (let i = 0; i < result.events.length; i += 1) {
-        const event = result.events[i];
-        if (
-          event.type === 'BUILDING_PURCHASED' ||
-          event.type === 'BUILDING_TOGGLED' ||
-          event.type === 'TECH_RESEARCHED' ||
-          event.type === 'UPGRADE_PURCHASED' ||
-          event.type === 'JOB_ASSIGNED' ||
-          event.type === 'DOCTRINE_ADOPTED' ||
-          event.type === 'FESTIVAL_STARTED' ||
-          (event.type === 'FAITH_CONSECRATED' && (event.tierUp || event.unlockedDoctrine))
-        ) {
-          hasStructural = true;
-        } else if (
-          event.type === 'RECIPE_CRAFTED' ||
-          event.type === 'EXPEDITION_LAUNCHED' ||
-          event.type === 'FAITH_CONSECRATED'
-        ) {
-          repeatableEvents.push(event);
-        }
-      }
-
-      if (hasStructural) {
-        stepCache.markStructural();
-        cachedCapBonusSig = null;
-        cp = null;
-        singleStreak = null;
-        repeatableTicksSinceStructural = 0;
-        nextMultiJumpTick = 0;
-        nextSuperCycleTick = 0;
-        continue;
-      }
-
-      if (repeatableEvents.length > 0) {
-        let capBonusChanged = false;
-        for (let i = 0; i < repeatableEvents.length; i += 1) {
-          const ev = repeatableEvents[i];
-          if (ev.type === 'RECIPE_CRAFTED' && CAP_BONUS_RECIPE_IDS.has(ev.recipeId)) {
-            const newSig = getCapBonusSignature(next);
-            if (newSig !== cachedCapBonusSig) {
-              capBonusChanged = true;
-              cachedCapBonusSig = newSig;
-            }
-            break;
-          }
-        }
-        if (capBonusChanged) {
-          stepCache.refreshCaps(next);
-          cp = null;
-          singleStreak = null;
-        }
-        repeatableTicksSinceStructural += 1;
-        const currentLuxuryMask = getActiveLuxuryMask(next);
-        const primaryEvent = repeatableEvents[0];
-        const primaryKey =
-          primaryEvent.type === 'RECIPE_CRAFTED'
-            ? `R:${primaryEvent.recipeId}`
-            : primaryEvent.type === 'EXPEDITION_LAUNCHED'
-              ? `E:${primaryEvent.expeditionId}`
-              : 'C:consecrateFaith';
-
-        if (singleStreak !== null && currentLuxuryMask !== singleStreak.luxuryMask) {
-          singleStreak = null;
-        }
-
-        if (repeatableEvents.length === 1 && primaryEvent.type !== 'FAITH_CONSECRATED') {
-          if (
-            singleStreak !== null &&
-            singleStreak.key === primaryKey &&
-            next.tick > singleStreak.tick &&
-            currentLuxuryMask === singleStreak.luxuryMask
-          ) {
-            const postCase1Derived = stepCache.prepare(next);
-            const case1Res = tryCaseOneJumpForAction(
-              next,
-              autoplay,
-              primaryKey,
-              remainingTicks,
-              summary,
-              postCase1Derived,
-            );
-            if (case1Res && case1Res.ticks > 0) {
-              remainingTicks -= case1Res.ticks;
-              cp = null;
-              singleStreak = null;
-              continue;
-            }
-          }
-          singleStreak = { key: primaryKey, tick: next.tick, luxuryMask: currentLuxuryMask };
+  // 3. Faith Consecration into Devotion in batches of full Faith cap
+  if (autoplay?.civic?.consecrateFaith === true && isFaithUnlocked(state)) {
+    const faithCap = caps.faith ?? 0;
+    if (Number.isFinite(faithCap) && faithCap > 0 && pool.faith >= faithCap - EPSILON) {
+      const k = Math.floor((pool.faith + EPSILON) / faithCap);
+      if (k > 0) {
+        const prevDevotion = state.faith?.devotion ?? 0;
+        const prevTier = getDevotionTier(state).tier;
+        const spent = roundResource(k * faithCap);
+        const mult = getDevotionConversionMultiplier(state);
+        const gained = roundResource(spent * mult);
+        const nextDevotion = roundResource(prevDevotion + gained);
+        pool.faith = roundResource(Math.max(0, pool.faith - spent));
+        state.faith = {
+          devotion: nextDevotion,
+          tenets: state.faith?.tenets ?? {},
+        };
+        summary.consecrations += k;
+        summary.devotionGained = roundResource((summary.devotionGained ?? 0) + gained);
+        if (getDevotionTier(state).tier > prevTier) {
+          devotionStructural = true;
         } else {
-          singleStreak = null;
-        }
-
-        const currentSeasonKey =
-          next.technologies?.calendar === true ? Math.floor(next.tick / TICKS_PER_SEASON) : -1;
-        const currentFestivalActive = isFestivalActive(next);
-        const currentDevotionTier = getDevotionTier(next).tier;
-
-        if (cp === null) {
-          cp = {
-            tick: next.tick,
-            anchorKey: primaryKey,
-            resources: { ...next.resources },
-            luxuryMask: currentLuxuryMask,
-            luxuryChanged: false,
-            seasonKey: currentSeasonKey,
-            festivalActive: currentFestivalActive,
-            devotionTier: currentDevotionTier,
-            countsSinceCp: { recipes: {}, expeditions: {}, consecrations: 0 },
-            actionsSeen: new Set(),
-            inputIds: new Set(),
-          };
-        } else {
-          for (let i = 0; i < repeatableEvents.length; i += 1) {
-            const ev = repeatableEvents[i];
-            if (ev.type === 'RECIPE_CRAFTED') {
-              cp.countsSinceCp.recipes[ev.recipeId] =
-                (cp.countsSinceCp.recipes[ev.recipeId] ?? 0) + 1;
-              cp.actionsSeen.add(`R:${ev.recipeId}`);
-              for (const rIn in RECIPES[ev.recipeId].inputs) {
-                cp.inputIds.add(rIn);
-              }
-            } else if (ev.type === 'EXPEDITION_LAUNCHED') {
-              cp.countsSinceCp.expeditions[ev.expeditionId] =
-                (cp.countsSinceCp.expeditions[ev.expeditionId] ?? 0) + 1;
-              cp.actionsSeen.add(`E:${ev.expeditionId}`);
-              for (const rIn in EXPEDITIONS[ev.expeditionId].cost) {
-                cp.inputIds.add(rIn);
-              }
-            } else if (ev.type === 'FAITH_CONSECRATED') {
-              cp.countsSinceCp.consecrations = (cp.countsSinceCp.consecrations ?? 0) + 1;
-              cp.actionsSeen.add('C:consecrateFaith');
-            }
-          }
-
-          if (currentLuxuryMask !== cp.luxuryMask) {
-            cp.luxuryChanged = true;
-          }
-
-          let closedCycle = false;
-          for (let i = 0; i < repeatableEvents.length; i += 1) {
-            const ev = repeatableEvents[i];
-            const key =
-              ev.type === 'RECIPE_CRAFTED'
-                ? `R:${ev.recipeId}`
-                : ev.type === 'EXPEDITION_LAUNCHED'
-                  ? `E:${ev.expeditionId}`
-                  : 'C:consecrateFaith';
-            if (key === cp.anchorKey) {
-              closedCycle = true;
+          for (let i = 0; i < DOCTRINE_ENTRIES.length; i += 1) {
+            const minDev = DOCTRINE_ENTRIES[i][1].requires?.minDevotion ?? 0;
+            if (prevDevotion + EPSILON < minDev && nextDevotion + EPSILON >= minDev) {
+              devotionStructural = true;
               break;
             }
           }
-
-          if (closedCycle && next.tick > cp.tick) {
-            const cycleTicks = next.tick - cp.tick;
-            if (remainingTicks >= cycleTicks * 2) {
-              const postCycleDerived = stepCache.prepare(next);
-              let jumped = tryCaseOneJump(
-                next,
-                autoplay,
-                cp,
-                remainingTicks,
-                summary,
-                postCycleDerived,
-              );
-              if (jumped <= 0) {
-                jumped = tryCaseTwoJump(
-                  next,
-                  autoplay,
-                  cp,
-                  cycleTicks,
-                  remainingTicks,
-                  summary,
-                  postCycleDerived,
-                );
-              }
-              if (jumped > 0) {
-                remainingTicks -= jumped;
-                cp = null;
-                singleStreak = null;
-                continue;
-              }
-            }
-
-            cp = {
-              tick: next.tick,
-              anchorKey: primaryKey,
-              resources: { ...next.resources },
-              luxuryMask: currentLuxuryMask,
-              luxuryChanged: false,
-              seasonKey: currentSeasonKey,
-              festivalActive: currentFestivalActive,
-              devotionTier: currentDevotionTier,
-              countsSinceCp: { recipes: {}, expeditions: {}, consecrations: 0 },
-              actionsSeen: new Set(),
-              inputIds: new Set(),
-            };
-          }
         }
+      }
+    }
+  }
 
-        if (
-          remainingTicks >= 60 &&
-          repeatableTicksSinceStructural >= 2 &&
-          (next.tick >= nextMultiJumpTick ||
-            (next.technologies?.calendar === true &&
-              remainingTicks >= 2 * WEATHER_CYCLE_TICKS &&
-              next.tick >= nextSuperCycleTick))
-        ) {
-          const postDerived = stepCache.prepare(next);
-          if (
-            postDerived.jobsBalanced === true &&
-            !hasStarvingActiveBuilding(next, postDerived) &&
-            !needsAutoplayActiveBuildingRebalance(next, autoplay, postDerived)
-          ) {
-            let multiJumped = 0;
-            if (
-              next.technologies?.calendar === true &&
-              remainingTicks >= 2 * WEATHER_CYCLE_TICKS &&
-              next.tick >= nextSuperCycleTick
-            ) {
-              multiJumped = trySeasonalSuperCycleJump(
-                next,
-                autoplay,
-                remainingTicks,
-                summary,
-                postDerived,
-              );
-              if (multiJumped <= 0) {
-                nextSuperCycleTick = next.tick + TICKS_PER_SEASON;
-              }
-            }
-            if (multiJumped <= 0 && next.tick >= nextMultiJumpTick) {
-              multiJumped = tryAnalyticalMultiJump(
-                next,
-                autoplay,
-                remainingTicks,
-                summary,
-                postDerived,
-              );
-              if (multiJumped <= 0) {
-                nextMultiJumpTick = next.tick + 40;
-              }
-            }
-            if (multiJumped > 0) {
-              remainingTicks -= multiJumped;
-              const newSig = getCapBonusSignature(next);
-              if (newSig !== cachedCapBonusSig) {
-                cachedCapBonusSig = newSig;
-                stepCache.refreshCaps(next);
-              }
-              cp = null;
-              singleStreak = null;
-              repeatableTicksSinceStructural = 0;
-              nextMultiJumpTick = 0;
-              nextSuperCycleTick = 0;
-              continue;
-            }
-          }
-        }
+  // Clamp resources into state (refresh compendium caps if crafted)
+  let finalCaps = caps;
+  if (capBonusCrafted) {
+    for (let i = 0; i < CAP_BONUS_RESOURCES.length; i += 1) {
+      const id = CAP_BONUS_RESOURCES[i].id;
+      state.resources[id] = roundResource(Math.max(0, pool[id]));
+    }
+    finalCaps = getResourceCaps(state);
+  }
+  for (let i = 0; i < RESOURCE_IDS.length; i += 1) {
+    const r = RESOURCE_IDS[i];
+    const cap = finalCaps[r] ?? Infinity;
+    state.resources[r] = roundResource(clamp(pool[r], 0, cap));
+  }
+  state.tick += dt;
+  return { capBonusCrafted, devotionStructural };
+}
+
+function tryMacroJump(next, autoplay, derived, remainingTicks, summary, stepCache, macroControl) {
+  const calendarOn = next.technologies?.calendar === true;
+  const canSuperCycle =
+    calendarOn && remainingTicks >= WEATHER_CYCLE_TICKS && macroControl.preferMeanSeason;
+  const macroFlow = computeMacroFlowContext(next, autoplay, derived, {
+    useMeanSeason: canSuperCycle,
+    festivalActive: canSuperCycle ? true : isFestivalActive(next),
+  });
+  let dt = getMacroStepLimitTicks(next, autoplay, derived, macroFlow, remainingTicks);
+  let activeFlow = macroFlow;
+  const minStep =
+    macroControl.macroBackoff > 0
+      ? Math.min(remainingTicks, 8 << Math.min(8, macroControl.macroBackoff - 1))
+      : 2;
+
+  if (calendarOn) {
+    if (dt >= WEATHER_CYCLE_TICKS && !canSuperCycle && remainingTicks >= WEATHER_CYCLE_TICKS) {
+      macroControl.preferMeanSeason = true;
+      const superFlow = computeMacroFlowContext(next, autoplay, derived, {
+        useMeanSeason: true,
+        festivalActive: true,
+      });
+      const superDt = getMacroStepLimitTicks(next, autoplay, derived, superFlow, remainingTicks);
+      if (superDt >= WEATHER_CYCLE_TICKS) {
+        activeFlow = superFlow;
+        dt = Math.floor(superDt / WEATHER_CYCLE_TICKS) * WEATHER_CYCLE_TICKS;
+      } else {
+        macroControl.preferMeanSeason = false;
+      }
+    }
+    if (dt >= WEATHER_CYCLE_TICKS && macroControl.preferMeanSeason) {
+      dt = Math.floor(dt / WEATHER_CYCLE_TICKS) * WEATHER_CYCLE_TICKS;
+    } else {
+      macroControl.preferMeanSeason = dt >= WEATHER_CYCLE_TICKS;
+      const remSeason = TICKS_PER_SEASON - (next.tick % TICKS_PER_SEASON);
+      activeFlow = canSuperCycle
+        ? computeMacroFlowContext(next, autoplay, derived, { useMeanSeason: false })
+        : macroFlow;
+      const capBound = isFestivalActive(next)
+        ? Math.min(remSeason, Math.max(1, (next.buffs?.festivalUntilTick ?? 0) - next.tick))
+        : remSeason;
+      const singleLimit = getMacroStepLimitTicks(
+        next,
+        autoplay,
+        derived,
+        activeFlow,
+        Math.min(remainingTicks, capBound),
+      );
+      dt = Math.min(capBound, remainingTicks, Math.max(singleLimit, minStep));
+    }
+  } else {
+    dt = Math.min(remainingTicks, Math.max(dt, minStep));
+  }
+
+  if (dt <= 1) {
+    return 0;
+  }
+  const res = applyMacroStep(next, dt, activeFlow, summary, autoplay, derived);
+  macroControl.macroBackoff += 1;
+  if (res.devotionStructural) {
+    stepCache.markStructural();
+  } else if (res.capBonusCrafted) {
+    stepCache.refreshCaps(next);
+  }
+  return dt;
+}
+
+/**
+ * Fast-forward `state` by `totalTicks` deterministically with automated actions,
+ * combining exact single-tick/linear event jumping with smooth flow-through macro-steps.
+ */
+export function fastForward(state, totalTicks, autoplay = null) {
+  const summary = createEmptyFastForwardSummary();
+  if (!Number.isInteger(totalTicks) || totalTicks <= 0) {
+    return { state, ticksSimulated: 0, summary };
+  }
+
+  const next = cloneState(state);
+  const stepCache = createStepCache(autoplay);
+  let remainingTicks = totalTicks;
+  let repeatableStreak = 0;
+  const macroControl = {
+    macroBackoff: 0,
+    preferMeanSeason: next.technologies?.calendar === true && remainingTicks >= WEATHER_CYCLE_TICKS,
+  };
+  let iterations = 0;
+
+  while (remainingTicks > 0 && iterations < MAX_FAST_FORWARD_ITERATIONS) {
+    iterations += 1;
+    const stepDerived = stepCache.prepare(next);
+
+    if (hasImmediateAutoplayAction(next, autoplay, stepDerived)) {
+      const result = runTick(next, [], autoplay, stepDerived, { mutate: true });
+      const flags = recordEventsInSummary(result.events, summary);
+      remainingTicks -= 1;
+      stepCache.markJobsBalanced();
+
+      if (flags.hasStructural) {
+        stepCache.markStructural();
+        repeatableStreak = 0;
+        macroControl.macroBackoff = 0;
+        continue;
+      }
+      if (flags.capBonusCrafted) {
+        stepCache.refreshCaps(next);
+      }
+      repeatableStreak = flags.hasRepeatable ? repeatableStreak + 1 : 0;
+
+      if (repeatableStreak >= 2 && remainingTicks > 1) {
+        const postDerived = stepCache.prepare(next);
+        const jumped = tryMacroJump(
+          next,
+          autoplay,
+          postDerived,
+          remainingTicks,
+          summary,
+          stepCache,
+          macroControl,
+        );
+        remainingTicks -= jumped;
       }
       continue;
     }
 
     stepCache.markJobsBalanced();
-    if (
-      next.technologies?.calendar === true &&
-      remainingTicks >= 2 * WEATHER_CYCLE_TICKS &&
-      next.tick >= nextSuperCycleTick
-    ) {
-      const superJumped = trySeasonalSuperCycleJump(
-        next,
-        autoplay,
-        remainingTicks,
-        summary,
-        stepDerived,
-      );
-      if (superJumped > 0) {
-        remainingTicks -= superJumped;
-        const newSig = getCapBonusSignature(next);
-        if (newSig !== cachedCapBonusSig) {
-          cachedCapBonusSig = newSig;
-          stepCache.refreshCaps(next);
-        }
-        cp = null;
-        singleStreak = null;
-        repeatableTicksSinceStructural = 0;
-        nextMultiJumpTick = 0;
-        nextSuperCycleTick = 0;
-        continue;
-      }
-      nextSuperCycleTick = next.tick + TICKS_PER_SEASON;
-    }
-
-    if (repeatableTicksSinceStructural >= 2 && next.tick >= nextMultiJumpTick) {
-      const multiJumped = tryAnalyticalMultiJump(
-        next,
-        autoplay,
-        remainingTicks,
-        summary,
-        stepDerived,
-      );
-      if (multiJumped > 0) {
-        remainingTicks -= multiJumped;
-        const newSig = getCapBonusSignature(next);
-        if (newSig !== cachedCapBonusSig) {
-          cachedCapBonusSig = newSig;
-          stepCache.refreshCaps(next);
-        }
-        cp = null;
-        singleStreak = null;
-        repeatableTicksSinceStructural = 0;
-        nextMultiJumpTick = 0;
-        nextSuperCycleTick = 0;
-        continue;
-      }
-      nextMultiJumpTick = next.tick + 40;
-    }
-
-    const nextEventTicks = getTicksUntilNextEvent(next, autoplay, stepDerived);
+    const { ticks: nextEventTicks, wakeKind } = getTicksUntilNextEvent(next, autoplay, stepDerived);
     const jumpTicks = Math.min(remainingTicks, nextEventTicks);
+
+    const calendarOn = next.technologies?.calendar === true;
+    if (
+      remainingTicks > 20 &&
+      ((calendarOn && remainingTicks >= WEATHER_CYCLE_TICKS) ||
+        (wakeKind === 'repeatable' && repeatableStreak >= 1))
+    ) {
+      const jumped = tryMacroJump(
+        next,
+        autoplay,
+        stepDerived,
+        remainingTicks,
+        summary,
+        stepCache,
+        macroControl,
+      );
+      if (jumped > 0) {
+        remainingTicks -= jumped;
+        continue;
+      }
+    }
+
     advanceResourcesLinear(next, jumpTicks, stepDerived);
     remainingTicks -= jumpTicks;
-
-    const currentLuxuryMask = getActiveLuxuryMask(next);
-    if (cp !== null && currentLuxuryMask !== cp.luxuryMask) {
-      cp.luxuryChanged = true;
-    }
-    if (singleStreak !== null && currentLuxuryMask !== singleStreak.luxuryMask) {
-      singleStreak = null;
+    if (wakeKind === 'structural' || wakeKind === 'festivalExpiry') {
+      repeatableStreak = 0;
+      macroControl.macroBackoff = 0;
+    } else if (wakeKind === 'repeatable' || wakeKind === 'luxury') {
+      repeatableStreak += 1;
     }
   }
 
   if (remainingTicks > 0) {
-    advanceResourcesLinear(next, remainingTicks);
+    const finalDerived = stepCache.prepare(next);
+    const calendarOn = next.technologies?.calendar === true;
+    const macroFlow = computeMacroFlowContext(next, autoplay, finalDerived, {
+      useMeanSeason: calendarOn && remainingTicks >= WEATHER_CYCLE_TICKS,
+    });
+    applyMacroStep(next, remainingTicks, macroFlow, summary, autoplay, finalDerived);
     remainingTicks = 0;
   }
 
   return {
     state: next,
-    ticksSimulated: targetTicks - remainingTicks,
+    ticksSimulated: totalTicks - remainingTicks,
     summary,
   };
 }

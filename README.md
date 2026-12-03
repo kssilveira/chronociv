@@ -7,10 +7,10 @@ An incremental human civilization game built around parallel timelines, configur
 ## Features
 
 - **Parallel Timelines:** Run multiple independent settlements concurrently, rename them inline, and switch or delete timelines on the fly with multi-tab save protection.
-- **Time Scale & Offline Catch-Up:** Run each timeline at `1×`–`100×` speed inside a Web Worker with deterministic fast-forward catch-up and an offline progress summary.
+- **Time Scale & Offline Catch-Up:** Run each timeline at `1×`–`100×` speed (`5 Hz` fixed-timestep simulation inside a Web Worker) with deterministic flow-through fast-forward catch-up and an offline progress summary.
 - **Era I–V Progression:** Advance from Dawn Camp through Settled Craft, Civic & Masonry, Mechanized Age, and Civic Enlightenment across 24 resources, 20 buildings, 11 crafting recipes, 6 jobs (`Priest` included), 15 technologies, 23 Workshop upgrades, 6 Doctrinal Tenets, and Devotion Tiers 0–10.
 - **Active Seasons, Weather, Festivals & Civic Faith:** Seasonal food modifiers and weather cycles after researching `Calendar`, timed settlement `Festivals`, `Faith` consecration into cumulative `Devotion`, and Heritage Sanctuaries (`Sanctuary Grove`, `Monument`) tied to `Antiquities`.
-- **Configurable Autoplay & Activity Log:** Toggle automation per building, active converter, recipe, job, technology, upgrade, expedition, Festival, Faith consecration, or Doctrine (or via **Auto all**), and follow live `Auto` / `Manual` actions in the collapsible Activity Log.
+- **Configurable Autoplay & Activity Log:** Toggle automation per building, active converter, recipe (with reserve-safe bulk crafting), job, technology, upgrade, expedition (with bulk launches), Festival, Faith consecration, or Doctrine (or via **Auto all**), and follow live `Auto` / `Manual` actions in the collapsible Activity Log.
 - **Domain Tabs & In-Game Calendar Clock:** Organized across *Settlement*, *Industry & Craft*, *Research*, and *Faith & Heritage* domain tabs alongside a persistent `Resources` sidebar, live `Year / Season / Day` + weather pill, and active Festival countdown.
 - **Desktop & Touch Friendly:** Responsive dark UI with compact spacing mode, hover/keyboard tooltips, touch tap-to-inspect and long-press support, and per-timeline collapsible sections.
 - **Installable Offline PWA:** Pre-cached static assets and relative GitHub Pages subpath hosting (`./`).

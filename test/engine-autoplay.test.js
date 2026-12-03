@@ -200,7 +200,7 @@ test('autoplay automatically buys Garden Plot when enabled and affordable, and d
   let state = initial;
   const firstTick = tick(state, [], autoplay);
   assert.equal(firstTick.state.buildings.gardenPlot, 1);
-  assert.equal(firstTick.state.resources.food, 0.04);
+  assert.equal(firstTick.state.resources.food, Number((0.8 / TICKS_PER_SECOND).toFixed(4)));
   assert.deepEqual(firstTick.events, [
     {
       type: 'BUILDING_PURCHASED',
@@ -211,10 +211,11 @@ test('autoplay automatically buys Garden Plot when enabled and affordable, and d
     },
   ]);
 
-  // Over 360 total ticks with autoplay enabled, it buys both 1st (12) and 2nd (14) Garden Plot
+  // Over enough ticks with autoplay enabled, it buys both 1st (12) and 2nd (14) Garden Plot
   state = firstTick.state;
   const autoEvents = [...firstTick.events];
-  for (let i = 1; i < 360; i += 1) {
+  const targetTicks = Math.ceil(14 / (0.8 / TICKS_PER_SECOND)) + 5;
+  for (let i = 1; i < targetTicks; i += 1) {
     const res = tick(state, [], autoplay);
     state = res.state;
     autoEvents.push(...res.events);
@@ -269,8 +270,8 @@ test('autoplay handles hut purchase, immediate woodcutter assignment, and food r
   assert.equal(res.state.buildings.hut, 1);
   assert.equal(res.state.jobs.woodcutter, 2);
   assert.equal(getIdleSettlers(res.state), 0);
-  // 1 wood from refineFood + 0.02 wood from 2 woodcutters on the same tick
-  assert.equal(res.state.resources.wood, 1.02);
+  // 1 wood from refineFood + 1 tick from 2 woodcutters (0.4/s)
+  assert.equal(res.state.resources.wood, Number((1 + 0.4 / TICKS_PER_SECOND).toFixed(4)));
   assert.deepEqual(
     res.events.map((e) => e.type),
     ['BUILDING_PURCHASED', 'JOB_ASSIGNED', 'RECIPE_CRAFTED'],
@@ -608,9 +609,15 @@ test('LAUNCH_EXPEDITION sendHunters spends 100 Stamina per click, grants determi
   assert.equal(canLaunchExpedition(richState, 'sendHunters'), true);
   const hunted = tick(richState, [{ type: 'LAUNCH_EXPEDITION', expeditionId: 'sendHunters' }]);
   assert.equal(hunted.state.resources.stamina, 150);
-  // 3 Huts (6 settlers) consume 6 * 0.02 / 20 = 0.006 furs and 6 * 0.01 / 20 = 0.003 ivory on the same tick
-  assert.equal(hunted.state.resources.furs, 29.994);
-  assert.equal(hunted.state.resources.ivory, 9.997);
+  // 3 Huts (6 settlers) consume 6 * 0.02 / TICKS_PER_SECOND furs and 6 * 0.01 / TICKS_PER_SECOND ivory on the same tick
+  assert.equal(
+    hunted.state.resources.furs,
+    Number((30 - (6 * 0.02) / TICKS_PER_SECOND).toFixed(4)),
+  );
+  assert.equal(
+    hunted.state.resources.ivory,
+    Number((10 - (6 * 0.01) / TICKS_PER_SECOND).toFixed(4)),
+  );
   assert.equal(hunted.state.resources.whiteStags, 0.05);
   assert.deepEqual(hunted.events, [
     {
@@ -1224,7 +1231,10 @@ test('consumer-aware auto-craft preserves unlocked building/tech/upgrade reserve
   });
   assert.equal(blocked.state.resources.beam, 0);
   assert.equal(blocked.state.resources.parchment, 0);
-  assert.equal(blocked.state.resources.furs, 99.998); // 2 settlers * 0.02/s / 20 ticks = 0.002/tick; luxury preserved!
+  assert.equal(
+    blocked.state.resources.furs,
+    Number((100 - (2 * 0.02) / TICKS_PER_SECOND).toFixed(4)),
+  ); // 2 settlers consume luxury per tick; reserve preserved!
 
   // Above threshold (250 wood and 101 furs): both auto-craft cleanly, leaving 1+ furs and >= 150 wood for Amphitheatre
   const surplus = {
@@ -1362,4 +1372,44 @@ test('consumer-aware auto-craft lets craftMegalith craft ahead of craftScaffold 
   const res = tick(state, [], { recipes: { craftScaffold: true, craftMegalith: true } });
   assert.ok(res.state.resources.megalith > 0);
   assert.equal(res.state.resources.scaffold, 10);
+});
+
+test('autoplay bulk crafts surplus above reserves and bulk launches expeditions without violating reserves or caps', () => {
+  const base = createInitialState();
+  // Workshop 0, Hut 0, Wood cap = 200 (Library cost 25? Locked? No, Woodcutter/Hut=1 cost 10 wood reserve)
+  const bulkCraftState = {
+    ...base,
+    resources: {
+      ...base.resources,
+      food: 950,
+      wood: 100,
+    },
+    buildings: {
+      ...base.buildings,
+      gardenPlot: 10, // reserve for next plot ~ 12*1.15^10 = 49
+      hut: 0, // cost 5 wood
+      barn: 1, // wood cap = 400
+    },
+  };
+  // food surplus = 950 - 49 = 901 -> bulk refineFood crafts 9 times in 1 tick while keeping food >= 49
+  const crafted = tick(bulkCraftState, [], { recipes: { refineFood: true } });
+  assert.equal(crafted.events.length, 1);
+  assert.equal(crafted.events[0].type, 'RECIPE_CRAFTED');
+  assert.equal(crafted.events[0].count, 9);
+  assert.equal(crafted.state.resources.wood, 109);
+  assert.ok(crafted.state.resources.food >= 49);
+
+  // Bulk expeditions: 350 stamina -> launches 3 times in 1 tick leaving 50 stamina
+  const bulkHuntState = {
+    ...base,
+    buildings: { ...base.buildings, hut: 6 }, // stamina cap 400
+    resources: { ...base.resources, food: 500, stamina: 350 },
+    technologies: { ...base.technologies, archery: true },
+  };
+  const hunted = tick(bulkHuntState, [], { expeditions: { sendHunters: true } });
+  assert.equal(hunted.events.length, 1);
+  assert.equal(hunted.events[0].type, 'EXPEDITION_LAUNCHED');
+  assert.equal(hunted.events[0].count, 3);
+  assert.equal(hunted.state.resources.stamina, 50);
+  assert.equal(hunted.state.resources.whiteStags, 0.15);
 });
