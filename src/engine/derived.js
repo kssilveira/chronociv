@@ -1319,7 +1319,9 @@ export function getBaseResourceRates(state, derived = null) {
   }
 
   const population = derived?.population ?? getPopulation(state);
-  const morale = derived?.morale ?? getMorale(state, { population });
+  const moraleDerived =
+    derived && derived.population !== undefined ? derived : { ...(derived ?? {}), population };
+  const morale = derived?.morale ?? getMorale(state, moraleDerived);
   const multipliers = derived?.multipliers ?? getResourceMultipliers(state);
   const seasonalFoodMultiplier =
     derived?.seasonalFoodMultiplier ?? getSeasonalFoodContext(state).foodMultiplier;
@@ -1327,7 +1329,7 @@ export function getBaseResourceRates(state, derived = null) {
   for (let i = 0; i < RESOURCE_IDS.length; i += 1) {
     const id = RESOURCE_IDS[i];
     const combined = (buildingProd[id] ?? 0) + (jobProd[id] ?? 0) * morale;
-    rates[id] = roundResource(combined * (multipliers[id] ?? 1));
+    rates[id] = combined === 0 ? 0 : roundResource(combined * (multipliers[id] ?? 1));
   }
   if (seasonalFoodMultiplier !== 1) {
     rates.food = roundResource((rates.food ?? 0) * seasonalFoodMultiplier);
@@ -1753,6 +1755,20 @@ export function canAfford(state, cost) {
   for (const resourceId in cost) {
     const available = state.resources?.[resourceId] ?? 0;
     if (available + EPSILON < cost[resourceId]) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Check whether the current state has enough resources to pay pre-flattened `[resourceId, amount]` entries.
+ */
+export function canAffordEntries(state, entries) {
+  const resources = state.resources;
+  for (let i = 0; i < entries.length; i += 1) {
+    const entry = entries[i];
+    if ((resources?.[entry[0]] ?? 0) + EPSILON < entry[1]) {
       return false;
     }
   }

@@ -33,6 +33,7 @@ import {
 import {
   canAdoptDoctrine,
   canAfford,
+  canAffordEntries,
   canBuildEmbassy,
   canBuyUpgrade,
   canConsecrateFaith,
@@ -43,6 +44,7 @@ import {
   cloneState,
   getActiveLuxuryMask,
   getBuildingCost,
+  getBuildingProductionPerSecond,
   getCraftMultiplier,
   getDevotionConversionMultiplier,
   getDevotionTier,
@@ -58,6 +60,7 @@ import {
   getResourceMultipliers,
   getResourceRates,
   getTechCost,
+  hasBuildingOutputRoom,
   isBuildingAtCapacity,
   isBuildingUnlocked,
   isDoctrineAdopted,
@@ -87,6 +90,7 @@ import {
   RESOURCE_GATED_TECH_SET,
   RESOURCE_GATED_UPGRADE_SET,
   TECH_IDS,
+  TOGGLEABLE_BUILDING_IDS,
   UPGRADE_IDS,
 } from './registries.js';
 import { createStepCache } from './step-cache.js';
@@ -151,19 +155,24 @@ function tryCraftRecipe(next, recipeId, source, events, requestedCount = 1, deri
   }
 
   const caps = derived?.caps ?? getResourceCaps(next);
-  const craftDerived = derived ? { ...derived, caps } : { caps };
-  if (!derived && !canCraftRecipeFallback(next, recipe.id, craftDerived)) {
-    return false;
-  }
-
-  const actualCount = Math.min(requestedCount, getMaxCraftCount(next, recipe.id, craftDerived));
-  if (actualCount <= 0) {
-    return false;
+  const preValidated = derived?.preValidated === true;
+  let actualCount;
+  if (preValidated) {
+    actualCount = requestedCount;
+  } else {
+    const craftDerived = derived ? { ...derived, caps } : { caps };
+    if (!derived && !canCraftRecipeFallback(next, recipe.id, craftDerived)) {
+      return false;
+    }
+    actualCount = Math.min(requestedCount, getMaxCraftCount(next, recipe.id, craftDerived));
+    if (actualCount <= 0) {
+      return false;
+    }
   }
 
   const unitInputs = derived?.recipeInputs?.[recipe.id] ?? getRecipeInputs(next, recipe.id);
   const unitOutputs =
-    derived?.recipeOutputs?.[recipe.id] ?? getRecipeOutputs(next, recipe.id, craftDerived);
+    derived?.recipeOutputs?.[recipe.id] ?? getRecipeOutputs(next, recipe.id, derived ?? { caps });
   const totalInputs = {};
   const totalOutputs = {};
 
@@ -493,10 +502,13 @@ function tryTradePolity(
 
   const caps = derived?.caps ?? getResourceCaps(next);
   const yields = derived?.polityTradeYields?.[polity.id] ?? getPolityTradeYields(next, polity.id);
-  const actualCount = Math.min(
-    requestedCount,
-    getMaxTradeCount(next, polity.id, { caps, polityTradeYields: { [polity.id]: yields } }),
-  );
+  const actualCount =
+    derived?.preValidated === true
+      ? requestedCount
+      : Math.min(
+          requestedCount,
+          getMaxTradeCount(next, polity.id, { caps, polityTradeYields: { [polity.id]: yields } }),
+        );
   if (actualCount <= 0) {
     return false;
   }
@@ -713,12 +725,20 @@ export function runTick(
       }
       const owned = next.buildings[buildingId] ?? 0;
       const buildingDerived = !structureChanged && !ratesDirty ? initialDerived : null;
-      const cost =
-        !structureChanged && initialDerived?.buildingCosts
-          ? initialDerived.buildingCosts[buildingId]
-          : getBuildingCost(buildingId, owned, next);
+      const costEntries =
+        !structureChanged && initialDerived?.buildingCostEntries
+          ? initialDerived.buildingCostEntries[buildingId]
+          : null;
+      const affordable = costEntries
+        ? canAffordEntries(next, costEntries)
+        : canAfford(
+            next,
+            !structureChanged && initialDerived?.buildingCosts
+              ? initialDerived.buildingCosts[buildingId]
+              : getBuildingCost(buildingId, owned, next),
+          );
       if (
-        canAfford(next, cost) &&
+        affordable &&
         !wouldBuildingMakeRateNegative(next, buildingId, autoplay, buildingDerived) &&
         tryBuyBuilding(next, buildingId, 'autoplay', events)
       ) {
@@ -757,11 +777,19 @@ export function runTick(
       const polityId = embassyList[i];
       if (autoplay.embassies[polityId] !== true || !isPolityDiscovered(next, polityId)) continue;
       const embassies = Math.max(0, next.diplomacy?.polities?.[polityId]?.embassies ?? 0);
-      const cost =
-        !structureChanged && initialDerived?.embassyCosts
-          ? initialDerived.embassyCosts[polityId]
-          : getEmbassyCost(polityId, embassies);
-      if (canAfford(next, cost) && tryBuildEmbassy(next, polityId, 'autoplay', events)) {
+      const embassyCostEntries =
+        !structureChanged && initialDerived?.embassyCostEntries
+          ? initialDerived.embassyCostEntries[polityId]
+          : null;
+      const affordable = embassyCostEntries
+        ? canAffordEntries(next, embassyCostEntries)
+        : canAfford(
+            next,
+            !structureChanged && initialDerived?.embassyCosts
+              ? initialDerived.embassyCosts[polityId]
+              : getEmbassyCost(polityId, embassies),
+          );
+      if (affordable && tryBuildEmbassy(next, polityId, 'autoplay', events)) {
         structureChanged = true;
         ratesDirty = true;
         resourcesChanged = true;
@@ -812,7 +840,14 @@ export function runTick(
   }
 
   let capsDirty = structureChanged;
-  const reusableCaps = !capsDirty && initialDerived ? initialDerived.caps : null;
+  let cachedCaps = !capsDirty && initialDerived ? initialDerived.caps : null;
+  const getCurrentCaps = () => {
+    if (capsDirty || !cachedCaps) {
+      cachedCaps = getResourceCaps(next);
+      capsDirty = false;
+    }
+    return cachedCaps;
+  };
   const reusableMultipliers =
     !structureChanged && initialDerived ? initialDerived.multipliers : null;
 
@@ -835,7 +870,7 @@ export function runTick(
         : [];
 
   if (tradeList.length > 0 || recipeList.length > 0) {
-    const flowCaps = reusableCaps ?? getResourceCaps(next);
+    const flowCaps = getCurrentCaps();
     const baseReserves =
       !structureChanged && initialDerived?.reserves
         ? initialDerived.reserves
@@ -873,6 +908,9 @@ export function runTick(
         autoplay,
         polityTradeYields: tradeYields,
         tradeThresholds,
+        tradeThresholdEntries: reuseTradeTables ? initialDerived.tradeThresholdEntries : null,
+        prefilteredTrades: !structureChanged && initialDerived?.enabledAutoTrades != null,
+        preValidated: true,
       };
       for (let i = 0; i < tradeList.length; i += 1) {
         const polityId = tradeList[i];
@@ -902,8 +940,13 @@ export function runTick(
         craftMultiplier,
         autoplay,
         recipeInputs: reuseRecipeTables ? initialDerived.recipeInputs : null,
+        recipeInputEntries: reuseRecipeTables ? initialDerived.recipeInputEntries : null,
         recipeOutputs: reuseRecipeTables ? initialDerived.recipeOutputs : null,
+        recipeOutputEntries: reuseRecipeTables ? initialDerived.recipeOutputEntries : null,
         recipeThresholds: reuseRecipeTables ? initialDerived.recipeThresholds : null,
+        recipeThresholdEntries: reuseRecipeTables ? initialDerived.recipeThresholdEntries : null,
+        prefilteredRecipes: !structureChanged && initialDerived?.enabledAutoRecipes != null,
+        preValidated: true,
       };
       for (let i = 0; i < recipeList.length; i += 1) {
         const recipeId = recipeList[i];
@@ -914,7 +957,7 @@ export function runTick(
           tryCraftRecipe(next, recipeId, 'autoplay', events, craftCount, recipeDerived)
         ) {
           resourcesChanged = true;
-          if (CAP_BONUS_RECIPE_IDS.has(recipeId)) {
+          if (CAP_BONUS_RECIPE_IDS.has(recipeId) && !initialDerived?.capBonusMaxed) {
             capsDirty = true;
           }
         }
@@ -926,7 +969,7 @@ export function runTick(
     const usePrefiltered = !structureChanged && initialDerived?.enabledAutoExpeditions != null;
     const expList = usePrefiltered ? initialDerived.enabledAutoExpeditions : EXPEDITION_IDS;
     if (expList.length > 0) {
-      const expCaps = !capsDirty && initialDerived ? initialDerived.caps : getResourceCaps(next);
+      const expCaps = getCurrentCaps();
       for (let i = 0; i < expList.length; i += 1) {
         const expeditionId = expList[i];
         if (
@@ -952,7 +995,7 @@ export function runTick(
     autoplay?.civic?.consecrateFaith === true &&
     (structureChanged || initialDerived?.hasAutoConsecrateFaith !== false)
   ) {
-    const faithCaps = !capsDirty && initialDerived ? initialDerived.caps : getResourceCaps(next);
+    const faithCaps = getCurrentCaps();
     if (
       canAutoplayConsecrateFaith(next, { caps: faithCaps }) &&
       tryConsecrateFaith(next, 'autoplay', events, { minFaith: 0 })
@@ -966,7 +1009,7 @@ export function runTick(
     }
   }
 
-  const caps = !capsDirty && initialDerived ? initialDerived.caps : getResourceCaps(next);
+  const caps = getCurrentCaps();
   const multipliers = reusableMultipliers ?? getResourceMultipliers(next);
   const luxuryChanged =
     initialLuxuryMask !== null && getActiveLuxuryMask(next) !== initialLuxuryMask;
@@ -986,18 +1029,46 @@ export function runTick(
           buildingProd: buildingProdCache,
         });
 
-  const rates =
-    baseRatesValid &&
-    !starved &&
-    initialDerived?.rates != null &&
-    (!resourcesChanged || (!structureChanged && !ratesDirty && initialDerived?.anyActiveToggleable === false))
-      ? initialDerived.rates
-      : getResourceRates(next, {
+  let canReuseToggleableRates = false;
+  if (baseRatesValid && !starved && initialDerived?.rates != null) {
+    if (!resourcesChanged || (!structureChanged && !ratesDirty && initialDerived?.anyActiveToggleable === false)) {
+      canReuseToggleableRates = true;
+    } else if (!structureChanged && !ratesDirty) {
+      canReuseToggleableRates = true;
+      for (let i = 0; i < TOGGLEABLE_BUILDING_IDS.length; i += 1) {
+        const bId = TOGGLEABLE_BUILDING_IDS[i];
+        const owned = Math.max(0, next.buildings?.[bId] ?? 0);
+        const active = clamp(next.activeBuildings?.[bId] ?? 0, 0, owned);
+        if (active <= 0) continue;
+        const prod = buildingProdCache?.[bId] ?? getBuildingProductionPerSecond(next, bId);
+        let wasContributing = false;
+        for (const resId in prod) {
+          if (prod[resId] > 0 && (initialDerived.rates[resId] ?? 0) !== (endBaseRates[resId] ?? 0)) {
+            wasContributing = true;
+            break;
+          }
+        }
+        const hasRoomNow = hasBuildingOutputRoom(next, bId, {
           caps,
-          multipliers,
           baseRates: endBaseRates,
           buildingProd: buildingProdCache,
         });
+        if (wasContributing !== hasRoomNow) {
+          canReuseToggleableRates = false;
+          break;
+        }
+      }
+    }
+  }
+
+  const rates = canReuseToggleableRates
+    ? initialDerived.rates
+    : getResourceRates(next, {
+        caps,
+        multipliers,
+        baseRates: endBaseRates,
+        buildingProd: buildingProdCache,
+      });
 
   for (const resourceId in rates) {
     const perSecond = rates[resourceId];
@@ -1071,7 +1142,11 @@ export function stepTicks(state, count, actions = [], autoplay = null, { include
         (ev.type === 'FAITH_CONSECRATED' && (ev.tierUp || ev.unlockedDoctrine))
       ) {
         anyStructural = true;
-      } else if (ev.type === 'RECIPE_CRAFTED' && CAP_BONUS_RECIPE_IDS.has(ev.recipeId)) {
+      } else if (
+        ev.type === 'RECIPE_CRAFTED' &&
+        CAP_BONUS_RECIPE_IDS.has(ev.recipeId) &&
+        !stepDerived.capBonusMaxed
+      ) {
         capBonusCrafted = true;
       }
       if (includeTick) {

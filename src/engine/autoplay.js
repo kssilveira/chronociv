@@ -16,6 +16,7 @@ import {
   applyConverterRates,
   canAdoptDoctrine,
   canAfford,
+  canAffordEntries,
   canBuildEmbassy,
   canBuyUpgrade,
   canDiscoverPolity,
@@ -84,6 +85,7 @@ import {
   RESOURCE_ENTRIES,
   RESOURCE_GATED_BUILDING_SET,
   RESOURCE_GATED_EXPEDITION_SET,
+  RESOURCE_GATED_RECIPE_SET,
   TECH_ENTRIES,
   TECH_IDS,
   TOGGLEABLE_BUILDING_IDS,
@@ -92,6 +94,15 @@ import {
   UPGRADE_ENTRIES,
   UPGRADE_IDS,
 } from './registries.js';
+
+/**
+ * Clamp a reserve so an input required for an atomic craft or trade never deadlocks under its finite cap.
+ */
+export function computeEffectiveReserve(cap, reserve, unitCost) {
+  return Number.isFinite(cap) && reserve + unitCost > cap + EPSILON
+    ? Math.max(0, cap - unitCost)
+    : reserve;
+}
 
 function reserveCostIfFitsCaps(reserves, cost, caps) {
   for (const resourceId in cost) {
@@ -533,30 +544,46 @@ export function isInputReservedForHigherPriorityRecipe(
  */
 export function canAutoplayCraftRecipe(state, recipeId, derived = null) {
   const recipe = RECIPES[recipeId];
-  if (!recipe || !isRecipeUnlocked(state, recipeId)) return false;
+  if (!recipe) return false;
+  const threshEntries = derived?.recipeThresholdEntries?.[recipeId];
+  if (threshEntries && !canAffordEntries(state, threshEntries)) {
+    return false;
+  }
+  const rawInputEntries = derived?.recipeInputEntries?.[recipeId];
+  if (rawInputEntries && !canAffordEntries(state, rawInputEntries)) {
+    return false;
+  }
+  if (
+    (derived?.prefilteredRecipes !== true || RESOURCE_GATED_RECIPE_SET.has(recipeId)) &&
+    !isRecipeUnlocked(state, recipeId)
+  ) {
+    return false;
+  }
   const caps = derived?.caps ?? getResourceCaps(state);
   if (!hasRecipeOutputRoom(state, recipeId, derived ?? { caps })) return false;
-  const rawInputs = derived?.recipeInputs?.[recipeId] ?? getRecipeInputs(state, recipeId);
-  if (!canAfford(state, rawInputs)) return false;
-  let threshold = derived?.recipeThresholds?.[recipeId];
-  if (!threshold) {
-    const baseReserves =
-      derived?.baseReserves ??
-      derived?.reserves ??
-      getAutoplayRecipeInputReserves(state, caps, derived);
-    const unlockReserves = derived?.unlockReserves ?? getAutoplayUnlockReserves(state, caps);
-    const festivalThreshold = derived?.festivalThreshold ?? null;
-    const effectiveReserves = derived?.autoplay
-      ? applyPendingFestivalReserve(state, derived.autoplay, caps, baseReserves, festivalThreshold)
-      : baseReserves;
-    threshold = getAutoplayRecipeThresholdCost(state, recipeId, caps, effectiveReserves, {
-      ...derived,
-      baseReserves,
-      unlockReserves,
-    });
-  }
-  if (!canAfford(state, threshold)) {
-    return false;
+  if (!threshEntries) {
+    const rawInputs = derived?.recipeInputs?.[recipeId] ?? getRecipeInputs(state, recipeId);
+    if (!canAfford(state, rawInputs)) return false;
+    let threshold = derived?.recipeThresholds?.[recipeId];
+    if (!threshold) {
+      const baseReserves =
+        derived?.baseReserves ??
+        derived?.reserves ??
+        getAutoplayRecipeInputReserves(state, caps, derived);
+      const unlockReserves = derived?.unlockReserves ?? getAutoplayUnlockReserves(state, caps);
+      const festivalThreshold = derived?.festivalThreshold ?? null;
+      const effectiveReserves = derived?.autoplay
+        ? applyPendingFestivalReserve(state, derived.autoplay, caps, baseReserves, festivalThreshold)
+        : baseReserves;
+      threshold = getAutoplayRecipeThresholdCost(state, recipeId, caps, effectiveReserves, {
+        ...derived,
+        baseReserves,
+        unlockReserves,
+      });
+    }
+    if (!canAfford(state, threshold)) {
+      return false;
+    }
   }
   if (
     derived?.autoplay &&
@@ -607,12 +634,15 @@ export function getAutoplayRecipeCraftCount(state, recipeId, derived = null) {
 
   const caps = derived?.caps ?? getResourceCaps(state);
   const craftMultiplier = derived?.craftMultiplier ?? getCraftMultiplier(state);
-  const craftDerived = {
-    caps,
-    craftMultiplier,
-    recipeInputs: derived?.recipeInputs ?? null,
-    recipeOutputs: derived?.recipeOutputs ?? null,
-  };
+  const craftDerived =
+    derived?.caps && derived?.craftMultiplier != null
+      ? derived
+      : {
+          caps,
+          craftMultiplier,
+          recipeInputs: derived?.recipeInputs ?? null,
+          recipeOutputs: derived?.recipeOutputs ?? null,
+        };
   const maxPhysical = getMaxCraftCount(state, recipeId, craftDerived);
   if (maxPhysical <= 0) {
     return 0;
@@ -870,7 +900,17 @@ export function isInputReservedForHigherPriorityTrade(
  */
 export function canAutoplayTradePolity(state, polityId, derived = null) {
   const polity = POLITIES[polityId];
-  if (!polity || !isPolityDiscovered(state, polityId)) return false;
+  if (!polity) return false;
+  const threshEntries = derived?.tradeThresholdEntries?.[polityId];
+  if (threshEntries && !canAffordEntries(state, threshEntries)) {
+    return false;
+  }
+  if (!canAffordEntries(state, POLITY_TRADE_COST_ENTRIES[polityId])) {
+    return false;
+  }
+  if (derived?.prefilteredTrades !== true && !isPolityDiscovered(state, polityId)) {
+    return false;
+  }
   const caps = derived?.caps ?? getResourceCaps(state);
   const yields = derived?.polityTradeYields?.[polityId] ?? getPolityTradeYields(state, polityId);
   if (!hasTradeOutputRoom(state, polityId, { caps, polityTradeYields: { [polityId]: yields } })) {
@@ -883,22 +923,23 @@ export function canAutoplayTradePolity(state, polityId, derived = null) {
   if (!hasAutoplayTradeNeed(state, polityId, caps, baseReserves, yields)) {
     return false;
   }
-  if (!canAfford(state, polity.tradeCost)) return false;
-  let threshold = derived?.tradeThresholds?.[polityId];
-  if (!threshold) {
-    const unlockReserves = derived?.unlockReserves ?? getAutoplayUnlockReserves(state, caps);
-    const festivalThreshold = derived?.festivalThreshold ?? null;
-    const effectiveReserves = derived?.autoplay
-      ? applyPendingFestivalReserve(state, derived.autoplay, caps, baseReserves, festivalThreshold)
-      : baseReserves;
-    threshold = getAutoplayTradeThresholdCost(state, polityId, caps, effectiveReserves, {
-      ...derived,
-      baseReserves,
-      unlockReserves,
-    });
-  }
-  if (!canAfford(state, threshold)) {
-    return false;
+  if (!threshEntries) {
+    let threshold = derived?.tradeThresholds?.[polityId];
+    if (!threshold) {
+      const unlockReserves = derived?.unlockReserves ?? getAutoplayUnlockReserves(state, caps);
+      const festivalThreshold = derived?.festivalThreshold ?? null;
+      const effectiveReserves = derived?.autoplay
+        ? applyPendingFestivalReserve(state, derived.autoplay, caps, baseReserves, festivalThreshold)
+        : baseReserves;
+      threshold = getAutoplayTradeThresholdCost(state, polityId, caps, effectiveReserves, {
+        ...derived,
+        baseReserves,
+        unlockReserves,
+      });
+    }
+    if (!canAfford(state, threshold)) {
+      return false;
+    }
   }
   if (
     derived?.autoplay &&
@@ -1639,6 +1680,7 @@ export function hasImmediateAutoplayAction(state, autoplay, derived = null) {
   if (autoplay.buildings && typeof autoplay.buildings === 'object') {
     const buildingList = derived?.enabledAutoBuildings ?? BUILDING_IDS;
     const prefilteredBuildings = derived?.enabledAutoBuildings != null;
+    const costEntriesMap = derived?.buildingCostEntries ?? null;
     for (let i = 0; i < buildingList.length; i += 1) {
       const buildingId = buildingList[i];
       if (autoplay.buildings[buildingId] !== true) continue;
@@ -1649,13 +1691,14 @@ export function hasImmediateAutoplayAction(state, autoplay, derived = null) {
       ) {
         continue;
       }
-      const owned = state.buildings?.[buildingId] ?? 0;
-      const cost =
-        derived?.buildingCosts?.[buildingId] ?? getBuildingCost(buildingId, owned, state);
-      if (
-        canAfford(state, cost) &&
-        !wouldBuildingMakeRateNegative(state, buildingId, autoplay, derived)
-      ) {
+      const affordable = costEntriesMap
+        ? canAffordEntries(state, costEntriesMap[buildingId])
+        : canAfford(
+            state,
+            derived?.buildingCosts?.[buildingId] ??
+              getBuildingCost(buildingId, state.buildings?.[buildingId] ?? 0, state),
+          );
+      if (affordable && !wouldBuildingMakeRateNegative(state, buildingId, autoplay, derived)) {
         return true;
       }
     }
@@ -1663,9 +1706,16 @@ export function hasImmediateAutoplayAction(state, autoplay, derived = null) {
 
   if (autoplay.embassies && typeof autoplay.embassies === 'object') {
     const embassyList = derived?.enabledAutoEmbassies ?? POLITY_IDS;
+    const prefilteredEmbassies = derived?.enabledAutoEmbassies != null;
+    const embassyEntriesMap = derived?.embassyCostEntries ?? null;
     for (let i = 0; i < embassyList.length; i += 1) {
       const polityId = embassyList[i];
-      if (autoplay.embassies[polityId] === true && canBuildEmbassy(state, polityId)) {
+      if (autoplay.embassies[polityId] !== true) continue;
+      if (prefilteredEmbassies && embassyEntriesMap) {
+        if (canAffordEntries(state, embassyEntriesMap[polityId])) {
+          return true;
+        }
+      } else if (canBuildEmbassy(state, polityId)) {
         return true;
       }
     }
@@ -1695,21 +1745,19 @@ export function hasImmediateAutoplayAction(state, autoplay, derived = null) {
         derived?.reserves ??
         getAutoplayRecipeInputReserves(state, tradeCaps, derived);
       const tradeReserves = derived?.recipeReserves ?? derived?.reserves ?? baseReserves;
-      const polityTradeYields = derived?.polityTradeYields ?? null;
-      const tradeThresholds = derived?.tradeThresholds ?? null;
+      const tradeCheckDerived = {
+        caps: tradeCaps,
+        reserves: tradeReserves,
+        baseReserves,
+        autoplay,
+        polityTradeYields: derived?.polityTradeYields ?? null,
+        tradeThresholds: derived?.tradeThresholds ?? null,
+        tradeThresholdEntries: derived?.tradeThresholdEntries ?? null,
+        prefilteredTrades: derived?.enabledAutoTrades != null,
+      };
       for (let i = 0; i < tradeList.length; i += 1) {
         const polityId = tradeList[i];
-        if (
-          autoplay.trades[polityId] === true &&
-          canAutoplayTradePolity(state, polityId, {
-            caps: tradeCaps,
-            reserves: tradeReserves,
-            baseReserves,
-            autoplay,
-            polityTradeYields,
-            tradeThresholds,
-          })
-        ) {
+        if (autoplay.trades[polityId] === true && canAutoplayTradePolity(state, polityId, tradeCheckDerived)) {
           return true;
         }
       }
@@ -1718,27 +1766,30 @@ export function hasImmediateAutoplayAction(state, autoplay, derived = null) {
 
   if (autoplay.recipes && typeof autoplay.recipes === 'object') {
     const recipeList = derived?.enabledAutoRecipes ?? AUTOPLAY_RECIPE_IDS;
-    const recipeCaps = derived?.caps ?? getResourceCaps(state);
-    const recipeReserves = derived?.reserves ?? getAutoplayRecipeInputReserves(state, recipeCaps, derived);
-    const craftMultiplier = derived?.craftMultiplier ?? getCraftMultiplier(state);
-    const recipeInputs = derived?.recipeInputs ?? null;
-    const recipeOutputs = derived?.recipeOutputs ?? null;
-    const recipeThresholds = derived?.recipeThresholds ?? null;
-    for (let i = 0; i < recipeList.length; i += 1) {
-      const recipeId = recipeList[i];
-      if (
-        autoplay.recipes[recipeId] === true &&
-        canAutoplayCraftRecipe(state, recipeId, {
-          caps: recipeCaps,
-          reserves: recipeReserves,
-          craftMultiplier,
-          autoplay,
-          recipeInputs,
-          recipeOutputs,
-          recipeThresholds,
-        })
-      ) {
-        return true;
+    if (recipeList.length > 0) {
+      const recipeCaps = derived?.caps ?? getResourceCaps(state);
+      const recipeReserves = derived?.reserves ?? getAutoplayRecipeInputReserves(state, recipeCaps, derived);
+      const craftMultiplier = derived?.craftMultiplier ?? getCraftMultiplier(state);
+      const recipeCheckDerived = {
+        caps: recipeCaps,
+        reserves: recipeReserves,
+        craftMultiplier,
+        autoplay,
+        recipeInputs: derived?.recipeInputs ?? null,
+        recipeInputEntries: derived?.recipeInputEntries ?? null,
+        recipeOutputs: derived?.recipeOutputs ?? null,
+        recipeThresholds: derived?.recipeThresholds ?? null,
+        recipeThresholdEntries: derived?.recipeThresholdEntries ?? null,
+        prefilteredRecipes: derived?.enabledAutoRecipes != null,
+      };
+      for (let i = 0; i < recipeList.length; i += 1) {
+        const recipeId = recipeList[i];
+        if (
+          autoplay.recipes[recipeId] === true &&
+          canAutoplayCraftRecipe(state, recipeId, recipeCheckDerived)
+        ) {
+          return true;
+        }
       }
     }
   }

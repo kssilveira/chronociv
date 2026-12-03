@@ -12,13 +12,21 @@ import {
   getActiveLuxuryMask,
   getBaseResourceRates,
   getBuildingCost,
+  getBuildingMoraleBonus,
   getBuildingProductionPerSecond,
   getCraftMultiplier,
   getDevotionTier,
+  getDoctrineMoraleBonus,
   getEmbassyCost,
+  getFoodUpkeepReduction,
+  getJobMultipliers,
+  getLuxuryUpkeepReduction,
+  getMoralePenaltyReduction,
   getPolityTradeYields,
+  getPopulation,
   getRecipeInputs,
   getRecipeOutputs,
+  getResourceCapBonusDetails,
   getResourceCaps,
   getResourceMultipliers,
   getResourceRates,
@@ -40,10 +48,12 @@ import {
   isUpgradePurchased,
   isUpgradeUnlocked,
 } from './derived.js';
+import { EPSILON } from './math.js';
 import {
   AUTOPLAY_POLITY_IDS,
   AUTOPLAY_RECIPE_IDS,
   BUILDING_IDS,
+  CAP_BONUS_RESOURCES,
   CRAFTED_INPUT_RECIPE_IDS,
   DOCTRINE_IDS,
   EXPEDITION_IDS,
@@ -98,6 +108,26 @@ function computeCraftedDemandMask(state, reserves) {
   return mask;
 }
 
+function computeCapBonusMaxed(state, caps = null) {
+  for (let i = 0; i < CAP_BONUS_RESOURCES.length; i += 1) {
+    const entry = CAP_BONUS_RESOURCES[i];
+    const baseCap = caps ? caps[entry.targetResource] : undefined;
+    const details = getResourceCapBonusDetails(state, entry.id, baseCap);
+    if (details.bonus < details.maxBonus - EPSILON) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function buildEntriesMap(sourceMap) {
+  const out = {};
+  for (const key in sourceMap) {
+    out[key] = Object.entries(sourceMap[key]);
+  }
+  return out;
+}
+
 /**
  * Create a per-run derived-table and pre-filtered autoplay cache shared by
  * `stepTicks` and `fastForward`.
@@ -118,20 +148,34 @@ export function createStepCache(autoplay) {
 
   let structureDirty = true;
   let caps = null;
+  let capBonusMaxed = false;
   let multipliers = null;
   let craftMultiplier = 1;
+  let population = 0;
+  let jobMultipliers = null;
+  let buildingMoraleBonus = 0;
+  let doctrineMoraleBonus = 0;
+  let moralePenaltyReduction = 0;
+  let foodUpkeepReduction = 0;
+  let luxuryUpkeepReduction = 0;
   let reserves = null;
   let unlockReserves = null;
   let recipeReserves = null;
   let festivalThreshold = null;
   let buildingCosts = null;
+  let buildingCostEntries = null;
   let embassyCosts = null;
+  let embassyCostEntries = null;
   let polityTradeYields = null;
   let tradeThresholds = null;
+  let tradeThresholdEntries = null;
   let buildingProd = null;
   let recipeInputs = null;
+  let recipeInputEntries = null;
   let recipeOutputs = null;
+  let recipeOutputEntries = null;
   let recipeThresholds = null;
+  let recipeThresholdEntries = null;
   let anyActiveToggleable = false;
   let resourceGatedUnlockMask = 0;
   let craftedDemandMask = 0;
@@ -310,29 +354,48 @@ export function createStepCache(autoplay) {
   function prepare(state) {
     const loopFestivalActive = isFestivalActive(state);
     const loopDevotionTier = getDevotionTier(state).tier;
-    if (!structureDirty && (loopFestivalActive !== festivalActive || loopDevotionTier !== devotionTier)) {
+    if (!structureDirty && loopDevotionTier !== devotionTier) {
       structureDirty = true;
+    }
+    if (!structureDirty && loopFestivalActive !== festivalActive) {
+      festivalActive = loopFestivalActive;
+      hasAutoFestival = hasAutoFestivalConfig && isFestivalUnlocked(state) && !festivalActive;
+      baseRates = null;
     }
 
     if (structureDirty) {
       caps = getResourceCaps(state);
+      capBonusMaxed = computeCapBonusMaxed(state);
       multipliers = getResourceMultipliers(state);
       craftMultiplier = hasEnabledRecipes ? getCraftMultiplier(state) : 1;
+      population = getPopulation(state);
+      jobMultipliers = getJobMultipliers(state);
+      buildingMoraleBonus = getBuildingMoraleBonus(state);
+      doctrineMoraleBonus = getDoctrineMoraleBonus(state);
+      moralePenaltyReduction = getMoralePenaltyReduction(state);
+      foodUpkeepReduction = getFoodUpkeepReduction(state);
+      luxuryUpkeepReduction = getLuxuryUpkeepReduction(state);
       festivalActive = loopFestivalActive;
       devotionTier = loopDevotionTier;
 
       buildingCosts = {};
+      buildingCostEntries = {};
       for (let i = 0; i < BUILDING_IDS.length; i += 1) {
         const bId = BUILDING_IDS[i];
-        buildingCosts[bId] = getBuildingCost(bId, state.buildings?.[bId] ?? 0, state);
+        const cost = getBuildingCost(bId, state.buildings?.[bId] ?? 0, state);
+        buildingCosts[bId] = cost;
+        buildingCostEntries[bId] = Object.entries(cost);
       }
 
       embassyCosts = {};
+      embassyCostEntries = {};
       polityTradeYields = {};
       for (let i = 0; i < POLITY_IDS.length; i += 1) {
         const pId = POLITY_IDS[i];
         const embassies = Math.max(0, state.diplomacy?.polities?.[pId]?.embassies ?? 0);
-        embassyCosts[pId] = getEmbassyCost(pId, embassies);
+        const embCost = getEmbassyCost(pId, embassies);
+        embassyCosts[pId] = embCost;
+        embassyCostEntries[pId] = Object.entries(embCost);
         polityTradeYields[pId] = getPolityTradeYields(state, pId);
       }
 
@@ -392,18 +455,26 @@ export function createStepCache(autoplay) {
 
       if (hasEnabledTrades) {
         tradeThresholds = buildTradeThresholds(state, caps, recipeReserves);
+        tradeThresholdEntries = buildEntriesMap(tradeThresholds);
       } else {
         tradeThresholds = null;
+        tradeThresholdEntries = null;
       }
 
       if (hasEnabledRecipes) {
         recipeInputs = {};
+        recipeInputEntries = {};
         recipeOutputs = {};
+        recipeOutputEntries = {};
         const craftDerived = { craftMultiplier };
         for (let i = 0; i < RECIPE_IDS.length; i += 1) {
           const rId = RECIPE_IDS[i];
-          recipeInputs[rId] = getRecipeInputs(state, rId);
-          recipeOutputs[rId] = getRecipeOutputs(state, rId, craftDerived);
+          const inMap = getRecipeInputs(state, rId);
+          const outMap = getRecipeOutputs(state, rId, craftDerived);
+          recipeInputs[rId] = inMap;
+          recipeInputEntries[rId] = Object.entries(inMap);
+          recipeOutputs[rId] = outMap;
+          recipeOutputEntries[rId] = Object.entries(outMap);
         }
         craftedDemandMask = computeCraftedDemandMask(state, reserves);
         recipeThresholds = buildRecipeThresholds(
@@ -414,11 +485,15 @@ export function createStepCache(autoplay) {
           recipeInputs,
           reserves,
         );
+        recipeThresholdEntries = buildEntriesMap(recipeThresholds);
       } else {
         craftedDemandMask = 0;
         recipeInputs = null;
+        recipeInputEntries = null;
         recipeOutputs = null;
+        recipeOutputEntries = null;
         recipeThresholds = null;
+        recipeThresholdEntries = null;
       }
 
       rebuildAutoplayLists(state);
@@ -454,6 +529,7 @@ export function createStepCache(autoplay) {
         }
         if (hasEnabledTrades) {
           tradeThresholds = buildTradeThresholds(state, caps, recipeReserves);
+          tradeThresholdEntries = buildEntriesMap(tradeThresholds);
         }
         if (hasEnabledRecipes) {
           craftedDemandMask = computeCraftedDemandMask(state, reserves);
@@ -465,6 +541,7 @@ export function createStepCache(autoplay) {
             recipeInputs,
             reserves,
           );
+          recipeThresholdEntries = buildEntriesMap(recipeThresholds);
         }
       } else if (hasEnabledRecipes && nextDemandMask !== craftedDemandMask) {
         craftedDemandMask = nextDemandMask;
@@ -476,6 +553,7 @@ export function createStepCache(autoplay) {
           recipeInputs,
           reserves,
         );
+        recipeThresholdEntries = buildEntriesMap(recipeThresholds);
       }
     }
 
@@ -491,6 +569,14 @@ export function createStepCache(autoplay) {
         multipliers,
         buildingProd,
         seasonalFoodMultiplier,
+        population,
+        jobMultipliers,
+        buildingMoraleBonus,
+        doctrineMoraleBonus,
+        moralePenaltyReduction,
+        foodUpkeepReduction,
+        luxuryUpkeepReduction,
+        festivalActive,
       });
       jobsBalanced = false;
       negativeRateBlocked = {};
@@ -504,6 +590,14 @@ export function createStepCache(autoplay) {
           baseRates,
           buildingProd,
           seasonalFoodMultiplier,
+          population,
+          jobMultipliers,
+          buildingMoraleBonus,
+          doctrineMoraleBonus,
+          moralePenaltyReduction,
+          foodUpkeepReduction,
+          luxuryUpkeepReduction,
+          festivalActive,
         })
       : baseRates;
     if (prevStepRates !== null && !ratesMatch(prevStepRates, stepRates)) {
@@ -513,6 +607,7 @@ export function createStepCache(autoplay) {
 
     return {
       caps,
+      capBonusMaxed,
       multipliers,
       baseRates,
       rates: stepRates,
@@ -521,17 +616,30 @@ export function createStepCache(autoplay) {
       recipeReserves,
       festivalThreshold,
       craftMultiplier,
+      population,
+      jobMultipliers,
+      buildingMoraleBonus,
+      doctrineMoraleBonus,
+      moralePenaltyReduction,
+      foodUpkeepReduction,
+      luxuryUpkeepReduction,
       seasonalFoodMultiplier,
       festivalActive,
       devotionTier,
       buildingCosts,
+      buildingCostEntries,
       embassyCosts,
+      embassyCostEntries,
       polityTradeYields,
       tradeThresholds,
+      tradeThresholdEntries,
       buildingProd,
       recipeInputs,
+      recipeInputEntries,
       recipeOutputs,
+      recipeOutputEntries,
       recipeThresholds,
+      recipeThresholdEntries,
       jobsBalanced,
       negativeRateBlocked,
       anyActiveToggleable,
@@ -561,6 +669,7 @@ export function createStepCache(autoplay) {
 
   function refreshCaps(state) {
     caps = getResourceCaps(state);
+    capBonusMaxed = computeCapBonusMaxed(state);
     if (hasTradeOrRecipe || (hasAutoFestivalConfig && isFestivalUnlocked(state))) {
       unlockReserves = getAutoplayUnlockReserves(state, caps);
     }
@@ -581,6 +690,7 @@ export function createStepCache(autoplay) {
     }
     if (hasEnabledTrades) {
       tradeThresholds = buildTradeThresholds(state, caps, recipeReserves);
+      tradeThresholdEntries = buildEntriesMap(tradeThresholds);
     }
     if (hasEnabledRecipes) {
       craftedDemandMask = computeCraftedDemandMask(state, reserves);
@@ -592,6 +702,7 @@ export function createStepCache(autoplay) {
         recipeInputs,
         reserves,
       );
+      recipeThresholdEntries = buildEntriesMap(recipeThresholds);
     }
   }
 

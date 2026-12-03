@@ -1,10 +1,13 @@
 import {
+  BASE_MORALE,
   BUILDINGS,
   DOCTRINES,
   EXPEDITIONS,
   FESTIVAL_COST,
   FESTIVAL_DURATION_TICKS,
   FESTIVAL_FOOD_SAFETY_RESERVE,
+  FESTIVAL_MORALE_BONUS,
+  MIN_MORALE,
   POLITIES,
   RECIPES,
   RESOURCES,
@@ -20,6 +23,7 @@ import {
   applyPendingFestivalReserve,
   canAutoplayCraftRecipe,
   computeAutoplayJobTargets,
+  computeEffectiveReserve,
   getAutoplayFestivalThresholdCost,
   getAutoplayRecipeInputReserves,
   getAutoplayRecipeThresholdCost,
@@ -37,16 +41,22 @@ import {
   getActiveLuxuryMask,
   getBaseResourceRates,
   getBuildingCost,
+  getBuildingMoraleBonus,
   getBuildingProductionPerSecond,
   getCraftMultiplier,
   getDevotionConversionMultiplier,
   getDevotionTier,
+  getDoctrineMoraleBonus,
   getEmbassyCost,
   getExpeditionYields,
   getFestivalContext,
+  getFoodUpkeepReduction,
+  getJobMultipliers,
   getLuxuryUpkeepReduction,
   getMeanSeasonalFoodMultiplier,
   getMorale,
+  getMoralePenaltyReduction,
+  getOverpopulationMoralePenalty,
   getPolityTradeYields,
   getPopulation,
   getRecipeInputs,
@@ -691,21 +701,164 @@ function advanceResourcesLinear(state, ticks, derived = null) {
   state.tick += ticks;
 }
 
+function computeMacroStartupInfo(
+  state,
+  autoplay,
+  derived,
+  caps,
+  rawFlowRates,
+  effRates,
+  baseReserves,
+  actionOrder,
+) {
+  const startupTicksByResource = {};
+  const firstYieldByResource = {};
+  const startupInfo = { startupTicksByResource, firstYieldByResource };
+  const recipeThresholdsCache = derived?.recipeThresholds ?? null;
+  const tradeThresholdsCache = derived?.tradeThresholds ?? null;
+
+  for (let i = 0; i < actionOrder.length; i += 1) {
+    const key = actionOrder[i];
+    if (key.startsWith('E:')) {
+      const expId = key.slice(2);
+      if (autoplay?.expeditions?.[expId] !== true || !isExpeditionUnlocked(state, expId)) continue;
+      if (!hasExpeditionOutputRoom(state, expId, { caps })) continue;
+      const def = EXPEDITIONS[expId];
+      const delay = getTicksUntilCostUnderRateMap(
+        state,
+        def.cost,
+        caps,
+        rawFlowRates,
+        effRates,
+        startupInfo,
+      );
+      if (Number.isFinite(delay)) {
+        const yields = getExpeditionYields(state, expId);
+        for (const rOut in yields) {
+          const prev = startupTicksByResource[rOut] ?? Infinity;
+          if (delay < prev) {
+            startupTicksByResource[rOut] = delay;
+            firstYieldByResource[rOut] = yields[rOut];
+          }
+        }
+      }
+    } else if (key.startsWith('T:')) {
+      const polityId = key.slice(2);
+      if (autoplay?.trades?.[polityId] !== true || !isPolityDiscovered(state, polityId)) continue;
+      const yields = derived?.polityTradeYields?.[polityId] ?? getPolityTradeYields(state, polityId);
+      if (!hasTradeOutputRoom(state, polityId, { caps, polityTradeYields: { [polityId]: yields } })) {
+        continue;
+      }
+      const thresholdCost =
+        tradeThresholdsCache?.[polityId] ??
+        getAutoplayTradeThresholdCost(state, polityId, caps, baseReserves, derived);
+      const delay = getTicksUntilCostUnderRateMap(
+        state,
+        thresholdCost,
+        caps,
+        rawFlowRates,
+        effRates,
+        startupInfo,
+      );
+      if (Number.isFinite(delay)) {
+        for (const rOut in yields) {
+          const prev = startupTicksByResource[rOut] ?? Infinity;
+          if (delay < prev) {
+            startupTicksByResource[rOut] = delay;
+            firstYieldByResource[rOut] = yields[rOut];
+          }
+        }
+      }
+    } else {
+      const recipeId = key.slice(2);
+      if (autoplay?.recipes?.[recipeId] !== true || !isRecipeUnlocked(state, recipeId)) continue;
+      const thresholdCost =
+        recipeThresholdsCache?.[recipeId] ??
+        getAutoplayRecipeThresholdCost(state, recipeId, caps, baseReserves, derived);
+      const delay = getTicksUntilCostUnderRateMap(
+        state,
+        thresholdCost,
+        caps,
+        rawFlowRates,
+        effRates,
+        startupInfo,
+      );
+      if (Number.isFinite(delay)) {
+        const outputs =
+          derived?.recipeOutputs?.[recipeId] ??
+          getRecipeOutputs(state, recipeId, {
+            craftMultiplier: derived?.craftMultiplier ?? getCraftMultiplier(state),
+          });
+        for (const rOut in outputs) {
+          const prev = startupTicksByResource[rOut] ?? Infinity;
+          if (delay < prev) {
+            startupTicksByResource[rOut] = delay;
+            firstYieldByResource[rOut] = outputs[rOut];
+          }
+        }
+      }
+    }
+  }
+
+  return startupInfo;
+}
+
 /**
  * Compute smooth steady-state production/flow rates for macro-stepping,
  * replacing oscillating luxury zero-crossings with continuous duty-cycle averaging.
  */
-function computeMacroFlowContext(state, autoplay, derived, { useMeanSeason = false, festivalActive = null } = {}) {
+function computeMacroFlowContext(
+  state,
+  autoplay,
+  derived,
+  { useMeanSeason = false, festivalActive = null, macroControl = null } = {},
+) {
+  const curFestActive = festivalActive ?? isFestivalActive(state);
+  const curLuxuryMask = getActiveLuxuryMask(state);
+  const seasonKey =
+    !useMeanSeason && state.technologies?.calendar === true
+      ? Math.floor(state.tick / TICKS_PER_SEASON)
+      : -1;
+
+  const slot = useMeanSeason ? 1 : 0;
+  const cachedEntry = macroControl?.flowCache?.[slot] ?? null;
+  if (
+    cachedEntry &&
+    cachedEntry.structureGen === macroControl.structureGen &&
+    cachedEntry.festivalActive === curFestActive &&
+    cachedEntry.seasonKey === seasonKey &&
+    cachedEntry.luxuryMask === curLuxuryMask
+  ) {
+    const bundle = cachedEntry.bundle;
+    return {
+      ...bundle,
+      startupInfo: computeMacroStartupInfo(
+        state,
+        autoplay,
+        derived,
+        bundle.caps,
+        bundle.rawFlowRates,
+        bundle.effRates,
+        bundle.baseReserves,
+        bundle.actionOrder,
+      ),
+    };
+  }
+
   const caps = derived?.caps ?? getResourceCaps(state);
   const multipliers = derived?.multipliers ?? getResourceMultipliers(state);
   const population = derived?.population ?? getPopulation(state);
   const buildingProd = derived?.buildingProd ?? null;
+  const jobMultipliers = derived?.jobMultipliers ?? getJobMultipliers(state);
+  const buildingMoraleBonus = derived?.buildingMoraleBonus ?? getBuildingMoraleBonus(state);
+  const doctrineMoraleBonus = derived?.doctrineMoraleBonus ?? getDoctrineMoraleBonus(state);
+  const moralePenaltyReduction = derived?.moralePenaltyReduction ?? getMoralePenaltyReduction(state);
+  const foodUpkeepReduction = derived?.foodUpkeepReduction ?? getFoodUpkeepReduction(state);
+  const luxuryUpkeepReduction = derived?.luxuryUpkeepReduction ?? getLuxuryUpkeepReduction(state);
 
   // Seasonal & festival override for macro food / morale rates
   const foodSeasonalCur = derived?.seasonalFoodMultiplier ?? getSeasonalFoodContext(state).foodMultiplier;
   const foodSeasonalTarget = useMeanSeason ? getMeanSeasonalFoodMultiplier(state) : foodSeasonalCur;
-  const curFestActive = festivalActive ?? isFestivalActive(state);
-  const curLuxuryMask = getActiveLuxuryMask(state);
 
   const enabledExpeditions = [];
   for (let i = 0; i < EXPEDITION_IDS.length; i += 1) {
@@ -728,7 +881,7 @@ function computeMacroFlowContext(state, autoplay, derived, { useMeanSeason = fal
     };
   }
 
-  const luxuryReduction = population > 0 ? getLuxuryUpkeepReduction(state) : 0;
+  const luxuryReduction = population > 0 ? luxuryUpkeepReduction : 0;
   const luxuryUpkeepByLux = {};
   for (let i = 0; i < LUXURY_RESOURCES.length; i += 1) {
     const def = LUXURY_RESOURCES[i];
@@ -738,8 +891,23 @@ function computeMacroFlowContext(state, autoplay, derived, { useMeanSeason = fal
         : 0;
   }
 
+  const structDerived = {
+    caps,
+    multipliers,
+    population,
+    buildingProd,
+    seasonalFoodMultiplier: foodSeasonalCur,
+    jobMultipliers,
+    buildingMoraleBonus,
+    doctrineMoraleBonus,
+    moralePenaltyReduction,
+    foodUpkeepReduction,
+    luxuryUpkeepReduction,
+    festivalActive: curFestActive,
+  };
+
   const totalSettlerFoodUpkeep =
-    population > 0 ? roundResource(population * getSettlerFoodUpkeepPerSecond(macroState, derived)) : 0;
+    population > 0 ? roundResource(population * getSettlerFoodUpkeepPerSecond(macroState, structDerived)) : 0;
   const adjustMeanSeasonalFood = (ratesObj) => {
     if (
       useMeanSeason &&
@@ -831,7 +999,7 @@ function computeMacroFlowContext(state, autoplay, derived, { useMeanSeason = fal
 
   const baseCurrentRates = !festChanged && derived?.rates
     ? derived.rates
-    : getResourceRates(macroState, { caps, multipliers, population, buildingProd });
+    : getResourceRates(macroState, structDerived);
 
   let dutyByLux = computeDutiesFromRates(baseCurrentRates);
   let dutiesMatchCurrent = true;
@@ -849,20 +1017,13 @@ function computeMacroFlowContext(state, autoplay, derived, { useMeanSeason = fal
     rawFlowRates = { ...baseCurrentRates };
     adjustMeanSeasonalFood(rawFlowRates);
   } else {
-    // 2-point linear morale interpolation across partial luxury duty cycles
-    const noLuxRes = { ...macroState.resources };
-    const fullLuxRes = { ...macroState.resources };
-    for (let i = 0; i < LUXURY_RESOURCES.length; i += 1) {
-      const id = LUXURY_RESOURCES[i].id;
-      noLuxRes[id] = 0;
-      fullLuxRes[id] = 10;
-    }
-    const noLuxState = { ...macroState, resources: noLuxRes };
-    const fullLuxState = { ...macroState, resources: fullLuxRes };
-    const noLuxMorale = getMorale(noLuxState, { population });
-    const fullMorale = getMorale(fullLuxState, { population });
-    const exactNoLuxRates = getResourceRates(noLuxState, { caps, multipliers, population, buildingProd });
-    const exactFullRates = getResourceRates(fullLuxState, { caps, multipliers, population, buildingProd });
+    const overpopPenalty = getOverpopulationMoralePenalty(macroState, structDerived);
+    const baseMoraleNoLux =
+      BASE_MORALE +
+      buildingMoraleBonus +
+      doctrineMoraleBonus +
+      (curFestActive ? FESTIVAL_MORALE_BONUS : 0) -
+      overpopPenalty;
 
     const computeRatesForDuties = (duties) => {
       let luxMoraleBonus = 0;
@@ -870,21 +1031,10 @@ function computeMacroFlowContext(state, autoplay, derived, { useMeanSeason = fal
         const def = LUXURY_RESOURCES[i];
         luxMoraleBonus += (duties[def.id] ?? 0) * (def.moraleBonus ?? 0);
       }
-      const effMorale = roundResource(noLuxMorale + luxMoraleBonus);
-      const t =
-        fullMorale > noLuxMorale + EPSILON
-          ? clamp((effMorale - noLuxMorale) / (fullMorale - noLuxMorale), 0, 2)
-          : 0;
-      const out = {};
-      for (let i = 0; i < RESOURCE_IDS.length; i += 1) {
-        const r = RESOURCE_IDS[i];
-        if (RESOURCES[r]?.luxury) {
-          out[r] = exactNoLuxRates[r] ?? 0;
-        } else {
-          out[r] = roundResource(
-            (exactNoLuxRates[r] ?? 0) + t * ((exactFullRates[r] ?? 0) - (exactNoLuxRates[r] ?? 0)),
-          );
-        }
+      const effMorale = Math.max(MIN_MORALE, roundResource(baseMoraleNoLux + luxMoraleBonus));
+      const out = getResourceRates(macroState, { ...structDerived, morale: effMorale });
+      for (let i = 0; i < LUXURY_RESOURCES.length; i += 1) {
+        out[LUXURY_RESOURCES[i].id] = 0;
       }
       adjustMeanSeasonalFood(out);
       return out;
@@ -892,8 +1042,19 @@ function computeMacroFlowContext(state, autoplay, derived, { useMeanSeason = fal
 
     rawFlowRates = computeRatesForDuties(dutyByLux);
     if (enabledExpeditions.length > 0) {
-      dutyByLux = computeDutiesFromRates(rawFlowRates);
-      rawFlowRates = computeRatesForDuties(dutyByLux);
+      const nextDuties = computeDutiesFromRates(rawFlowRates);
+      let dutiesChanged = false;
+      for (let i = 0; i < LUXURY_RESOURCES.length; i += 1) {
+        const id = LUXURY_RESOURCES[i].id;
+        if (Math.abs((nextDuties[id] ?? 0) - (dutyByLux[id] ?? 0)) > EPSILON) {
+          dutiesChanged = true;
+          break;
+        }
+      }
+      if (dutiesChanged) {
+        dutyByLux = nextDuties;
+        rawFlowRates = computeRatesForDuties(dutyByLux);
+      }
     }
   }
 
@@ -909,11 +1070,95 @@ function computeMacroFlowContext(state, autoplay, derived, { useMeanSeason = fal
   const unlockReserves = derived?.unlockReserves ?? getAutoplayUnlockReserves(state, caps);
   const actionOrder = getOrderedRepeatableKeys(state, baseReserves);
 
-  // Also account for Festival continuous cost if Festivals can renew continuously
+  const craftMultiplier = derived?.craftMultiplier ?? getCraftMultiplier(state);
+  const propagateRecipeFlow = (recipeId) => {
+    if (autoplay?.recipes?.[recipeId] !== true || !isRecipeUnlocked(state, recipeId)) return;
+    const inputs = derived?.recipeInputs?.[recipeId] ?? getRecipeInputs(state, recipeId);
+    const outputs =
+      derived?.recipeOutputs?.[recipeId] ?? getRecipeOutputs(state, recipeId, { craftMultiplier });
+    if (
+      !hasRecipeOutputRoom(state, recipeId, {
+        caps,
+        craftMultiplier,
+        recipeOutputs: derived?.recipeOutputs,
+      })
+    ) {
+      return;
+    }
+    let craftsPerSec = Infinity;
+    for (const rIn in inputs) {
+      const c = inputs[rIn];
+      if (c <= 0) continue;
+      const rate = effRates[rIn] ?? 0;
+      if (rate <= EPSILON) {
+        craftsPerSec = 0;
+        break;
+      }
+      craftsPerSec = Math.min(craftsPerSec, rate / c);
+    }
+    if (craftsPerSec > EPSILON && Number.isFinite(craftsPerSec)) {
+      let allFiniteCapFull = true;
+      for (const rOut in outputs) {
+        const cap = caps[rOut] ?? Infinity;
+        if (!Number.isFinite(cap)) {
+          allFiniteCapFull = false;
+          break;
+        }
+        if ((state.resources?.[rOut] ?? 0) < cap - EPSILON) {
+          allFiniteCapFull = false;
+          break;
+        }
+      }
+      if (allFiniteCapFull) {
+        return;
+      }
+      for (const rIn in inputs) {
+        effRates[rIn] = (effRates[rIn] ?? 0) - inputs[rIn] * craftsPerSec;
+      }
+      for (const rOut in outputs) {
+        effRates[rOut] = (effRates[rOut] ?? 0) + outputs[rOut] * craftsPerSec;
+      }
+    }
+  };
+
+  // Phase 1: Expeditions
+  for (let i = 0; i < actionOrder.length; i += 1) {
+    const key = actionOrder[i];
+    if (!key.startsWith('E:')) continue;
+    const expId = key.slice(2);
+    if (autoplay?.expeditions?.[expId] !== true || !isExpeditionUnlocked(state, expId)) continue;
+    if (!hasExpeditionOutputRoom(state, expId, { caps })) continue;
+    const def = EXPEDITIONS[expId];
+    const yields = getExpeditionYields(state, expId);
+    let launchesPerSec = Infinity;
+    for (const rIn in def.cost) {
+      const c = def.cost[rIn];
+      if (c <= 0) continue;
+      const rate = effRates[rIn] ?? 0;
+      if (rate <= EPSILON) {
+        launchesPerSec = 0;
+        break;
+      }
+      launchesPerSec = Math.min(launchesPerSec, rate / c);
+    }
+    if (launchesPerSec > EPSILON && Number.isFinite(launchesPerSec)) {
+      for (const rIn in def.cost) {
+        effRates[rIn] = (effRates[rIn] ?? 0) - def.cost[rIn] * launchesPerSec;
+      }
+      for (const rOut in yields) {
+        effRates[rOut] = (effRates[rOut] ?? 0) + yields[rOut] * launchesPerSec;
+      }
+    }
+  }
+
+  // Phase 2: craftParchment (produces parchment without touching refineFood's food)
+  propagateRecipeFlow('craftParchment');
+
+  // Phase 3: Festivals (before refineFood drains food or craftManuscript drains parchment)
   if (autoplay?.civic?.holdFestival === true && isFestivalUnlocked(state)) {
     const festDurationSec = FESTIVAL_DURATION_TICKS / TICKS_PER_SECOND;
     const canSustainFestival = Object.entries(FESTIVAL_COST).every(
-      ([r, c]) => (macroLinearRates[r] ?? 0) * festDurationSec >= c - EPSILON,
+      ([r, c]) => (effRates[r] ?? 0) * festDurationSec >= c - EPSILON,
     );
     if (canSustainFestival) {
       for (const r in FESTIVAL_COST) {
@@ -922,34 +1167,12 @@ function computeMacroFlowContext(state, autoplay, derived, { useMeanSeason = fal
     }
   }
 
+  // Phase 4: Remaining Trades & Recipes in topological order
   for (let i = 0; i < actionOrder.length; i += 1) {
     const key = actionOrder[i];
-    if (key.startsWith('E:')) {
-      const expId = key.slice(2);
-      if (autoplay?.expeditions?.[expId] !== true || !isExpeditionUnlocked(state, expId)) continue;
-      if (!hasExpeditionOutputRoom(state, expId, { caps })) continue;
-      const def = EXPEDITIONS[expId];
-      const yields = getExpeditionYields(state, expId);
-      let launchesPerSec = Infinity;
-      for (const rIn in def.cost) {
-        const c = def.cost[rIn];
-        if (c <= 0) continue;
-        const rate = effRates[rIn] ?? 0;
-        if (rate <= EPSILON) {
-          launchesPerSec = 0;
-          break;
-        }
-        launchesPerSec = Math.min(launchesPerSec, rate / c);
-      }
-      if (launchesPerSec > EPSILON && Number.isFinite(launchesPerSec)) {
-        for (const rIn in def.cost) {
-          effRates[rIn] = (effRates[rIn] ?? 0) - def.cost[rIn] * launchesPerSec;
-        }
-        for (const rOut in yields) {
-          effRates[rOut] = (effRates[rOut] ?? 0) + yields[rOut] * launchesPerSec;
-        }
-      }
-    } else if (key.startsWith('T:')) {
+    if (key.startsWith('E:') || key === 'R:craftParchment') continue;
+
+    if (key.startsWith('T:')) {
       const polityId = key.slice(2);
       if (autoplay?.trades?.[polityId] !== true || !isPolityDiscovered(state, polityId)) continue;
       const def = POLITIES[polityId];
@@ -980,149 +1203,11 @@ function computeMacroFlowContext(state, autoplay, derived, { useMeanSeason = fal
         }
       }
     } else {
-      const recipeId = key.slice(2);
-      if (autoplay?.recipes?.[recipeId] !== true || !isRecipeUnlocked(state, recipeId)) continue;
-      const craftMultiplier = derived?.craftMultiplier ?? getCraftMultiplier(state);
-      const inputs = derived?.recipeInputs?.[recipeId] ?? getRecipeInputs(state, recipeId);
-      const outputs =
-        derived?.recipeOutputs?.[recipeId] ?? getRecipeOutputs(state, recipeId, { craftMultiplier });
-      if (
-        !hasRecipeOutputRoom(state, recipeId, {
-          caps,
-          craftMultiplier,
-          recipeOutputs: derived?.recipeOutputs,
-        })
-      ) {
-        continue;
-      }
-      // If a shared-input higher-priority recipe consumes the same input and isn't starved, let it take its share first
-      let craftsPerSec = Infinity;
-      for (const rIn in inputs) {
-        const c = inputs[rIn];
-        if (c <= 0) continue;
-        const rate = effRates[rIn] ?? 0;
-        if (rate <= EPSILON) {
-          craftsPerSec = 0;
-          break;
-        }
-        craftsPerSec = Math.min(craftsPerSec, rate / c);
-      }
-      if (craftsPerSec > EPSILON && Number.isFinite(craftsPerSec)) {
-        // Respect finite output caps if no downstream recipe consumes it
-        let allFiniteCapFull = true;
-        for (const rOut in outputs) {
-          const cap = caps[rOut] ?? Infinity;
-          if (!Number.isFinite(cap)) {
-            allFiniteCapFull = false;
-            break;
-          }
-          if ((state.resources?.[rOut] ?? 0) < cap - EPSILON) {
-            allFiniteCapFull = false;
-            break;
-          }
-        }
-        if (allFiniteCapFull) {
-          continue;
-        }
-        for (const rIn in inputs) {
-          effRates[rIn] = (effRates[rIn] ?? 0) - inputs[rIn] * craftsPerSec;
-        }
-        for (const rOut in outputs) {
-          effRates[rOut] = (effRates[rOut] ?? 0) + outputs[rOut] * craftsPerSec;
-        }
-      }
+      propagateRecipeFlow(key.slice(2));
     }
   }
 
-  const startupTicksByResource = {};
-  const firstYieldByResource = {};
-  const startupInfo = { startupTicksByResource, firstYieldByResource };
-  const recipeThresholdsCache = derived?.recipeThresholds ?? null;
-  const tradeThresholdsCache = derived?.tradeThresholds ?? null;
-  for (let i = 0; i < actionOrder.length; i += 1) {
-    const key = actionOrder[i];
-    if (key.startsWith('E:')) {
-      const expId = key.slice(2);
-      if (autoplay?.expeditions?.[expId] !== true || !isExpeditionUnlocked(state, expId)) continue;
-      if (!hasExpeditionOutputRoom(state, expId, { caps })) continue;
-      const def = EXPEDITIONS[expId];
-      const delay = getTicksUntilCostUnderRateMap(
-        state,
-        def.cost,
-        caps,
-        rawFlowRates,
-        effRates,
-        startupInfo,
-      );
-      if (Number.isFinite(delay)) {
-        const yields = getExpeditionYields(state, expId);
-        for (const rOut in yields) {
-          const prev = startupTicksByResource[rOut] ?? Infinity;
-          if (delay < prev) {
-            startupTicksByResource[rOut] = delay;
-            firstYieldByResource[rOut] = yields[rOut];
-          }
-        }
-      }
-    } else if (key.startsWith('T:')) {
-      const polityId = key.slice(2);
-      if (autoplay?.trades?.[polityId] !== true || !isPolityDiscovered(state, polityId)) continue;
-      const yields = derived?.polityTradeYields?.[polityId] ?? getPolityTradeYields(state, polityId);
-      if (!hasTradeOutputRoom(state, polityId, { caps, polityTradeYields: { [polityId]: yields } })) {
-        continue;
-      }
-      const thresholdCost =
-        tradeThresholdsCache?.[polityId] ??
-        getAutoplayTradeThresholdCost(state, polityId, caps, baseReserves, derived);
-      const delay = getTicksUntilCostUnderRateMap(
-        state,
-        thresholdCost,
-        caps,
-        rawFlowRates,
-        effRates,
-        startupInfo,
-      );
-      if (Number.isFinite(delay)) {
-        for (const rOut in yields) {
-          const prev = startupTicksByResource[rOut] ?? Infinity;
-          if (delay < prev) {
-            startupTicksByResource[rOut] = delay;
-            firstYieldByResource[rOut] = yields[rOut];
-          }
-        }
-      }
-    } else {
-      const recipeId = key.slice(2);
-      if (autoplay?.recipes?.[recipeId] !== true || !isRecipeUnlocked(state, recipeId)) continue;
-      const thresholdCost =
-        recipeThresholdsCache?.[recipeId] ??
-        getAutoplayRecipeThresholdCost(state, recipeId, caps, baseReserves, derived);
-      const delay = getTicksUntilCostUnderRateMap(
-        state,
-        thresholdCost,
-        caps,
-        rawFlowRates,
-        effRates,
-        startupInfo,
-      );
-      if (Number.isFinite(delay)) {
-        const outputs =
-          derived?.recipeOutputs?.[recipeId] ??
-          getRecipeOutputs(state, recipeId, {
-            craftMultiplier: derived?.craftMultiplier ?? getCraftMultiplier(state),
-          });
-        for (const rOut in outputs) {
-          const prev = startupTicksByResource[rOut] ?? Infinity;
-          if (delay < prev) {
-            startupTicksByResource[rOut] = delay;
-            firstYieldByResource[rOut] = outputs[rOut];
-          }
-        }
-      }
-    }
-  }
-
-  return {
+  const bundle = {
     caps,
     rawFlowRates,
     macroLinearRates,
@@ -1131,10 +1216,35 @@ function computeMacroFlowContext(state, autoplay, derived, { useMeanSeason = fal
     dutyByLux,
     baseReserves,
     unlockReserves,
-    startupInfo,
     actionOrder,
     useMeanSeason,
     festivalActive: curFestActive,
+  };
+  if (macroControl) {
+    if (!macroControl.flowCache) {
+      macroControl.flowCache = [null, null];
+    }
+    macroControl.flowCache[slot] = {
+      structureGen: macroControl.structureGen,
+      festivalActive: curFestActive,
+      seasonKey,
+      luxuryMask: curLuxuryMask,
+      bundle,
+    };
+  }
+
+  return {
+    ...bundle,
+    startupInfo: computeMacroStartupInfo(
+      state,
+      autoplay,
+      derived,
+      caps,
+      rawFlowRates,
+      effRates,
+      baseReserves,
+      actionOrder,
+    ),
   };
 }
 
@@ -1172,13 +1282,15 @@ function getMacroStepLimitTicks(state, autoplay, derived, macroFlow, maxTicks) {
 
   // Compendium / cap-bonus growth step so cap-locked techs/upgrades unlock cleanly
   let capGrowingTarget = false;
-  for (let i = 0; i < CAP_BONUS_RESOURCES.length; i += 1) {
-    const entry = CAP_BONUS_RESOURCES[i];
-    if ((effRates[entry.id] ?? 0) <= EPSILON) continue;
-    const details = getResourceCapBonusDetails(state, entry.id);
-    if (details.bonus < details.maxBonus - EPSILON) {
-      capGrowingTarget = true;
-      break;
+  if (!derived?.capBonusMaxed) {
+    for (let i = 0; i < CAP_BONUS_RESOURCES.length; i += 1) {
+      const entry = CAP_BONUS_RESOURCES[i];
+      if ((effRates[entry.id] ?? 0) <= EPSILON) continue;
+      const details = getResourceCapBonusDetails(state, entry.id);
+      if (details.bonus < details.maxBonus - EPSILON) {
+        capGrowingTarget = true;
+        break;
+      }
     }
   }
   if (capGrowingTarget) {
@@ -1394,36 +1506,42 @@ function applyMacroStep(state, dt, macroFlow, summary, autoplay, derived) {
     pool[r] = Math.max(0, (state.resources?.[r] ?? 0) + (macroLinearRates[r] ?? 0) * dtSec);
   }
 
-  // 1. Festivals launched during [tick, tick + dt)
-  if (autoplay?.civic?.holdFestival === true && isFestivalUnlocked(state)) {
-    const nextStartTick = Math.max(state.tick, state.buffs?.festivalUntilTick ?? 0);
-    if (nextStartTick < state.tick + dt) {
-      const possibleByTime = 1 + Math.floor((state.tick + dt - 1 - nextStartTick) / FESTIVAL_DURATION_TICKS);
-      let affordable = possibleByTime;
-      for (const r in FESTIVAL_COST) {
-        const reserve =
-          (macroFlow.unlockReserves[r] ?? 0) + (r === 'food' ? FESTIVAL_FOOD_SAFETY_RESERVE : 0);
-        const cap = caps[r] ?? Infinity;
-        const unitCost = FESTIVAL_COST[r];
-        const effectiveAvail =
-          unitCost + reserve <= (cap + EPSILON)
-            ? pool[r] - reserve
-            : Math.max(0, pool[r] - Math.max(0, cap - unitCost));
-        affordable = Math.min(affordable, Math.floor((effectiveAvail + EPSILON) / unitCost));
-      }
-      if (affordable > 0) {
+  // 1. Helper to launch Festivals after craftParchment produces parchment (before craftManuscript spends it)
+  let festivalsApplied = false;
+  const runMacroFestivals = () => {
+    if (festivalsApplied) return;
+    festivalsApplied = true;
+    if (autoplay?.civic?.holdFestival === true && isFestivalUnlocked(state)) {
+      const nextStartTick = Math.max(state.tick, state.buffs?.festivalUntilTick ?? 0);
+      if (nextStartTick < state.tick + dt) {
+        const possibleByTime =
+          1 + Math.floor((state.tick + dt - 1 - nextStartTick) / FESTIVAL_DURATION_TICKS);
+        let affordable = possibleByTime;
         for (const r in FESTIVAL_COST) {
-          pool[r] = Math.max(0, pool[r] - affordable * FESTIVAL_COST[r]);
+          const reserve =
+            (macroFlow.unlockReserves[r] ?? 0) + (r === 'food' ? FESTIVAL_FOOD_SAFETY_RESERVE : 0);
+          const cap = caps[r] ?? Infinity;
+          const unitCost = FESTIVAL_COST[r];
+          const effectiveAvail =
+            unitCost + reserve <= cap + EPSILON
+              ? pool[r] - reserve
+              : Math.max(0, pool[r] - Math.max(0, cap - unitCost));
+          affordable = Math.min(affordable, Math.floor((effectiveAvail + EPSILON) / unitCost));
         }
-        const lastStart = nextStartTick + (affordable - 1) * FESTIVAL_DURATION_TICKS;
-        state.buffs = {
-          ...(state.buffs ?? {}),
-          festivalUntilTick: lastStart + FESTIVAL_DURATION_TICKS,
-        };
-        summary.festivals += affordable;
+        if (affordable > 0) {
+          for (const r in FESTIVAL_COST) {
+            pool[r] = Math.max(0, pool[r] - affordable * FESTIVAL_COST[r]);
+          }
+          const lastStart = nextStartTick + (affordable - 1) * FESTIVAL_DURATION_TICKS;
+          state.buffs = {
+            ...(state.buffs ?? {}),
+            festivalUntilTick: lastStart + FESTIVAL_DURATION_TICKS,
+          };
+          summary.festivals += affordable;
+        }
       }
     }
-  }
+  };
 
   // Build recipe drain check so refineFood only overflows wood if craftBeam can actually consume it
   const isWoodDrainedByBeam =
@@ -1473,9 +1591,122 @@ function applyMacroStep(state, dt, macroFlow, summary, autoplay, derived) {
     }
   }
 
+  // Helper to apply a single recipe batch safely within macro step
+  const applyMacroRecipe = (recipeId) => {
+    if (autoplay?.recipes?.[recipeId] !== true || !isRecipeUnlocked(state, recipeId)) return;
+    const inputs = derived?.recipeInputs?.[recipeId] ?? getRecipeInputs(state, recipeId);
+    const outputs =
+      derived?.recipeOutputs?.[recipeId] ?? getRecipeOutputs(state, recipeId, { craftMultiplier });
+
+    const inDemand = isCraftedRecipeInConsumerDemand(state, recipeId, macroFlow.baseReserves);
+    const maxForReserves = (resMap) => {
+      let count = Infinity;
+      for (const rIn in inputs) {
+        const unitCost = inputs[rIn];
+        if (unitCost <= 0) continue;
+        const cap = caps[rIn] ?? Infinity;
+        const reserve = resMap?.[rIn] ?? 0;
+        const effReserve = computeEffectiveReserve(cap, reserve, unitCost);
+        count = Math.min(count, Math.floor((pool[rIn] - effReserve + EPSILON) / unitCost));
+      }
+      return Number.isFinite(count) ? Math.max(0, count) : 0;
+    };
+
+    let k = 0;
+    if (inDemand) {
+      let demandNeeded = 0;
+      for (const rOut in outputs) {
+        const needed = macroFlow.baseReserves[rOut] ?? 0;
+        const unitOut = outputs[rOut] ?? 0;
+        if (needed > pool[rOut] + EPSILON && unitOut > EPSILON) {
+          demandNeeded = Math.max(
+            demandNeeded,
+            Math.ceil((needed - pool[rOut] - EPSILON) / unitOut),
+          );
+        }
+      }
+      const kDemand = Math.min(maxForReserves(macroFlow.unlockReserves), demandNeeded);
+      if (kDemand > 0) {
+        for (const rIn in inputs) pool[rIn] = Math.max(0, pool[rIn] - kDemand * inputs[rIn]);
+        for (const rOut in outputs) pool[rOut] += kDemand * outputs[rOut];
+        k += kDemand;
+      }
+    }
+
+    let kSurplus = maxForReserves(recipeReserves);
+    if (kSurplus > 0) {
+      let allFinite = true;
+      let maxRoomCrafts = 0;
+      for (const rOut in outputs) {
+        const unitOut = outputs[rOut] ?? 0;
+        if (unitOut <= 0) continue;
+        const cap = caps[rOut] ?? Infinity;
+        if (!Number.isFinite(cap) || (rOut === 'wood' && isWoodDrainedByBeam)) {
+          allFinite = false;
+          break;
+        }
+        maxRoomCrafts = Math.max(
+          maxRoomCrafts,
+          Math.max(0, Math.ceil((cap - pool[rOut] - EPSILON) / unitOut)),
+        );
+      }
+      if (allFinite) {
+        kSurplus = Math.min(kSurplus, maxRoomCrafts);
+      }
+      if (kSurplus > 0) {
+        for (const rIn in inputs) pool[rIn] = Math.max(0, pool[rIn] - kSurplus * inputs[rIn]);
+        for (const rOut in outputs) pool[rOut] += kSurplus * outputs[rOut];
+        k += kSurplus;
+      }
+    }
+
+    if (k > 0) {
+      summary.recipes[recipeId] = (summary.recipes[recipeId] ?? 0) + k;
+      if (CAP_BONUS_RECIPE_IDS.has(recipeId) && !derived?.capBonusMaxed) {
+        capBonusCrafted = true;
+      }
+    }
+  };
+
+  // Phase 3: craftParchment before Festivals & refineFood
+  applyMacroRecipe('craftParchment');
+
+  // Phase 4: Festivals before refineFood drains food or craftManuscript drains parchment
+  if (autoplay?.civic?.holdFestival === true && isFestivalUnlocked(state)) {
+    const nextStartTick = Math.max(state.tick, state.buffs?.festivalUntilTick ?? 0);
+    if (nextStartTick < state.tick + dt) {
+      const possibleByTime =
+        1 + Math.floor((state.tick + dt - 1 - nextStartTick) / FESTIVAL_DURATION_TICKS);
+      let affordable = possibleByTime;
+      for (const r in FESTIVAL_COST) {
+        const reserve =
+          (macroFlow.unlockReserves[r] ?? 0) + (r === 'food' ? FESTIVAL_FOOD_SAFETY_RESERVE : 0);
+        const cap = caps[r] ?? Infinity;
+        const unitCost = FESTIVAL_COST[r];
+        const effectiveAvail =
+          unitCost + reserve <= cap + EPSILON
+            ? pool[r] - reserve
+            : Math.max(0, pool[r] - Math.max(0, cap - unitCost));
+        affordable = Math.min(affordable, Math.floor((effectiveAvail + EPSILON) / unitCost));
+      }
+      if (affordable > 0) {
+        for (const r in FESTIVAL_COST) {
+          pool[r] = Math.max(0, pool[r] - affordable * FESTIVAL_COST[r]);
+        }
+        const lastStart = nextStartTick + (affordable - 1) * FESTIVAL_DURATION_TICKS;
+        state.buffs = {
+          ...(state.buffs ?? {}),
+          festivalUntilTick: lastStart + FESTIVAL_DURATION_TICKS,
+        };
+        summary.festivals += affordable;
+      }
+    }
+  }
+
+  // Phase 5: Remaining Trades & Recipes in topological order
   for (let i = 0; i < actionOrder.length; i += 1) {
     const key = actionOrder[i];
-    if (key.startsWith('E:')) continue;
+    if (key.startsWith('E:') || key === 'R:craftParchment') continue;
 
     if (key.startsWith('T:')) {
       const polityId = key.slice(2);
@@ -1491,10 +1722,7 @@ function applyMacroStep(state, dt, macroFlow, summary, autoplay, derived) {
         const cap = caps[rIn] ?? Infinity;
         const extraSafety = rIn === 'food' ? FESTIVAL_FOOD_SAFETY_RESERVE : 0;
         const reserve = (recipeReserves?.[rIn] ?? 0) + extraSafety;
-        const effReserve =
-          Number.isFinite(cap) && reserve + unitCost > cap + EPSILON
-            ? Math.max(0, cap - unitCost)
-            : reserve;
+        const effReserve = computeEffectiveReserve(cap, reserve, unitCost);
         maxForTradeReserves = Math.min(
           maxForTradeReserves,
           Math.floor((pool[rIn] - effReserve + EPSILON) / unitCost),
@@ -1544,84 +1772,7 @@ function applyMacroStep(state, dt, macroFlow, summary, autoplay, derived) {
       continue;
     }
 
-    const recipeId = key.slice(2);
-    if (autoplay?.recipes?.[recipeId] !== true || !isRecipeUnlocked(state, recipeId)) continue;
-    const inputs = derived?.recipeInputs?.[recipeId] ?? getRecipeInputs(state, recipeId);
-    const outputs =
-      derived?.recipeOutputs?.[recipeId] ?? getRecipeOutputs(state, recipeId, { craftMultiplier });
-
-    const inDemand = isCraftedRecipeInConsumerDemand(state, recipeId, macroFlow.baseReserves);
-    const maxForReserves = (resMap) => {
-      let count = Infinity;
-      for (const rIn in inputs) {
-        const unitCost = inputs[rIn];
-        if (unitCost <= 0) continue;
-        const cap = caps[rIn] ?? Infinity;
-        const reserve = resMap?.[rIn] ?? 0;
-        const effReserve =
-          Number.isFinite(cap) && reserve + unitCost > cap + EPSILON
-            ? Math.max(0, cap - unitCost)
-            : reserve;
-        count = Math.min(count, Math.floor((pool[rIn] - effReserve + EPSILON) / unitCost));
-      }
-      return Number.isFinite(count) ? Math.max(0, count) : 0;
-    };
-
-    let k = 0;
-    if (inDemand) {
-      let demandNeeded = 0;
-      for (const rOut in outputs) {
-        const needed = macroFlow.baseReserves[rOut] ?? 0;
-        const unitOut = outputs[rOut] ?? 0;
-        if (needed > pool[rOut] + EPSILON && unitOut > EPSILON) {
-          demandNeeded = Math.max(
-            demandNeeded,
-            Math.ceil((needed - pool[rOut] - EPSILON) / unitOut),
-          );
-        }
-      }
-      const kDemand = Math.min(maxForReserves(macroFlow.unlockReserves), demandNeeded);
-      if (kDemand > 0) {
-        for (const rIn in inputs) pool[rIn] = Math.max(0, pool[rIn] - kDemand * inputs[rIn]);
-        for (const rOut in outputs) pool[rOut] += kDemand * outputs[rOut];
-        k += kDemand;
-      }
-    }
-
-    let kSurplus = maxForReserves(recipeReserves);
-    if (kSurplus > 0) {
-      // Prevent refineFood / capped-output recipes from crafting past finite output cap when undrained
-      let allFinite = true;
-      let maxRoomCrafts = 0;
-      for (const rOut in outputs) {
-        const unitOut = outputs[rOut] ?? 0;
-        if (unitOut <= 0) continue;
-        const cap = caps[rOut] ?? Infinity;
-        if (!Number.isFinite(cap) || (rOut === 'wood' && isWoodDrainedByBeam)) {
-          allFinite = false;
-          break;
-        }
-        maxRoomCrafts = Math.max(
-          maxRoomCrafts,
-          Math.max(0, Math.ceil((cap - pool[rOut] - EPSILON) / unitOut)),
-        );
-      }
-      if (allFinite) {
-        kSurplus = Math.min(kSurplus, maxRoomCrafts);
-      }
-      if (kSurplus > 0) {
-        for (const rIn in inputs) pool[rIn] = Math.max(0, pool[rIn] - kSurplus * inputs[rIn]);
-        for (const rOut in outputs) pool[rOut] += kSurplus * outputs[rOut];
-        k += kSurplus;
-      }
-    }
-
-    if (k > 0) {
-      summary.recipes[recipeId] = (summary.recipes[recipeId] ?? 0) + k;
-      if (CAP_BONUS_RECIPE_IDS.has(recipeId)) {
-        capBonusCrafted = true;
-      }
-    }
+    applyMacroRecipe(key.slice(2));
   }
 
   for (const id of ['spices', 'silk']) {
@@ -1693,56 +1844,83 @@ function applyMacroStep(state, dt, macroFlow, summary, autoplay, derived) {
 
 function tryMacroJump(next, autoplay, derived, remainingTicks, summary, stepCache, macroControl) {
   const calendarOn = next.technologies?.calendar === true;
-  const canSuperCycle =
-    calendarOn && remainingTicks >= WEATHER_CYCLE_TICKS && macroControl.preferMeanSeason;
-  const macroFlow = computeMacroFlowContext(next, autoplay, derived, {
-    useMeanSeason: canSuperCycle,
-    festivalActive: canSuperCycle ? true : isFestivalActive(next),
-  });
-  let dt = getMacroStepLimitTicks(next, autoplay, derived, macroFlow, remainingTicks);
-  let activeFlow = macroFlow;
+  const remSeason = calendarOn ? TICKS_PER_SEASON - (next.tick % TICKS_PER_SEASON) : remainingTicks;
+  const capBound = calendarOn
+    ? isFestivalActive(next)
+      ? Math.min(remSeason, Math.max(1, (next.buffs?.festivalUntilTick ?? 0) - next.tick))
+      : remSeason
+    : remainingTicks;
   const minStep =
     macroControl.macroBackoff > 0
-      ? Math.min(remainingTicks, 8 << Math.min(8, macroControl.macroBackoff - 1))
+      ? Math.min(remainingTicks, Math.floor(16 * 4 ** Math.min(13, macroControl.macroBackoff - 1)))
       : 2;
 
-  if (calendarOn) {
-    if (dt >= WEATHER_CYCLE_TICKS && !canSuperCycle && remainingTicks >= WEATHER_CYCLE_TICKS) {
-      macroControl.preferMeanSeason = true;
-      const superFlow = computeMacroFlowContext(next, autoplay, derived, {
-        useMeanSeason: true,
-        festivalActive: true,
-      });
-      const superDt = getMacroStepLimitTicks(next, autoplay, derived, superFlow, remainingTicks);
-      if (superDt >= WEATHER_CYCLE_TICKS) {
-        activeFlow = superFlow;
-        dt = Math.floor(superDt / WEATHER_CYCLE_TICKS) * WEATHER_CYCLE_TICKS;
-      } else {
-        macroControl.preferMeanSeason = false;
-      }
-    }
-    if (dt >= WEATHER_CYCLE_TICKS && macroControl.preferMeanSeason) {
-      dt = Math.floor(dt / WEATHER_CYCLE_TICKS) * WEATHER_CYCLE_TICKS;
+  let activeFlow;
+  let dt;
+
+  if (calendarOn && remainingTicks >= WEATHER_CYCLE_TICKS && macroControl.preferMeanSeason) {
+    const superFlow = computeMacroFlowContext(next, autoplay, derived, {
+      useMeanSeason: true,
+      festivalActive: true,
+      macroControl,
+    });
+    const rawSuperDt = getMacroStepLimitTicks(next, autoplay, derived, superFlow, remainingTicks);
+    const superDt = macroControl.macroBackoff >= 3 ? Math.max(rawSuperDt, minStep) : rawSuperDt;
+    if (superDt >= WEATHER_CYCLE_TICKS) {
+      activeFlow = superFlow;
+      dt = Math.min(
+        remainingTicks,
+        Math.floor(superDt / WEATHER_CYCLE_TICKS) * WEATHER_CYCLE_TICKS,
+      );
     } else {
-      macroControl.preferMeanSeason = dt >= WEATHER_CYCLE_TICKS;
-      const remSeason = TICKS_PER_SEASON - (next.tick % TICKS_PER_SEASON);
-      activeFlow = canSuperCycle
-        ? computeMacroFlowContext(next, autoplay, derived, { useMeanSeason: false })
-        : macroFlow;
-      const capBound = isFestivalActive(next)
-        ? Math.min(remSeason, Math.max(1, (next.buffs?.festivalUntilTick ?? 0) - next.tick))
-        : remSeason;
-      const singleLimit = getMacroStepLimitTicks(
+      macroControl.preferMeanSeason = false;
+      activeFlow = computeMacroFlowContext(next, autoplay, derived, {
+        useMeanSeason: false,
+        macroControl,
+      });
+      const singleDt = getMacroStepLimitTicks(
         next,
         autoplay,
         derived,
         activeFlow,
         Math.min(remainingTicks, capBound),
       );
-      dt = Math.min(capBound, remainingTicks, Math.max(singleLimit, minStep));
+      dt = Math.min(capBound, remainingTicks, Math.max(singleDt, minStep));
     }
   } else {
-    dt = Math.min(remainingTicks, Math.max(dt, minStep));
+    activeFlow = computeMacroFlowContext(next, autoplay, derived, {
+      useMeanSeason: false,
+      macroControl,
+    });
+    const limit = calendarOn ? Math.min(remainingTicks, capBound) : remainingTicks;
+    const rawDt = getMacroStepLimitTicks(next, autoplay, derived, activeFlow, limit);
+    const candidateDt = Math.max(rawDt, minStep);
+    if (
+      calendarOn &&
+      remainingTicks >= WEATHER_CYCLE_TICKS &&
+      ((rawDt >= capBound && macroControl.macroBackoff >= 2) ||
+        candidateDt >= WEATHER_CYCLE_TICKS)
+    ) {
+      const superFlow = computeMacroFlowContext(next, autoplay, derived, {
+        useMeanSeason: true,
+        festivalActive: true,
+        macroControl,
+      });
+      const rawSuperDt = getMacroStepLimitTicks(next, autoplay, derived, superFlow, remainingTicks);
+      const superDt = Math.max(rawSuperDt, minStep);
+      if (superDt >= WEATHER_CYCLE_TICKS) {
+        macroControl.preferMeanSeason = true;
+        activeFlow = superFlow;
+        dt = Math.min(
+          remainingTicks,
+          Math.floor(superDt / WEATHER_CYCLE_TICKS) * WEATHER_CYCLE_TICKS,
+        );
+      } else {
+        dt = Math.min(capBound, remainingTicks, candidateDt);
+      }
+    } else {
+      dt = Math.min(capBound, remainingTicks, candidateDt);
+    }
   }
 
   if (dt <= 1) {
@@ -1752,8 +1930,12 @@ function tryMacroJump(next, autoplay, derived, remainingTicks, summary, stepCach
   macroControl.macroBackoff += 1;
   if (res.devotionStructural) {
     stepCache.markStructural();
-  } else if (res.capBonusCrafted) {
+    macroControl.structureGen += 1;
+    macroControl.flowCache = null;
+  } else if (res.capBonusCrafted && !derived?.capBonusMaxed) {
     stepCache.refreshCaps(next);
+    macroControl.structureGen += 1;
+    macroControl.flowCache = null;
   }
   return dt;
 }
@@ -1774,6 +1956,8 @@ export function fastForward(state, totalTicks, autoplay = null) {
   let repeatableStreak = 0;
   const macroControl = {
     macroBackoff: 0,
+    structureGen: 0,
+    flowCache: null,
     preferMeanSeason: next.technologies?.calendar === true && remainingTicks >= WEATHER_CYCLE_TICKS,
   };
   let iterations = 0;
@@ -1790,12 +1974,16 @@ export function fastForward(state, totalTicks, autoplay = null) {
 
       if (flags.hasStructural) {
         stepCache.markStructural();
+        macroControl.structureGen += 1;
+        macroControl.flowCache = null;
         repeatableStreak = 0;
         macroControl.macroBackoff = 0;
         continue;
       }
-      if (flags.capBonusCrafted) {
+      if (flags.capBonusCrafted && !stepDerived.capBonusMaxed) {
         stepCache.refreshCaps(next);
+        macroControl.structureGen += 1;
+        macroControl.flowCache = null;
       }
       repeatableStreak = flags.hasRepeatable ? repeatableStreak + 1 : 0;
 
@@ -1822,7 +2010,11 @@ export function fastForward(state, totalTicks, autoplay = null) {
     const calendarOn = next.technologies?.calendar === true;
     if (
       remainingTicks > 20 &&
-      ((calendarOn && remainingTicks >= WEATHER_CYCLE_TICKS) ||
+      ((calendarOn &&
+        remainingTicks >= WEATHER_CYCLE_TICKS &&
+        (wakeKind === 'season' ||
+          wakeKind === 'festivalExpiry' ||
+          nextEventTicks >= WEATHER_CYCLE_TICKS)) ||
         (wakeKind === 'repeatable' && repeatableStreak >= 1))
     ) {
       const jumped = tryMacroJump(
