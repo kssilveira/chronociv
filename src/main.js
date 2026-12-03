@@ -215,11 +215,11 @@ loop = createWorkerGameLoop({
     if (events.length > 0) {
       ui.recordEvents(events, snapshot);
     }
+    const hasPlayerEvent = events.some((event) => event.source === 'player');
     renderScheduler.schedule(snapshot, {
-      immediate: Boolean(immediate || offlineReport || events.length > 0),
+      immediate: Boolean(immediate || offlineReport || hasPlayerEvent),
     });
     ticksSinceLastSave += ticksRun;
-    const hasPlayerEvent = events.some((event) => event.source === 'player');
     if (immediate || offlineReport || hasPlayerEvent || ticksSinceLastSave >= TICKS_PER_SECOND) {
       persistWorkspace(snapshot);
     }

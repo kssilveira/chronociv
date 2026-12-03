@@ -1,17 +1,19 @@
 import {
-  BUILDINGS,
   EXPEDITIONS,
   RECIPES,
   RESOURCES,
+  TECHNOLOGIES,
   TICKS_PER_SECOND,
+  UPGRADES,
 } from './definitions.js';
 import { runTick } from './actions.js';
 import {
-  buildRecipeThresholds,
   getAutoplayRecipeInputReserves,
   getAutoplayRecipeThresholdCost,
   hasImmediateAutoplayAction,
+  hasStarvingActiveBuilding,
   isInputReservedForHigherPriorityRecipe,
+  needsAutoplayActiveBuildingRebalance,
   wouldBuildingMakeRateNegative,
 } from './autoplay.js';
 import {
@@ -20,7 +22,6 @@ import {
   getBaseResourceRates,
   getBuildingCost,
   getBuildingProductionPerSecond,
-  getCompendiumScienceCapDetails,
   getCraftMultiplier,
   getExpeditionYields,
   getRecipeInputs,
@@ -47,21 +48,19 @@ import {
   BUILDING_IDS,
   CAP_BONUS_RECIPE_IDS,
   CAP_BONUS_RESOURCES,
-  EXPEDITION_COST_ENTRIES,
-  EXPEDITION_ENTRIES,
   EXPEDITION_IDS,
   LUXURY_RESOURCES,
-  RECIPE_IDS,
   REPEATABLE_TOPO_ORDER,
-  RESOURCE_GATED_BUILDINGS,
+  RESOURCE_GATED_BUILDING_SET,
+  RESOURCE_GATED_EXPEDITION_SET,
+  RESOURCE_GATED_TECH_SET,
+  RESOURCE_GATED_UPGRADE_SET,
   RESOURCE_IDS,
-  STATIC_PROD_BUILDINGS,
-  TECH_COST_ENTRIES,
-  TECH_ENTRIES,
+  TECH_IDS,
   TOGGLEABLE_BUILDING_IDS,
-  UPGRADE_COST_ENTRIES,
-  UPGRADE_ENTRIES,
+  UPGRADE_IDS,
 } from './registries.js';
+import { createStepCache } from './step-cache.js';
 
 const MAX_FAST_FORWARD_ITERATIONS = 50_000;
 
@@ -96,13 +95,108 @@ function recordEventsInSummary(events, summary) {
   }
 }
 
-function ratesMatch(a, b) {
-  if (!a || !b) return false;
-  for (let i = 0; i < RESOURCE_IDS.length; i += 1) {
-    const id = RESOURCE_IDS[i];
-    if ((a[id] ?? 0) !== (b[id] ?? 0)) return false;
+function getToggleableHorizonTicks(
+  state,
+  {
+    caps,
+    rates,
+    effPerTick,
+    baseRates = null,
+    buildingProd = null,
+    safetyTicks = 0,
+    exactFloor = false,
+    checkConsumption = true,
+  },
+) {
+  let minTicks = Infinity;
+
+  for (let i = 0; i < TOGGLEABLE_BUILDING_IDS.length; i += 1) {
+    const id = TOGGLEABLE_BUILDING_IDS[i];
+    const owned = Math.max(0, state.buildings?.[id] ?? 0);
+    const active = clamp(state.activeBuildings?.[id] ?? 0, 0, owned);
+    if (active <= 0) continue;
+    if (!hasBuildingOutputRoom(state, id, { caps, baseRates, buildingProd })) {
+      continue;
+    }
+
+    if (checkConsumption) {
+      const consEntries = BUILDING_CONSUMPTION_ENTRIES[id];
+      for (let j = 0; j < consEntries.length; j += 1) {
+        const [resId, perUnit] = consEntries[j];
+        if (perUnit <= 0) continue;
+        if (exactFloor) {
+          const rate = rates[resId] ?? 0;
+          if (rate < -EPSILON) {
+            const drainPerTick = -rate / TICKS_PER_SECOND;
+            const amount = state.resources?.[resId] ?? 0;
+            const ticks = Math.max(1, Math.floor((amount + EPSILON) / drainPerTick));
+            if (ticks < minTicks) {
+              minTicks = ticks;
+            }
+          }
+        } else {
+          const effRate = effPerTick[resId] ?? 0;
+          if (effRate < -EPSILON) {
+            const amount = state.resources?.[resId] ?? 0;
+            const drainPerTick = -(rates[resId] ?? 0) / TICKS_PER_SECOND;
+            const threshold = 2 * safetyTicks * Math.max(0, drainPerTick);
+            const avail = amount - threshold;
+            if (avail <= 0) return -Infinity;
+            minTicks = Math.min(minTicks, Math.floor(avail / -effRate) - safetyTicks);
+          }
+        }
+      }
+    }
+
+    const prodMap = buildingProd?.[id] ?? getBuildingProductionPerSecond(state, id);
+    let hasPositive = false;
+    let allFinite = true;
+    let maxFillTicks = 0;
+    let anyRoom = false;
+    for (const resId in prodMap) {
+      if (prodMap[resId] <= 0) continue;
+      hasPositive = true;
+      const cap = caps[resId];
+      if (!Number.isFinite(cap)) {
+        allFinite = false;
+        break;
+      }
+      const amount = state.resources?.[resId] ?? 0;
+      const room = cap - amount;
+      if (exactFloor ? amount >= cap - EPSILON : room <= EPSILON) continue;
+      anyRoom = true;
+      if (exactFloor) {
+        const rate = rates[resId] ?? 0;
+        if (rate <= EPSILON) {
+          maxFillTicks = Infinity;
+          break;
+        }
+        const perTick = rate / TICKS_PER_SECOND;
+        const fillTicks = Math.max(1, Math.ceil((cap - amount - EPSILON) / perTick));
+        if (fillTicks > maxFillTicks) {
+          maxFillTicks = fillTicks;
+        }
+      } else {
+        const effRate = effPerTick[resId] ?? 0;
+        if (effRate <= EPSILON) {
+          maxFillTicks = Infinity;
+          break;
+        }
+        maxFillTicks = Math.max(maxFillTicks, Math.floor(room / effRate));
+      }
+    }
+    if (hasPositive && allFinite && anyRoom && Number.isFinite(maxFillTicks)) {
+      if (exactFloor) {
+        if (maxFillTicks > 0 && maxFillTicks < minTicks) {
+          minTicks = maxFillTicks;
+        }
+      } else {
+        minTicks = Math.min(minTicks, maxFillTicks - safetyTicks);
+      }
+    }
   }
-  return true;
+
+  return minTicks;
 }
 
 function getTicksUntilCostAffordable(state, cost, caps, rates) {
@@ -154,76 +248,33 @@ function getTicksUntilNextEvent(state, autoplay, derived = null) {
     }
   }
 
-  for (let i = 0; i < TOGGLEABLE_BUILDING_IDS.length; i += 1) {
-    const id = TOGGLEABLE_BUILDING_IDS[i];
-    const owned = Math.max(0, state.buildings?.[id] ?? 0);
-    const active = clamp(state.activeBuildings?.[id] ?? 0, 0, owned);
-    if (active <= 0) continue;
-    if (!hasBuildingOutputRoom(state, id, { caps, baseRates, buildingProd: buildingProdCache })) {
-      continue;
-    }
-
-    const consEntries = BUILDING_CONSUMPTION_ENTRIES[id];
-    for (let j = 0; j < consEntries.length; j += 1) {
-      const [resId, perUnit] = consEntries[j];
-      if (perUnit <= 0) continue;
-      const rate = rates[resId] ?? 0;
-      if (rate < -EPSILON) {
-        const drainPerTick = -rate / TICKS_PER_SECOND;
-        const amount = state.resources?.[resId] ?? 0;
-        const ticks = Math.max(1, Math.floor((amount + EPSILON) / drainPerTick));
-        if (ticks < minTicks) {
-          minTicks = ticks;
-        }
-      }
-    }
-
-    const prodMap = buildingProdCache?.[id] ?? getBuildingProductionPerSecond(state, id);
-    let hasPositive = false;
-    let allFinite = true;
-    let maxFillTicks = 0;
-    let anyRoom = false;
-    for (const resId in prodMap) {
-      const gain = prodMap[resId];
-      if (gain <= 0) continue;
-      hasPositive = true;
-      const cap = caps[resId];
-      if (!Number.isFinite(cap)) {
-        allFinite = false;
-        break;
-      }
-      const amount = state.resources?.[resId] ?? 0;
-      if (amount >= cap - EPSILON) continue;
-      anyRoom = true;
-      const rate = rates[resId] ?? 0;
-      if (rate <= EPSILON) {
-        maxFillTicks = Infinity;
-        break;
-      }
-      const perTick = rate / TICKS_PER_SECOND;
-      const fillTicks = Math.max(1, Math.ceil((cap - amount - EPSILON) / perTick));
-      if (fillTicks > maxFillTicks) {
-        maxFillTicks = fillTicks;
-      }
-    }
-    if (
-      hasPositive &&
-      allFinite &&
-      anyRoom &&
-      Number.isFinite(maxFillTicks) &&
-      maxFillTicks > 0 &&
-      maxFillTicks < minTicks
-    ) {
-      minTicks = maxFillTicks;
+  if (derived?.anyActiveToggleable !== false) {
+    const toggleableTicks = getToggleableHorizonTicks(state, {
+      caps,
+      rates,
+      baseRates,
+      buildingProd: buildingProdCache,
+      exactFloor: true,
+      checkConsumption: true,
+    });
+    if (toggleableTicks < minTicks) {
+      minTicks = toggleableTicks;
     }
   }
 
   if (autoplay?.technologies && typeof autoplay.technologies === 'object') {
-    for (let i = 0; i < TECH_ENTRIES.length; i += 1) {
-      const [techId, def] = TECH_ENTRIES[i];
+    const techList = derived?.pendingAutoTechs ?? TECH_IDS;
+    const prefilteredTechs = derived?.pendingAutoTechs != null;
+    for (let i = 0; i < techList.length; i += 1) {
+      const techId = techList[i];
       if (autoplay.technologies[techId] !== true) continue;
-      if (isTechResearched(state, techId) || !isTechUnlocked(state, techId)) continue;
-      const ticks = getTicksUntilCostAffordable(state, def.cost, caps, rates);
+      if (
+        isTechResearched(state, techId) ||
+        ((!prefilteredTechs || RESOURCE_GATED_TECH_SET.has(techId)) && !isTechUnlocked(state, techId))
+      ) {
+        continue;
+      }
+      const ticks = getTicksUntilCostAffordable(state, TECHNOLOGIES[techId].cost, caps, rates);
       if (ticks < minTicks) {
         minTicks = ticks;
       }
@@ -231,11 +282,19 @@ function getTicksUntilNextEvent(state, autoplay, derived = null) {
   }
 
   if (autoplay?.upgrades && typeof autoplay.upgrades === 'object') {
-    for (let i = 0; i < UPGRADE_ENTRIES.length; i += 1) {
-      const [upgradeId, def] = UPGRADE_ENTRIES[i];
+    const upgradeList = derived?.pendingAutoUpgrades ?? UPGRADE_IDS;
+    const prefilteredUpgrades = derived?.pendingAutoUpgrades != null;
+    for (let i = 0; i < upgradeList.length; i += 1) {
+      const upgradeId = upgradeList[i];
       if (autoplay.upgrades[upgradeId] !== true) continue;
-      if (isUpgradePurchased(state, upgradeId) || !isUpgradeUnlocked(state, upgradeId)) continue;
-      const ticks = getTicksUntilCostAffordable(state, def.cost, caps, rates);
+      if (
+        isUpgradePurchased(state, upgradeId) ||
+        ((!prefilteredUpgrades || RESOURCE_GATED_UPGRADE_SET.has(upgradeId)) &&
+          !isUpgradeUnlocked(state, upgradeId))
+      ) {
+        continue;
+      }
+      const ticks = getTicksUntilCostAffordable(state, UPGRADES[upgradeId].cost, caps, rates);
       if (ticks < minTicks) {
         minTicks = ticks;
       }
@@ -243,52 +302,63 @@ function getTicksUntilNextEvent(state, autoplay, derived = null) {
   }
 
   if (autoplay?.recipes && typeof autoplay.recipes === 'object') {
-    const reserves = derived?.reserves ?? getAutoplayRecipeInputReserves(state, caps, derived);
-    const craftMultiplier = derived?.craftMultiplier ?? getCraftMultiplier(state);
-    const recipeOutputsCache = derived?.recipeOutputs ?? null;
-    const recipeThresholdsCache = derived?.recipeThresholds ?? null;
-    for (let i = 0; i < AUTOPLAY_RECIPE_IDS.length; i += 1) {
-      const recipeId = AUTOPLAY_RECIPE_IDS[i];
-      if (autoplay.recipes[recipeId] !== true) continue;
-      if (!isRecipeUnlocked(state, recipeId)) continue;
-      if (!hasRecipeOutputRoom(state, recipeId, { caps, craftMultiplier, recipeOutputs: recipeOutputsCache })) {
-        const outputs =
-          recipeOutputsCache?.[recipeId] ?? getRecipeOutputs(state, recipeId, { craftMultiplier });
-        for (const resId in outputs) {
-          if (outputs[resId] > 0 && (rates[resId] ?? 0) < -EPSILON) {
-            minTicks = Math.min(minTicks, 1);
+    const recipeList = derived?.enabledAutoRecipes ?? AUTOPLAY_RECIPE_IDS;
+    if (recipeList.length > 0) {
+      const reserves = derived?.reserves ?? getAutoplayRecipeInputReserves(state, caps, derived);
+      const craftMultiplier = derived?.craftMultiplier ?? getCraftMultiplier(state);
+      const recipeOutputsCache = derived?.recipeOutputs ?? null;
+      const recipeThresholdsCache = derived?.recipeThresholds ?? null;
+      for (let i = 0; i < recipeList.length; i += 1) {
+        const recipeId = recipeList[i];
+        if (autoplay.recipes[recipeId] !== true) continue;
+        if (!isRecipeUnlocked(state, recipeId)) continue;
+        if (!hasRecipeOutputRoom(state, recipeId, { caps, craftMultiplier, recipeOutputs: recipeOutputsCache })) {
+          const outputs =
+            recipeOutputsCache?.[recipeId] ?? getRecipeOutputs(state, recipeId, { craftMultiplier });
+          for (const resId in outputs) {
+            if (outputs[resId] > 0 && (rates[resId] ?? 0) < -EPSILON) {
+              minTicks = Math.min(minTicks, 1);
+            }
           }
+          continue;
         }
-        continue;
-      }
-      if (
-        isInputReservedForHigherPriorityRecipe(
-          state,
-          recipeId,
-          autoplay,
-          caps,
-          reserves,
-          craftMultiplier,
-          derived,
-        )
-      ) {
-        continue;
-      }
-      const thresholdCost =
-        recipeThresholdsCache?.[recipeId] ??
-        getAutoplayRecipeThresholdCost(state, recipeId, caps, reserves, derived);
-      const ticks = getTicksUntilCostAffordable(state, thresholdCost, caps, rates);
-      if (ticks < minTicks) {
-        minTicks = ticks;
+        if (
+          isInputReservedForHigherPriorityRecipe(
+            state,
+            recipeId,
+            autoplay,
+            caps,
+            reserves,
+            craftMultiplier,
+            derived,
+          )
+        ) {
+          continue;
+        }
+        const thresholdCost =
+          recipeThresholdsCache?.[recipeId] ??
+          getAutoplayRecipeThresholdCost(state, recipeId, caps, reserves, derived);
+        const ticks = getTicksUntilCostAffordable(state, thresholdCost, caps, rates);
+        if (ticks < minTicks) {
+          minTicks = ticks;
+        }
       }
     }
   }
 
   if (autoplay?.expeditions && typeof autoplay.expeditions === 'object') {
-    for (let i = 0; i < EXPEDITION_ENTRIES.length; i += 1) {
-      const [expeditionId, def] = EXPEDITION_ENTRIES[i];
+    const expList = derived?.enabledAutoExpeditions ?? EXPEDITION_IDS;
+    const prefilteredExps = derived?.enabledAutoExpeditions != null;
+    for (let i = 0; i < expList.length; i += 1) {
+      const expeditionId = expList[i];
       if (autoplay.expeditions[expeditionId] !== true) continue;
-      if (!isExpeditionUnlocked(state, expeditionId)) continue;
+      if (
+        (!prefilteredExps || RESOURCE_GATED_EXPEDITION_SET.has(expeditionId)) &&
+        !isExpeditionUnlocked(state, expeditionId)
+      ) {
+        continue;
+      }
+      const def = EXPEDITIONS[expeditionId];
       if (!hasExpeditionOutputRoom(state, expeditionId, { caps })) {
         for (const resId in def.yields) {
           if (def.yields[resId] > 0 && (rates[resId] ?? 0) < -EPSILON) {
@@ -305,10 +375,17 @@ function getTicksUntilNextEvent(state, autoplay, derived = null) {
   }
 
   if (autoplay?.buildings && typeof autoplay.buildings === 'object') {
-    for (let i = 0; i < BUILDING_IDS.length; i += 1) {
-      const buildingId = BUILDING_IDS[i];
+    const buildingList = derived?.enabledAutoBuildings ?? BUILDING_IDS;
+    const prefilteredBuildings = derived?.enabledAutoBuildings != null;
+    for (let i = 0; i < buildingList.length; i += 1) {
+      const buildingId = buildingList[i];
       if (autoplay.buildings[buildingId] !== true) continue;
-      if (!isBuildingUnlocked(state, buildingId)) continue;
+      if (
+        (!prefilteredBuildings || RESOURCE_GATED_BUILDING_SET.has(buildingId)) &&
+        !isBuildingUnlocked(state, buildingId)
+      ) {
+        continue;
+      }
       const owned = state.buildings?.[buildingId] ?? 0;
       const cost = derived?.buildingCosts?.[buildingId] ?? getBuildingCost(buildingId, owned, state);
       const ticks = getTicksUntilCostAffordable(state, cost, caps, rates);
@@ -374,11 +451,18 @@ function getSafeTicksBeforeOtherAutoplay(
   let limit = Infinity;
 
   if (autoplay?.technologies && typeof autoplay.technologies === 'object') {
-    for (let i = 0; i < TECH_ENTRIES.length; i += 1) {
-      const [techId, def] = TECH_ENTRIES[i];
+    const techList = derived?.pendingAutoTechs ?? TECH_IDS;
+    const prefilteredTechs = derived?.pendingAutoTechs != null;
+    for (let i = 0; i < techList.length; i += 1) {
+      const techId = techList[i];
       if (autoplay.technologies[techId] !== true) continue;
-      if (isTechResearched(state, techId) || !isTechUnlocked(state, techId)) continue;
-      const t = getTicksUntilCostUnderRates(state, def.cost, caps, effPerTick);
+      if (
+        isTechResearched(state, techId) ||
+        ((!prefilteredTechs || RESOURCE_GATED_TECH_SET.has(techId)) && !isTechUnlocked(state, techId))
+      ) {
+        continue;
+      }
+      const t = getTicksUntilCostUnderRates(state, TECHNOLOGIES[techId].cost, caps, effPerTick);
       if (Number.isFinite(t)) {
         limit = Math.min(limit, Math.floor(t) - safetyTicks);
       }
@@ -386,11 +470,19 @@ function getSafeTicksBeforeOtherAutoplay(
   }
 
   if (autoplay?.upgrades && typeof autoplay.upgrades === 'object') {
-    for (let i = 0; i < UPGRADE_ENTRIES.length; i += 1) {
-      const [upgradeId, def] = UPGRADE_ENTRIES[i];
+    const upgradeList = derived?.pendingAutoUpgrades ?? UPGRADE_IDS;
+    const prefilteredUpgrades = derived?.pendingAutoUpgrades != null;
+    for (let i = 0; i < upgradeList.length; i += 1) {
+      const upgradeId = upgradeList[i];
       if (autoplay.upgrades[upgradeId] !== true) continue;
-      if (isUpgradePurchased(state, upgradeId) || !isUpgradeUnlocked(state, upgradeId)) continue;
-      const t = getTicksUntilCostUnderRates(state, def.cost, caps, effPerTick);
+      if (
+        isUpgradePurchased(state, upgradeId) ||
+        ((!prefilteredUpgrades || RESOURCE_GATED_UPGRADE_SET.has(upgradeId)) &&
+          !isUpgradeUnlocked(state, upgradeId))
+      ) {
+        continue;
+      }
+      const t = getTicksUntilCostUnderRates(state, UPGRADES[upgradeId].cost, caps, effPerTick);
       if (Number.isFinite(t)) {
         limit = Math.min(limit, Math.floor(t) - safetyTicks);
       }
@@ -398,57 +490,68 @@ function getSafeTicksBeforeOtherAutoplay(
   }
 
   if (autoplay?.recipes && typeof autoplay.recipes === 'object') {
-    const reserves = derived?.reserves ?? getAutoplayRecipeInputReserves(state, caps, derived);
-    const craftMultiplier = derived?.craftMultiplier ?? getCraftMultiplier(state);
-    const recipeOutputsCache = derived?.recipeOutputs ?? null;
-    const recipeThresholdsCache = derived?.recipeThresholds ?? null;
-    for (let i = 0; i < AUTOPLAY_RECIPE_IDS.length; i += 1) {
-      const recipeId = AUTOPLAY_RECIPE_IDS[i];
-      if (autoplay.recipes[recipeId] !== true) continue;
-      if (isExcluded(`R:${recipeId}`)) continue;
-      if (!isRecipeUnlocked(state, recipeId)) continue;
-      if (!hasRecipeOutputRoom(state, recipeId, { caps, craftMultiplier, recipeOutputs: recipeOutputsCache })) {
-        const outputs =
-          recipeOutputsCache?.[recipeId] ?? getRecipeOutputs(state, recipeId, { craftMultiplier });
-        let roomOpening = false;
-        for (const resId in outputs) {
-          if (outputs[resId] > 0 && (effPerTick[resId] ?? 0) < -EPSILON) {
-            roomOpening = true;
-            break;
+    const recipeList = derived?.enabledAutoRecipes ?? AUTOPLAY_RECIPE_IDS;
+    if (recipeList.length > 0) {
+      const reserves = derived?.reserves ?? getAutoplayRecipeInputReserves(state, caps, derived);
+      const craftMultiplier = derived?.craftMultiplier ?? getCraftMultiplier(state);
+      const recipeOutputsCache = derived?.recipeOutputs ?? null;
+      const recipeThresholdsCache = derived?.recipeThresholds ?? null;
+      for (let i = 0; i < recipeList.length; i += 1) {
+        const recipeId = recipeList[i];
+        if (autoplay.recipes[recipeId] !== true) continue;
+        if (isExcluded(`R:${recipeId}`)) continue;
+        if (!isRecipeUnlocked(state, recipeId)) continue;
+        if (!hasRecipeOutputRoom(state, recipeId, { caps, craftMultiplier, recipeOutputs: recipeOutputsCache })) {
+          const outputs =
+            recipeOutputsCache?.[recipeId] ?? getRecipeOutputs(state, recipeId, { craftMultiplier });
+          let roomOpening = false;
+          for (const resId in outputs) {
+            if (outputs[resId] > 0 && (effPerTick[resId] ?? 0) < -EPSILON) {
+              roomOpening = true;
+              break;
+            }
           }
+          if (!roomOpening) continue;
+          return 0;
         }
-        if (!roomOpening) continue;
-        return 0;
-      }
-      if (
-        isInputReservedForHigherPriorityRecipe(
-          state,
-          recipeId,
-          autoplay,
-          caps,
-          reserves,
-          craftMultiplier,
-          derived,
-        )
-      ) {
-        continue;
-      }
-      const thresholdCost =
-        recipeThresholdsCache?.[recipeId] ??
-        getAutoplayRecipeThresholdCost(state, recipeId, caps, reserves, derived);
-      const t = getTicksUntilCostUnderRates(state, thresholdCost, caps, effPerTick);
-      if (Number.isFinite(t)) {
-        limit = Math.min(limit, Math.floor(t) - safetyTicks);
+        if (
+          isInputReservedForHigherPriorityRecipe(
+            state,
+            recipeId,
+            autoplay,
+            caps,
+            reserves,
+            craftMultiplier,
+            derived,
+          )
+        ) {
+          continue;
+        }
+        const thresholdCost =
+          recipeThresholdsCache?.[recipeId] ??
+          getAutoplayRecipeThresholdCost(state, recipeId, caps, reserves, derived);
+        const t = getTicksUntilCostUnderRates(state, thresholdCost, caps, effPerTick);
+        if (Number.isFinite(t)) {
+          limit = Math.min(limit, Math.floor(t) - safetyTicks);
+        }
       }
     }
   }
 
   if (autoplay?.expeditions && typeof autoplay.expeditions === 'object') {
-    for (let i = 0; i < EXPEDITION_ENTRIES.length; i += 1) {
-      const [expeditionId, def] = EXPEDITION_ENTRIES[i];
+    const expList = derived?.enabledAutoExpeditions ?? EXPEDITION_IDS;
+    const prefilteredExps = derived?.enabledAutoExpeditions != null;
+    for (let i = 0; i < expList.length; i += 1) {
+      const expeditionId = expList[i];
       if (autoplay.expeditions[expeditionId] !== true) continue;
       if (isExcluded(`E:${expeditionId}`)) continue;
-      if (!isExpeditionUnlocked(state, expeditionId)) continue;
+      if (
+        (!prefilteredExps || RESOURCE_GATED_EXPEDITION_SET.has(expeditionId)) &&
+        !isExpeditionUnlocked(state, expeditionId)
+      ) {
+        continue;
+      }
+      const def = EXPEDITIONS[expeditionId];
       if (!hasExpeditionOutputRoom(state, expeditionId, { caps })) {
         let roomOpening = false;
         for (const resId in def.yields) {
@@ -468,10 +571,17 @@ function getSafeTicksBeforeOtherAutoplay(
   }
 
   if (autoplay?.buildings && typeof autoplay.buildings === 'object') {
-    for (let i = 0; i < BUILDING_IDS.length; i += 1) {
-      const buildingId = BUILDING_IDS[i];
+    const buildingList = derived?.enabledAutoBuildings ?? BUILDING_IDS;
+    const prefilteredBuildings = derived?.enabledAutoBuildings != null;
+    for (let i = 0; i < buildingList.length; i += 1) {
+      const buildingId = buildingList[i];
       if (autoplay.buildings[buildingId] !== true) continue;
-      if (!isBuildingUnlocked(state, buildingId)) continue;
+      if (
+        (!prefilteredBuildings || RESOURCE_GATED_BUILDING_SET.has(buildingId)) &&
+        !isBuildingUnlocked(state, buildingId)
+      ) {
+        continue;
+      }
       const owned = state.buildings?.[buildingId] ?? 0;
       const cost = derived?.buildingCosts?.[buildingId] ?? getBuildingCost(buildingId, owned, state);
       const t = getTicksUntilCostUnderRates(state, cost, caps, effPerTick);
@@ -581,54 +691,18 @@ function tryCaseOneJumpForAction(state, autoplay, actionKey, remainingTicks, sum
     }
   }
 
-  for (let i = 0; i < TOGGLEABLE_BUILDING_IDS.length; i += 1) {
-    const id = TOGGLEABLE_BUILDING_IDS[i];
-    const owned = Math.max(0, state.buildings?.[id] ?? 0);
-    const active = clamp(state.activeBuildings?.[id] ?? 0, 0, owned);
-    if (active <= 0) continue;
-    if (!hasBuildingOutputRoom(state, id, { caps, buildingProd: derived?.buildingProd })) continue;
-
-    const consEntries = BUILDING_CONSUMPTION_ENTRIES[id];
-    for (let j = 0; j < consEntries.length; j += 1) {
-      const [resId, perUnit] = consEntries[j];
-      if (perUnit <= 0) continue;
-      const effRate = effPerTick[resId] ?? 0;
-      if (effRate < -EPSILON) {
-        const amount = state.resources?.[resId] ?? 0;
-        const drainPerTick = -(rates[resId] ?? 0) / TICKS_PER_SECOND;
-        const threshold = 2 * periodTicks * Math.max(0, drainPerTick);
-        const avail = amount - threshold;
-        if (avail <= 0) return null;
-        maxSafeTicks = Math.min(maxSafeTicks, Math.floor(avail / -effRate) - periodTicks);
-      }
-    }
-
-    const prodMap = derived?.buildingProd?.[id] ?? getBuildingProductionPerSecond(state, id);
-    let hasPositive = false;
-    let allFinite = true;
-    let maxFillTicks = 0;
-    let anyRoom = false;
-    for (const resId in prodMap) {
-      if (prodMap[resId] <= 0) continue;
-      hasPositive = true;
-      const cap = caps[resId];
-      if (!Number.isFinite(cap)) {
-        allFinite = false;
-        break;
-      }
-      const room = cap - (state.resources[resId] ?? 0);
-      if (room <= EPSILON) continue;
-      anyRoom = true;
-      const effRate = effPerTick[resId] ?? 0;
-      if (effRate <= EPSILON) {
-        maxFillTicks = Infinity;
-        break;
-      }
-      maxFillTicks = Math.max(maxFillTicks, Math.floor(room / effRate));
-    }
-    if (hasPositive && allFinite && anyRoom && Number.isFinite(maxFillTicks)) {
-      maxSafeTicks = Math.min(maxSafeTicks, maxFillTicks - periodTicks);
-    }
+  if (derived?.anyActiveToggleable !== false) {
+    const toggleableHorizon = getToggleableHorizonTicks(state, {
+      caps,
+      rates,
+      effPerTick,
+      buildingProd: derived?.buildingProd,
+      safetyTicks: periodTicks,
+      exactFloor: false,
+      checkConsumption: true,
+    });
+    if (toggleableHorizon === -Infinity) return null;
+    maxSafeTicks = Math.min(maxSafeTicks, toggleableHorizon);
   }
 
   const T = Math.floor(maxSafeTicks);
@@ -975,31 +1049,53 @@ function tryAnalyticalMultiJump(state, autoplay, remainingTicks, summary, derive
       const maxReachableTarget = targetCap + (capDetails.maxBonus - capDetails.bonus);
       let neededTarget = Infinity;
       if (autoplay?.technologies && typeof autoplay.technologies === 'object') {
-        for (let i = 0; i < TECH_ENTRIES.length; i += 1) {
-          const [techId, def] = TECH_ENTRIES[i];
+        const techList = derived?.pendingAutoTechs ?? TECH_IDS;
+        const prefilteredTechs = derived?.pendingAutoTechs != null;
+        for (let i = 0; i < techList.length; i += 1) {
+          const techId = techList[i];
           if (autoplay.technologies[techId] !== true) continue;
-          if (isTechResearched(state, techId) || !isTechUnlocked(state, techId)) continue;
-          const costAmt = def.cost?.[targetRes] ?? 0;
+          if (
+            isTechResearched(state, techId) ||
+            ((!prefilteredTechs || RESOURCE_GATED_TECH_SET.has(techId)) &&
+              !isTechUnlocked(state, techId))
+          ) {
+            continue;
+          }
+          const costAmt = TECHNOLOGIES[techId].cost?.[targetRes] ?? 0;
           if (costAmt > targetCap + EPSILON && costAmt <= maxReachableTarget + EPSILON) {
             neededTarget = Math.min(neededTarget, costAmt);
           }
         }
       }
       if (autoplay?.upgrades && typeof autoplay.upgrades === 'object') {
-        for (let i = 0; i < UPGRADE_ENTRIES.length; i += 1) {
-          const [upgradeId, def] = UPGRADE_ENTRIES[i];
+        const upgradeList = derived?.pendingAutoUpgrades ?? UPGRADE_IDS;
+        const prefilteredUpgrades = derived?.pendingAutoUpgrades != null;
+        for (let i = 0; i < upgradeList.length; i += 1) {
+          const upgradeId = upgradeList[i];
           if (autoplay.upgrades[upgradeId] !== true) continue;
-          if (isUpgradePurchased(state, upgradeId) || !isUpgradeUnlocked(state, upgradeId)) continue;
-          const costAmt = def.cost?.[targetRes] ?? 0;
+          if (
+            isUpgradePurchased(state, upgradeId) ||
+            ((!prefilteredUpgrades || RESOURCE_GATED_UPGRADE_SET.has(upgradeId)) &&
+              !isUpgradeUnlocked(state, upgradeId))
+          ) {
+            continue;
+          }
+          const costAmt = UPGRADES[upgradeId].cost?.[targetRes] ?? 0;
           if (costAmt > targetCap + EPSILON && costAmt <= maxReachableTarget + EPSILON) {
             neededTarget = Math.min(neededTarget, costAmt);
           }
         }
       }
+      const buildingList = derived?.enabledAutoBuildings ?? BUILDING_IDS;
+      const prefilteredBuildings = derived?.enabledAutoBuildings != null;
       if (autoplay?.buildings && typeof autoplay.buildings === 'object') {
-        for (let i = 0; i < BUILDING_IDS.length; i += 1) {
-          const buildingId = BUILDING_IDS[i];
-          if (autoplay.buildings[buildingId] !== true || !isBuildingUnlocked(state, buildingId)) {
+        for (let i = 0; i < buildingList.length; i += 1) {
+          const buildingId = buildingList[i];
+          if (autoplay.buildings[buildingId] !== true) continue;
+          if (
+            (!prefilteredBuildings || RESOURCE_GATED_BUILDING_SET.has(buildingId)) &&
+            !isBuildingUnlocked(state, buildingId)
+          ) {
             continue;
           }
           const owned = state.buildings?.[buildingId] ?? 0;
@@ -1074,38 +1170,19 @@ function tryAnalyticalMultiJump(state, autoplay, remainingTicks, summary, derive
     }
   }
 
-  for (let i = 0; i < TOGGLEABLE_BUILDING_IDS.length; i += 1) {
-    const id = TOGGLEABLE_BUILDING_IDS[i];
-    const owned = Math.max(0, state.buildings?.[id] ?? 0);
-    const active = clamp(state.activeBuildings?.[id] ?? 0, 0, owned);
-    if (active <= 0) continue;
-    if (!hasBuildingOutputRoom(state, id, { caps, buildingProd: buildingProdCache })) continue;
-    const prodMap = buildingProdCache?.[id] ?? getBuildingProductionPerSecond(state, id);
-    let hasPositive = false;
-    let allFinite = true;
-    let maxFillTicks = 0;
-    let anyRoom = false;
-    for (const resId in prodMap) {
-      if (prodMap[resId] <= 0) continue;
-      hasPositive = true;
-      const cap = caps[resId];
-      if (!Number.isFinite(cap)) {
-        allFinite = false;
-        break;
-      }
-      const room = cap - (state.resources[resId] ?? 0);
-      if (room <= EPSILON) continue;
-      anyRoom = true;
-      const effRate = netPerTick[resId] ?? 0;
-      if (effRate <= EPSILON) {
-        maxFillTicks = Infinity;
-        break;
-      }
-      maxFillTicks = Math.max(maxFillTicks, Math.floor(room / effRate));
-    }
-    if (hasPositive && allFinite && anyRoom && Number.isFinite(maxFillTicks)) {
-      maxSafeTicks = Math.min(maxSafeTicks, maxFillTicks - safetyTicks);
-    }
+  if (derived?.anyActiveToggleable !== false) {
+    maxSafeTicks = Math.min(
+      maxSafeTicks,
+      getToggleableHorizonTicks(state, {
+        caps,
+        rates,
+        effPerTick: netPerTick,
+        buildingProd: buildingProdCache,
+        safetyTicks,
+        exactFloor: false,
+        checkConsumption: false,
+      }),
+    );
   }
 
   const T = Math.floor(maxSafeTicks);
@@ -1198,154 +1275,21 @@ export function fastForward(state, totalTicks, autoplay = null) {
   let repeatableTicksSinceStructural = 0;
   let nextMultiJumpTick = 0;
   let iterations = 0;
-  const hasEnabledRecipes = Boolean(
-    autoplay?.recipes &&
-      typeof autoplay.recipes === 'object' &&
-      RECIPE_IDS.some((id) => autoplay.recipes[id] === true),
-  );
-
-  let structureDirty = true;
-  let cachedCaps = null;
-  let cachedCapBonusSig = '';
-  let cachedMultipliers = null;
-  let cachedReserves = null;
-  let cachedCraftMultiplier = 1;
-  let cachedBuildingCosts = null;
-  let cachedBuildingProd = null;
-  let cachedRecipeInputs = null;
-  let cachedRecipeOutputs = null;
-  let cachedRecipeThresholds = null;
-  let cachedLuxuryMask = null;
-  let cachedBaseRates = null;
-  let cachedJobsBalanced = false;
-  let cachedNegativeRateBlocked = {};
-  let prevStepRates = null;
+  const stepCache = createStepCache(autoplay);
+  let cachedCapBonusSig = null;
 
   while (remainingTicks > 0 && iterations < MAX_FAST_FORWARD_ITERATIONS) {
     iterations += 1;
 
-    if (structureDirty) {
-      cachedCaps = getResourceCaps(next);
+    const stepDerived = stepCache.prepare(next);
+    if (cachedCapBonusSig === null) {
       cachedCapBonusSig = getCapBonusSignature(next);
-      cachedMultipliers = getResourceMultipliers(next);
-      cachedCraftMultiplier = hasEnabledRecipes ? getCraftMultiplier(next) : 1;
-
-      cachedBuildingCosts = {};
-      for (let i = 0; i < BUILDING_IDS.length; i += 1) {
-        const buildingId = BUILDING_IDS[i];
-        cachedBuildingCosts[buildingId] = getBuildingCost(
-          buildingId,
-          next.buildings?.[buildingId] ?? 0,
-          next,
-        );
-      }
-
-      cachedBuildingProd = {};
-      for (let i = 0; i < TOGGLEABLE_BUILDING_IDS.length; i += 1) {
-        const buildingId = TOGGLEABLE_BUILDING_IDS[i];
-        cachedBuildingProd[buildingId] = getBuildingProductionPerSecond(next, buildingId);
-      }
-      for (let i = 0; i < STATIC_PROD_BUILDINGS.length; i += 1) {
-        const [buildingId] = STATIC_PROD_BUILDINGS[i];
-        cachedBuildingProd[buildingId] = getBuildingProductionPerSecond(next, buildingId);
-      }
-
-      if (hasEnabledRecipes) {
-        cachedReserves = getAutoplayRecipeInputReserves(next, cachedCaps, {
-          buildingCosts: cachedBuildingCosts,
-        });
-        cachedRecipeInputs = {};
-        cachedRecipeOutputs = {};
-        const craftDerived = { craftMultiplier: cachedCraftMultiplier };
-        for (let i = 0; i < RECIPE_IDS.length; i += 1) {
-          const recipeId = RECIPE_IDS[i];
-          cachedRecipeInputs[recipeId] = getRecipeInputs(next, recipeId);
-          cachedRecipeOutputs[recipeId] = getRecipeOutputs(next, recipeId, craftDerived);
-        }
-        cachedRecipeThresholds = buildRecipeThresholds(
-          cachedCaps,
-          cachedReserves,
-          cachedRecipeInputs,
-        );
-      } else {
-        cachedReserves = null;
-        cachedRecipeInputs = null;
-        cachedRecipeOutputs = null;
-        cachedRecipeThresholds = null;
-      }
-
-      cachedBaseRates = null;
-      cachedJobsBalanced = false;
-      cachedNegativeRateBlocked = {};
-      prevStepRates = null;
-      structureDirty = false;
-    } else if (hasEnabledRecipes) {
-      let needsReserveRefresh = false;
-      for (let i = 0; i < RESOURCE_GATED_BUILDINGS.length; i += 1) {
-        if ((next.buildings?.[RESOURCE_GATED_BUILDINGS[i]] ?? 0) === 0) {
-          needsReserveRefresh = true;
-          break;
-        }
-      }
-      if (needsReserveRefresh) {
-        cachedReserves = getAutoplayRecipeInputReserves(next, cachedCaps, {
-          buildingCosts: cachedBuildingCosts,
-        });
-        cachedRecipeThresholds = buildRecipeThresholds(
-          cachedCaps,
-          cachedReserves,
-          cachedRecipeInputs,
-        );
-      }
     }
-
-    const loopLuxuryMask = getActiveLuxuryMask(next);
-    if (cachedBaseRates === null || loopLuxuryMask !== cachedLuxuryMask) {
-      cachedLuxuryMask = loopLuxuryMask;
-      cachedBaseRates = getBaseResourceRates(next, {
-        multipliers: cachedMultipliers,
-        buildingProd: cachedBuildingProd,
-      });
-      cachedJobsBalanced = false;
-      cachedNegativeRateBlocked = {};
-      prevStepRates = null;
-    }
-
-    const stepCaps = cachedCaps;
-    const stepMultipliers = cachedMultipliers;
-    const stepBaseRates = cachedBaseRates;
-    const stepRates = getResourceRates(next, {
-      caps: stepCaps,
-      multipliers: stepMultipliers,
-      baseRates: stepBaseRates,
-      buildingProd: cachedBuildingProd,
-    });
-    if (prevStepRates !== null && !ratesMatch(prevStepRates, stepRates)) {
-      cachedNegativeRateBlocked = {};
-    }
-    prevStepRates = stepRates;
-
-    const stepReserves = cachedReserves;
-    const stepCraftMultiplier = cachedCraftMultiplier;
-    const stepDerived = {
-      caps: stepCaps,
-      multipliers: stepMultipliers,
-      baseRates: stepBaseRates,
-      rates: stepRates,
-      reserves: stepReserves,
-      craftMultiplier: stepCraftMultiplier,
-      buildingCosts: cachedBuildingCosts,
-      buildingProd: cachedBuildingProd,
-      recipeInputs: cachedRecipeInputs,
-      recipeOutputs: cachedRecipeOutputs,
-      recipeThresholds: cachedRecipeThresholds,
-      jobsBalanced: cachedJobsBalanced,
-      negativeRateBlocked: cachedNegativeRateBlocked,
-    };
 
     if (hasImmediateAutoplayAction(next, autoplay, stepDerived)) {
-      const result = runTick(next, [], autoplay, stepDerived);
+      const result = runTick(next, [], autoplay, stepDerived, { mutate: true });
       next = result.state;
+      stepCache.markJobsBalanced();
       remainingTicks -= 1;
       recordEventsInSummary(result.events, summary);
 
@@ -1367,7 +1311,8 @@ export function fastForward(state, totalTicks, autoplay = null) {
       }
 
       if (hasStructural) {
-        structureDirty = true;
+        stepCache.markStructural();
+        cachedCapBonusSig = null;
         cp = null;
         singleStreak = null;
         repeatableTicksSinceStructural = 0;
@@ -1389,14 +1334,7 @@ export function fastForward(state, totalTicks, autoplay = null) {
           }
         }
         if (capBonusChanged) {
-          cachedCaps = getResourceCaps(next);
-          if (hasEnabledRecipes) {
-            cachedRecipeThresholds = buildRecipeThresholds(
-              cachedCaps,
-              cachedReserves,
-              cachedRecipeInputs,
-            );
-          }
+          stepCache.refreshCaps(next);
           cp = null;
           singleStreak = null;
         }
@@ -1419,25 +1357,14 @@ export function fastForward(state, totalTicks, autoplay = null) {
             next.tick > singleStreak.tick &&
             currentLuxuryMask === singleStreak.luxuryMask
           ) {
+            const postCase1Derived = stepCache.prepare(next);
             const case1Res = tryCaseOneJumpForAction(
               next,
               autoplay,
               primaryKey,
               remainingTicks,
               summary,
-              {
-                caps: cachedCaps,
-                multipliers: cachedMultipliers,
-                rates: stepRates,
-                reserves: cachedReserves,
-                craftMultiplier: cachedCraftMultiplier,
-                buildingCosts: cachedBuildingCosts,
-                buildingProd: cachedBuildingProd,
-                recipeInputs: cachedRecipeInputs,
-                recipeOutputs: cachedRecipeOutputs,
-                recipeThresholds: cachedRecipeThresholds,
-                negativeRateBlocked: cachedNegativeRateBlocked,
-              },
+              postCase1Derived,
             );
             if (case1Res && case1Res.ticks > 0) {
               remainingTicks -= case1Res.ticks;
@@ -1500,7 +1427,15 @@ export function fastForward(state, totalTicks, autoplay = null) {
           if (closedCycle && next.tick > cp.tick) {
             const cycleTicks = next.tick - cp.tick;
             if (remainingTicks >= cycleTicks * 2) {
-              let jumped = tryCaseOneJump(next, autoplay, cp, remainingTicks, summary, stepDerived);
+              const postCycleDerived = stepCache.prepare(next);
+              let jumped = tryCaseOneJump(
+                next,
+                autoplay,
+                cp,
+                remainingTicks,
+                summary,
+                postCycleDerived,
+              );
               if (jumped <= 0) {
                 jumped = tryCaseTwoJump(
                   next,
@@ -1509,7 +1444,7 @@ export function fastForward(state, totalTicks, autoplay = null) {
                   cycleTicks,
                   remainingTicks,
                   summary,
-                  stepDerived,
+                  postCycleDerived,
                 );
               }
               if (jumped > 0) {
@@ -1532,11 +1467,46 @@ export function fastForward(state, totalTicks, autoplay = null) {
             };
           }
         }
+
+        if (
+          remainingTicks >= 60 &&
+          repeatableTicksSinceStructural >= 2 &&
+          next.tick >= nextMultiJumpTick
+        ) {
+          const postDerived = stepCache.prepare(next);
+          if (
+            postDerived.jobsBalanced === true &&
+            !hasStarvingActiveBuilding(next, postDerived) &&
+            !needsAutoplayActiveBuildingRebalance(next, autoplay, postDerived)
+          ) {
+            const multiJumped = tryAnalyticalMultiJump(
+              next,
+              autoplay,
+              remainingTicks,
+              summary,
+              postDerived,
+            );
+            if (multiJumped > 0) {
+              remainingTicks -= multiJumped;
+              const newSig = getCapBonusSignature(next);
+              if (newSig !== cachedCapBonusSig) {
+                cachedCapBonusSig = newSig;
+                stepCache.refreshCaps(next);
+              }
+              cp = null;
+              singleStreak = null;
+              repeatableTicksSinceStructural = 0;
+              nextMultiJumpTick = 0;
+              continue;
+            }
+            nextMultiJumpTick = next.tick + 40;
+          }
+        }
       }
       continue;
     }
 
-    cachedJobsBalanced = true;
+    stepCache.markJobsBalanced();
     if (repeatableTicksSinceStructural >= 2 && next.tick >= nextMultiJumpTick) {
       const multiJumped = tryAnalyticalMultiJump(
         next,
@@ -1550,14 +1520,7 @@ export function fastForward(state, totalTicks, autoplay = null) {
         const newSig = getCapBonusSignature(next);
         if (newSig !== cachedCapBonusSig) {
           cachedCapBonusSig = newSig;
-          cachedCaps = getResourceCaps(next);
-          if (hasEnabledRecipes) {
-            cachedRecipeThresholds = buildRecipeThresholds(
-              cachedCaps,
-              cachedReserves,
-              cachedRecipeInputs,
-            );
-          }
+          stepCache.refreshCaps(next);
         }
         cp = null;
         singleStreak = null;

@@ -8,7 +8,7 @@ import {
   UPGRADES,
 } from './definitions.js';
 
-function hasResourceRequirement(requires) {
+export function hasResourceRequirement(requires) {
   if (!requires) return false;
   if (requires.resources && Object.keys(requires.resources).length > 0) {
     return true;
@@ -35,7 +35,7 @@ export const CAP_BONUS_RESOURCES = Object.freeze(
       maxRatio: def.capBonus?.maxRatio ?? 1,
     })),
 );
-const CAP_BONUS_RESOURCE_ID_SET = new Set(CAP_BONUS_RESOURCES.map((entry) => entry.id));
+export const CAP_BONUS_RESOURCE_ID_SET = new Set(CAP_BONUS_RESOURCES.map((entry) => entry.id));
 
 export const BUILDING_IDS = Object.freeze(Object.keys(BUILDINGS));
 export const BUILDING_ENTRIES = Object.freeze(Object.entries(BUILDINGS));
@@ -239,4 +239,34 @@ export const REPEATABLE_TOPO_ORDER = Object.freeze(
     }
     return order;
   })(),
+);
+
+export const RESOURCE_GATED_BUILDING_SET = new Set(RESOURCE_GATED_BUILDINGS);
+
+const STATIC_PROD_BUILDING_SET = new Set(STATIC_PROD_BUILDINGS.map(([id]) => id));
+export const RATE_AFFECTING_BUILDING_SET = new Set(
+  BUILDING_ENTRIES.filter(
+    ([id, def]) =>
+      (def.housing ?? 0) > 0 ||
+      def.toggleable === true ||
+      STATIC_PROD_BUILDING_SET.has(id) ||
+      Boolean(def.productionMultiplier && Object.keys(def.productionMultiplier).length > 0) ||
+      (def.foodUpkeepReduction ?? 0) > 0 ||
+      (def.luxuryUpkeepReduction ?? 0) > 0 ||
+      (def.moraleBonus ?? 0) > 0 ||
+      (def.moralePenaltyReduction ?? 0) > 0,
+  ).map(([id]) => id),
+);
+
+export const RESOURCE_GATED_TECH_SET = new Set(
+  TECH_ENTRIES.filter(([, def]) => hasResourceRequirement(def.requires)).map(([id]) => id),
+);
+export const RESOURCE_GATED_UPGRADE_SET = new Set(
+  UPGRADE_ENTRIES.filter(([, def]) => hasResourceRequirement(def.requires)).map(([id]) => id),
+);
+export const RESOURCE_GATED_RECIPE_SET = new Set(
+  RECIPE_IDS.filter((id) => hasResourceRequirement(RECIPES[id].requires)),
+);
+export const RESOURCE_GATED_EXPEDITION_SET = new Set(
+  EXPEDITION_ENTRIES.filter(([, def]) => hasResourceRequirement(def.requires)).map(([id]) => id),
 );

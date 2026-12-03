@@ -23,9 +23,7 @@ import {
   canResearchTech,
   cloneState,
   getActiveLuxuryMask,
-  getBaseResourceRates,
   getBuildingCost,
-  getBuildingProductionPerSecond,
   getCraftMultiplier,
   getExpeditionYields,
   getIdleSettlers,
@@ -36,31 +34,25 @@ import {
   getResourceMultipliers,
   getResourceRates,
   isBuildingUnlocked,
+  isExpeditionUnlocked,
   isJobUnlocked,
+  isTechUnlocked,
+  isUpgradeUnlocked,
 } from './derived.js';
-import { EPSILON, clamp, roundResource } from './math.js';
+import { clamp, roundResource } from './math.js';
 import {
   AUTOPLAY_RECIPE_IDS,
   BUILDING_IDS,
   CAP_BONUS_RECIPE_IDS,
   EXPEDITION_IDS,
-  RECIPE_IDS,
-  RESOURCE_GATED_BUILDINGS,
-  RESOURCE_IDS,
-  STATIC_PROD_BUILDINGS,
+  RESOURCE_GATED_BUILDING_SET,
+  RESOURCE_GATED_EXPEDITION_SET,
+  RESOURCE_GATED_TECH_SET,
+  RESOURCE_GATED_UPGRADE_SET,
   TECH_IDS,
-  TOGGLEABLE_BUILDING_IDS,
   UPGRADE_IDS,
 } from './registries.js';
-
-function ratesMatch(a, b) {
-  if (!a || !b) return false;
-  for (let i = 0; i < RESOURCE_IDS.length; i += 1) {
-    const id = RESOURCE_IDS[i];
-    if ((a[id] ?? 0) !== (b[id] ?? 0)) return false;
-  }
-  return true;
-}
+import { createStepCache } from './step-cache.js';
 
 function tryBuyBuilding(next, buildingId, source, events) {
   const building = BUILDINGS[buildingId];
@@ -256,8 +248,14 @@ function tryLaunchExpedition(next, expeditionId, source, events, derived = null)
   return true;
 }
 
-export function runTick(state, actions = [], autoplay = null, initialDerived = null) {
-  const next = cloneState(state);
+export function runTick(
+  state,
+  actions = [],
+  autoplay = null,
+  initialDerived = null,
+  { mutate = false } = {},
+) {
+  const next = mutate ? state : cloneState(state);
   const events = [];
   let structureChanged = actions.length > 0;
   let ratesDirty = actions.length > 0;
@@ -286,31 +284,69 @@ export function runTick(state, actions = [], autoplay = null, initialDerived = n
   }
 
   if (autoplay?.technologies && typeof autoplay.technologies === 'object') {
-    for (let i = 0; i < TECH_IDS.length; i += 1) {
-      const techId = TECH_IDS[i];
-      if (autoplay.technologies[techId] === true && tryResearchTech(next, techId, 'autoplay', events)) {
+    const usePrefiltered = !structureChanged && initialDerived?.pendingAutoTechs != null;
+    const techList = usePrefiltered ? initialDerived.pendingAutoTechs : TECH_IDS;
+    for (let i = 0; i < techList.length; i += 1) {
+      const techId = techList[i];
+      if (
+        autoplay.technologies[techId] === true &&
+        (!usePrefiltered || !RESOURCE_GATED_TECH_SET.has(techId) || isTechUnlocked(next, techId)) &&
+        tryResearchTech(next, techId, 'autoplay', events)
+      ) {
         structureChanged = true;
         ratesDirty = true;
         resourcesChanged = true;
+        if (usePrefiltered) {
+          for (let j = TECH_IDS.indexOf(techId) + 1; j < TECH_IDS.length; j += 1) {
+            const extraTechId = TECH_IDS[j];
+            if (autoplay.technologies[extraTechId] === true) {
+              tryResearchTech(next, extraTechId, 'autoplay', events);
+            }
+          }
+          break;
+        }
       }
     }
   }
 
   if (autoplay?.upgrades && typeof autoplay.upgrades === 'object') {
-    for (let i = 0; i < UPGRADE_IDS.length; i += 1) {
-      const upgradeId = UPGRADE_IDS[i];
-      if (autoplay.upgrades[upgradeId] === true && tryBuyUpgrade(next, upgradeId, 'autoplay', events)) {
+    const usePrefiltered = !structureChanged && initialDerived?.pendingAutoUpgrades != null;
+    const upgradeList = usePrefiltered ? initialDerived.pendingAutoUpgrades : UPGRADE_IDS;
+    for (let i = 0; i < upgradeList.length; i += 1) {
+      const upgradeId = upgradeList[i];
+      if (
+        autoplay.upgrades[upgradeId] === true &&
+        (!usePrefiltered ||
+          !RESOURCE_GATED_UPGRADE_SET.has(upgradeId) ||
+          isUpgradeUnlocked(next, upgradeId)) &&
+        tryBuyUpgrade(next, upgradeId, 'autoplay', events)
+      ) {
         structureChanged = true;
         ratesDirty = true;
         resourcesChanged = true;
+        if (usePrefiltered) {
+          for (let j = UPGRADE_IDS.indexOf(upgradeId) + 1; j < UPGRADE_IDS.length; j += 1) {
+            const extraUpgradeId = UPGRADE_IDS[j];
+            if (autoplay.upgrades[extraUpgradeId] === true) {
+              tryBuyUpgrade(next, extraUpgradeId, 'autoplay', events);
+            }
+          }
+          break;
+        }
       }
     }
   }
 
   if (autoplay?.buildings && typeof autoplay.buildings === 'object') {
-    for (let i = 0; i < BUILDING_IDS.length; i += 1) {
-      const buildingId = BUILDING_IDS[i];
-      if (autoplay.buildings[buildingId] !== true || !isBuildingUnlocked(next, buildingId)) {
+    const usePrefiltered = !structureChanged && initialDerived?.enabledAutoBuildings != null;
+    const buildingList = usePrefiltered ? initialDerived.enabledAutoBuildings : BUILDING_IDS;
+    for (let i = 0; i < buildingList.length; i += 1) {
+      const buildingId = buildingList[i];
+      if (autoplay.buildings[buildingId] !== true) continue;
+      if (
+        (!usePrefiltered || RESOURCE_GATED_BUILDING_SET.has(buildingId)) &&
+        !isBuildingUnlocked(next, buildingId)
+      ) {
         continue;
       }
       const owned = next.buildings[buildingId] ?? 0;
@@ -327,6 +363,23 @@ export function runTick(state, actions = [], autoplay = null, initialDerived = n
         structureChanged = true;
         ratesDirty = true;
         resourcesChanged = true;
+        if (usePrefiltered) {
+          for (let j = BUILDING_IDS.indexOf(buildingId) + 1; j < BUILDING_IDS.length; j += 1) {
+            const extraId = BUILDING_IDS[j];
+            if (autoplay.buildings[extraId] !== true || !isBuildingUnlocked(next, extraId)) {
+              continue;
+            }
+            const extraOwned = next.buildings[extraId] ?? 0;
+            const extraCost = getBuildingCost(extraId, extraOwned, next);
+            if (
+              canAfford(next, extraCost) &&
+              !wouldBuildingMakeRateNegative(next, extraId, autoplay, null)
+            ) {
+              tryBuyBuilding(next, extraId, 'autoplay', events);
+            }
+          }
+          break;
+        }
       }
     }
   }
@@ -334,14 +387,19 @@ export function runTick(state, actions = [], autoplay = null, initialDerived = n
   if (
     autoplay?.jobs &&
     typeof autoplay.jobs === 'object' &&
-    (structureChanged || initialDerived?.jobsBalanced !== true)
+    (structureChanged ||
+      (initialDerived?.hasAutoJobs !== false && initialDerived?.jobsBalanced !== true))
   ) {
     if (runAutoplayJobs(next, autoplay, events)) {
       ratesDirty = true;
     }
   }
 
-  if (autoplay?.activeBuildings && typeof autoplay.activeBuildings === 'object') {
+  if (
+    autoplay?.activeBuildings &&
+    typeof autoplay.activeBuildings === 'object' &&
+    (structureChanged || ratesDirty || initialDerived?.hasAutoActiveBuildings !== false)
+  ) {
     const activeDerived = !structureChanged && !ratesDirty ? initialDerived : null;
     if (runAutoplayActiveBuildings(next, autoplay, events, activeDerived)) {
       ratesDirty = true;
@@ -354,49 +412,62 @@ export function runTick(state, actions = [], autoplay = null, initialDerived = n
     !structureChanged && initialDerived ? initialDerived.multipliers : null;
 
   if (autoplay?.recipes && typeof autoplay.recipes === 'object') {
-    const recipeCaps = reusableCaps ?? getResourceCaps(next);
-    const recipeReserves =
-      !structureChanged && initialDerived?.reserves
-        ? initialDerived.reserves
-        : getAutoplayRecipeInputReserves(next, recipeCaps);
-    const craftMultiplier =
-      !structureChanged && initialDerived?.craftMultiplier != null
-        ? initialDerived.craftMultiplier
-        : getCraftMultiplier(next);
-    const reuseRecipeTables = !structureChanged && !capsDirty && initialDerived;
-    const recipeDerived = {
-      caps: recipeCaps,
-      reserves: recipeReserves,
-      craftMultiplier,
-      autoplay,
-      recipeInputs: reuseRecipeTables ? initialDerived.recipeInputs : null,
-      recipeOutputs: reuseRecipeTables ? initialDerived.recipeOutputs : null,
-      recipeThresholds: reuseRecipeTables ? initialDerived.recipeThresholds : null,
-    };
-    for (let i = 0; i < AUTOPLAY_RECIPE_IDS.length; i += 1) {
-      const recipeId = AUTOPLAY_RECIPE_IDS[i];
-      if (
-        autoplay.recipes[recipeId] === true &&
-        canAutoplayCraftRecipe(next, recipeId, recipeDerived) &&
-        tryCraftRecipe(next, recipeId, 'autoplay', events, 1, recipeDerived)
-      ) {
-        resourcesChanged = true;
-        if (CAP_BONUS_RECIPE_IDS.has(recipeId)) {
-          capsDirty = true;
+    const recipeList =
+      !structureChanged && initialDerived?.enabledAutoRecipes
+        ? initialDerived.enabledAutoRecipes
+        : AUTOPLAY_RECIPE_IDS;
+    if (recipeList.length > 0) {
+      const recipeCaps = reusableCaps ?? getResourceCaps(next);
+      const recipeReserves =
+        !structureChanged && initialDerived?.reserves
+          ? initialDerived.reserves
+          : getAutoplayRecipeInputReserves(next, recipeCaps);
+      const craftMultiplier =
+        !structureChanged && initialDerived?.craftMultiplier != null
+          ? initialDerived.craftMultiplier
+          : getCraftMultiplier(next);
+      const reuseRecipeTables = !structureChanged && !capsDirty && initialDerived;
+      const recipeDerived = {
+        caps: recipeCaps,
+        reserves: recipeReserves,
+        craftMultiplier,
+        autoplay,
+        recipeInputs: reuseRecipeTables ? initialDerived.recipeInputs : null,
+        recipeOutputs: reuseRecipeTables ? initialDerived.recipeOutputs : null,
+        recipeThresholds: reuseRecipeTables ? initialDerived.recipeThresholds : null,
+      };
+      for (let i = 0; i < recipeList.length; i += 1) {
+        const recipeId = recipeList[i];
+        if (
+          autoplay.recipes[recipeId] === true &&
+          canAutoplayCraftRecipe(next, recipeId, recipeDerived) &&
+          tryCraftRecipe(next, recipeId, 'autoplay', events, 1, recipeDerived)
+        ) {
+          resourcesChanged = true;
+          if (CAP_BONUS_RECIPE_IDS.has(recipeId)) {
+            capsDirty = true;
+          }
         }
       }
     }
   }
 
   if (autoplay?.expeditions && typeof autoplay.expeditions === 'object') {
-    const expCaps = !capsDirty && initialDerived ? initialDerived.caps : getResourceCaps(next);
-    for (let i = 0; i < EXPEDITION_IDS.length; i += 1) {
-      const expeditionId = EXPEDITION_IDS[i];
-      if (
-        autoplay.expeditions[expeditionId] === true &&
-        tryLaunchExpedition(next, expeditionId, 'autoplay', events, { caps: expCaps })
-      ) {
-        resourcesChanged = true;
+    const usePrefiltered = !structureChanged && initialDerived?.enabledAutoExpeditions != null;
+    const expList = usePrefiltered ? initialDerived.enabledAutoExpeditions : EXPEDITION_IDS;
+    if (expList.length > 0) {
+      const expCaps = !capsDirty && initialDerived ? initialDerived.caps : getResourceCaps(next);
+      for (let i = 0; i < expList.length; i += 1) {
+        const expeditionId = expList[i];
+        if (
+          autoplay.expeditions[expeditionId] === true &&
+          (!usePrefiltered ||
+            !RESOURCE_GATED_EXPEDITION_SET.has(expeditionId) ||
+            isExpeditionUnlocked(next, expeditionId)) &&
+          tryLaunchExpedition(next, expeditionId, 'autoplay', events, { caps: expCaps })
+        ) {
+          resourcesChanged = true;
+        }
       }
     }
   }
@@ -411,15 +482,21 @@ export function runTick(state, actions = [], autoplay = null, initialDerived = n
 
   const buildingProdCache =
     !structureChanged && initialDerived?.buildingProd ? initialDerived.buildingProd : null;
-  const starved = resolveStarvingBuildings(next, events, {
-    caps,
-    multipliers,
-    baseRates: endBaseRates,
-    buildingProd: buildingProdCache,
-  });
+  const starved =
+    !structureChanged && !ratesDirty && initialDerived?.anyActiveToggleable === false
+      ? false
+      : resolveStarvingBuildings(next, events, {
+          caps,
+          multipliers,
+          baseRates: endBaseRates,
+          buildingProd: buildingProdCache,
+        });
 
   const rates =
-    baseRatesValid && !resourcesChanged && !starved && initialDerived?.rates != null
+    baseRatesValid &&
+    !starved &&
+    initialDerived?.rates != null &&
+    (!resourcesChanged || (!structureChanged && !ratesDirty && initialDerived?.anyActiveToggleable === false))
       ? initialDerived.rates
       : getResourceRates(next, {
           caps,
@@ -468,157 +545,20 @@ export function stepTicks(state, count, actions = [], autoplay = null, { include
     };
   }
 
-  let cur = state;
+  let cur = cloneState(state);
   const allEvents = [];
-  const hasEnabledRecipes = Boolean(
-    autoplay?.recipes &&
-      typeof autoplay.recipes === 'object' &&
-      RECIPE_IDS.some((id) => autoplay.recipes[id] === true),
-  );
-
-  let structureDirty = true;
-  let cachedCaps = null;
-  let cachedMultipliers = null;
-  let cachedCraftMultiplier = 1;
-  let cachedReserves = null;
-  let cachedBuildingCosts = null;
-  let cachedBuildingProd = null;
-  let cachedRecipeInputs = null;
-  let cachedRecipeOutputs = null;
-  let cachedRecipeThresholds = null;
-  let cachedLuxuryMask = null;
-  let cachedBaseRates = null;
-  let cachedJobsBalanced = false;
-  let cachedNegativeRateBlocked = {};
-  let prevStepRates = null;
+  const stepCache = createStepCache(autoplay);
 
   for (let step = 0; step < count; step += 1) {
     const stepActions = step === 0 ? actions : [];
     if (stepActions.length > 0) {
-      structureDirty = true;
+      stepCache.markStructural();
     }
 
-    if (structureDirty) {
-      cachedCaps = getResourceCaps(cur);
-      cachedMultipliers = getResourceMultipliers(cur);
-      cachedCraftMultiplier = hasEnabledRecipes ? getCraftMultiplier(cur) : 1;
-
-      cachedBuildingCosts = {};
-      for (let i = 0; i < BUILDING_IDS.length; i += 1) {
-        const bId = BUILDING_IDS[i];
-        cachedBuildingCosts[bId] = getBuildingCost(bId, cur.buildings?.[bId] ?? 0, cur);
-      }
-
-      cachedBuildingProd = {};
-      for (let i = 0; i < TOGGLEABLE_BUILDING_IDS.length; i += 1) {
-        const bId = TOGGLEABLE_BUILDING_IDS[i];
-        cachedBuildingProd[bId] = getBuildingProductionPerSecond(cur, bId);
-      }
-      for (let i = 0; i < STATIC_PROD_BUILDINGS.length; i += 1) {
-        const [bId] = STATIC_PROD_BUILDINGS[i];
-        cachedBuildingProd[bId] = getBuildingProductionPerSecond(cur, bId);
-      }
-
-      if (hasEnabledRecipes) {
-        cachedReserves = getAutoplayRecipeInputReserves(cur, cachedCaps, {
-          buildingCosts: cachedBuildingCosts,
-        });
-        cachedRecipeInputs = {};
-        cachedRecipeOutputs = {};
-        const craftDerived = { craftMultiplier: cachedCraftMultiplier };
-        for (let i = 0; i < RECIPE_IDS.length; i += 1) {
-          const rId = RECIPE_IDS[i];
-          cachedRecipeInputs[rId] = getRecipeInputs(cur, rId);
-          cachedRecipeOutputs[rId] = getRecipeOutputs(cur, rId, craftDerived);
-        }
-        cachedRecipeThresholds = buildRecipeThresholds(
-          cachedCaps,
-          cachedReserves,
-          cachedRecipeInputs,
-        );
-      } else {
-        cachedReserves = null;
-        cachedRecipeInputs = null;
-        cachedRecipeOutputs = null;
-        cachedRecipeThresholds = null;
-      }
-
-      cachedBaseRates = null;
-      cachedJobsBalanced = false;
-      cachedNegativeRateBlocked = {};
-      prevStepRates = null;
-      structureDirty = false;
-    } else if (hasEnabledRecipes) {
-      let needsReserveRefresh = false;
-      for (let i = 0; i < RESOURCE_GATED_BUILDINGS.length; i += 1) {
-        if ((cur.buildings?.[RESOURCE_GATED_BUILDINGS[i]] ?? 0) === 0) {
-          needsReserveRefresh = true;
-          break;
-        }
-      }
-      if (needsReserveRefresh) {
-        cachedReserves = getAutoplayRecipeInputReserves(cur, cachedCaps, {
-          buildingCosts: cachedBuildingCosts,
-        });
-        cachedRecipeThresholds = buildRecipeThresholds(
-          cachedCaps,
-          cachedReserves,
-          cachedRecipeInputs,
-        );
-      }
-    }
-
-    const loopLuxuryMask = getActiveLuxuryMask(cur);
-    if (cachedBaseRates === null || loopLuxuryMask !== cachedLuxuryMask) {
-      cachedLuxuryMask = loopLuxuryMask;
-      cachedBaseRates = getBaseResourceRates(cur, {
-        multipliers: cachedMultipliers,
-        buildingProd: cachedBuildingProd,
-      });
-      cachedJobsBalanced = false;
-      cachedNegativeRateBlocked = {};
-      prevStepRates = null;
-    }
-
-    let anyActiveToggleable = false;
-    for (let i = 0; i < TOGGLEABLE_BUILDING_IDS.length; i += 1) {
-      if ((cur.activeBuildings?.[TOGGLEABLE_BUILDING_IDS[i]] ?? 0) > 0) {
-        anyActiveToggleable = true;
-        break;
-      }
-    }
-    const stepRates = anyActiveToggleable
-      ? getResourceRates(cur, {
-          caps: cachedCaps,
-          multipliers: cachedMultipliers,
-          baseRates: cachedBaseRates,
-          buildingProd: cachedBuildingProd,
-        })
-      : cachedBaseRates;
-    if (prevStepRates !== null && !ratesMatch(prevStepRates, stepRates)) {
-      cachedNegativeRateBlocked = {};
-    }
-    prevStepRates = stepRates;
-
-    const stepDerived = {
-      caps: cachedCaps,
-      multipliers: cachedMultipliers,
-      baseRates: cachedBaseRates,
-      rates: stepRates,
-      reserves: cachedReserves,
-      craftMultiplier: cachedCraftMultiplier,
-      buildingCosts: cachedBuildingCosts,
-      buildingProd: cachedBuildingProd,
-      recipeInputs: cachedRecipeInputs,
-      recipeOutputs: cachedRecipeOutputs,
-      recipeThresholds: cachedRecipeThresholds,
-      jobsBalanced: cachedJobsBalanced,
-      negativeRateBlocked: cachedNegativeRateBlocked,
-    };
-
-    const result = runTick(cur, stepActions, autoplay, stepDerived);
+    const stepDerived = stepCache.prepare(cur);
+    const result = runTick(cur, stepActions, autoplay, stepDerived, { mutate: true });
     cur = result.state;
-    cachedJobsBalanced = true;
+    stepCache.markJobsBalanced();
 
     let anyStructural = stepActions.length > 0;
     let capBonusCrafted = false;
@@ -643,16 +583,9 @@ export function stepTicks(state, count, actions = [], autoplay = null, { include
     }
 
     if (anyStructural) {
-      structureDirty = true;
+      stepCache.markStructural();
     } else if (capBonusCrafted) {
-      cachedCaps = getResourceCaps(cur);
-      if (hasEnabledRecipes) {
-        cachedRecipeThresholds = buildRecipeThresholds(
-          cachedCaps,
-          cachedReserves,
-          cachedRecipeInputs,
-        );
-      }
+      stepCache.refreshCaps(cur);
     }
   }
 

@@ -47,6 +47,8 @@ import {
   LUXURY_RESOURCES,
   RECIPE_IDS,
   RESOURCE_ENTRIES,
+  RESOURCE_GATED_BUILDING_SET,
+  RESOURCE_GATED_EXPEDITION_SET,
   TECH_COST_ENTRIES,
   TECH_ENTRIES,
   TECH_IDS,
@@ -610,6 +612,21 @@ export function computeAutoplayActiveBuildingTargets(state, autoplay, derived = 
     return null;
   }
 
+  let anyOwned = false;
+  for (let i = 0; i < TOGGLEABLE_BUILDING_IDS.length; i += 1) {
+    if ((state.buildings?.[TOGGLEABLE_BUILDING_IDS[i]] ?? 0) > 0) {
+      anyOwned = true;
+      break;
+    }
+  }
+  if (!anyOwned) {
+    const emptyTargets = {};
+    for (let i = 0; i < TOGGLEABLE_BUILDING_IDS.length; i += 1) {
+      emptyTargets[TOGGLEABLE_BUILDING_IDS[i]] = 0;
+    }
+    return emptyTargets;
+  }
+
   const caps = derived?.caps ?? getResourceCaps(state);
   const multipliers = derived?.multipliers ?? getResourceMultipliers(state);
   const baseRatesSource = derived?.baseRates ?? getBaseResourceRates(state, { multipliers });
@@ -707,8 +724,25 @@ export function runAutoplayActiveBuildings(next, autoplay, events, derived = nul
   return changed;
 }
 
+function hasAnyActiveToggleableBuilding(state) {
+  for (let i = 0; i < TOGGLEABLE_BUILDING_IDS.length; i += 1) {
+    const id = TOGGLEABLE_BUILDING_IDS[i];
+    const owned = Math.max(0, state.buildings?.[id] ?? 0);
+    if (owned > 0 && (state.activeBuildings?.[id] ?? 0) > 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function hasStarvingActiveBuilding(state, derived = null) {
-  if (TOGGLEABLE_BUILDING_IDS.length === 0) return false;
+  if (
+    TOGGLEABLE_BUILDING_IDS.length === 0 ||
+    derived?.anyActiveToggleable === false ||
+    !hasAnyActiveToggleableBuilding(state)
+  ) {
+    return false;
+  }
 
   const caps = derived?.caps ?? getResourceCaps(state);
   const multipliers = derived?.multipliers ?? getResourceMultipliers(state);
@@ -748,7 +782,13 @@ export function hasStarvingActiveBuilding(state, derived = null) {
 }
 
 export function resolveStarvingBuildings(next, events, derived = null) {
-  if (TOGGLEABLE_BUILDING_IDS.length === 0) return false;
+  if (
+    TOGGLEABLE_BUILDING_IDS.length === 0 ||
+    derived?.anyActiveToggleable === false ||
+    !hasAnyActiveToggleableBuilding(next)
+  ) {
+    return false;
+  }
 
   const caps = derived?.caps ?? getResourceCaps(next);
   const multipliers = derived?.multipliers ?? getResourceMultipliers(next);
@@ -805,7 +845,7 @@ export function resolveStarvingBuildings(next, events, derived = null) {
 }
 
 export function hasImmediateAutoplayAction(state, autoplay, derived = null) {
-  if (hasStarvingActiveBuilding(state, derived)) {
+  if (derived?.anyActiveToggleable !== false && hasStarvingActiveBuilding(state, derived)) {
     return true;
   }
 
@@ -814,8 +854,9 @@ export function hasImmediateAutoplayAction(state, autoplay, derived = null) {
   }
 
   if (autoplay.technologies && typeof autoplay.technologies === 'object') {
-    for (let i = 0; i < TECH_IDS.length; i += 1) {
-      const techId = TECH_IDS[i];
+    const techList = derived?.pendingAutoTechs ?? TECH_IDS;
+    for (let i = 0; i < techList.length; i += 1) {
+      const techId = techList[i];
       if (autoplay.technologies[techId] === true && canResearchTech(state, techId)) {
         return true;
       }
@@ -823,8 +864,9 @@ export function hasImmediateAutoplayAction(state, autoplay, derived = null) {
   }
 
   if (autoplay.upgrades && typeof autoplay.upgrades === 'object') {
-    for (let i = 0; i < UPGRADE_IDS.length; i += 1) {
-      const upgradeId = UPGRADE_IDS[i];
+    const upgradeList = derived?.pendingAutoUpgrades ?? UPGRADE_IDS;
+    for (let i = 0; i < upgradeList.length; i += 1) {
+      const upgradeId = upgradeList[i];
       if (autoplay.upgrades[upgradeId] === true && canBuyUpgrade(state, upgradeId)) {
         return true;
       }
@@ -832,9 +874,15 @@ export function hasImmediateAutoplayAction(state, autoplay, derived = null) {
   }
 
   if (autoplay.buildings && typeof autoplay.buildings === 'object') {
-    for (let i = 0; i < BUILDING_IDS.length; i += 1) {
-      const buildingId = BUILDING_IDS[i];
-      if (autoplay.buildings[buildingId] !== true || !isBuildingUnlocked(state, buildingId)) {
+    const buildingList = derived?.enabledAutoBuildings ?? BUILDING_IDS;
+    const prefilteredBuildings = derived?.enabledAutoBuildings != null;
+    for (let i = 0; i < buildingList.length; i += 1) {
+      const buildingId = buildingList[i];
+      if (autoplay.buildings[buildingId] !== true) continue;
+      if (
+        (!prefilteredBuildings || RESOURCE_GATED_BUILDING_SET.has(buildingId)) &&
+        !isBuildingUnlocked(state, buildingId)
+      ) {
         continue;
       }
       const owned = state.buildings?.[buildingId] ?? 0;
@@ -849,23 +897,31 @@ export function hasImmediateAutoplayAction(state, autoplay, derived = null) {
     }
   }
 
-  if (derived?.jobsBalanced !== true && needsAutoplayJobRebalance(state, autoplay)) {
+  if (
+    derived?.hasAutoJobs !== false &&
+    derived?.jobsBalanced !== true &&
+    needsAutoplayJobRebalance(state, autoplay)
+  ) {
     return true;
   }
 
-  if (needsAutoplayActiveBuildingRebalance(state, autoplay, derived)) {
+  if (
+    derived?.hasAutoActiveBuildings !== false &&
+    needsAutoplayActiveBuildingRebalance(state, autoplay, derived)
+  ) {
     return true;
   }
 
   if (autoplay.recipes && typeof autoplay.recipes === 'object') {
+    const recipeList = derived?.enabledAutoRecipes ?? AUTOPLAY_RECIPE_IDS;
     const recipeCaps = derived?.caps ?? getResourceCaps(state);
     const recipeReserves = derived?.reserves ?? getAutoplayRecipeInputReserves(state, recipeCaps, derived);
     const craftMultiplier = derived?.craftMultiplier ?? getCraftMultiplier(state);
     const recipeInputs = derived?.recipeInputs ?? null;
     const recipeOutputs = derived?.recipeOutputs ?? null;
     const recipeThresholds = derived?.recipeThresholds ?? null;
-    for (let i = 0; i < AUTOPLAY_RECIPE_IDS.length; i += 1) {
-      const recipeId = AUTOPLAY_RECIPE_IDS[i];
+    for (let i = 0; i < recipeList.length; i += 1) {
+      const recipeId = recipeList[i];
       if (
         autoplay.recipes[recipeId] === true &&
         canAutoplayCraftRecipe(state, recipeId, {
@@ -884,12 +940,16 @@ export function hasImmediateAutoplayAction(state, autoplay, derived = null) {
   }
 
   if (autoplay.expeditions && typeof autoplay.expeditions === 'object') {
+    const expList = derived?.enabledAutoExpeditions ?? EXPEDITION_IDS;
+    const prefilteredExps = derived?.enabledAutoExpeditions != null;
     const expCaps = derived?.caps ?? getResourceCaps(state);
-    for (let i = 0; i < EXPEDITION_IDS.length; i += 1) {
-      const expeditionId = EXPEDITION_IDS[i];
+    for (let i = 0; i < expList.length; i += 1) {
+      const expeditionId = expList[i];
       if (
         autoplay.expeditions[expeditionId] === true &&
-        isExpeditionUnlocked(state, expeditionId) &&
+        (!prefilteredExps || RESOURCE_GATED_EXPEDITION_SET.has(expeditionId)
+          ? isExpeditionUnlocked(state, expeditionId)
+          : true) &&
         canAfford(state, EXPEDITIONS[expeditionId].cost) &&
         hasExpeditionOutputRoom(state, expeditionId, { caps: expCaps })
       ) {

@@ -32,6 +32,7 @@ import {
   BUILDING_IDS,
   BUILDING_PRODUCTION_ENTRIES,
   BUILDING_PROD_UPGRADES,
+  CAP_BONUS_RESOURCE_ID_SET,
   CAP_BONUS_RESOURCES,
   CRAFT_BONUS_BUILDINGS,
   EXPEDITION_YIELD_ENTRIES,
@@ -46,6 +47,7 @@ import {
   MORALE_BONUS_BUILDINGS,
   MORALE_PENALTY_BUILDINGS,
   MULTIPLIER_BUILDINGS,
+  RATE_AFFECTING_BUILDING_SET,
   RECIPE_INPUT_ENTRIES,
   RECIPE_INPUT_UPGRADES,
   RECIPE_OUTPUT_ENTRIES,
@@ -635,14 +637,13 @@ export function getActiveLuxuries(state) {
 }
 
 /**
- * Return a compact string key identifying which luxury resources are currently active.
+ * Return a compact bitmask identifying which luxury resources are currently active.
  */
 export function getActiveLuxuryMask(state) {
-  let mask = '';
+  let mask = 0;
   for (let i = 0; i < LUXURY_RESOURCES.length; i += 1) {
-    const id = LUXURY_RESOURCES[i].id;
-    if ((state.resources?.[id] ?? 0) > EPSILON) {
-      mask += `${id},`;
+    if ((state.resources?.[LUXURY_RESOURCES[i].id] ?? 0) > EPSILON) {
+      mask |= 1 << i;
     }
   }
   return mask;
@@ -942,12 +943,22 @@ export function applyConverterRates(rates, def, units, multipliers, prodMap = nu
  * Compute net per-second production rates for all defined resources.
  */
 export function getResourceRates(state, derived = null) {
+  let anyActive = false;
+  for (let i = 0; i < TOGGLEABLE_BUILDING_IDS.length; i += 1) {
+    const buildingId = TOGGLEABLE_BUILDING_IDS[i];
+    const owned = Math.max(0, state.buildings?.[buildingId] ?? 0);
+    if (owned > 0 && (state.activeBuildings?.[buildingId] ?? 0) > 0) {
+      anyActive = true;
+      break;
+    }
+  }
+  if (!anyActive) {
+    return derived?.baseRates ?? getBaseResourceRates(state, derived);
+  }
+
   const rates = derived?.baseRates
     ? { ...derived.baseRates }
     : getBaseResourceRates(state, derived);
-  if (TOGGLEABLE_BUILDING_IDS.length === 0) {
-    return rates;
-  }
 
   const caps = derived?.caps ?? getResourceCaps(state);
   const multipliers = derived?.multipliers ?? getResourceMultipliers(state);
@@ -1093,29 +1104,25 @@ export function getBuildingMaxCount(state, buildingId, derived = null) {
 
   const owned = state.buildings?.[buildingId] ?? 0;
   const storageMult = getBuildingStorageMultiplier(state, buildingId);
-  const baseCapsWithoutSelf = {};
+  const boundedEntries = [];
   for (let i = 0; i < baseEntries.length; i += 1) {
-    const resourceId = baseEntries[i][0];
+    const [resourceId, baseAmount] = baseEntries[i];
     const currentCap = currentCaps[resourceId];
-    if (!Number.isFinite(currentCap)) {
-      baseCapsWithoutSelf[resourceId] = Infinity;
-    } else {
-      const selfBonus = (building.storageBonus?.[resourceId] ?? 0) * storageMult;
-      baseCapsWithoutSelf[resourceId] = Math.max(0, roundResource(currentCap - owned * selfBonus));
-    }
+    if (!Number.isFinite(currentCap)) continue;
+    const selfBonus = (building.storageBonus?.[resourceId] ?? 0) * storageMult;
+    const baseCapWithoutSelf = Math.max(0, roundResource(currentCap - owned * selfBonus));
+    const costMult = getBuildingCostMultiplier(state, buildingId, resourceId);
+    boundedEntries.push([baseAmount, costMult, baseCapWithoutSelf, selfBonus]);
   }
 
   for (let count = 0; ; count += 1) {
-    const cost = getBuildingCost(buildingId, count, state);
-    for (const resourceId in cost) {
-      const required = cost[resourceId];
-      const baseCap = baseCapsWithoutSelf[resourceId];
-      if (Number.isFinite(baseCap)) {
-        const selfBonus = (building.storageBonus?.[resourceId] ?? 0) * storageMult;
-        const capAtCount = Math.max(0, roundResource(baseCap + count * selfBonus));
-        if (required > capAtCount + EPSILON) {
-          return count;
-        }
+    const multiplier = Math.pow(building.costRatio, count);
+    for (let i = 0; i < boundedEntries.length; i += 1) {
+      const [baseAmount, costMult, baseCapWithoutSelf, selfBonus] = boundedEntries[i];
+      const required = Math.ceil(baseAmount * multiplier * costMult);
+      const capAtCount = Math.max(0, roundResource(baseCapWithoutSelf + count * selfBonus));
+      if (required > capAtCount + EPSILON) {
+        return count;
       }
     }
     if (building.costRatio <= 1) {
@@ -1143,15 +1150,50 @@ export function getTimeToMaxBuilding(state, buildingId, derived = null) {
   }
 
   const initialOwned = state.buildings?.[buildingId] ?? 0;
+  if (initialOwned >= maxCount) {
+    return { status: 'maxed', seconds: 0, maxCount };
+  }
+
   const simState = cloneState(state);
+  const baseEntries = BUILDING_BASE_COST_ENTRIES[buildingId];
+  const capsImmutable =
+    !(building.storageBonus && Object.keys(building.storageBonus).length > 0) &&
+    !baseEntries.some(([resId]) => CAP_BONUS_RESOURCE_ID_SET.has(resId));
+  const ratesStaticForBuilding = !RATE_AFFECTING_BUILDING_SET.has(buildingId);
+  let anyActiveToggleable = false;
+  for (let i = 0; i < TOGGLEABLE_BUILDING_IDS.length; i += 1) {
+    const id = TOGGLEABLE_BUILDING_IDS[i];
+    const ownedToggle = Math.max(0, simState.buildings?.[id] ?? 0);
+    if (ownedToggle > 0 && (simState.activeBuildings?.[id] ?? 0) > 0) {
+      anyActiveToggleable = true;
+      break;
+    }
+  }
+
+  let simCaps = null;
+  let simRates = null;
+  let simLuxuryMask = getActiveLuxuryMask(simState);
   let totalSeconds = 0;
 
   while ((simState.buildings[buildingId] ?? 0) < maxCount) {
     const owned = simState.buildings[buildingId] ?? 0;
     const cost = getBuildingCost(buildingId, owned, simState);
-    const isInitial = totalSeconds === 0 && owned === initialOwned;
-    const simCaps = isInitial && derived?.caps ? derived.caps : getResourceCaps(simState);
-    const simRates = isInitial && derived?.rates ? derived.rates : getResourceRates(simState);
+    const isFirstIteration = totalSeconds === 0 && owned === initialOwned;
+
+    if (isFirstIteration) {
+      simCaps = derived?.caps ?? getResourceCaps(simState);
+      simRates = derived?.rates ?? getResourceRates(simState, { caps: simCaps });
+    } else {
+      if (!capsImmutable) {
+        simCaps = getResourceCaps(simState);
+      }
+      const nextLuxuryMask = getActiveLuxuryMask(simState);
+      if (!ratesStaticForBuilding || anyActiveToggleable || nextLuxuryMask !== simLuxuryMask) {
+        simLuxuryMask = nextLuxuryMask;
+        simRates = getResourceRates(simState, { caps: simCaps });
+      }
+    }
+
     const afford = getTimeToAfford(simState, cost, { caps: simCaps, rates: simRates });
 
     if (afford.status === 'capped') {

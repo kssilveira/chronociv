@@ -1703,7 +1703,7 @@ export function mountUI(
     const idleSettlers = activeDerived?.idleSettlers ?? getIdleSettlers(state);
     const rates =
       activeDerived?.rates ?? getResourceRates(state, { morale, multipliers, population });
-    const frameDerived = { caps, rates };
+    const frameDerived = { caps, rates, multipliers };
     const activeLuxuries = getActiveLuxuries(state);
     const buildingMoraleBonus = getBuildingMoraleBonus(state);
     const craftMultiplier = getCraftMultiplier(state);

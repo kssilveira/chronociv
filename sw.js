@@ -1,5 +1,5 @@
 const CACHE_PREFIX = 'chronociv-';
-const CACHE_VERSION = 'v2';
+const CACHE_VERSION = 'v3';
 const CACHE_NAME = `${CACHE_PREFIX}${CACHE_VERSION}`;
 
 const PRECACHE_ASSETS = [
@@ -21,6 +21,7 @@ const PRECACHE_ASSETS = [
   './src/engine/math.js',
   './src/engine/registries.js',
   './src/engine/simulation.js',
+  './src/engine/step-cache.js',
   './src/runtime/loop.js',
   './src/runtime/manager.js',
   './src/runtime/storage.js',

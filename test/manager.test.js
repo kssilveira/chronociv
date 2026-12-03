@@ -480,3 +480,91 @@ test('stepTicks matches repeated tick() bit-for-bit on late-game state with all 
   assert.deepEqual(batched.state, refState);
   assert.deepEqual(batched.events, refEvents);
 });
+
+test('stepTicks does not mutate input state and matches tick() across same-tick unlocks and resource-gated buildings', () => {
+  const base = createInitialState();
+  const start = {
+    ...base,
+    resources: {
+      ...base.resources,
+      food: 200,
+      wood: 150,
+      science: 150,
+      whiteStags: 1.9,
+      stamina: 0,
+    },
+    buildings: {
+      ...base.buildings,
+      gardenPlot: 4,
+      hut: 2,
+      library: 1,
+      barn: 0,
+      pasture: 0,
+      stagPasture: 0,
+    },
+    jobs: {
+      woodcutter: 2,
+      scholar: 1,
+      farmer: 1,
+      hunter: 0,
+      miner: 0,
+    },
+    technologies: {
+      ...base.technologies,
+      agriculture: false,
+      archery: true,
+      animalHusbandry: true,
+    },
+  };
+  const autoplay = {
+    ...createDefaultAutoplay(false),
+    buildings: { barn: true, stagPasture: true },
+    jobs: { woodcutter: true, scholar: true, farmer: true, hunter: true },
+    technologies: { agriculture: true },
+    recipes: { refineFood: true },
+    expeditions: { sendHunters: true },
+  };
+
+  // Manual count=1 and count=25 non-mutation checks
+  const manualSnapshot = structuredClone(start);
+  const manual1 = stepTicks(start, 1, [{ type: 'ASSIGN_JOB', jobId: 'woodcutter', delta: -1 }], null);
+  assert.deepEqual(start, manualSnapshot);
+  assert.deepEqual(
+    manual1.state,
+    tick(start, [{ type: 'ASSIGN_JOB', jobId: 'woodcutter', delta: -1 }], null).state,
+  );
+  const manual25 = stepTicks(start, 25, [], null);
+  assert.deepEqual(start, manualSnapshot);
+  let refManual = start;
+  for (let i = 0; i < 25; i += 1) {
+    refManual = tick(refManual, [], null).state;
+  }
+  assert.deepEqual(manual25.state, refManual);
+
+  // Autoplay count=1 non-mutation check
+  const auto1 = stepTicks(start, 1, [], autoplay);
+  assert.deepEqual(start, manualSnapshot);
+  assert.deepEqual(auto1.state, tick(start, [], autoplay).state);
+
+  // Autoplay count=600 across same-tick agriculture -> barn unlock and stagPasture resource-gated unlock
+  const stagStart = {
+    ...start,
+    resources: { ...start.resources, whiteStags: 1.95, stamina: 95 },
+  };
+  const stagSnapshot = structuredClone(stagStart);
+  let refState = stagStart;
+  const refEvents = [];
+  for (let i = 0; i < 600; i += 1) {
+    const res = tick(refState, [], autoplay);
+    refState = res.state;
+    refEvents.push(...res.events);
+  }
+
+  const batched = stepTicks(stagStart, 600, [], autoplay);
+  assert.deepEqual(stagStart, stagSnapshot);
+  assert.deepEqual(batched.state, refState);
+  assert.deepEqual(batched.events, refEvents);
+  assert.equal(batched.state.technologies.agriculture, true);
+  assert.ok(batched.state.buildings.barn >= 1);
+  assert.ok(batched.state.buildings.stagPasture >= 1);
+});

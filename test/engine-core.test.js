@@ -830,3 +830,80 @@ test('Ironwood Huts halves Hut Wood cost, increases Hut maxCount, and preserves 
   );
   assert.ok(tAffordAfter.seconds < tAffordBefore.seconds);
 });
+
+test('getBuildingMaxCount and getTimeToMaxBuilding stay consistent across storage, rate-affecting, non-rate, and maxed buildings', () => {
+  const base = createInitialState();
+  const state = {
+    ...base,
+    resources: {
+      ...base.resources,
+      food: 400,
+      wood: 200,
+      minerals: 250,
+      iron: 50,
+      science: 800,
+      furs: 0.4, // decays to 0 during longer waits
+      ivory: 0.2,
+    },
+    buildings: {
+      ...base.buildings,
+      gardenPlot: 4,
+      hut: 3,
+      library: 5,
+      barn: 2,
+      workshop: 1,
+      pasture: 1,
+      mine: 2,
+      smelter: 1,
+      academy: 1,
+      warehouse: 1,
+    },
+    activeBuildings: {
+      smelter: 1,
+    },
+    jobs: {
+      woodcutter: 2,
+      scholar: 1,
+      farmer: 1,
+      hunter: 0,
+      miner: 2,
+    },
+    technologies: {
+      ...base.technologies,
+      agriculture: true,
+      animalHusbandry: true,
+      mining: true,
+      metalWorking: true,
+      mathematics: true,
+      construction: true,
+    },
+  };
+
+  const caps = getResourceCaps(state);
+  const rates = getResourceRates(state, { caps });
+  const derived = { caps, rates };
+
+  for (const buildingId of ['academy', 'barn', 'gardenPlot', 'hut', 'pasture', 'warehouse', 'workshop']) {
+    const maxUncached = getBuildingMaxCount(state, buildingId);
+    const maxCached = getBuildingMaxCount(state, buildingId, derived);
+    assert.equal(maxCached, maxUncached, `${buildingId} maxCount mismatch`);
+
+    const etaUncached = getTimeToMaxBuilding(state, buildingId);
+    const etaCached = getTimeToMaxBuilding(state, buildingId, derived);
+    assert.deepEqual(etaCached, etaUncached, `${buildingId} getTimeToMaxBuilding mismatch`);
+  }
+
+  // Already-maxed building short-circuits cleanly without error or mutation
+  const hutMax = getBuildingMaxCount(state, 'hut');
+  const maxedState = {
+    ...state,
+    buildings: { ...state.buildings, hut: hutMax },
+  };
+  const maxedBefore = structuredClone(maxedState);
+  assert.deepEqual(getTimeToMaxBuilding(maxedState, 'hut'), {
+    status: 'maxed',
+    seconds: 0,
+    maxCount: hutMax,
+  });
+  assert.deepEqual(maxedState, maxedBefore);
+});
