@@ -8,6 +8,7 @@ import {
   MIN_MANUAL_CONSECRATE_FAITH,
   POLITIES,
   RECIPES,
+  SPACE_MISSIONS,
   TECHNOLOGIES,
   TICKS_PER_SECOND,
   UPGRADES,
@@ -41,26 +42,37 @@ import {
   canDiscoverPolity,
   canHoldFestival,
   canLaunchExpedition,
+  canLaunchSpaceMission,
   canResearchTech,
   cloneState,
   getActiveLuxuryMask,
+  getBaseResourceRates,
   getBuildingCost,
+  getBuildingMoraleBonus,
   getBuildingProductionPerSecond,
   getCraftMultiplier,
   getDevotionConversionMultiplier,
   getDevotionTier,
+  getDoctrineMoraleBonus,
   getEmbassyCost,
   getEnergyContext,
   getExpeditionYields,
+  getFoodUpkeepReduction,
   getIdleSettlers,
+  getJobMultipliers,
+  getLuxuryUpkeepReduction,
   getMaxCraftCount,
   getMaxTradeCount,
+  getMoralePenaltyReduction,
   getPolityTradeYields,
+  getPopulation,
   getRecipeInputs,
   getRecipeOutputs,
   getResourceCaps,
   getResourceMultipliers,
   getResourceRates,
+  getSeasonalFoodContext,
+  getSpaceMissionCost,
   getTechCost,
   hasBuildingOutputRoom,
   isBuildingAtCapacity,
@@ -69,9 +81,11 @@ import {
   isDoctrineUnlocked,
   isExpeditionUnlocked,
   isFaithUnlocked,
+  isFestivalActive,
   isJobUnlocked,
   isPolityDiscovered,
   isPolityUnlocked,
+  isSpaceMissionUnlocked,
   isTechUnlocked,
   isUpgradeUnlocked,
 } from './derived.js';
@@ -80,17 +94,23 @@ import {
   AUTOPLAY_POLITY_IDS,
   AUTOPLAY_RECIPE_IDS,
   BUILDING_IDS,
+  BUILDING_MAX_REQUIRED_COUNT,
+  CAP_AFFECTING_BUILDING_SET,
   CAP_BONUS_RECIPE_IDS,
   DOCTRINE_ENTRIES,
   DOCTRINE_IDS,
+  ENERGY_OR_GLOBAL_TOGGLEABLE_SET,
   EXPEDITION_IDS,
   POLITY_IDS,
+  RECIPE_IDS,
   RESOURCE_GATED_BUILDING_SET,
   RESOURCE_GATED_DOCTRINE_SET,
   RESOURCE_GATED_EXPEDITION_SET,
   RESOURCE_GATED_POLITY_SET,
+  RESOURCE_GATED_SPACE_MISSION_SET,
   RESOURCE_GATED_TECH_SET,
   RESOURCE_GATED_UPGRADE_SET,
+  SPACE_MISSION_IDS,
   TECH_IDS,
   TOGGLEABLE_BUILDING_IDS,
   UPGRADE_IDS,
@@ -245,6 +265,32 @@ function tryResearchTech(next, techId, source, events) {
   events.push({
     type: 'TECH_RESEARCHED',
     techId: tech.id,
+    cost,
+    source,
+  });
+  return true;
+}
+
+function tryLaunchSpaceMission(next, missionId, source, events) {
+  const mission = SPACE_MISSIONS[missionId];
+  if (!mission || !canLaunchSpaceMission(next, mission.id)) return false;
+
+  const cost = getSpaceMissionCost(next, mission.id);
+  for (const resourceId in cost) {
+    const currentAmount = next.resources[resourceId] ?? 0;
+    next.resources[resourceId] = roundResource(Math.max(0, currentAmount - cost[resourceId]));
+  }
+
+  next.space = {
+    ...(next.space ?? {}),
+    missions: {
+      ...(next.space?.missions ?? {}),
+      [mission.id]: true,
+    },
+  };
+  events.push({
+    type: 'SPACE_MISSION_COMPLETED',
+    missionId: mission.id,
     cost,
     source,
   });
@@ -563,6 +609,11 @@ export function runTick(
   const next = mutate ? state : cloneState(state);
   const events = [];
   let structureChanged = actions.length > 0;
+  let upgradesOrDoctrinesChanged = actions.length > 0;
+  let anyCapsChanged = actions.length > 0;
+  let anyUnlockOrZeroBuildingChanged = actions.length > 0;
+  let anyPolityYieldChanged = actions.length > 0;
+  let spaceportBought = actions.length > 0;
   let ratesDirty = actions.length > 0;
   let resourcesChanged = actions.length > 0;
   const initialLuxuryMask = initialDerived ? getActiveLuxuryMask(next) : null;
@@ -599,6 +650,8 @@ export function runTick(
       tryBuildEmbassy(next, action.polityId, 'player', events);
     } else if (action.type === 'TRADE_POLITY') {
       tryTradePolity(next, action.polityId, 'player', events, action.count ?? 1);
+    } else if (action.type === 'LAUNCH_SPACE_MISSION') {
+      tryLaunchSpaceMission(next, action.missionId, 'player', events);
     }
   }
 
@@ -613,6 +666,8 @@ export function runTick(
         tryResearchTech(next, techId, 'autoplay', events)
       ) {
         structureChanged = true;
+        anyUnlockOrZeroBuildingChanged = true;
+        anyPolityYieldChanged = true;
         ratesDirty = true;
         resourcesChanged = true;
         if (usePrefiltered) {
@@ -620,6 +675,39 @@ export function runTick(
             const extraTechId = TECH_IDS[j];
             if (autoplay.technologies[extraTechId] === true) {
               tryResearchTech(next, extraTechId, 'autoplay', events);
+            }
+          }
+          break;
+        }
+      }
+    }
+  }
+
+  if (autoplay?.spaceMissions && typeof autoplay.spaceMissions === 'object') {
+    const usePrefiltered = !structureChanged && initialDerived?.pendingAutoSpaceMissions != null;
+    const missionList = usePrefiltered ? initialDerived.pendingAutoSpaceMissions : SPACE_MISSION_IDS;
+    for (let i = 0; i < missionList.length; i += 1) {
+      const missionId = missionList[i];
+      if (
+        autoplay.spaceMissions[missionId] === true &&
+        (!usePrefiltered ||
+          !RESOURCE_GATED_SPACE_MISSION_SET.has(missionId) ||
+          isSpaceMissionUnlocked(next, missionId)) &&
+        tryLaunchSpaceMission(next, missionId, 'autoplay', events)
+      ) {
+        structureChanged = true;
+        anyUnlockOrZeroBuildingChanged = true;
+        ratesDirty = true;
+        resourcesChanged = true;
+        if (usePrefiltered) {
+          for (
+            let j = SPACE_MISSION_IDS.indexOf(missionId) + 1;
+            j < SPACE_MISSION_IDS.length;
+            j += 1
+          ) {
+            const extraMissionId = SPACE_MISSION_IDS[j];
+            if (autoplay.spaceMissions[extraMissionId] === true) {
+              tryLaunchSpaceMission(next, extraMissionId, 'autoplay', events);
             }
           }
           break;
@@ -641,6 +729,10 @@ export function runTick(
         tryBuyUpgrade(next, upgradeId, 'autoplay', events)
       ) {
         structureChanged = true;
+        upgradesOrDoctrinesChanged = true;
+        anyCapsChanged = true;
+        anyUnlockOrZeroBuildingChanged = true;
+        anyPolityYieldChanged = true;
         ratesDirty = true;
         resourcesChanged = true;
         if (usePrefiltered) {
@@ -669,6 +761,9 @@ export function runTick(
         tryAdoptDoctrine(next, doctrineId, 'autoplay', events)
       ) {
         structureChanged = true;
+        upgradesOrDoctrinesChanged = true;
+        anyCapsChanged = true;
+        anyUnlockOrZeroBuildingChanged = true;
         ratesDirty = true;
         resourcesChanged = true;
         if (usePrefiltered) {
@@ -697,6 +792,7 @@ export function runTick(
         tryDiscoverPolity(next, polityId, 'autoplay', events)
       ) {
         structureChanged = true;
+        anyUnlockOrZeroBuildingChanged = true;
         ratesDirty = true;
         resourcesChanged = true;
         if (usePrefiltered) {
@@ -711,6 +807,39 @@ export function runTick(
       }
     }
   }
+
+  let postBuildingCosts = null;
+  let postEmbassyCosts = null;
+  let postBuildingCostEntries = null;
+  let postEmbassyCostEntries = null;
+  const notePurchasedBuilding = (bId, prevOwned) => {
+    if (CAP_AFFECTING_BUILDING_SET.has(bId)) anyCapsChanged = true;
+    if (bId === 'tradeShip') anyPolityYieldChanged = true;
+    if (bId === 'spaceport') spaceportBought = true;
+    if (prevOwned <= 0 || prevOwned < (BUILDING_MAX_REQUIRED_COUNT[bId] ?? 0)) {
+      anyUnlockOrZeroBuildingChanged = true;
+    }
+    if (upgradesOrDoctrinesChanged || !initialDerived?.buildingCosts) return;
+    if (!postBuildingCosts) {
+      postBuildingCosts = { ...initialDerived.buildingCosts };
+      postBuildingCostEntries = initialDerived.buildingCostEntries
+        ? { ...initialDerived.buildingCostEntries }
+        : null;
+    }
+    const nextCost = getBuildingCost(bId, next.buildings[bId] ?? 0, next);
+    postBuildingCosts[bId] = nextCost;
+    if (postBuildingCostEntries) postBuildingCostEntries[bId] = Object.entries(nextCost);
+    if (bId === 'spaceport') {
+      for (let k = 0; k < BUILDING_IDS.length; k += 1) {
+        const spaceId = BUILDING_IDS[k];
+        if (BUILDINGS[spaceId].domain === 'space' && BUILDINGS[spaceId].zone !== 'ground') {
+          const sCost = getBuildingCost(spaceId, next.buildings[spaceId] ?? 0, next);
+          postBuildingCosts[spaceId] = sCost;
+          if (postBuildingCostEntries) postBuildingCostEntries[spaceId] = Object.entries(sCost);
+        }
+      }
+    }
+  };
 
   if (autoplay?.buildings && typeof autoplay.buildings === 'object') {
     const usePrefiltered = !structureChanged && initialDerived?.enabledAutoBuildings != null;
@@ -735,8 +864,8 @@ export function runTick(
         ? canAffordEntries(next, costEntries)
         : canAfford(
             next,
-            !structureChanged && initialDerived?.buildingCosts
-              ? initialDerived.buildingCosts[buildingId]
+            !upgradesOrDoctrinesChanged && (postBuildingCosts || initialDerived?.buildingCosts)
+              ? (postBuildingCosts ?? initialDerived.buildingCosts)[buildingId]
               : getBuildingCost(buildingId, owned, next),
           );
       if (
@@ -748,24 +877,56 @@ export function runTick(
         structureChanged = true;
         ratesDirty = true;
         resourcesChanged = true;
+        notePurchasedBuilding(buildingId, owned);
         if (usePrefiltered) {
-          for (let j = BUILDING_IDS.indexOf(buildingId) + 1; j < BUILDING_IDS.length; j += 1) {
-            const extraId = BUILDING_IDS[j];
-            if (
-              autoplay.buildings[extraId] !== true ||
-              isBuildingAtCapacity(next, extraId) ||
-              !isBuildingUnlocked(next, extraId)
-            ) {
-              continue;
+          let fallbackStartIdx = BUILDING_IDS.indexOf(buildingId) + 1;
+          if (!anyUnlockOrZeroBuildingChanged && !anyCapsChanged && !spaceportBought) {
+            for (let j = i + 1; j < buildingList.length; j += 1) {
+              const extraId = buildingList[j];
+              if (
+                autoplay.buildings[extraId] !== true ||
+                (RESOURCE_GATED_BUILDING_SET.has(extraId) && !isBuildingUnlocked(next, extraId))
+              ) {
+                continue;
+              }
+              const extraOwned = next.buildings[extraId] ?? 0;
+              const extraCost =
+                postBuildingCosts?.[extraId] ?? getBuildingCost(extraId, extraOwned, next);
+              if (
+                canAfford(next, extraCost) &&
+                !wouldBuildingMakeRateNegative(next, extraId, autoplay, null) &&
+                !wouldBuildingCauseBrownout(next, extraId, autoplay, null) &&
+                tryBuyBuilding(next, extraId, 'autoplay', events)
+              ) {
+                notePurchasedBuilding(extraId, extraOwned);
+                if (anyUnlockOrZeroBuildingChanged || anyCapsChanged || spaceportBought) {
+                  fallbackStartIdx = BUILDING_IDS.indexOf(extraId) + 1;
+                  break;
+                }
+              }
             }
-            const extraOwned = next.buildings[extraId] ?? 0;
-            const extraCost = getBuildingCost(extraId, extraOwned, next);
-            if (
-              canAfford(next, extraCost) &&
-              !wouldBuildingMakeRateNegative(next, extraId, autoplay, null) &&
-              !wouldBuildingCauseBrownout(next, extraId, autoplay, null)
-            ) {
-              tryBuyBuilding(next, extraId, 'autoplay', events);
+          }
+          if (anyUnlockOrZeroBuildingChanged || anyCapsChanged || spaceportBought) {
+            for (let j = fallbackStartIdx; j < BUILDING_IDS.length; j += 1) {
+              const extraId = BUILDING_IDS[j];
+              if (
+                autoplay.buildings[extraId] !== true ||
+                isBuildingAtCapacity(next, extraId) ||
+                !isBuildingUnlocked(next, extraId)
+              ) {
+                continue;
+              }
+              const extraOwned = next.buildings[extraId] ?? 0;
+              const extraCost =
+                postBuildingCosts?.[extraId] ?? getBuildingCost(extraId, extraOwned, next);
+              if (
+                canAfford(next, extraCost) &&
+                !wouldBuildingMakeRateNegative(next, extraId, autoplay, null) &&
+                !wouldBuildingCauseBrownout(next, extraId, autoplay, null) &&
+                tryBuyBuilding(next, extraId, 'autoplay', events)
+              ) {
+                notePurchasedBuilding(extraId, extraOwned);
+              }
             }
           }
           break;
@@ -794,19 +955,35 @@ export function runTick(
         ? canAffordEntries(next, embassyCostEntries)
         : canAfford(
             next,
-            !structureChanged && initialDerived?.embassyCosts
-              ? initialDerived.embassyCosts[polityId]
+            !upgradesOrDoctrinesChanged && (postEmbassyCosts || initialDerived?.embassyCosts)
+              ? (postEmbassyCosts ?? initialDerived.embassyCosts)[polityId]
               : getEmbassyCost(polityId, embassies),
           );
       if (affordable && tryBuildEmbassy(next, polityId, 'autoplay', events)) {
         structureChanged = true;
+        anyPolityYieldChanged = true;
         ratesDirty = true;
         resourcesChanged = true;
+        if (!upgradesOrDoctrinesChanged && initialDerived?.embassyCosts) {
+          postEmbassyCosts ??= { ...initialDerived.embassyCosts };
+          postEmbassyCostEntries ??= initialDerived.embassyCostEntries
+            ? { ...initialDerived.embassyCostEntries }
+            : null;
+          const nextEmbCost = getEmbassyCost(polityId, next.diplomacy.polities[polityId].embassies);
+          postEmbassyCosts[polityId] = nextEmbCost;
+          if (postEmbassyCostEntries) postEmbassyCostEntries[polityId] = Object.entries(nextEmbCost);
+        }
         if (usePrefiltered) {
           for (let j = POLITY_IDS.indexOf(polityId) + 1; j < POLITY_IDS.length; j += 1) {
             const extraId = POLITY_IDS[j];
-            if (autoplay.embassies[extraId] === true) {
-              tryBuildEmbassy(next, extraId, 'autoplay', events);
+            if (
+              autoplay.embassies[extraId] === true &&
+              tryBuildEmbassy(next, extraId, 'autoplay', events) &&
+              postEmbassyCosts
+            ) {
+              const extraEmbCost = getEmbassyCost(extraId, next.diplomacy.polities[extraId].embassies);
+              postEmbassyCosts[extraId] = extraEmbCost;
+              if (postEmbassyCostEntries) postEmbassyCostEntries[extraId] = Object.entries(extraEmbCost);
             }
           }
           break;
@@ -826,16 +1003,102 @@ export function runTick(
     resourcesChanged = true;
   }
 
+  let capsDirty = anyCapsChanged;
+  let cachedCaps = !capsDirty && initialDerived ? initialDerived.caps : null;
+  const getCurrentCaps = () => {
+    if (capsDirty || !cachedCaps) {
+      cachedCaps = getResourceCaps(next);
+      capsDirty = false;
+    }
+    return cachedCaps;
+  };
+
+  let tickCaps = null;
+  let tickEnergy = null;
+  let tickMultipliers = null;
+  let tickBuildingProd = null;
+  let tickBaseRates = null;
+  let tickBaseRatesLuxuryMask = null;
+  let tickJobMultipliers = null;
+  let tickPopulation = null;
+  let tickDoctrineMoraleBonus = null;
+  let tickBuildingMoraleBonus = null;
+  let tickMoralePenaltyReduction = null;
+  let tickFoodUpkeepReduction = null;
+  let tickLuxuryUpkeepReduction = null;
+  let tickSeasonalFoodMultiplier = null;
+  let tickFestivalActive = null;
+
+  if (structureChanged || ratesDirty) {
+    tickCaps = getCurrentCaps();
+    tickEnergy = getEnergyContext(next);
+    tickMultipliers = getResourceMultipliers(next, { energy: tickEnergy });
+    tickPopulation = getPopulation(next);
+    tickJobMultipliers =
+      !upgradesOrDoctrinesChanged && initialDerived?.jobMultipliers
+        ? initialDerived.jobMultipliers
+        : getJobMultipliers(next);
+    tickBuildingProd =
+      !upgradesOrDoctrinesChanged && initialDerived?.buildingProd
+        ? initialDerived.buildingProd
+        : null;
+    tickDoctrineMoraleBonus =
+      !upgradesOrDoctrinesChanged && initialDerived
+        ? initialDerived.doctrineMoraleBonus
+        : getDoctrineMoraleBonus(next);
+    tickSeasonalFoodMultiplier = getSeasonalFoodContext(next).foodMultiplier;
+    tickBuildingMoraleBonus = getBuildingMoraleBonus(next);
+    tickMoralePenaltyReduction = getMoralePenaltyReduction(next);
+    tickFoodUpkeepReduction = getFoodUpkeepReduction(next);
+    tickLuxuryUpkeepReduction = getLuxuryUpkeepReduction(next);
+    tickFestivalActive = isFestivalActive(next);
+  }
+
   if (
     autoplay?.jobs &&
     typeof autoplay.jobs === 'object' &&
     (structureChanged ||
       (initialDerived?.hasAutoJobs !== false && initialDerived?.jobsBalanced !== true))
   ) {
-    const jobDerived = !structureChanged && !ratesDirty ? initialDerived : null;
+    const jobDerived =
+      !structureChanged && !ratesDirty
+        ? initialDerived
+        : {
+            caps: tickCaps,
+            energy: tickEnergy,
+            multipliers: tickMultipliers,
+            buildingProd: tickBuildingProd,
+            jobMultipliers: tickJobMultipliers,
+            population: tickPopulation,
+            doctrineMoraleBonus: tickDoctrineMoraleBonus,
+            buildingMoraleBonus: tickBuildingMoraleBonus,
+            moralePenaltyReduction: tickMoralePenaltyReduction,
+            foodUpkeepReduction: tickFoodUpkeepReduction,
+            luxuryUpkeepReduction: tickLuxuryUpkeepReduction,
+            seasonalFoodMultiplier: tickSeasonalFoodMultiplier,
+            festivalActive: tickFestivalActive,
+          };
     if (runAutoplayJobs(next, autoplay, events, jobDerived)) {
       ratesDirty = true;
     }
+  }
+
+  if (structureChanged || ratesDirty) {
+    tickBaseRates = getBaseResourceRates(next, {
+      energy: tickEnergy,
+      multipliers: tickMultipliers,
+      buildingProd: tickBuildingProd,
+      jobMultipliers: tickJobMultipliers,
+      population: tickPopulation,
+      doctrineMoraleBonus: tickDoctrineMoraleBonus,
+      buildingMoraleBonus: tickBuildingMoraleBonus,
+      moralePenaltyReduction: tickMoralePenaltyReduction,
+      foodUpkeepReduction: tickFoodUpkeepReduction,
+      luxuryUpkeepReduction: tickLuxuryUpkeepReduction,
+      seasonalFoodMultiplier: tickSeasonalFoodMultiplier,
+      festivalActive: tickFestivalActive,
+    });
+    tickBaseRatesLuxuryMask = getActiveLuxuryMask(next);
   }
 
   if (
@@ -846,21 +1109,30 @@ export function runTick(
       (initialDerived?.hasAutoActiveBuildings !== false &&
         initialDerived?.activeBuildingsBalanced !== true))
   ) {
-    const activeDerived = !structureChanged && !ratesDirty ? initialDerived : null;
+    const activeDerived =
+      !structureChanged && !ratesDirty
+        ? initialDerived
+        : {
+            caps: tickCaps,
+            energy: tickEnergy,
+            multipliers: tickMultipliers,
+            buildingProd: tickBuildingProd,
+            baseRates: tickBaseRates,
+          };
+    const preActiveEventsLen = events.length;
     if (runAutoplayActiveBuildings(next, autoplay, events, activeDerived)) {
       ratesDirty = true;
+      for (let i = preActiveEventsLen; i < events.length; i += 1) {
+        if (ENERGY_OR_GLOBAL_TOGGLEABLE_SET.has(events[i].buildingId)) {
+          tickEnergy = null;
+          tickMultipliers = null;
+          tickBaseRates = null;
+          break;
+        }
+      }
     }
   }
 
-  let capsDirty = structureChanged;
-  let cachedCaps = !capsDirty && initialDerived ? initialDerived.caps : null;
-  const getCurrentCaps = () => {
-    if (capsDirty || !cachedCaps) {
-      cachedCaps = getResourceCaps(next);
-      capsDirty = false;
-    }
-    return cachedCaps;
-  };
   const reusableMultipliers =
     !structureChanged && initialDerived ? initialDerived.multipliers : null;
 
@@ -908,18 +1180,48 @@ export function runTick(
 
   if (tradeList.length > 0 || recipeList.length > 0 || hasReserveSafeAutoExpedition) {
     const flowCaps = getCurrentCaps();
+    const activeBuildingCosts = !upgradesOrDoctrinesChanged
+      ? (postBuildingCosts ?? initialDerived?.buildingCosts ?? null)
+      : null;
+    const activeBuildingCostEntries = !upgradesOrDoctrinesChanged
+      ? (postBuildingCostEntries ?? initialDerived?.buildingCostEntries ?? null)
+      : null;
+    const activeEmbassyCosts = !upgradesOrDoctrinesChanged
+      ? (postEmbassyCosts ?? initialDerived?.embassyCosts ?? null)
+      : null;
+    const activeEmbassyCostEntries = !upgradesOrDoctrinesChanged
+      ? (postEmbassyCostEntries ?? initialDerived?.embassyCostEntries ?? null)
+      : null;
+    const activeUnlockedBuildings =
+      !anyUnlockOrZeroBuildingChanged && initialDerived?.unlockedBuildings
+        ? initialDerived.unlockedBuildings
+        : null;
+    const canReuseUnlockReserves =
+      !anyUnlockOrZeroBuildingChanged && !anyCapsChanged && !spaceportBought && initialDerived;
     const unlockReserves =
-      !structureChanged && initialDerived?.unlockReserves
+      canReuseUnlockReserves && initialDerived.unlockReserves
         ? initialDerived.unlockReserves
-        : getAutoplayUnlockReserves(next, flowCaps);
+        : getAutoplayUnlockReserves(next, flowCaps, {
+            buildingCosts: activeBuildingCosts,
+            unlockedBuildings: activeUnlockedBuildings,
+          });
     const baseReserves =
       !structureChanged && initialDerived?.reserves
         ? initialDerived.reserves
-        : getAutoplayRecipeInputReserves(next, flowCaps, { unlockReserves });
+        : getAutoplayRecipeInputReserves(next, flowCaps, {
+            buildingCosts: activeBuildingCosts,
+            buildingCostEntries: activeBuildingCostEntries,
+            embassyCosts: activeEmbassyCosts,
+            embassyCostEntries: activeEmbassyCostEntries,
+            unlockReserves,
+            unlockedBuildings: activeUnlockedBuildings,
+          });
     const festivalThreshold =
-      !structureChanged && initialDerived?.festivalThreshold
+      canReuseUnlockReserves && initialDerived.festivalThreshold
         ? initialDerived.festivalThreshold
-        : getAutoplayFestivalThresholdCost(next, flowCaps, unlockReserves);
+        : getAutoplayFestivalThresholdCost(next, flowCaps, unlockReserves, {
+            buildingCosts: activeBuildingCosts,
+          });
     const recipeReserves =
       !structureChanged && initialDerived?.recipeReserves
         ? initialDerived.recipeReserves
@@ -930,7 +1232,9 @@ export function runTick(
     flowRecipeReserves = recipeReserves;
 
     let activeTradeYields =
-      !structureChanged && !capsDirty ? (initialDerived?.polityTradeYields ?? null) : null;
+      !anyPolityYieldChanged && initialDerived?.polityTradeYields
+        ? initialDerived.polityTradeYields
+        : null;
     let activeTradeThresholds =
       !structureChanged && !capsDirty ? (initialDerived?.tradeThresholds ?? null) : null;
 
@@ -973,8 +1277,57 @@ export function runTick(
       const craftMultiplier =
         !structureChanged && initialDerived?.craftMultiplier != null
           ? initialDerived.craftMultiplier
-          : getCraftMultiplier(next);
+          : getCraftMultiplier(
+              next,
+              tickEnergy || tickJobMultipliers
+                ? {
+                    energy: tickEnergy ?? undefined,
+                    jobMultipliers: tickJobMultipliers ?? undefined,
+                  }
+                : null,
+            );
       const reuseRecipeTables = !structureChanged && !capsDirty && initialDerived;
+      let activeRecipeInputs = reuseRecipeTables ? initialDerived.recipeInputs : null;
+      if (!activeRecipeInputs) {
+        if (!upgradesOrDoctrinesChanged && initialDerived?.recipeInputs) {
+          activeRecipeInputs = initialDerived.recipeInputs;
+        } else {
+          activeRecipeInputs = {};
+          for (let i = 0; i < RECIPE_IDS.length; i += 1) {
+            const rId = RECIPE_IDS[i];
+            activeRecipeInputs[rId] = getRecipeInputs(next, rId);
+          }
+        }
+      }
+      let activeRecipeOutputs = reuseRecipeTables ? initialDerived.recipeOutputs : null;
+      let canReuseOutputEntries = reuseRecipeTables;
+      if (!activeRecipeOutputs) {
+        if (
+          !capsDirty &&
+          initialDerived?.recipeOutputs &&
+          craftMultiplier === initialDerived.craftMultiplier
+        ) {
+          activeRecipeOutputs = initialDerived.recipeOutputs;
+          canReuseOutputEntries = true;
+        } else {
+          activeRecipeOutputs = {};
+          const craftDerived = { craftMultiplier };
+          for (let i = 0; i < RECIPE_IDS.length; i += 1) {
+            const rId = RECIPE_IDS[i];
+            activeRecipeOutputs[rId] = getRecipeOutputs(next, rId, craftDerived);
+          }
+        }
+      }
+      const activeRecipeThresholds = reuseRecipeTables
+        ? initialDerived.recipeThresholds
+        : buildRecipeThresholds(
+            next,
+            flowCaps,
+            recipeReserves,
+            unlockReserves,
+            activeRecipeInputs,
+            baseReserves,
+          );
       const recipeDerived = {
         caps: flowCaps,
         reserves: recipeReserves,
@@ -985,11 +1338,14 @@ export function runTick(
         autoplay,
         polityTradeYields: activeTradeYields,
         tradeThresholds: activeTradeThresholds,
-        recipeInputs: reuseRecipeTables ? initialDerived.recipeInputs : null,
-        recipeInputEntries: reuseRecipeTables ? initialDerived.recipeInputEntries : null,
-        recipeOutputs: reuseRecipeTables ? initialDerived.recipeOutputs : null,
-        recipeOutputEntries: reuseRecipeTables ? initialDerived.recipeOutputEntries : null,
-        recipeThresholds: reuseRecipeTables ? initialDerived.recipeThresholds : null,
+        recipeInputs: activeRecipeInputs,
+        recipeInputEntries:
+          !upgradesOrDoctrinesChanged && initialDerived?.recipeInputEntries
+            ? initialDerived.recipeInputEntries
+            : null,
+        recipeOutputs: activeRecipeOutputs,
+        recipeOutputEntries: canReuseOutputEntries ? initialDerived?.recipeOutputEntries : null,
+        recipeThresholds: activeRecipeThresholds,
         recipeThresholdEntries: reuseRecipeTables ? initialDerived.recipeThresholdEntries : null,
         prefilteredRecipes: !structureChanged && initialDerived?.enabledAutoRecipes != null,
         preValidated: true,
@@ -1049,6 +1405,7 @@ export function runTick(
     }
   }
 
+  let faithTierOrDoctrineChanged = false;
   if (
     autoplay?.civic?.consecrateFaith === true &&
     (structureChanged || initialDerived?.hasAutoConsecrateFaith !== false)
@@ -1063,28 +1420,48 @@ export function runTick(
       if (ev?.type === 'FAITH_CONSECRATED' && (ev.tierUp || ev.unlockedDoctrine)) {
         structureChanged = true;
         ratesDirty = true;
+        faithTierOrDoctrineChanged = true;
       }
     }
   }
 
   const caps = getCurrentCaps();
   let energy =
-    !structureChanged && initialDerived?.energy ? initialDerived.energy : getEnergyContext(next);
-  let multipliers = reusableMultipliers ?? getResourceMultipliers(next, { energy });
+    !structureChanged && initialDerived?.energy
+      ? initialDerived.energy
+      : (tickEnergy ?? getEnergyContext(next));
+  let multipliers =
+    reusableMultipliers ?? tickMultipliers ?? getResourceMultipliers(next, { energy });
   const luxuryChanged =
     initialLuxuryMask !== null && getActiveLuxuryMask(next) !== initialLuxuryMask;
   const baseRatesValid =
     !structureChanged && !ratesDirty && !luxuryChanged && initialDerived?.baseRates != null;
-  let endBaseRates = baseRatesValid ? initialDerived.baseRates : null;
+  const tickBaseValid =
+    !baseRatesValid &&
+    tickBaseRates !== null &&
+    !faithTierOrDoctrineChanged &&
+    getActiveLuxuryMask(next) === tickBaseRatesLuxuryMask;
+  let endBaseRates = baseRatesValid
+    ? initialDerived.baseRates
+    : (tickBaseValid ? tickBaseRates : null);
 
   const buildingProdCache =
-    !structureChanged && initialDerived?.buildingProd ? initialDerived.buildingProd : null;
+    (!structureChanged || !upgradesOrDoctrinesChanged) && initialDerived?.buildingProd
+      ? initialDerived.buildingProd
+      : null;
   const sameOutputMask =
     !structureChanged &&
     !ratesDirty &&
     !luxuryChanged &&
     initialDerived != null &&
     (!resourcesChanged || initialDerived.hasSameToggleableOutputFullMask?.(next) === true);
+  if (endBaseRates === null) {
+    endBaseRates = getBaseResourceRates(next, {
+      energy,
+      multipliers,
+      buildingProd: buildingProdCache,
+    });
+  }
   const starved =
     sameOutputMask &&
     (initialDerived.anyActiveToggleable === false || initialDerived.toggleableCanStarve === false)

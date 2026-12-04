@@ -934,6 +934,10 @@ test('timeline tabs render compact 2-item summaries, full hover tooltips, and no
   allTechsLuxuryDecayState.technologies.nuclearFission = true;
   allTechsLuxuryDecayState.technologies.particlePhysics = true;
   allTechsLuxuryDecayState.technologies.robotics = true;
+  allTechsLuxuryDecayState.technologies.rocketry = true;
+  allTechsLuxuryDecayState.technologies.orbitalEngineering = true;
+  allTechsLuxuryDecayState.technologies.deepSpacePropulsion = true;
+  allTechsLuxuryDecayState.technologies.exoticPhysics = true;
   allTechsLuxuryDecayState.resources.food = 600;
   allTechsLuxuryDecayState.resources.wood = 80;
   allTechsLuxuryDecayState.resources.furs = 25; // decays at -0.08/s, luxury only!
@@ -966,33 +970,33 @@ test('timeline tabs render compact 2-item summaries, full hover tooltips, and no
   assert.equal(t2.metaEl.textContent, '250 Food · 5 Wood');
   assert.equal(t3.metaEl.textContent, '2 Pop · 18 Wood');
   assert.equal(t4.metaEl.textContent, '2 Pop · 1.5K Sci');
-  assert.equal(t5.metaEl.textContent, '4 Pop · 1/29 Techs');
-  assert.equal(t6.metaEl.textContent, '4 Pop · 29/29 Techs');
+  assert.equal(t5.metaEl.textContent, '4 Pop · 1/33 Techs');
+  assert.equal(t6.metaEl.textContent, '4 Pop · 33/33 Techs');
 
   // Tooltip datasets live on selectBtn (never tab root)
   assert.equal(t1.tab.dataset.tooltip, undefined);
   assert.equal(t1.selectBtn.dataset.tooltip, 'Food: 12');
   assert.equal(t1.selectBtn.dataset.tooltipEffect, '0 Garden Plots');
-  assert.equal(t1.selectBtn.dataset.tooltipStatus, 'Techs: 0/29');
+  assert.equal(t1.selectBtn.dataset.tooltipStatus, 'Techs: 0/33');
   assert.equal(t1.selectBtn.dataset.tooltipStatusTone, 'muted');
   assert.equal(t1.selectBtn.dataset.tooltipMax, '');
 
-  assert.equal(t4.selectBtn.dataset.tooltipStatus, 'Techs: 0/29');
+  assert.equal(t4.selectBtn.dataset.tooltipStatus, 'Techs: 0/33');
   assert.match(t4.selectBtn.dataset.tooltip, /Science: 1\.5K \(\+0\.72\/s\)/);
   assert.equal(t4.selectBtn.dataset.tooltipEffect, '2 Settlers (1 idle) · Morale 100%');
 
   // Non-luxury Food deficit triggers badge, .is-deficit, and tooltipMax alert
   assert.equal(t5.deficitBadge.hidden, false);
   assert.equal(t5.tab.classList.contains('is-deficit'), true);
-  assert.equal(t5.selectBtn.dataset.tooltipStatus, 'Techs: 1/29');
+  assert.equal(t5.selectBtn.dataset.tooltipStatus, 'Techs: 1/33');
   assert.equal(t5.selectBtn.dataset.tooltipStatusTone, 'active');
   assert.equal(t5.selectBtn.dataset.tooltipMax, 'Deficit: Food (-2.4/s)');
   assert.equal(t5.selectBtn.dataset.tooltipMaxTone, 'deficit');
 
-  // Luxury-only decay (Furs) does NOT trigger deficit badge or .is-deficit, and 29/29 techs has ready tone
+  // Luxury-only decay (Furs) does NOT trigger deficit badge or .is-deficit, and 33/33 techs has ready tone
   assert.equal(t6.deficitBadge.hidden, true);
   assert.equal(t6.tab.classList.contains('is-deficit'), false);
-  assert.equal(t6.selectBtn.dataset.tooltipStatus, 'Techs: 29/29');
+  assert.equal(t6.selectBtn.dataset.tooltipStatus, 'Techs: 33/33');
   assert.equal(t6.selectBtn.dataset.tooltipStatusTone, 'ready');
   assert.equal(t6.selectBtn.dataset.tooltipEffect, '4 Settlers (4 idle) · Morale 110%');
   assert.equal(t6.selectBtn.dataset.tooltipMax, '');
@@ -1317,6 +1321,10 @@ test('Hide locked/max timeline toggle replaces Hide researched, filters per time
   maxedState.technologies.nuclearFission = true;
   maxedState.technologies.particlePhysics = true;
   maxedState.technologies.robotics = true;
+  maxedState.technologies.rocketry = true;
+  maxedState.technologies.orbitalEngineering = true;
+  maxedState.technologies.deepSpacePropulsion = true;
+  maxedState.technologies.exoticPhysics = true;
   maxedState.buildings.barn = 6; // maxed at 1400 wood cap (7th costs 1437)
   maxedState.buildings.workshop = 20; // maxed at 1400 wood cap (21st costs 1637)
   maxedState.buildings.gardenPlot = 52; // maxed at 16000 food cap (53rd costs 17245)
@@ -1788,6 +1796,12 @@ test('all 12 sections collapse per timeline, support Expand/Collapse all, and st
     'faithDevotion',
     'doctrines',
     'sanctuaries',
+    'spaceMissions',
+    'spaceGround',
+    'spaceLowOrbit',
+    'spaceLunar',
+    'spaceRedPlanet',
+    'spaceDeepSpace',
     'activityLog',
   ];
 
@@ -3664,7 +3678,7 @@ test('Wave 1 single-page stacked layout, sticky quick-nav bar, persistent Resour
       btn,
     ]),
   );
-  assert.deepEqual([...navBtns.keys()], ['resources', 'settlement', 'industry', 'research', 'trade', 'faith', 'activity']);
+  assert.deepEqual([...navBtns.keys()], ['resources', 'settlement', 'industry', 'research', 'trade', 'faith', 'space', 'activity']);
   const quickNavSelect = findOne(quickNavBar, (el) => el.classList?.contains('quick-nav-select'));
   assert.ok(quickNavSelect);
   assert.equal(quickNavSelect.children[0].value, '');
@@ -3678,7 +3692,7 @@ test('Wave 1 single-page stacked layout, sticky quick-nav bar, persistent Resour
       sec,
     ]),
   );
-  assert.deepEqual([...domainSections.keys()], ['settlement', 'industry', 'research', 'trade', 'faith']);
+  assert.deepEqual([...domainSections.keys()], ['settlement', 'industry', 'research', 'trade', 'faith', 'space']);
 
   const resourcesPanel = findOne(root, (el) => el.classList?.contains('resources-panel'));
   const activityPanel = findOne(root, (el) => el.classList?.contains('activity-panel'));
@@ -4138,4 +4152,193 @@ test('Wave 4 Era VII, Observatory, Vault, Accelerator, Nuclear Reactor, Engineer
   );
   assert.ok(observatoryCard && reactorCard);
   assert.match(reactorCard.dataset.tooltipEffect, /\+12 W Power/);
+});
+
+test('Wave 5 Space domain view, Space Missions, Era VIII, Spaceport discount, Cryo Storage pill, zone cards, and offline banner render cleanly', async (t) => {
+  const prevDocument = globalThis.document;
+  const prevWindow = globalThis.window;
+  const { root, documentStub, windowStub } = createDomStub();
+
+  globalThis.document = documentStub;
+  globalThis.window = windowStub;
+  t.after(() => {
+    globalThis.document = prevDocument;
+    globalThis.window = prevWindow;
+  });
+
+  const launchedMissions = [];
+  const autoMissionToggles = [];
+  const state = createInitialState();
+  const autoplay = createDefaultAutoplay();
+  const ui = mountUI(root, {
+    onLaunchSpaceMission: (missionId) => launchedMissions.push(missionId),
+    onToggleAutoSpaceMission: (missionId, enabled) =>
+      autoMissionToggles.push([missionId, enabled]),
+  });
+
+  const renderNow = () =>
+    ui.update({
+      version: 1,
+      activeTimelineId: 'timeline-1',
+      nextNumber: 2,
+      timelines: [{ id: 'timeline-1', name: 'Timeline 1', state, autoplay, speed: 1 }],
+    });
+
+  // 1. Before unlocking Rocketry: Space section and quick-nav pill are hidden with Hide locked/max ON
+  renderNow();
+  const spaceDomain = findOne(root, (el) => el.id === 'section-space');
+  const spaceNavBtn = findOne(
+    root,
+    (el) => el.classList?.contains('quick-nav-btn') && el.dataset?.navTarget === 'space',
+  );
+  assert.ok(spaceDomain && spaceNavBtn);
+  assert.equal(spaceDomain.hidden, true);
+  assert.equal(spaceNavBtn.hidden, true);
+
+  // 2. Unlock Physics + Nuclear Fission + Particle Physics -> Rocketry becomes unlockable -> Space unlocks
+  state.technologies.agriculture = true;
+  state.technologies.mining = true;
+  state.technologies.metalWorking = true;
+  state.technologies.mathematics = true;
+  state.technologies.construction = true;
+  state.technologies.engineering = true;
+  state.technologies.machinery = true;
+  state.technologies.writing = true;
+  state.technologies.currency = true;
+  state.technologies.philosophy = true;
+  state.technologies.theology = true;
+  state.technologies.civilService = true;
+  state.technologies.navigation = true;
+  state.technologies.cartography = true;
+  state.technologies.chemistry = true;
+  state.technologies.electricity = true;
+  state.technologies.metallurgy = true;
+  state.technologies.industrialization = true;
+  state.technologies.combustion = true;
+  state.technologies.astronomy = true;
+  state.technologies.acoustics = true;
+  state.technologies.physics = true;
+  state.technologies.nuclearFission = true;
+  state.technologies.particlePhysics = true;
+  state.technologies.robotics = true;
+  state.technologies.rocketry = true;
+  state.buildings.workshop = 1;
+  state.buildings.observatory = 1;
+  state.buildings.factory = 1;
+  state.buildings.reactor = 2;
+  state.activeBuildings.reactor = 2;
+  state.buildings.spaceport = 2;
+  state.resources.alloy = 200;
+  state.resources.kerosene = 200;
+  state.resources.starchart = 200;
+
+  renderNow();
+  assert.equal(spaceDomain.hidden, false);
+  assert.equal(spaceNavBtn.hidden, false);
+
+  const spaceStats = findOne(spaceDomain, (el) => el.classList?.contains('space-stats'));
+  assert.equal(spaceStats.textContent, 'Missions: 0 / 4 · Launch discount: −10%');
+
+  const eraBadge = findOne(root, (el) => el.classList?.contains('era-badge'));
+  assert.equal(eraBadge.textContent, 'Era VII · Atomic Age');
+
+  // 3. Spaceport discount updates Orbital Survey tooltip cost & click dispatches LAUNCH_SPACE_MISSION
+  const lowOrbitCard = findAll(spaceDomain, (el) => el.classList?.contains('space-mission-card')).find(
+    (card) => findOne(card, (el) => el.classList?.contains('btn-title') && el.textContent === 'Orbital Survey'),
+  );
+  assert.ok(lowOrbitCard);
+  // Base cost 20 Kerosene, 100 Star Chart -> 10% Spaceport discount: 18 Kerosene, 90 Star Chart
+  assert.match(lowOrbitCard.dataset.tooltipCost, /18 Kerosene/);
+  assert.match(lowOrbitCard.dataset.tooltipCost, /90 Star Chart/);
+
+  const lowOrbitBtn = findOne(lowOrbitCard, (el) => el.classList?.contains('action-btn'));
+  for (const fn of lowOrbitBtn.listeners.get('click') ?? []) {
+    fn();
+  }
+  assert.deepEqual(launchedMissions, ['lowOrbitMission']);
+
+  const lowOrbitAutoCheckbox = findOne(lowOrbitCard, (el) => el.getAttribute?.('aria-label') === 'Auto-launch Orbital Survey');
+  lowOrbitAutoCheckbox.checked = true;
+  for (const fn of lowOrbitAutoCheckbox.listeners.get('change') ?? []) {
+    fn();
+  }
+  assert.deepEqual(autoMissionToggles, [['lowOrbitMission', true]]);
+
+  // 4. Complete all 4 missions and verify Era VIII, Cryo Storage pill, all 5 zone sections, and toggleable space converters
+  state.technologies.orbitalEngineering = true;
+  state.technologies.deepSpacePropulsion = true;
+  state.technologies.exoticPhysics = true;
+  state.space.missions.lowOrbitMission = true;
+  state.space.missions.lunarMission = true;
+  state.space.missions.redPlanetMission = true;
+  state.space.missions.outerGiantsMission = true;
+  state.buildings.satellite = 1;
+  state.buildings.lunarOutpost = 1;
+  state.buildings.cryoStorage = 2;
+  state.buildings.beltHarvester = 1;
+  state.buildings.orbitalRefinery = 2;
+  state.activeBuildings.orbitalRefinery = 1;
+  state.buildings.solarArray = 1;
+  state.buildings.antimatterContainment = 1;
+  state.activeBuildings.antimatterContainment = 1;
+  renderNow();
+
+  assert.equal(eraBadge.textContent, 'Era VIII · Spacefaring Age');
+  assert.equal(spaceStats.textContent, 'Missions: 4 / 4 · Launch discount: −10%');
+
+  const cryoPill = findOne(spaceDomain, (el) => el.classList?.contains('space-storage-pill'));
+  assert.equal(cryoPill.hidden, false);
+  assert.equal(cryoPill.textContent, 'Cryo storage: +10%');
+
+  for (const zoneSectionId of ['spaceGround', 'spaceLowOrbit', 'spaceLunar', 'spaceRedPlanet', 'spaceDeepSpace']) {
+    const sec = findOne(spaceDomain, (el) => el.dataset?.sectionId === zoneSectionId);
+    assert.ok(sec, `Expected zone section ${zoneSectionId}`);
+    assert.equal(sec.hidden, false);
+  }
+
+  const orbRefineryCard = findAll(spaceDomain, (el) => el.classList?.contains('building-card')).find(
+    (card) => findOne(card, (el) => el.classList?.contains('btn-title') && el.textContent === 'Orbital Refinery'),
+  );
+  const amCard = findAll(spaceDomain, (el) => el.classList?.contains('building-card')).find(
+    (card) => findOne(card, (el) => el.classList?.contains('btn-title') && el.textContent === 'Antimatter Containment'),
+  );
+  assert.ok(orbRefineryCard && amCard);
+  const orbActiveRow = findOne(orbRefineryCard, (el) => el.classList?.contains('building-active-row'));
+  const amActiveRow = findOne(amCard, (el) => el.classList?.contains('building-active-row'));
+  assert.ok(orbActiveRow && orbActiveRow.hidden === false);
+  assert.ok(amActiveRow && amActiveRow.hidden === false);
+  assert.ok(findOne(orbRefineryCard, (el) => el.classList?.contains('building-active-btn')));
+  assert.ok(findOne(amCard, (el) => el.classList?.contains('building-active-btn')));
+
+  // 5. Offline banner renders spaceMissions completion chips
+  ui.showOfflineSummary({
+    elapsedSeconds: 120,
+    activeTimelineId: 'timeline-1',
+    timelines: [
+      {
+        id: 'timeline-1',
+        name: 'Timeline 1',
+        speed: 100,
+        simulatedSeconds: 12000,
+        resourceDeltas: {},
+        buildings: {},
+        technologies: [],
+        spaceMissions: ['lowOrbitMission', 'lunarMission'],
+        upgrades: [],
+        jobs: {},
+        recipes: {},
+        expeditions: {},
+        doctrines: [],
+        polities: [],
+        embassies: {},
+        trades: {},
+        festivals: 0,
+        consecrations: 0,
+        devotionGained: 0,
+      },
+    ],
+  });
+  const offlineChips = findAll(root, (el) => el.classList?.contains('offline-chip'));
+  assert.ok(offlineChips.some((chip) => chip.textContent === 'Completed Orbital Survey'));
+  assert.ok(offlineChips.some((chip) => chip.textContent === 'Completed Lunar Landing'));
 });

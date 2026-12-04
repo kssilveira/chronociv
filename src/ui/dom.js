@@ -2,6 +2,7 @@ import {
   BUILDINGS,
   RESOURCES,
   SETTLER_FOOD_UPKEEP_PER_SECOND,
+  SPACE_MISSIONS,
   TECHNOLOGIES,
   UPGRADES,
 } from '../engine/definitions.js';
@@ -243,6 +244,18 @@ export function formatBuildingEffect(def, state = null, rates = null, caps = nul
       `+${preciseAmountFormatter.format(def.globalProductionBonus * effectMult * 100)}% Global production`,
     );
   }
+  if ((def.launchCostReduction ?? 0) > 0) {
+    const effectMult = state ? getBuildingEffectMultiplier(state, def.id) : 1;
+    parts.push(
+      `-${preciseAmountFormatter.format(def.launchCostReduction * effectMult * 100)}% Launch costs`,
+    );
+  }
+  if ((def.globalStorageBonus ?? 0) > 0) {
+    const effectMult = state ? getBuildingEffectMultiplier(state, def.id) : 1;
+    parts.push(
+      `+${preciseAmountFormatter.format(def.globalStorageBonus * effectMult * 100)}% Global storage`,
+    );
+  }
   if (state && (def.energyConsumption ?? 0) > 0 && (state.buildings?.[def.id] ?? 0) > 0) {
     const energy = getEnergyContext(state);
     if (energy.brownout) {
@@ -347,6 +360,10 @@ export function formatRequirementParts(requires, parts = [], selfBuildingId = nu
   }
   for (const upgradeId of requires.upgrades ?? []) {
     const name = UPGRADES[upgradeId]?.name ?? upgradeId;
+    parts.push(name);
+  }
+  for (const missionId of requires.missions ?? []) {
+    const name = SPACE_MISSIONS[missionId]?.name ?? missionId;
     parts.push(name);
   }
   for (const [resourceId, minAmount] of Object.entries(requires.resources ?? {})) {

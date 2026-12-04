@@ -6,6 +6,7 @@ import {
   POLITIES,
   RECIPES,
   RESOURCES,
+  SPACE_MISSIONS,
   TECHNOLOGIES,
   UPGRADES,
 } from '../engine/definitions.js';
@@ -98,6 +99,10 @@ export function createOfflineBanner() {
       for (const techId of entry.technologies ?? []) {
         const name = TECHNOLOGIES[techId]?.name ?? techId;
         actionChips.push(el('span', 'offline-chip is-action', `Researched ${name}`));
+      }
+      for (const missionId of entry.spaceMissions ?? []) {
+        const name = SPACE_MISSIONS[missionId]?.name ?? missionId;
+        actionChips.push(el('span', 'offline-chip is-action', `Completed ${name}`));
       }
       for (const upgradeId of entry.upgrades ?? []) {
         const name = UPGRADES[upgradeId]?.name ?? upgradeId;

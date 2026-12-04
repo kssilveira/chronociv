@@ -15,6 +15,7 @@ import {
   FESTIVAL_MORALE_BONUS,
   FOOD_UPKEEP_REDUCTION_SOFT_CAP,
   JOBS,
+  LAUNCH_COST_REDUCTION_SOFT_CAP,
   LUXURY_UPKEEP_REDUCTION_SOFT_CAP,
   MIN_MANUAL_CONSECRATE_FAITH,
   MIN_MORALE,
@@ -27,6 +28,7 @@ import {
   SEASONS,
   SECONDS_PER_GAME_DAY,
   SETTLER_FOOD_UPKEEP_PER_SECOND,
+  SPACE_MISSIONS,
   STANDING_TIERS,
   TECH_COST_DISCOUNT_SOFT_CAP,
   TECHNOLOGIES,
@@ -66,10 +68,12 @@ import {
   EXPEDITION_YIELD_UPGRADES,
   FOOD_UPKEEP_BUILDINGS,
   GLOBAL_PROD_BUILDINGS,
+  GLOBAL_STORAGE_BUILDINGS,
   HOUSING_BUILDINGS,
   JOB_ENTRIES,
   JOB_IDS,
   JOB_MULT_UPGRADES,
+  LAUNCH_DISCOUNT_BUILDINGS,
   LUXURY_RESOURCES,
   LUXURY_UPKEEP_BUILDINGS,
   MORALE_BONUS_BUILDINGS,
@@ -86,8 +90,10 @@ import {
   RESOURCE_IDS,
   SEASONAL_MITIGATION_UPGRADES,
   SHIP_HARBOR_STORAGE_UPGRADES,
+  SPACE_MISSION_IDS,
   STATIC_PROD_BUILDINGS,
   STORAGE_BUILDINGS,
+  STORAGE_BUILDINGS_BY_RESOURCE,
   STORAGE_BONUS_UPGRADES_BY_BUILDING,
   TECH_DISCOUNT_POLITIES,
   TECH_PROD_MULT,
@@ -147,6 +153,11 @@ export function createInitialState() {
     };
   }
 
+  const missions = {};
+  for (let i = 0; i < SPACE_MISSION_IDS.length; i += 1) {
+    missions[SPACE_MISSION_IDS[i]] = false;
+  }
+
   return {
     version: 1,
     tick: 0,
@@ -166,6 +177,9 @@ export function createInitialState() {
     diplomacy: {
       polities,
     },
+    space: {
+      missions,
+    },
   };
 }
 
@@ -182,6 +196,11 @@ export function cloneState(state) {
       embassies: entry?.embassies ?? 0,
       trades: entry?.trades ?? 0,
     };
+  }
+  const missions = {};
+  for (let i = 0; i < SPACE_MISSION_IDS.length; i += 1) {
+    const id = SPACE_MISSION_IDS[i];
+    missions[id] = state.space?.missions?.[id] === true;
   }
   return {
     version: state.version,
@@ -201,6 +220,9 @@ export function cloneState(state) {
     },
     diplomacy: {
       polities,
+    },
+    space: {
+      missions,
     },
   };
 }
@@ -262,6 +284,14 @@ export function isRequirementMet(state, requires) {
   if (requires.upgrades) {
     for (let i = 0; i < requires.upgrades.length; i += 1) {
       if (state.upgrades?.[requires.upgrades[i]] !== true) {
+        return false;
+      }
+    }
+  }
+
+  if (requires.missions) {
+    for (let i = 0; i < requires.missions.length; i += 1) {
+      if (state.space?.missions?.[requires.missions[i]] !== true) {
         return false;
       }
     }
@@ -553,6 +583,110 @@ export function getDoctrineMoraleBonus(state) {
 }
 
 /**
+ * Check whether Spacefaring UI & missions are unlocked via Rocketry or existing space infrastructure.
+ */
+export function isSpaceUnlocked(state) {
+  if (
+    state?.technologies?.rocketry === true ||
+    isTechUnlocked(state, 'rocketry') ||
+    (state?.buildings?.spaceport ?? 0) > 0
+  ) {
+    return true;
+  }
+  for (let i = 0; i < SPACE_MISSION_IDS.length; i += 1) {
+    const id = SPACE_MISSION_IDS[i];
+    if (isSpaceMissionCompleted(state, id) || isSpaceMissionUnlocked(state, id)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Check whether `missionId` has already been completed.
+ */
+export function isSpaceMissionCompleted(state, missionId) {
+  const mission = SPACE_MISSIONS[missionId];
+  if (!mission) return false;
+  return state?.space?.missions?.[missionId] === true;
+}
+
+/**
+ * Check whether `missionId` has met its unlock prerequisites.
+ */
+export function isSpaceMissionUnlocked(state, missionId) {
+  const mission = SPACE_MISSIONS[missionId];
+  if (!mission) return false;
+  return isRequirementMet(state, mission.requires);
+}
+
+/**
+ * Compute fractional launch discount on Kerosene and Star Chart costs from Spaceports,
+ * soft-capped at LAUNCH_COST_REDUCTION_SOFT_CAP.
+ */
+export function getLaunchCostReduction(state) {
+  let raw = 0;
+  for (let i = 0; i < LAUNCH_DISCOUNT_BUILDINGS.length; i += 1) {
+    const [buildingId, def] = LAUNCH_DISCOUNT_BUILDINGS[i];
+    const count = Math.max(0, state?.buildings?.[buildingId] ?? 0);
+    if (count > 0) {
+      raw += count * (def.launchCostReduction ?? 0) * getBuildingEffectMultiplier(state, buildingId);
+    }
+  }
+  return applySoftCap(raw, LAUNCH_COST_REDUCTION_SOFT_CAP);
+}
+
+/**
+ * Compute effective resource cost for launching `missionId` after Spaceport launch discounts.
+ */
+export function getSpaceMissionCost(state, missionId) {
+  const mission = SPACE_MISSIONS[missionId];
+  if (!mission) return {};
+  const reduction = getLaunchCostReduction(state);
+  if (reduction <= 0) {
+    return mission.cost;
+  }
+  const cost = {};
+  for (const resourceId in mission.cost) {
+    const baseAmount = mission.cost[resourceId];
+    if (resourceId === 'kerosene' || resourceId === 'starchart') {
+      cost[resourceId] = Math.max(1, Math.ceil(baseAmount * (1 - reduction)));
+    } else {
+      cost[resourceId] = baseAmount;
+    }
+  }
+  return cost;
+}
+
+/**
+ * Check whether `missionId` is unlocked, not yet completed, and affordable.
+ */
+export function canLaunchSpaceMission(state, missionId) {
+  const mission = SPACE_MISSIONS[missionId];
+  if (!mission) return false;
+  return (
+    !isSpaceMissionCompleted(state, missionId) &&
+    isSpaceMissionUnlocked(state, missionId) &&
+    canAfford(state, getSpaceMissionCost(state, missionId))
+  );
+}
+
+/**
+ * Compute global storage capacity multiplier from off-world storage structures such as Cryo Storage.
+ */
+export function getGlobalStorageMultiplier(state) {
+  let mult = 1;
+  for (let i = 0; i < GLOBAL_STORAGE_BUILDINGS.length; i += 1) {
+    const [buildingId, def] = GLOBAL_STORAGE_BUILDINGS[i];
+    const count = Math.max(0, state?.buildings?.[buildingId] ?? 0);
+    if (count > 0) {
+      mult += count * (def.globalStorageBonus ?? 0) * getBuildingEffectMultiplier(state, buildingId);
+    }
+  }
+  return mult === 1 ? 1 : roundResource(mult);
+}
+
+/**
  * Check whether `buildingId` is unlocked in the given state.
  */
 export function isBuildingUnlocked(state, buildingId) {
@@ -695,22 +829,35 @@ export function getIdleSettlers(state) {
 }
 
 /**
- * Compute cost multiplier for `resourceId` when building `buildingId` from purchased upgrades.
+ * Compute cost multiplier for `resourceId` when building `buildingId` from purchased upgrades
+ * and Spaceport launch cost discounts.
  */
 export function getBuildingCostMultiplier(state, buildingId, resourceId) {
-  if (!state?.upgrades) return 1;
-  const list = BUILDING_COST_UPGRADES_BY_BUILDING[buildingId];
-  if (!list) return 1;
+  if (!state) return 1;
   let mult = 1;
-  for (let i = 0; i < list.length; i += 1) {
-    const [upgradeId, resourceMap] = list[i];
-    if (state.upgrades[upgradeId] !== true) continue;
-    const factor = resourceMap?.[resourceId];
-    if (typeof factor === 'number' && Number.isFinite(factor) && factor > 0) {
-      mult *= factor;
+  const list = state.upgrades ? BUILDING_COST_UPGRADES_BY_BUILDING[buildingId] : null;
+  if (list) {
+    for (let i = 0; i < list.length; i += 1) {
+      const [upgradeId, resourceMap] = list[i];
+      if (state.upgrades[upgradeId] !== true) continue;
+      const factor = resourceMap?.[resourceId];
+      if (typeof factor === 'number' && Number.isFinite(factor) && factor > 0) {
+        mult *= factor;
+      }
     }
   }
-  return roundResource(mult);
+  const building = BUILDINGS[buildingId];
+  if (
+    building?.domain === 'space' &&
+    building?.zone !== 'ground' &&
+    (resourceId === 'kerosene' || resourceId === 'starchart')
+  ) {
+    const reduction = getLaunchCostReduction(state);
+    if (reduction > 0) {
+      mult *= 1 - reduction;
+    }
+  }
+  return mult === 1 ? 1 : roundResource(mult);
 }
 
 /**
@@ -797,6 +944,7 @@ export function getBuildingCapacityLimit(state, buildingId) {
  * Return true if `buildingId` is capacity-bounded and currently at or above its berth limit.
  */
 export function isBuildingAtCapacity(state, buildingId) {
+  if (!BUILDINGS[buildingId]?.capacityFrom) return false;
   const limit = getBuildingCapacityLimit(state, buildingId);
   if (limit === null) return false;
   return (state?.buildings?.[buildingId] ?? 0) >= limit;
@@ -1116,16 +1264,19 @@ export function getResourceCapBonusDetails(state, sourceResourceId, baseTargetCa
   let resolvedTargetCap = baseTargetCap;
   if (resolvedTargetCap === null || resolvedTargetCap === undefined) {
     resolvedTargetCap = RESOURCES[targetResource]?.baseCap ?? 0;
-    for (let i = 0; i < STORAGE_BUILDINGS.length; i += 1) {
-      const [buildingId, entries] = STORAGE_BUILDINGS[i];
-      const count = state.buildings?.[buildingId] ?? 0;
-      if (count <= 0) continue;
-      const storageMult = getBuildingStorageMultiplier(state, buildingId);
-      for (let j = 0; j < entries.length; j += 1) {
-        if (entries[j][0] === targetResource) {
-          resolvedTargetCap = roundResource(resolvedTargetCap + count * entries[j][1] * storageMult);
-        }
+    const entries = STORAGE_BUILDINGS_BY_RESOURCE[targetResource];
+    if (entries) {
+      for (let i = 0; i < entries.length; i += 1) {
+        const [buildingId, bonus] = entries[i];
+        const count = state.buildings?.[buildingId] ?? 0;
+        if (count <= 0) continue;
+        const storageMult = getBuildingStorageMultiplier(state, buildingId);
+        resolvedTargetCap = roundResource(resolvedTargetCap + count * bonus * storageMult);
       }
+    }
+    const globalStorageMult = getGlobalStorageMultiplier(state);
+    if (globalStorageMult !== 1) {
+      resolvedTargetCap = roundResource(resolvedTargetCap * globalStorageMult);
     }
   }
 
@@ -1169,6 +1320,16 @@ export function getResourceCaps(state) {
       const [resourceId, bonus] = entries[j];
       if (Number.isFinite(caps[resourceId])) {
         caps[resourceId] = roundResource(caps[resourceId] + count * bonus * storageMult);
+      }
+    }
+  }
+
+  const globalStorageMult = getGlobalStorageMultiplier(state);
+  if (globalStorageMult !== 1) {
+    for (let i = 0; i < RESOURCE_IDS.length; i += 1) {
+      const id = RESOURCE_IDS[i];
+      if (Number.isFinite(caps[id])) {
+        caps[id] = roundResource(caps[id] * globalStorageMult);
       }
     }
   }
@@ -1754,15 +1915,24 @@ export function getBuildingMaxCount(state, buildingId, derived = null) {
 
   const owned = state.buildings?.[buildingId] ?? 0;
   const storageMult = getBuildingStorageMultiplier(state, buildingId);
+  const globalStorageMult = getGlobalStorageMultiplier(state);
+  const selfGlobalBonus =
+    (building.globalStorageBonus ?? 0) > 0
+      ? building.globalStorageBonus * getBuildingEffectMultiplier(state, buildingId)
+      : 0;
+  const baseGlobalWithoutSelf = Math.max(1, roundResource(globalStorageMult - owned * selfGlobalBonus));
   const boundedEntries = [];
   for (let i = 0; i < baseEntries.length; i += 1) {
     const [resourceId, baseAmount] = baseEntries[i];
     const currentCap = currentCaps[resourceId];
     if (!Number.isFinite(currentCap)) continue;
-    const selfBonus = (building.storageBonus?.[resourceId] ?? 0) * storageMult;
-    const baseCapWithoutSelf = Math.max(0, roundResource(currentCap - owned * selfBonus));
+    const unscaledSelfBonus = (building.storageBonus?.[resourceId] ?? 0) * storageMult;
+    const unscaledBaseWithoutSelf = Math.max(
+      0,
+      roundResource(currentCap / globalStorageMult - owned * unscaledSelfBonus),
+    );
     const costMult = getBuildingCostMultiplier(state, buildingId, resourceId);
-    boundedEntries.push([baseAmount, costMult, baseCapWithoutSelf, selfBonus]);
+    boundedEntries.push([baseAmount, costMult, unscaledBaseWithoutSelf, unscaledSelfBonus]);
   }
 
   for (let count = 0; ; count += 1) {
@@ -1770,10 +1940,17 @@ export function getBuildingMaxCount(state, buildingId, derived = null) {
       return capacityLimit;
     }
     const multiplier = Math.pow(building.costRatio, count);
+    const globalMultAtCount =
+      selfGlobalBonus > 0
+        ? roundResource(baseGlobalWithoutSelf + count * selfGlobalBonus)
+        : globalStorageMult;
     for (let i = 0; i < boundedEntries.length; i += 1) {
-      const [baseAmount, costMult, baseCapWithoutSelf, selfBonus] = boundedEntries[i];
+      const [baseAmount, costMult, unscaledBaseWithoutSelf, unscaledSelfBonus] = boundedEntries[i];
       const required = Math.ceil(baseAmount * multiplier * costMult);
-      const capAtCount = Math.max(0, roundResource(baseCapWithoutSelf + count * selfBonus));
+      const capAtCount = Math.max(
+        0,
+        roundResource((unscaledBaseWithoutSelf + count * unscaledSelfBonus) * globalMultAtCount),
+      );
       if (required > capAtCount + EPSILON) {
         return count;
       }
@@ -1811,6 +1988,7 @@ export function getTimeToMaxBuilding(state, buildingId, derived = null) {
   const baseEntries = BUILDING_BASE_COST_ENTRIES[buildingId];
   const capsImmutable =
     !(building.storageBonus && Object.keys(building.storageBonus).length > 0) &&
+    !((building.globalStorageBonus ?? 0) > 0) &&
     !baseEntries.some(([resId]) => CAP_BONUS_RESOURCE_ID_SET.has(resId));
   const ratesStaticForBuilding = !RATE_AFFECTING_BUILDING_SET.has(buildingId);
   let anyActiveToggleable = false;

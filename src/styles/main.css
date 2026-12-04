@@ -1151,7 +1151,8 @@ body {
 .festival-list,
 .doctrine-list,
 .sanctuary-list,
-.polity-list {
+.polity-list,
+.space-mission-list {
   display: flex;
   flex-direction: column;
   gap: 0.75rem;
@@ -1373,7 +1374,8 @@ body {
 .festival-card,
 .consecrate-card,
 .doctrine-card,
-.polity-card {
+.polity-card,
+.space-mission-card {
   display: flex;
   flex-direction: column;
   border: 1px solid var(--border-subtle);
@@ -1392,7 +1394,8 @@ body {
 .festival-card.is-auto,
 .consecrate-card.is-auto,
 .doctrine-card.is-auto,
-.polity-card.is-auto {
+.polity-card.is-auto,
+.space-mission-card.is-auto {
   border-color: rgba(111, 185, 143, 0.55);
 }
 
@@ -1404,7 +1407,8 @@ body {
 .festival-card .building-btn,
 .consecrate-card .building-btn,
 .doctrine-card .building-btn,
-.polity-card .building-btn {
+.polity-card .building-btn,
+.space-mission-card .building-btn {
   border: none;
   border-radius: 0;
 }
@@ -1417,7 +1421,8 @@ body {
 .festival-card .building-btn:disabled,
 .consecrate-card .building-btn:disabled,
 .doctrine-card .building-btn:disabled,
-.polity-card .building-btn:disabled {
+.polity-card .building-btn:disabled,
+.space-mission-card .building-btn:disabled {
   pointer-events: none;
 }
 
@@ -1451,6 +1456,9 @@ body {
 .doctrine-card.is-locked,
 .doctrine-card.is-adopted,
 .polity-card.is-locked,
+.space-mission-card.is-locked,
+.space-mission-card.is-completed,
+.space-summary.is-locked,
 .maritime-summary.is-locked,
 .devotion-summary.is-locked,
 .crafting-summary.is-locked,
@@ -1476,11 +1484,13 @@ body {
 .festival-card[hidden],
 .doctrine-card[hidden],
 .polity-card[hidden],
+.space-mission-card[hidden],
 .polity-discover-row[hidden],
 .polity-actions[hidden] {
   display: none;
 }
 
+.space-summary[hidden],
 .maritime-summary[hidden],
 .power-grid-summary[hidden] {
   display: none;
@@ -1578,6 +1588,32 @@ body {
   color: var(--accent-sage);
   background: var(--accent-sage-dim);
   border: 1px solid rgba(111, 185, 143, 0.4);
+}
+
+.space-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.45rem 0.8rem;
+  padding: 0.55rem 0.85rem;
+  margin-bottom: 0.75rem;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  font-size: 0.82rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.space-stats {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.space-storage-pill {
+  color: var(--accent-amber);
+  background: var(--accent-amber-dim);
+  border: 1px solid rgba(212, 162, 89, 0.4);
 }
 
 .polity-header {
@@ -2538,10 +2574,12 @@ body {
 .app-shell.is-compact .festival-list,
 .app-shell.is-compact .doctrine-list,
 .app-shell.is-compact .sanctuary-list,
-.app-shell.is-compact .polity-list {
+.app-shell.is-compact .polity-list,
+.app-shell.is-compact .space-mission-list {
   gap: 0.3rem;
 }
 
+.app-shell.is-compact .space-summary,
 .app-shell.is-compact .maritime-summary,
 .app-shell.is-compact .power-grid-summary {
   padding: 0.32rem 0.55rem;

@@ -8,6 +8,7 @@ import {
   EXPEDITIONS,
   FOOD_UPKEEP_REDUCTION_SOFT_CAP,
   JOBS,
+  LAUNCH_COST_REDUCTION_SOFT_CAP,
   LUXURY_UPKEEP_REDUCTION_SOFT_CAP,
   MIN_MORALE,
   MORALE_PENALTY_REDUCTION_SOFT_CAP,
@@ -16,6 +17,7 @@ import {
   RECIPES,
   RESOURCES,
   SETTLER_FOOD_UPKEEP_PER_SECOND,
+  SPACE_MISSIONS,
   TECH_COST_DISCOUNT_SOFT_CAP,
   TECHNOLOGIES,
   TICKS_PER_SECOND,
@@ -28,6 +30,7 @@ import {
   canCraftRecipe,
   canDiscoverPolity,
   canLaunchExpedition,
+  canLaunchSpaceMission,
   canResearchTech,
   canTradePolity,
   computeAutoplayActiveBuildingTargets,
@@ -54,9 +57,11 @@ import {
   getExpeditionYields,
   getFoodUpkeepReduction,
   getGameClock,
+  getGlobalStorageMultiplier,
   getHarborShipCapacityPerUnit,
   getIdleSettlers,
   getJobMultipliers,
+  getLaunchCostReduction,
   getLuxuryUpkeepReduction,
   getMaxCraftCount,
   getMaxSustainableActiveBuildings,
@@ -73,6 +78,7 @@ import {
   getSettlementEra,
   getSettlerFoodUpkeepPerSecond,
   getShipHarborStorageBonus,
+  getSpaceMissionCost,
   getTechCost,
   getTechCostDiscount,
   getTimeToAfford,
@@ -93,6 +99,9 @@ import {
   isPolityDiscovered,
   isPolityUnlocked,
   isRecipeUnlocked,
+  isSpaceMissionCompleted,
+  isSpaceMissionUnlocked,
+  isSpaceUnlocked,
   isTechResearched,
   isTechUnlocked,
   isToggleableBuilding,
@@ -366,6 +375,9 @@ test('Scholar requires 1 Library, produces Science boosted by Library multiplier
     kerosene: 1,
     starchart: 1,
     uranium: 1,
+    helion: 1,
+    exoticIsotope: 1,
+    antimatter: 1,
   });
 
   const rates = getResourceRates(twoLibraries);
@@ -446,6 +458,9 @@ test('Barn scales 50 * 1.75^n, expands Food (+2500) and Wood (+200) caps, and li
     kerosene: Infinity,
     starchart: Infinity,
     uranium: 50,
+    helion: 50,
+    exoticIsotope: Infinity,
+    antimatter: 25,
   });
   // Hut costs at n=6,7: 320, 640 -> wood cap 400 allows 7 huts
   assert.equal(getBuildingMaxCount(oneBarn, 'hut'), 7);
@@ -493,6 +508,9 @@ test('Barn scales 50 * 1.75^n, expands Food (+2500) and Wood (+200) caps, and li
     kerosene: Infinity,
     starchart: Infinity,
     uranium: 50,
+    helion: 50,
+    exoticIsotope: Infinity,
+    antimatter: 25,
   });
   // Hut costs at n=8,9: 1280, 2560 -> wood cap 1400 allows 9 huts
   assert.equal(getBuildingMaxCount(sixBarns, 'hut'), 9);
@@ -2586,4 +2604,270 @@ test('Wave 4 Astronomy, Acoustics, Physics, Nuclear Fission, Particle Physics, R
   // Reinforced Vaults (+50% vault) + Synchrotron Coils (+50% accelerator):
   // 50 base + 50*1.5 (vault) + 25*1.5 (accelerator) + 50 (reactor) = 212.5 uranium cap
   assert.equal(getResourceCaps(res.state).uranium, 212.5);
+});
+
+test('Wave 5 Rocketry, Spaceport launch discount & soft cap, 4 Space Missions, Era VIII, Cryo Storage global caps, Solar Array, Orbital Refinery, Antimatter Containment, and Space upgrades work accurately', () => {
+  const base = createInitialState();
+  const readyForSpace = {
+    ...base,
+    resources: {
+      ...base.resources,
+      food: 5000,
+      wood: 2000,
+      minerals: 2000,
+      iron: 1000,
+      coal: 500,
+      oil: 1500,
+      titanium: 1500,
+      uranium: 400,
+      concrete: 1000,
+      alloy: 2000,
+      kerosene: 1000,
+      blueprint: 500,
+      starchart: 4000,
+      science: 500000,
+      helion: 400,
+      exoticIsotope: 400,
+      antimatter: 50,
+    },
+    buildings: {
+      ...base.buildings,
+      gardenPlot: 12,
+      hut: 4,
+      library: 20,
+      academy: 15,
+      observatory: 500,
+      harbor: 30,
+      workshop: 2,
+      factory: 2,
+      quarry: 4,
+      oilWell: 4,
+      calciner: 2,
+      accelerator: 2,
+      reactor: 6, // +72 W
+    },
+    activeBuildings: {
+      ...base.activeBuildings,
+      calciner: 2,
+      accelerator: 2,
+      reactor: 6,
+    },
+    jobs: {
+      ...base.jobs,
+      farmer: 2,
+      scholar: 4,
+      miner: 2,
+    },
+    technologies: {
+      ...base.technologies,
+      agriculture: true,
+      archery: true,
+      mining: true,
+      metalWorking: true,
+      mathematics: true,
+      construction: true,
+      engineering: true,
+      machinery: true,
+      writing: true,
+      currency: true,
+      philosophy: true,
+      theology: true,
+      civilService: true,
+      navigation: true,
+      cartography: true,
+      chemistry: true,
+      electricity: true,
+      metallurgy: true,
+      industrialization: true,
+      combustion: true,
+      astronomy: true,
+      acoustics: true,
+      physics: true,
+      nuclearFission: true,
+      particlePhysics: true,
+      robotics: true,
+    },
+  };
+
+  // Before Rocketry, Space & Spaceport are locked and Era stays VII
+  assert.equal(isBuildingUnlocked(readyForSpace, 'spaceport'), false);
+  assert.equal(getSettlementEra(readyForSpace).id, 'era7');
+  assert.equal(getLaunchCostReduction(readyForSpace), 0);
+  assert.equal(getGlobalStorageMultiplier(readyForSpace), 1);
+
+  // 1. Research Rocketry -> unlocks Spaceport and Orbital Survey, builds 4 Spaceports (20% discount)
+  let res = tick(readyForSpace, [{ type: 'RESEARCH_TECH', techId: 'rocketry' }]);
+  assert.equal(res.state.technologies.rocketry, true);
+  assert.equal(isSpaceUnlocked(res.state), true);
+  assert.equal(isBuildingUnlocked(res.state, 'spaceport'), true);
+  assert.equal(isSpaceMissionUnlocked(res.state, 'lowOrbitMission'), false);
+
+  for (let i = 0; i < 4; i += 1) {
+    res = tick(res.state, [{ type: 'BUY_BUILDING', buildingId: 'spaceport' }]);
+  }
+  assert.equal(res.state.buildings.spaceport, 4);
+  assert.equal(getLaunchCostReduction(res.state), 0.2);
+
+  // Ground Spaceport cost is NOT launch-discounted, while off-world costs & missions ARE discounted
+  assert.equal(getBuildingCost('spaceport', 4, res.state).kerosene, Math.ceil(15 * 1.35 ** 4));
+  assert.deepEqual(getSpaceMissionCost(res.state, 'lowOrbitMission'), {
+    kerosene: Math.ceil(20 * 0.8),
+    starchart: Math.ceil(100 * 0.8),
+    alloy: 25,
+    science: 36000,
+  });
+
+  // Soft cap on Spaceport launch discount above 50% (12 spaceports -> raw 0.6 -> 0.5 + 0.5*0.1/0.6 = 0.5833)
+  assert.equal(LAUNCH_COST_REDUCTION_SOFT_CAP, 0.5);
+  assert.equal(
+    getLaunchCostReduction({
+      ...res.state,
+      buildings: { ...res.state.buildings, spaceport: 12 },
+    }),
+    0.583333,
+  );
+
+  // 2. Launch Orbital Survey -> Era VIII & Low Orbit structures (with 20% discount on Kerosene & Star Chart only)
+  assert.equal(canLaunchSpaceMission(res.state, 'lowOrbitMission'), true);
+  res = tick(res.state, [{ type: 'LAUNCH_SPACE_MISSION', missionId: 'lowOrbitMission' }]);
+  assert.equal(isSpaceMissionCompleted(res.state, 'lowOrbitMission'), true);
+  assert.equal(getSettlementEra(res.state).id, 'era8');
+  assert.equal(isBuildingUnlocked(res.state, 'satellite'), true);
+  assert.deepEqual(getBuildingCost('satellite', 0, res.state), {
+    alloy: 15,
+    kerosene: Math.ceil(8 * 0.8),
+    starchart: Math.ceil(40 * 0.8),
+    titanium: 80,
+  });
+
+  // 3. Complete Orbital Engineering -> Lunar Landing -> Deep-Space Propulsion -> Red Planet -> Outer Giants -> Exotic Physics
+  res = tick(res.state, [
+    { type: 'BUY_BUILDING', buildingId: 'satellite' },
+    { type: 'RESEARCH_TECH', techId: 'orbitalEngineering' },
+  ]);
+  res = tick(res.state, [{ type: 'LAUNCH_SPACE_MISSION', missionId: 'lunarMission' }]);
+  assert.equal(isSpaceMissionCompleted(res.state, 'lunarMission'), true);
+  assert.equal(isBuildingUnlocked(res.state, 'lunarOutpost'), true);
+  assert.equal(isBuildingUnlocked(res.state, 'cryoStorage'), true);
+
+  // Cryo Storage global multiplier + buildingMaxCount / timeToMaxBuilding consistency
+  res = tick(res.state, [{ type: 'BUY_BUILDING', buildingId: 'lunarOutpost' }]);
+  res = tick(
+    { ...res.state, resources: { ...res.state.resources, helion: 70 } },
+    [
+      { type: 'BUY_BUILDING', buildingId: 'cryoStorage' },
+      { type: 'BUY_BUILDING', buildingId: 'cryoStorage' },
+    ],
+  );
+  assert.equal(getGlobalStorageMultiplier(res.state), 1.1);
+  // Base uranium cap = 50 + 50 (accel) + 300 (reactor) + 100 (2 cryo) = 500 -> * 1.1 = 550
+  assert.equal(getResourceCaps(res.state).uranium, 550);
+  const satMax = getBuildingMaxCount(res.state, 'satellite');
+  assert.ok(satMax >= 1);
+  const satEta = getTimeToMaxBuilding(res.state, 'satellite');
+  assert.equal(satEta.maxCount, satMax);
+  assert.ok(['ready', 'waiting', 'stalled'].includes(satEta.status));
+
+  // Complete remaining missions + buildings
+  res = tick(
+    { ...res.state, resources: { ...res.state.resources, helion: 190 } },
+    [{ type: 'RESEARCH_TECH', techId: 'deepSpacePropulsion' }],
+  );
+  res = tick(res.state, [{ type: 'LAUNCH_SPACE_MISSION', missionId: 'redPlanetMission' }]);
+  assert.equal(isBuildingUnlocked(res.state, 'dustExtractor'), true);
+  assert.equal(isBuildingUnlocked(res.state, 'beltHarvester'), true);
+  assert.equal(isBuildingUnlocked(res.state, 'orbitalRefinery'), true);
+
+  res = tick(res.state, [
+    { type: 'BUY_BUILDING', buildingId: 'dustExtractor' },
+    { type: 'BUY_BUILDING', buildingId: 'beltHarvester' },
+    { type: 'BUY_BUILDING', buildingId: 'orbitalRefinery' },
+  ]);
+  res = tick(
+    { ...res.state, resources: { ...res.state.resources, helion: 190 } },
+    [{ type: 'LAUNCH_SPACE_MISSION', missionId: 'outerGiantsMission' }],
+  );
+  assert.equal(isBuildingUnlocked(res.state, 'gasSkimmer'), true);
+  assert.equal(isBuildingUnlocked(res.state, 'solarArray'), true);
+
+  res = tick(
+    {
+      ...res.state,
+      resources: { ...res.state.resources, oil: 600, titanium: 1200, helion: 190 },
+    },
+    [
+      { type: 'BUY_BUILDING', buildingId: 'gasSkimmer' },
+      { type: 'BUY_BUILDING', buildingId: 'solarArray' },
+      { type: 'RESEARCH_TECH', techId: 'exoticPhysics' },
+    ],
+  );
+  assert.equal(isBuildingUnlocked(res.state, 'antimatterContainment'), true);
+  assert.equal(isBuildingUnlocked(res.state, 'deepSpaceBeacon'), true);
+  for (const mId of Object.keys(SPACE_MISSIONS)) {
+    assert.equal(isSpaceMissionCompleted(res.state, mId), true, `${mId} completed`);
+  }
+
+  // Buy Antimatter Containment & Deep-Space Beacon and activate both Space converters
+  res = tick(
+    { ...res.state, resources: { ...res.state.resources, helion: 190 } },
+    [
+      { type: 'BUY_BUILDING', buildingId: 'antimatterContainment' },
+      { type: 'BUY_BUILDING', buildingId: 'deepSpaceBeacon' },
+      { type: 'SET_BUILDING_ACTIVE', buildingId: 'orbitalRefinery', delta: 1 },
+      { type: 'SET_BUILDING_ACTIVE', buildingId: 'antimatterContainment', delta: 1 },
+    ],
+  );
+  assert.equal(res.state.activeBuildings.orbitalRefinery, 1);
+  assert.equal(res.state.activeBuildings.antimatterContainment, 1);
+
+  const ratesBeforeUpgrades = getResourceRates(res.state);
+  assert.ok(ratesBeforeUpgrades.helion > 0);
+  assert.ok(ratesBeforeUpgrades.exoticIsotope > 0);
+  assert.ok(ratesBeforeUpgrades.antimatter > 0);
+
+  // 4. Buy all 5 Space Workshop Upgrades & verify multipliers, Solar Array watts, Cryo multiplier, Antimatter output
+  res = tick(
+    {
+      ...res.state,
+      resources: {
+        ...res.state.resources,
+        science: 500000,
+        starchart: 2000,
+        alloy: 1000,
+        concrete: 1000,
+        kerosene: 1000,
+        helion: 500,
+        exoticIsotope: 500,
+        antimatter: 50,
+      },
+    },
+    [
+      { type: 'BUY_UPGRADE', upgradeId: 'orbitalAssembly' },
+      { type: 'BUY_UPGRADE', upgradeId: 'cryoInsulation' },
+      { type: 'BUY_UPGRADE', upgradeId: 'fusionThrusters' },
+      { type: 'BUY_UPGRADE', upgradeId: 'orbitalPhotovoltaics' },
+      { type: 'BUY_UPGRADE', upgradeId: 'magneticBottles' },
+    ],
+  );
+  for (const upId of [
+    'orbitalAssembly',
+    'cryoInsulation',
+    'fusionThrusters',
+    'orbitalPhotovoltaics',
+    'magneticBottles',
+  ]) {
+    assert.equal(isUpgradePurchased(res.state, upId), true, `${upId} purchased`);
+  }
+
+  // Solar Array: 18 base + 6 (orbitalPhotovoltaics) = 24 W
+  assert.equal(getBuildingEnergyProduction(res.state, 'solarArray'), 24);
+  // Cryo Storage: 2 * 0.05 * 1.5 (cryoInsulation) = +15% global -> 1.15
+  assert.equal(getGlobalStorageMultiplier(res.state), 1.15);
+  // Spaceport: 4 * 0.05 * 1.6 (fusionThrusters) = 0.32 discount
+  assert.equal(getLaunchCostReduction(res.state), 0.32);
+
+  const ratesAfterUpgrades = getResourceRates(res.state);
+  assert.ok(ratesAfterUpgrades.antimatter > ratesBeforeUpgrades.antimatter * 1.5);
+  assert.ok(ratesAfterUpgrades.exoticIsotope > ratesBeforeUpgrades.exoticIsotope);
+  assert.ok(ratesAfterUpgrades.helion > ratesBeforeUpgrades.helion);
 });

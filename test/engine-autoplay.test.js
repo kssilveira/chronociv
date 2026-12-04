@@ -18,6 +18,7 @@ import {
   RECIPES,
   RESOURCES,
   SETTLER_FOOD_UPKEEP_PER_SECOND,
+  SPACE_MISSIONS,
   TECHNOLOGIES,
   TICKS_PER_SEASON,
   TICKS_PER_SECOND,
@@ -41,6 +42,7 @@ import {
   getAutoplayRecipeInputReserve,
   getAutoplayRecipeThresholdCost,
   getAutoplaySummary,
+  getAutoplayUnlockReserves,
   getAssignedWorkers,
   getBuildingCost,
   getBuildingMaxCount,
@@ -66,10 +68,12 @@ import {
   getResourceMultipliers,
   getResourceRates,
   getSettlerFoodUpkeepPerSecond,
+  getSpaceMissionCost,
   getTimeToAfford,
   getTimeToCapSeconds,
   getTimeToEmptySeconds,
   getTimeToMaxBuilding,
+  hasActiveToggleableConsumer,
   hasBuildingOutputRoom,
   hasExpeditionOutputRoom,
   hasRecipeOutputRoom,
@@ -77,11 +81,13 @@ import {
   isExpeditionUnlocked,
   isJobUnlocked,
   isRecipeUnlocked,
+  isSpaceMissionCompleted,
   isTechResearched,
   isTechUnlocked,
   isToggleableBuilding,
   isUpgradePurchased,
   isUpgradeUnlocked,
+  stepTicks,
   tick,
   wouldBuildingCauseBrownout,
   wouldBuildingMakeRateNegative,
@@ -125,6 +131,18 @@ test('createDefaultAutoplay defaults all buildings, activeBuildings, recipes, jo
       vault: false,
       accelerator: false,
       reactor: false,
+      spaceport: false,
+      satellite: false,
+      orbitalStation: false,
+      lunarOutpost: false,
+      cryoStorage: false,
+      dustExtractor: false,
+      beltHarvester: false,
+      orbitalRefinery: false,
+      gasSkimmer: false,
+      solarArray: false,
+      antimatterContainment: false,
+      deepSpaceBeacon: false,
     },
     activeBuildings: {
       smelter: false,
@@ -134,6 +152,8 @@ test('createDefaultAutoplay defaults all buildings, activeBuildings, recipes, jo
       magneto: false,
       accelerator: false,
       reactor: false,
+      orbitalRefinery: false,
+      antimatterContainment: false,
     },
     recipes: {
       refineFood: false,
@@ -192,6 +212,10 @@ test('createDefaultAutoplay defaults all buildings, activeBuildings, recipes, jo
       nuclearFission: false,
       particlePhysics: false,
       robotics: false,
+      rocketry: false,
+      orbitalEngineering: false,
+      deepSpacePropulsion: false,
+      exoticPhysics: false,
     },
     upgrades: {
       foodEnrichment: false,
@@ -231,6 +255,11 @@ test('createDefaultAutoplay defaults all buildings, activeBuildings, recipes, jo
       automatedAssembly: false,
       synchrotronCoils: false,
       reinforcedVaults: false,
+      orbitalAssembly: false,
+      cryoInsulation: false,
+      fusionThrusters: false,
+      orbitalPhotovoltaics: false,
+      magneticBottles: false,
     },
     expeditions: { sendHunters: false, skySurvey: false },
     doctrines: {
@@ -265,6 +294,12 @@ test('createDefaultAutoplay defaults all buildings, activeBuildings, recipes, jo
       caravanConfederacy: false,
       scholarRepublic: false,
       maritimeLeague: false,
+    },
+    spaceMissions: {
+      lowOrbitMission: false,
+      lunarMission: false,
+      redPlanetMission: false,
+      outerGiantsMission: false,
     },
   });
 });
@@ -919,7 +954,8 @@ test('createDefaultAutoplay supports defaultEnabled boolean and getAutoplaySumma
     Object.keys(EXPEDITIONS).length +
     Object.keys(DOCTRINES).length +
     2 +
-    Object.keys(POLITIES).length * 3;
+    Object.keys(POLITIES).length * 3 +
+    Object.keys(SPACE_MISSIONS).length;
 
   for (const section of [
     allOn.buildings,
@@ -934,6 +970,7 @@ test('createDefaultAutoplay supports defaultEnabled boolean and getAutoplaySumma
     allOn.diplomacy,
     allOn.embassies,
     allOn.trades,
+    allOn.spaceMissions,
   ]) {
     assert.ok(Object.values(section).every((v) => v === true));
   }
@@ -995,6 +1032,8 @@ test('autoplay.activeBuildings scales Smelters to sustainable rate and does not 
     accelerator: 0,
     reactor: 0,
     mint: 0,
+    orbitalRefinery: 0,
+    antimatterContainment: 0,
   });
   const r1 = tick(state, [], autoplay);
   assert.equal(r1.state.activeBuildings.smelter, 3);
@@ -1040,6 +1079,8 @@ test('autoplay.activeBuildings scales Smelters to sustainable rate and does not 
     accelerator: 0,
     reactor: 0,
     mint: 0,
+    orbitalRefinery: 0,
+    antimatterContainment: 0,
   });
   const rFull = tick(fullIron, [], autoplay);
   assert.equal(rFull.state.activeBuildings.smelter, 3);
@@ -1916,4 +1957,209 @@ test('Wave 4 autoplay supports 2-pass Reactor power budgeting, brownout safety, 
   assert.equal(launchedEvents[0].count, 2);
   assert.equal(launchedSurvey.state.resources.starchart, 44.15);
   assert.ok(launchedSurvey.state.resources.science < 14600);
+});
+
+test('Wave 5 Space mission autoplay, unlock reserves, Spaceport cache invalidation, Solar Array headroom, and Space converter priorities work accurately', () => {
+  const base = createInitialState();
+
+  // 1. Space Missions reserve Kerosene/Star Chart/Alloy & auto-launch cleanly when affordable
+  const missionState = {
+    ...base,
+    resources: {
+      ...base.resources,
+      food: 1000,
+      kerosene: 19, // Discounted lowOrbitMission costs 19 with 1 Spaceport (5% off 20)
+      starchart: 95,
+      alloy: 25,
+      science: 40000,
+    },
+    buildings: {
+      ...base.buildings,
+      gardenPlot: 6,
+      hut: 2,
+      library: 20,
+      observatory: 40,
+      spaceport: 1,
+    },
+    technologies: {
+      ...base.technologies,
+      agriculture: true,
+      mining: true,
+      metalWorking: true,
+      mathematics: true,
+      construction: true,
+      engineering: true,
+      machinery: true,
+      writing: true,
+      currency: true,
+      philosophy: true,
+      civilService: true,
+      navigation: true,
+      cartography: true,
+      chemistry: true,
+      electricity: true,
+      metallurgy: true,
+      industrialization: true,
+      combustion: true,
+      astronomy: true,
+      acoustics: true,
+      physics: true,
+      nuclearFission: true,
+      particlePhysics: true,
+      robotics: true,
+      rocketry: true,
+    },
+  };
+  const missionReserves = getAutoplayUnlockReserves(missionState);
+  assert.deepEqual(getSpaceMissionCost(missionState, 'lowOrbitMission'), {
+    kerosene: 19,
+    starchart: 95,
+    alloy: 25,
+    science: 36000,
+  });
+  assert.ok(missionReserves.kerosene >= 19);
+  assert.ok(missionReserves.starchart >= 95);
+  assert.ok(missionReserves.alloy >= 25);
+
+  const afterMission = tick(missionState, [], {
+    ...createDefaultAutoplay(false),
+    spaceMissions: { lowOrbitMission: true },
+  });
+  assert.equal(isSpaceMissionCompleted(afterMission.state, 'lowOrbitMission'), true);
+  assert.equal(
+    afterMission.events.some(
+      (ev) =>
+        ev.type === 'SPACE_MISSION_COMPLETED' &&
+        ev.missionId === 'lowOrbitMission' &&
+        ev.source === 'autoplay',
+    ),
+    true,
+  );
+
+  // 2. Spaceport purchase invalidates cached off-world building costs inside stepTicks (step-cache.js)
+  const costCacheState = {
+    ...afterMission.state,
+    resources: {
+      ...afterMission.state.resources,
+      concrete: 60,
+      alloy: 60,
+      titanium: 250,
+      kerosene: 26, // 2nd spaceport costs ceil(15*1.35)=21 kerosene, leaving 5? Wait: give exact 21 + 7 = 28 so Satellite needs discount!
+      starchart: 36, // Satellite base starchart 40 -> 5% (1 port) = 38 (unaffordable), 10% (2 ports) = 36 (affordable!)
+    },
+    buildings: {
+      ...afterMission.state.buildings,
+      vault: 4, // expands titanium/oil/uranium caps cleanly for Wave 5 builds
+      spaceport: 1,
+      solarArray: 1, // +18 W power so Satellite & later consumers never hit brownout
+      satellite: 0,
+    },
+    technologies: {
+      ...afterMission.state.technologies,
+      orbitalEngineering: true,
+      deepSpacePropulsion: true,
+    },
+    space: {
+      missions: {
+        lowOrbitMission: true,
+        lunarMission: true,
+        redPlanetMission: true,
+        outerGiantsMission: true,
+      },
+    },
+  };
+  // Set kerosene to 21 (2nd Spaceport) + 8 (Math.ceil(8 * 0.9) Satellite) = 29
+  costCacheState.resources.kerosene = 29;
+  const cacheStepAuto = {
+    ...createDefaultAutoplay(false),
+    buildings: { spaceport: true, satellite: true },
+  };
+  const stepResult = stepTicks(costCacheState, 5, [], cacheStepAuto);
+  assert.equal(stepResult.state.buildings.spaceport, 2);
+  assert.equal(stepResult.state.buildings.satellite, 1);
+
+  // 3. Solar Array headroom allows Antimatter Containment (5 W) and Deep-Space Beacon (4 W) without brownout;
+  //    Toggle priority runs Reactor (15) > Orbital Refinery (12) > Antimatter Containment (11);
+  //    hasActiveToggleableConsumer recognizes Antimatter Containment on Uranium
+  const spaceGridState = {
+    ...costCacheState,
+    resources: {
+      ...costCacheState.resources,
+      food: 1000,
+      oil: 500,
+      titanium: 400,
+      uranium: 100,
+      helion: 20,
+      antimatter: 0,
+    },
+    buildings: {
+      ...costCacheState.buildings,
+      quarry: 2,
+      oilWell: 4, // +0.32 oil/s (> 0.1/s needed by Orbital Refinery)
+      dustExtractor: 2, // -4 W, +0.12 titanium/s (covers 2x Accelerator + 1x Orbital Refinery)
+      calciner: 1,
+      reactor: 1, // priority 15, consumes 0.015 uranium/s -> +12 W
+      accelerator: 2, // priority 18, consumes 0.03 titanium/s + 4 W -> +0.07 uranium/s
+      orbitalRefinery: 1, // priority 12, -2 W
+      solarArray: 0,
+      antimatterContainment: 1, // priority 11, consumes 0.01 uranium/s, -5 W
+    },
+    activeBuildings: {
+      ...costCacheState.activeBuildings,
+      reactor: 1,
+      accelerator: 2,
+      orbitalRefinery: 1,
+      antimatterContainment: 0,
+    },
+    jobs: {
+      ...base.jobs,
+      farmer: 2,
+      geologist: 2,
+    },
+    technologies: {
+      ...costCacheState.technologies,
+      exoticPhysics: true,
+    },
+  };
+  assert.equal(hasActiveToggleableConsumer(spaceGridState, 'uranium', 'accelerator'), true);
+  assert.equal(
+    hasActiveToggleableConsumer(
+      {
+        ...spaceGridState,
+        activeBuildings: { ...spaceGridState.activeBuildings, reactor: 0, antimatterContainment: 1 },
+      },
+      'uranium',
+      'accelerator',
+    ),
+    true,
+  );
+
+  // Without Solar Array: Reactor (+12 W) covers Accelerator x2 (4 W) + Dust Extractor x2 (4 W) + Orbital Refinery (2 W) = 10 W (+2 W net),
+  // blocking Deep-Space Beacon (-4 W brownout) and holding Antimatter Containment (-5 W) off while Reactor + Orbital Refinery run
+  const spaceToggleAuto = {
+    ...createDefaultAutoplay(false),
+    activeBuildings: {
+      calciner: true,
+      accelerator: true,
+      reactor: true,
+      orbitalRefinery: true,
+      antimatterContainment: true,
+    },
+  };
+  assert.equal(wouldBuildingCauseBrownout(spaceGridState, 'deepSpaceBeacon', spaceToggleAuto), true);
+  const limitedTargets = computeAutoplayActiveBuildingTargets(spaceGridState, spaceToggleAuto);
+  assert.equal(limitedTargets.reactor, 1);
+  assert.equal(limitedTargets.orbitalRefinery, 1);
+  assert.equal(limitedTargets.antimatterContainment, 0);
+
+  const withSolarHeadroom = {
+    ...spaceGridState,
+    buildings: { ...spaceGridState.buildings, solarArray: 1 }, // +18 W headroom
+  };
+  assert.equal(wouldBuildingCauseBrownout(withSolarHeadroom, 'deepSpaceBeacon', spaceToggleAuto), false);
+
+  const spaceTargets = computeAutoplayActiveBuildingTargets(withSolarHeadroom, spaceToggleAuto);
+  assert.equal(spaceTargets.reactor, 1);
+  assert.equal(spaceTargets.orbitalRefinery, 1);
+  assert.equal(spaceTargets.antimatterContainment, 1);
 });

@@ -20,6 +20,7 @@ export const LUXURY_UPKEEP_REDUCTION_SOFT_CAP = 0.75;
 export const COMPENDIUM_SCIENCE_CAP_PER_UNIT = 10;
 export const COMPENDIUM_SCIENCE_CAP_MAX_RATIO = 1;
 export const BROWNOUT_MIN_EFFICIENCY = 0.25;
+export const LAUNCH_COST_REDUCTION_SOFT_CAP = 0.5;
 
 function deepFreeze(obj) {
   for (const value of Object.values(obj)) {
@@ -442,6 +443,40 @@ export const RESOURCES = deepFreeze({
     displayDecimals: 2,
     requires: {
       technologies: ['physics'],
+    },
+  },
+  helion: {
+    id: 'helion',
+    name: 'Helion',
+    description: 'Light fusion-grade helium isotope excavated on the Lunar Surface and refined off-world for deep-space drives.',
+    baseCap: 50,
+    initialAmount: 0,
+    displayDecimals: 2,
+    requires: {
+      missions: ['lunarMission'],
+    },
+  },
+  exoticIsotope: {
+    id: 'exoticIsotope',
+    name: 'Exotic Isotope',
+    description: 'Dense superheavy isotope recovered from asteroid belt harvesters and outer-giant skimmers.',
+    baseCap: null,
+    initialAmount: 0,
+    displayDecimals: 2,
+    requires: {
+      missions: ['redPlanetMission'],
+    },
+  },
+  antimatter: {
+    id: 'antimatter',
+    name: 'Antimatter',
+    description: 'Magnetically suspended antiparticles synthesized from Uranium in Deep Space containment rings.',
+    baseCap: 25,
+    initialAmount: 0,
+    displayDecimals: 2,
+    requires: {
+      technologies: ['exoticPhysics'],
+      missions: ['outerGiantsMission'],
     },
   },
 });
@@ -1186,6 +1221,337 @@ export const BUILDINGS = deepFreeze({
     },
     requires: {
       technologies: ['nuclearFission'],
+    },
+  },
+  spaceport: {
+    id: 'spaceport',
+    name: 'Spaceport',
+    domain: 'space',
+    zone: 'ground',
+    description: 'A reinforced orbital launchpad and fuel gantry that reduces Kerosene and Star Chart launch costs across missions and off-world construction.',
+    baseCost: {
+      concrete: 40,
+      alloy: 25,
+      kerosene: 15,
+      titanium: 120,
+    },
+    costRatio: 1.35,
+    launchCostReduction: 0.05,
+    storageBonus: {
+      oil: 250,
+      science: 4000,
+      titanium: 100,
+    },
+    requires: {
+      technologies: ['rocketry'],
+    },
+  },
+  satellite: {
+    id: 'satellite',
+    name: 'Satellite',
+    domain: 'space',
+    zone: 'lowOrbit',
+    description: 'An automated orbital telemetry platform logging Star Charts and scientific observations from Low Orbit.',
+    baseCost: {
+      alloy: 15,
+      kerosene: 8,
+      starchart: 40,
+      titanium: 80,
+    },
+    costRatio: 1.28,
+    energyConsumption: 1,
+    productionPerSecond: {
+      starchart: 0.12,
+      science: 2.5,
+    },
+    productionMultiplier: {
+      science: 0.08,
+    },
+    storageBonus: {
+      science: 1500,
+    },
+    requires: {
+      missions: ['lowOrbitMission'],
+    },
+  },
+  orbitalStation: {
+    id: 'orbitalStation',
+    name: 'Orbital Station',
+    domain: 'space',
+    zone: 'lowOrbit',
+    description: 'A pressurized zero-gravity research habitat housing additional settlers and expanding scientific capacity.',
+    baseCost: {
+      alloy: 35,
+      concrete: 30,
+      kerosene: 20,
+      starchart: 90,
+      titanium: 140,
+    },
+    costRatio: 1.35,
+    housing: 2,
+    energyConsumption: 2,
+    productionMultiplier: {
+      science: 0.12,
+    },
+    storageBonus: {
+      science: 3500,
+      stamina: 100,
+    },
+    requires: {
+      missions: ['lowOrbitMission'],
+    },
+  },
+  lunarOutpost: {
+    id: 'lunarOutpost',
+    name: 'Lunar Outpost',
+    domain: 'space',
+    zone: 'lunarSurface',
+    description: 'A regolith mining base on the Lunar Surface extracting Helion fusion fuel.',
+    baseCost: {
+      alloy: 45,
+      concrete: 40,
+      kerosene: 30,
+      starchart: 120,
+      uranium: 35,
+    },
+    costRatio: 1.32,
+    energyConsumption: 2,
+    productionPerSecond: {
+      helion: 0.05,
+    },
+    storageBonus: {
+      helion: 25,
+    },
+    requires: {
+      missions: ['lunarMission'],
+    },
+  },
+  cryoStorage: {
+    id: 'cryoStorage',
+    name: 'Cryo Storage',
+    domain: 'space',
+    zone: 'lunarSurface',
+    description: 'Deep-freeze lunar containment vaults that globally amplify all finite storage capacities across the civilization.',
+    baseCost: {
+      alloy: 40,
+      concrete: 50,
+      kerosene: 25,
+      helion: 20,
+      titanium: 150,
+    },
+    costRatio: 1.55,
+    globalStorageBonus: 0.05,
+    storageBonus: {
+      helion: 50,
+      titanium: 200,
+      oil: 300,
+      uranium: 50,
+    },
+    requires: {
+      missions: ['lunarMission'],
+    },
+  },
+  dustExtractor: {
+    id: 'dustExtractor',
+    name: 'Dust Extractor',
+    domain: 'space',
+    zone: 'redPlanetBelt',
+    description: 'Autonomous surface dredges harvesting iron-rich regolith, minerals, and titanium on the Red Planet.',
+    baseCost: {
+      alloy: 50,
+      concrete: 45,
+      kerosene: 35,
+      helion: 25,
+      iron: 500,
+    },
+    costRatio: 1.32,
+    energyConsumption: 2,
+    productionPerSecond: {
+      minerals: 1.5,
+      iron: 0.4,
+      titanium: 0.06,
+    },
+    storageBonus: {
+      minerals: 1500,
+      iron: 400,
+      titanium: 250,
+    },
+    requires: {
+      missions: ['redPlanetMission'],
+    },
+  },
+  beltHarvester: {
+    id: 'beltHarvester',
+    name: 'Belt Harvester',
+    domain: 'space',
+    zone: 'redPlanetBelt',
+    description: 'Tethered asteroid-mining rigs extracting Exotic Isotopes, Titanium, and carbonaceous Coal from the Belt.',
+    baseCost: {
+      alloy: 65,
+      kerosene: 45,
+      starchart: 160,
+      helion: 35,
+      titanium: 220,
+    },
+    costRatio: 1.35,
+    energyConsumption: 3,
+    productionPerSecond: {
+      exoticIsotope: 0.03,
+      titanium: 0.08,
+      coal: 0.25,
+    },
+    storageBonus: {
+      titanium: 300,
+      coal: 300,
+    },
+    requires: {
+      missions: ['redPlanetMission'],
+    },
+  },
+  orbitalRefinery: {
+    id: 'orbitalRefinery',
+    name: 'Orbital Refinery',
+    domain: 'space',
+    zone: 'redPlanetBelt',
+    description: 'A toggleable microgravity processing plant cracking Oil and Titanium into Helion, Alloy, and Kerosene.',
+    baseCost: {
+      alloy: 75,
+      concrete: 50,
+      kerosene: 50,
+      helion: 40,
+      oil: 400,
+    },
+    costRatio: 1.35,
+    toggleable: true,
+    togglePriority: 12,
+    autoplayInputCapFraction: 0.55,
+    energyConsumption: 2,
+    consumptionPerSecond: {
+      oil: 0.1,
+      titanium: 0.03,
+    },
+    productionPerSecond: {
+      helion: 0.06,
+      alloy: 0.02,
+      kerosene: 0.015,
+    },
+    storageBonus: {
+      helion: 40,
+      oil: 250,
+    },
+    requires: {
+      missions: ['redPlanetMission'],
+    },
+  },
+  gasSkimmer: {
+    id: 'gasSkimmer',
+    name: 'Gas Skimmer',
+    domain: 'space',
+    zone: 'deepSpace',
+    description: 'High-atmosphere scoops diving into outer gas giants for hydrocarbons, Helion, and Exotic Isotopes.',
+    baseCost: {
+      alloy: 80,
+      kerosene: 60,
+      starchart: 220,
+      helion: 45,
+      exoticIsotope: 15,
+      oil: 500,
+    },
+    costRatio: 1.35,
+    energyConsumption: 3,
+    productionPerSecond: {
+      oil: 0.45,
+      helion: 0.08,
+      exoticIsotope: 0.025,
+    },
+    storageBonus: {
+      oil: 600,
+      helion: 50,
+    },
+    requires: {
+      missions: ['outerGiantsMission'],
+    },
+  },
+  solarArray: {
+    id: 'solarArray',
+    name: 'Solar Array',
+    domain: 'space',
+    zone: 'deepSpace',
+    description: 'Beamed microwave collectors beaming continuous clean orbital wattage and lifting settlement-wide output.',
+    baseCost: {
+      alloy: 70,
+      concrete: 40,
+      kerosene: 45,
+      starchart: 180,
+      titanium: 260,
+    },
+    costRatio: 1.35,
+    energyProduction: 18,
+    globalProductionBonus: 0.06,
+    requires: {
+      missions: ['outerGiantsMission'],
+    },
+  },
+  antimatterContainment: {
+    id: 'antimatterContainment',
+    name: 'Antimatter Containment',
+    domain: 'space',
+    zone: 'deepSpace',
+    description: 'A toggleable deep-space magnetic trap synthesizing Antimatter from Uranium and expanding scientific storage.',
+    baseCost: {
+      alloy: 110,
+      concrete: 80,
+      helion: 70,
+      exoticIsotope: 35,
+      uranium: 90,
+    },
+    costRatio: 1.4,
+    toggleable: true,
+    togglePriority: 11,
+    autoplayInputCapFraction: 0.5,
+    energyConsumption: 5,
+    consumptionPerSecond: {
+      uranium: 0.01,
+    },
+    productionPerSecond: {
+      antimatter: 0.015,
+    },
+    storageBonus: {
+      antimatter: 25,
+      science: 4000,
+    },
+    requires: {
+      technologies: ['exoticPhysics'],
+      missions: ['outerGiantsMission'],
+    },
+  },
+  deepSpaceBeacon: {
+    id: 'deepSpaceBeacon',
+    name: 'Deep-Space Beacon',
+    domain: 'space',
+    zone: 'deepSpace',
+    description: 'An antimatter-calibrated long-baseline interferometer generating Star Charts, Science, and global coordination bonuses.',
+    baseCost: {
+      alloy: 140,
+      helion: 90,
+      exoticIsotope: 50,
+      antimatter: 20,
+      starchart: 350,
+    },
+    costRatio: 1.45,
+    energyConsumption: 6,
+    productionPerSecond: {
+      starchart: 0.35,
+      science: 8,
+    },
+    globalProductionBonus: 0.12,
+    storageBonus: {
+      science: 8000,
+      antimatter: 15,
+    },
+    requires: {
+      technologies: ['exoticPhysics'],
+      missions: ['outerGiantsMission'],
     },
   },
 });
@@ -1963,6 +2329,81 @@ export const TECHNOLOGIES = deepFreeze({
     },
     requires: {
       technologies: ['nuclearFission', 'combustion'],
+    },
+  },
+  rocketry: {
+    id: 'rocketry',
+    name: 'Rocketry',
+    description: 'Multi-stage liquid-propellant boosters and guidance telemetry that unlock Spaceports and Orbital Survey.',
+    effectLabel: 'Unlocks Spaceport, Orbital Survey',
+    cost: {
+      science: 34000,
+      blueprint: 35,
+      alloy: 30,
+      kerosene: 25,
+      starchart: 90,
+    },
+    requires: {
+      technologies: ['robotics', 'particlePhysics'],
+    },
+  },
+  orbitalEngineering: {
+    id: 'orbitalEngineering',
+    name: 'Orbital Engineering',
+    description: 'Zero-gravity structural fabrication and life-support loops that boost Science and unlock Lunar Landing.',
+    effectLabel: '+15% Science · Unlocks Lunar Landing, Orbital Assembly',
+    cost: {
+      science: 46000,
+      blueprint: 45,
+      alloy: 45,
+      kerosene: 40,
+      starchart: 160,
+    },
+    productionMultiplier: {
+      science: 0.15,
+    },
+    requires: {
+      technologies: ['rocketry'],
+      missions: ['lowOrbitMission'],
+    },
+  },
+  deepSpacePropulsion: {
+    id: 'deepSpacePropulsion',
+    name: 'Deep-Space Propulsion',
+    description: 'Helion-fueled plasma drives for sustained interplanetary transit to the Red Planet, Belt, and Outer Giants.',
+    effectLabel: 'Unlocks Red Planet & Belt Expedition, Outer Giants Survey',
+    cost: {
+      science: 65000,
+      blueprint: 60,
+      alloy: 60,
+      kerosene: 60,
+      helion: 45,
+      starchart: 260,
+    },
+    requires: {
+      technologies: ['orbitalEngineering'],
+      missions: ['lunarMission'],
+    },
+  },
+  exoticPhysics: {
+    id: 'exoticPhysics',
+    name: 'Exotic Physics',
+    description: 'High-energy field synthesis and relativistic containment unlocking Antimatter and Deep-Space Beacons.',
+    effectLabel: '+25% Science · Unlocks Antimatter, Antimatter Containment, Deep-Space Beacon, Magnetic Bottles',
+    cost: {
+      science: 95000,
+      blueprint: 80,
+      helion: 90,
+      exoticIsotope: 40,
+      uranium: 80,
+      starchart: 400,
+    },
+    productionMultiplier: {
+      science: 0.25,
+    },
+    requires: {
+      technologies: ['deepSpacePropulsion'],
+      missions: ['outerGiantsMission'],
     },
   },
 });
@@ -2806,6 +3247,158 @@ export const UPGRADES = deepFreeze({
       technologies: ['robotics'],
     },
   },
+  orbitalAssembly: {
+    id: 'orbitalAssembly',
+    name: 'Orbital Assembly',
+    description: 'Automated docking trusses and wide-field optics that boost Satellites and Orbital Stations.',
+    effectLabel: '+30% Satellite & Orbital Station effectiveness · Satellites +0.08 Star Chart/s',
+    cost: {
+      alloy: 40,
+      kerosene: 30,
+      starchart: 140,
+      science: 48000,
+    },
+    buildingEffectMultiplier: {
+      satellite: 0.3,
+      orbitalStation: 0.3,
+    },
+    buildingProductionBonus: {
+      satellite: {
+        starchart: 0.08,
+      },
+    },
+    requires: {
+      buildings: {
+        workshop: 1,
+        satellite: 1,
+      },
+      technologies: ['orbitalEngineering'],
+    },
+  },
+  cryoInsulation: {
+    id: 'cryoInsulation',
+    name: 'Cryo Insulation',
+    description: 'Multi-layer lunar aerogel shields that expand Cryo Storage multipliers and Lunar Outpost output.',
+    effectLabel: '+50% Cryo Storage global & direct storage · Lunar Outposts +0.04 Helion/s',
+    cost: {
+      helion: 30,
+      alloy: 50,
+      concrete: 50,
+      science: 58000,
+    },
+    buildingEffectMultiplier: {
+      cryoStorage: 0.5,
+    },
+    buildingStorageBonus: {
+      cryoStorage: 0.5,
+    },
+    buildingProductionBonus: {
+      lunarOutpost: {
+        helion: 0.04,
+      },
+    },
+    requires: {
+      buildings: {
+        workshop: 1,
+        cryoStorage: 1,
+      },
+      technologies: ['orbitalEngineering'],
+      missions: ['lunarMission'],
+    },
+  },
+  fusionThrusters: {
+    id: 'fusionThrusters',
+    name: 'Fusion Thrusters',
+    description: 'High-specific-impulse magnetic nozzles that raise Spaceport launch savings and off-world extraction.',
+    effectLabel: '+60% Spaceport launch discount · Dust Extractors +0.06 Titanium/s · Belt Harvesters +0.02 Exotic Isotope/s',
+    cost: {
+      helion: 55,
+      kerosene: 60,
+      alloy: 70,
+      science: 76000,
+    },
+    buildingEffectMultiplier: {
+      spaceport: 0.6,
+    },
+    buildingProductionBonus: {
+      dustExtractor: {
+        titanium: 0.06,
+      },
+      beltHarvester: {
+        exoticIsotope: 0.02,
+      },
+    },
+    requires: {
+      buildings: {
+        workshop: 1,
+        beltHarvester: 1,
+      },
+      technologies: ['deepSpacePropulsion'],
+      missions: ['redPlanetMission'],
+    },
+  },
+  orbitalPhotovoltaics: {
+    id: 'orbitalPhotovoltaics',
+    name: 'Orbital Photovoltaics',
+    description: 'Concentrated high-efficiency orbital arrays boosting Solar Array power and Gas Skimmer harvesting.',
+    effectLabel: 'Solar Arrays +6 W Power & +25% production bonus · Gas Skimmers +0.25 Oil/s',
+    cost: {
+      exoticIsotope: 30,
+      helion: 60,
+      alloy: 85,
+      science: 90000,
+    },
+    buildingEnergyBonus: {
+      solarArray: 6,
+    },
+    buildingEffectMultiplier: {
+      solarArray: 0.25,
+    },
+    buildingProductionBonus: {
+      gasSkimmer: {
+        oil: 0.25,
+      },
+    },
+    requires: {
+      buildings: {
+        workshop: 1,
+        solarArray: 1,
+      },
+      technologies: ['deepSpacePropulsion'],
+      missions: ['outerGiantsMission'],
+    },
+  },
+  magneticBottles: {
+    id: 'magneticBottles',
+    name: 'Magnetic Bottles',
+    description: 'Superconducting Penning traps doubling Antimatter Containment synthesis and boosting Deep-Space Beacons.',
+    effectLabel: 'Antimatter Containments +0.015 Antimatter/s & +50% storage · +25% Deep-Space Beacon effectiveness',
+    cost: {
+      antimatter: 15,
+      exoticIsotope: 45,
+      helion: 80,
+      science: 110000,
+    },
+    buildingProductionBonus: {
+      antimatterContainment: {
+        antimatter: 0.015,
+      },
+    },
+    buildingStorageBonus: {
+      antimatterContainment: 0.5,
+    },
+    buildingEffectMultiplier: {
+      deepSpaceBeacon: 0.25,
+    },
+    requires: {
+      buildings: {
+        workshop: 1,
+        antimatterContainment: 1,
+      },
+      technologies: ['exoticPhysics'],
+      missions: ['outerGiantsMission'],
+    },
+  },
 });
 
 export const DEVOTION_TIERS = deepFreeze([
@@ -3181,6 +3774,116 @@ export const POLITIES = deepFreeze({
   },
 });
 
+export const SPACE_ZONES = deepFreeze([
+  {
+    id: 'ground',
+    name: 'Launch Complex',
+    sectionId: 'spaceGround',
+    requires: { technologies: ['rocketry'] },
+  },
+  {
+    id: 'lowOrbit',
+    name: 'Low Orbit',
+    sectionId: 'spaceLowOrbit',
+    requires: { missions: ['lowOrbitMission'] },
+  },
+  {
+    id: 'lunarSurface',
+    name: 'Lunar Surface',
+    sectionId: 'spaceLunar',
+    requires: { missions: ['lunarMission'] },
+  },
+  {
+    id: 'redPlanetBelt',
+    name: 'Red Planet & Belt',
+    sectionId: 'spaceRedPlanet',
+    requires: { missions: ['redPlanetMission'] },
+  },
+  {
+    id: 'deepSpace',
+    name: 'Outer Giants & Deep Space',
+    sectionId: 'spaceDeepSpace',
+    requires: { missions: ['outerGiantsMission'] },
+  },
+]);
+
+export const SPACE_MISSIONS = deepFreeze({
+  lowOrbitMission: {
+    id: 'lowOrbitMission',
+    name: 'Orbital Survey',
+    zone: 'lowOrbit',
+    description: 'Launch an instrumented orbital flight to establish sustained Low Orbit infrastructure.',
+    effectLabel: 'Unlocks Low Orbit (Satellite, Orbital Station) & Era VIII',
+    cost: {
+      kerosene: 20,
+      starchart: 100,
+      alloy: 25,
+      science: 36000,
+    },
+    requires: {
+      technologies: ['rocketry'],
+      buildings: {
+        spaceport: 1,
+      },
+    },
+  },
+  lunarMission: {
+    id: 'lunarMission',
+    name: 'Lunar Landing',
+    zone: 'lunarSurface',
+    description: 'Touch down automated landers and habitat modules on the Lunar Surface to harvest Helion and build Cryo Storage.',
+    effectLabel: 'Unlocks Lunar Surface (Helion, Lunar Outpost, Cryo Storage)',
+    cost: {
+      kerosene: 40,
+      starchart: 180,
+      alloy: 40,
+      concrete: 35,
+      science: 50000,
+    },
+    requires: {
+      technologies: ['orbitalEngineering'],
+      missions: ['lowOrbitMission'],
+    },
+  },
+  redPlanetMission: {
+    id: 'redPlanetMission',
+    name: 'Red Planet & Belt Expedition',
+    zone: 'redPlanetBelt',
+    description: 'Dispatch fusion-assisted surveyors across the Red Planet and Asteroid Belt for heavy metals and Exotic Isotopes.',
+    effectLabel: 'Unlocks Red Planet & Belt (Exotic Isotope, Dust Extractor, Belt Harvester, Orbital Refinery)',
+    cost: {
+      kerosene: 75,
+      starchart: 300,
+      alloy: 60,
+      helion: 40,
+      science: 72000,
+    },
+    requires: {
+      technologies: ['deepSpacePropulsion'],
+      missions: ['lunarMission'],
+    },
+  },
+  outerGiantsMission: {
+    id: 'outerGiantsMission',
+    name: 'Outer Giants Survey',
+    zone: 'deepSpace',
+    description: 'Send long-range probes to the outer gas giants to unlock Orbital Solar Arrays, Gas Skimmers, and Exotic Physics.',
+    effectLabel: 'Unlocks Outer Giants & Deep Space (Gas Skimmer, Solar Array, Exotic Physics)',
+    cost: {
+      kerosene: 110,
+      starchart: 450,
+      alloy: 85,
+      helion: 75,
+      exoticIsotope: 25,
+      science: 88000,
+    },
+    requires: {
+      technologies: ['deepSpacePropulsion'],
+      missions: ['redPlanetMission'],
+    },
+  },
+});
+
 export const ERAS = deepFreeze([
   {
     id: 'era1',
@@ -3261,6 +3964,18 @@ export const ERAS = deepFreeze([
       any: [
         { technologies: ['nuclearFission'] },
         { technologies: ['robotics'] },
+      ],
+    },
+  },
+  {
+    id: 'era8',
+    roman: 'VIII',
+    name: 'Spacefaring Age',
+    label: 'Era VIII · Spacefaring Age',
+    requires: {
+      any: [
+        { missions: ['lowOrbitMission'] },
+        { technologies: ['orbitalEngineering'] },
       ],
     },
   },

@@ -1,6 +1,6 @@
 # ChronoCiv Expansion Roadmap (`Era IV+` → Endgame)
 
-> **Status:** Living master roadmap for expanding `chronociv` beyond v0.1 (`Era I–IV`). **Waves 1–4 (`Era IV–VII`) are completed**; Waves 5–7 remain upcoming.
+> **Status:** Living master roadmap for expanding `chronociv` beyond v0.1 (`Era I–IV`). **Waves 1–5 (`Era IV–VIII`) are completed**; Waves 6–7 remain upcoming.
 > **Workflow:**
 > 1. This document defines the **clean-room rules**, **upfront architectural prerequisites**, and **ordered playable waves**.
 > 2. Immediately before implementing each wave, write a focused **per-wave design spec** (exact formulas, registry entries, balance targets, UI layout, and autoplay rules) informed by how the previous wave actually plays.
@@ -231,22 +231,24 @@ Every system below changes core engine, runtime, or UI assumptions. Designing th
 
 ---
 
-### Wave 5 — Spacefaring & Off-World Colonies (`Era VII–VIII`)
-*Expands the civilization off-world with mission gates, orbital infrastructure, and megastructure storage.*
+### Wave 5 — Spacefaring & Off-World Colonies (`Era VII–VIII`) — **Completed**
+*Expands the civilization off-world with mission gates, orbital infrastructure, and megastructure storage. Spec: [`docs/waves/wave-5-spacefaring-colonies.md`](./waves/wave-5-spacefaring-colonies.md).*
 
-- **Architecture Prerequisites:** **A8** (Multi-Zone / Space Missions & Space Buildings Registry + Space UI Tab).
+- **Architecture Prerequisites:** **A8** (Multi-Zone `SPACE_MISSIONS` + `domain: 'space'` / `SPACE_ZONES` `BUILDINGS` Registry + Single-Page Space View — *implemented*).
 - **Features:**
-  - **Technologies:** `Rocketry`, `Orbital Engineering`, `Deep-Space Propulsion`, `Exotic Physics`.
-  - **Ground Gate:** `Launchpad` / `Spaceport` (reduces launch costs and unlocks orbital missions).
-  - **Resources:** `antimatter` (high-tier exotic energy/research resource), `relicShard` or `voidMatter` avoided—use `exoticIsotope` / `darkSample` / `solarFlux` original to `chronociv`.
-  - **Space Missions & Zones (one-time mission unlocks + buildable zone structures):**
-    1. *Low Orbit:* `Satellite` (`science`/`starchart`), `Orbital Station` (population/science).
-    2. *Lunar Surface:* `Lunar Outpost` (`unobtainium` equivalent → `lunarOre` / `helion`), `Cryo Storage` (global cap multiplier).
-    3. *Red Planet & Belt:* `Dust Extractor`, `Belt Harvester`, `Orbital Refinery`.
-    4. *Outer Giants & Deep Space:* `Gas Skimmer`, `Solar Array`, `Antimatter Containment`, `Deep-Space Beacon`.
+  - **Resources (3):** `Helion` (`helion`, lunar harvest/refinery isotope), `Exotic Isotope` (`exoticIsotope`), and `Antimatter` (`antimatter`, base cap `25` scaled by `Antimatter Containment` & `Cryo Storage`).
+  - **Technologies (4) & Space Upgrades (5):** `Rocketry`, `Orbital Engineering`, `Deep-Space Propulsion`, and `Exotic Physics` (`Era VIII · Spacefaring Age` triggered by `Orbital Survey` or `Orbital Engineering`); `Orbital Assembly`, `Cryo Insulation`, `Fusion Thrusters`, `Orbital Photovoltaics`, and `Magnetic Bottles`.
+  - **Ground Gate:** `Spaceport` (`spaceport`, `spaceGround`), granting `-5%` additive launch cost reduction on Kerosene & Star Charts for off-world missions and off-world buildings with diminishing returns soft cap at `50%` (`LAUNCH_COST_REDUCTION_SOFT_CAP = 0.5`).
+  - **Space Missions (4) & Off-World Structures (12 across 5 `SPACE_ZONES`):**
+    1. *Ground Launch Infrastructure:* `Spaceport`.
+    2. *Low Orbit (`Orbital Survey`):* `Satellite`, `Orbital Station`.
+    3. *Lunar Surface (`Lunar Landing`):* `Lunar Outpost` (`helion` production & cap), `Cryo Storage` (`+5%` global resource cap multiplier + direct `helion`/`titanium`/`oil`/`uranium` storage).
+    4. *Red Planet & Belt (`Red Planet & Belt Expedition`):* `Dust Extractor`, `Belt Harvester`, and toggleable `Orbital Refinery` (`togglePriority: 12`, `-2 W`, cracks `Oil + Titanium` → `Helion + Alloy + Kerosene`).
+    5. *Outer Giants & Deep Space (`Outer Giants Survey`):* `Gas Skimmer`, `Solar Array` (`+18 W` orbital power + `+6%` global production), toggleable `Antimatter Containment` (`togglePriority: 11`, `-5 W`, `Uranium` → `Antimatter`), and `Deep-Space Beacon` (`-4 W`, `+8%` Global production + Star Charts/Science).
+  - **UI & Persistence:** Stacked `Space` domain view (`src/ui/views/space-view.js`) with Space Missions strip, Spaceport launch discount & Cryo storage multiplier pills, 5 collapsible zone sections (`'space'`, `'spaceMissions'`, `'spaceGround'`, `'spaceLowOrbit'`, `'spaceLunar'`, `'spaceRedPlanet'`, `'spaceDeepSpace'` in `COLLAPSIBLE_SECTION_IDS`), `SPACE_MISSION_COMPLETED` Activity Log + Offline Banner chips, and precached in `sw.js` (`CACHE_VERSION = 'v11'`).
 - **Autoplay & Fast-Forward:**
-  - Space missions are one-time unlocks like Technologies; off-world structures reuse the standard `BUILDINGS` / `step-cache.js` pipeline with `zone` metadata and power/fuel upkeep guards.
-- **Exit Criteria:** Space tab cleanly displays mission progression and off-world colonies; Space autoplay never stalls oil/kerosene/power economies.
+  - `autoplay.spaceMissions` reserves Kerosene, Star Charts, Alloy, Helion, and Exotic Isotopes, launches missions sequentially without stalling terrestrial/power economies, invalidates cached Spaceport launch costs incrementally via `step-cache.js`, enforces brownout safety & priority targets across `Orbital Refinery` and `Antimatter Containment`, and optimizes multi-season/macro-step jumps cleanly in `fast-forward.js`.
+- **Exit Criteria:** **Verified** — Space view, soft-capped launch discounts, Cryo Storage global cap multipliers, brownout-safe toggleable converters, `fastForward()` parity, and 0-reset `Auto all` full-game reachability (`Era I–VIII`, 37 resources, 46 buildings, 8 jobs, 33 techs, 42 upgrades, 4 Space Missions) pass `node --test` (**244/244**) with the 365-day `100×` benchmark completing in ~`3.1s` (`< 5000ms`).
 
 ---
 

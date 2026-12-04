@@ -21,6 +21,7 @@ test('getEventTargetId resolves entity IDs for all supported event types and ign
   assert.equal(getEventTargetId({ type: 'JOB_ASSIGNED', jobId: 'woodcutter' }), 'woodcutter');
   assert.equal(getEventTargetId({ type: 'RECIPE_CRAFTED', recipeId: 'refineFood' }), 'refineFood');
   assert.equal(getEventTargetId({ type: 'EXPEDITION_LAUNCHED', expeditionId: 'sendHunters' }), 'sendHunters');
+  assert.equal(getEventTargetId({ type: 'SPACE_MISSION_COMPLETED', missionId: 'lowOrbitMission' }), 'lowOrbitMission');
   assert.equal(getEventTargetId({ type: 'UNKNOWN' }), null);
   assert.equal(getEventTargetId(null), null);
 });
@@ -335,4 +336,32 @@ test('getEventTargetId and appendActivityEvents support Wave 2 Diplomacy, Embass
   assert.equal(formatted[1].message, 'Built Maritime League Embassy ×2 (#2)');
   assert.equal(formatted[1].sourceLabel, 'Auto');
   assert.equal(formatted[2].message, 'Discovered Maritime League');
+});
+
+test('getEventTargetId and appendActivityEvents support Wave 5 SPACE_MISSION_COMPLETED events without coalescing', () => {
+  assert.equal(
+    getEventTargetId({ type: 'SPACE_MISSION_COMPLETED', missionId: 'lunarMission' }),
+    'lunarMission',
+  );
+
+  const logs = new Map();
+  const snapshot = { timelines: [{ id: 't1', state: { tick: 1000 } }] };
+  appendActivityEvents(
+    logs,
+    [
+      { type: 'SPACE_MISSION_COMPLETED', missionId: 'lowOrbitMission', source: 'player', timelineId: 't1' },
+      { type: 'SPACE_MISSION_COMPLETED', missionId: 'lowOrbitMission', source: 'player', timelineId: 't1' },
+      { type: 'SPACE_MISSION_COMPLETED', missionId: 'lunarMission', source: 'autoplay', timelineId: 't1' },
+    ],
+    snapshot,
+  );
+
+  const formatted = logs.get('t1').map(formatActivityEntry);
+  assert.equal(formatted.length, 3);
+  assert.equal(formatted[0].sourceLabel, 'Auto');
+  assert.equal(formatted[0].message, 'Completed Lunar Landing');
+  assert.equal(formatted[1].sourceLabel, 'Manual');
+  assert.equal(formatted[1].message, 'Completed Orbital Survey');
+  assert.equal(formatted[2].sourceLabel, 'Manual');
+  assert.equal(formatted[2].message, 'Completed Orbital Survey');
 });

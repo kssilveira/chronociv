@@ -11,6 +11,8 @@ import {
   POLITIES,
   RECIPES,
   RESOURCES,
+  SPACE_MISSIONS,
+  SPACE_ZONES,
   STANDING_TIERS,
   TECHNOLOGIES,
   UPGRADES,
@@ -46,6 +48,11 @@ function assertRequiresValid(requires, context) {
       assert.ok(UPGRADES[upgradeId], `${context}: unknown required upgrade "${upgradeId}"`);
     }
   }
+  if (requires.missions) {
+    for (const missionId of requires.missions) {
+      assert.ok(SPACE_MISSIONS[missionId], `${context}: unknown required mission "${missionId}"`);
+    }
+  }
   if (requires.resources) {
     assertResourceMapValid(requires.resources, `${context}.requires.resources`);
   }
@@ -78,6 +85,11 @@ function collectMandatoryEdges(requires, edges) {
       edges.push(`upgrade:${upgradeId}`);
     }
   }
+  if (requires.missions) {
+    for (const missionId of requires.missions) {
+      edges.push(`mission:${missionId}`);
+    }
+  }
   if (requires.resources) {
     for (const resourceId of Object.keys(requires.resources)) {
       edges.push(`resource:${resourceId}`);
@@ -103,6 +115,11 @@ function isUnlockSatisfied(requires, unlocked) {
   if (requires.upgrades) {
     for (const id of requires.upgrades) {
       if (!unlocked.has(`upgrade:${id}`)) return false;
+    }
+  }
+  if (requires.missions) {
+    for (const id of requires.missions) {
+      if (!unlocked.has(`mission:${id}`)) return false;
     }
   }
   if (requires.resources) {
@@ -132,6 +149,14 @@ test('definitions cross-references in costs, yields, modifiers, and requires are
     }
   }
 
+  const zoneIds = new Set(SPACE_ZONES.map((z) => z.id));
+  assert.ok(SPACE_ZONES.length >= 1);
+  assert.equal(zoneIds.size, SPACE_ZONES.length, 'SPACE_ZONES IDs must be unique');
+  for (const zone of SPACE_ZONES) {
+    assert.ok(typeof zone.name === 'string' && zone.name.length > 0);
+    assert.ok(typeof zone.sectionId === 'string' && zone.sectionId.length > 0);
+  }
+
   for (const [id, def] of Object.entries(BUILDINGS)) {
     assert.equal(def.id, id);
     assertResourceMapValid(def.baseCost, `BUILDINGS.${id}.baseCost`);
@@ -140,6 +165,9 @@ test('definitions cross-references in costs, yields, modifiers, and requires are
     assertResourceMapValid(def.consumptionPerSecond, `BUILDINGS.${id}.consumptionPerSecond`);
     assertResourceMapValid(def.productionMultiplier, `BUILDINGS.${id}.productionMultiplier`);
     assertRequiresValid(def.requires, `BUILDINGS.${id}`);
+    if (def.domain === 'space') {
+      assert.ok(zoneIds.has(def.zone), `BUILDINGS.${id}.zone "${def.zone}" must exist in SPACE_ZONES`);
+    }
     if (def.capacityFrom) {
       assert.ok(BUILDINGS[def.capacityFrom.building], `BUILDINGS.${id}.capacityFrom: unknown building "${def.capacityFrom.building}"`);
       assert.ok(def.capacityFrom.perBuilding > 0);
@@ -270,6 +298,14 @@ test('definitions cross-references in costs, yields, modifiers, and requires are
     assertRequiresValid(def.requires, `POLITIES.${id}`);
     assert.ok(def.embassyCostRatio > 1);
   }
+
+  // Wave 5: Space Missions
+  for (const [id, def] of Object.entries(SPACE_MISSIONS)) {
+    assert.equal(def.id, id);
+    assertResourceMapValid(def.cost, `SPACE_MISSIONS.${id}.cost`);
+    assertRequiresValid(def.requires, `SPACE_MISSIONS.${id}`);
+    assert.ok(zoneIds.has(def.zone), `SPACE_MISSIONS.${id}.zone "${def.zone}" must exist in SPACE_ZONES`);
+  }
 });
 
 test('definitions mandatory requires graph is acyclic and every entity is reachable from start', () => {
@@ -292,6 +328,7 @@ test('definitions mandatory requires graph is acyclic and every entity is reacha
   addNodes('expedition', EXPEDITIONS);
   addNodes('doctrine', DOCTRINES);
   addNodes('polity', POLITIES);
+  addNodes('mission', SPACE_MISSIONS);
   graph.set('devotion', ['tech:theology', 'resource:faith']);
 
   const visiting = new Set();
@@ -412,6 +449,9 @@ test('definitions mandatory requires graph is acyclic and every entity is reacha
           }
         }
       });
+    }
+    for (const [id, def] of Object.entries(SPACE_MISSIONS)) {
+      tryUnlock(`mission:${id}`, def.requires);
     }
   }
 

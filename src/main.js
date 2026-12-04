@@ -157,6 +157,12 @@ ui = mountUI(root, {
   onToggleAutoTrade(polityId, enabled) {
     updateAutoplayFlag('trades', polityId, enabled);
   },
+  onLaunchSpaceMission(missionId) {
+    loop.dispatch({ type: 'LAUNCH_SPACE_MISSION', missionId });
+  },
+  onToggleAutoSpaceMission(missionId, enabled) {
+    updateAutoplayFlag('spaceMissions', missionId, enabled);
+  },
   onToggleAllAuto(enabled) {
     loop.setAllAutoplay(enabled);
   },

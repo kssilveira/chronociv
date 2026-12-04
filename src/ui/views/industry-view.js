@@ -68,7 +68,7 @@ export function createIndustryView({
   const powerGridSummary = el('div', 'power-grid-summary');
   powerGridSummary.tabIndex = 0;
   powerGridSummary.dataset.tooltip =
-    'Settlement Power Grid balances active generators (Steamworks, Magnetos, Nuclear Reactors) against powered facilities (Calciners, Factories, Biolabs, Accelerators).';
+    'Settlement Power Grid balances active generators (Steamworks, Magnetos, Nuclear Reactors, Solar Arrays) against powered facilities (Calciners, Factories, Biolabs, Accelerators, and off-world space rigs).';
   powerGridSummary.dataset.tooltipEffect = 'Grid efficiency: 100%';
   setTooltipStatus(powerGridSummary, 'Requires Electricity', 'muted');
 

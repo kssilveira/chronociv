@@ -50,6 +50,7 @@ import { createIndustryView } from './views/industry-view.js';
 import { createResearchView } from './views/research-view.js';
 import { createResourcesSidebar } from './views/resources-sidebar.js';
 import { createSettlementView } from './views/settlement-view.js';
+import { createSpaceView } from './views/space-view.js';
 import { createTradeView } from './views/trade-view.js';
 
 const QUICK_NAV_ITEMS = [
@@ -97,6 +98,21 @@ const QUICK_NAV_ITEMS = [
     label: 'Faith & Heritage',
     targetId: 'section-faith',
     collapsibleIds: ['faithDevotion', 'doctrines', 'sanctuaries'],
+    isDomain: true,
+    lockedByDefault: true,
+  },
+  {
+    id: 'space',
+    label: 'Space',
+    targetId: 'section-space',
+    collapsibleIds: [
+      'spaceMissions',
+      'spaceGround',
+      'spaceLowOrbit',
+      'spaceLunar',
+      'spaceRedPlanet',
+      'spaceDeepSpace',
+    ],
     isDomain: true,
     lockedByDefault: true,
   },
@@ -149,6 +165,8 @@ export function mountUI(
     onToggleAutoEmbassy,
     onTradePolity,
     onToggleAutoTrade,
+    onLaunchSpaceMission,
+    onToggleAutoSpaceMission,
     onToggleAllAuto,
     onToggleHideLockedOrMax,
     onSetCollapsedSections,
@@ -800,6 +818,17 @@ export function mountUI(
     onToggleAutoBuy,
   });
 
+  const spaceView = createSpaceView({
+    createCollapsibleHeader,
+    registerCollapsibleSection,
+    onLaunchSpaceMission,
+    onToggleAutoSpaceMission,
+    onBuyBuilding,
+    onToggleAutoBuy,
+    onSetBuildingActive,
+    onToggleAutoActiveBuilding,
+  });
+
   // Activity Log panel (stacked at bottom of right column so Resources stays sticky)
   const activityPanel = createActivityPanel({
     createCollapsibleHeader,
@@ -813,6 +842,7 @@ export function mountUI(
     research: researchView,
     trade: tradeView,
     faith: faithView,
+    space: spaceView,
   };
 
   const domainStack = el('div', 'domain-stack');
@@ -1357,6 +1387,7 @@ export function mountUI(
     researchView.update({ state, autoplay, speed, frameDerived });
     tradeView.update({ state, autoplay, speed, caps, rates, frameDerived, filterEnabled });
     faithView.update({ state, autoplay, speed, caps, rates, frameDerived, filterEnabled });
+    spaceView.update({ state, autoplay, speed, caps, rates, frameDerived, filterEnabled });
 
     syncVisibility();
     activityPanel.render(activeTimeline.id);

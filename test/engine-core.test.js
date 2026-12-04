@@ -130,6 +130,9 @@ test('createInitialState starts with enough food to buy the first Garden Plot an
       kerosene: 0,
       starchart: 0,
       uranium: 0,
+      helion: 0,
+      exoticIsotope: 0,
+      antimatter: 0,
     },
     buildings: {
       gardenPlot: 0,
@@ -166,6 +169,18 @@ test('createInitialState starts with enough food to buy the first Garden Plot an
       vault: 0,
       accelerator: 0,
       reactor: 0,
+      spaceport: 0,
+      satellite: 0,
+      orbitalStation: 0,
+      lunarOutpost: 0,
+      cryoStorage: 0,
+      dustExtractor: 0,
+      beltHarvester: 0,
+      orbitalRefinery: 0,
+      gasSkimmer: 0,
+      solarArray: 0,
+      antimatterContainment: 0,
+      deepSpaceBeacon: 0,
     },
     activeBuildings: {
       smelter: 0,
@@ -175,6 +190,8 @@ test('createInitialState starts with enough food to buy the first Garden Plot an
       magneto: 0,
       accelerator: 0,
       reactor: 0,
+      orbitalRefinery: 0,
+      antimatterContainment: 0,
     },
     jobs: {
       woodcutter: 0,
@@ -216,6 +233,10 @@ test('createInitialState starts with enough food to buy the first Garden Plot an
       nuclearFission: false,
       particlePhysics: false,
       robotics: false,
+      rocketry: false,
+      orbitalEngineering: false,
+      deepSpacePropulsion: false,
+      exoticPhysics: false,
     },
     upgrades: {
       foodEnrichment: false,
@@ -255,6 +276,11 @@ test('createInitialState starts with enough food to buy the first Garden Plot an
       automatedAssembly: false,
       synchrotronCoils: false,
       reinforcedVaults: false,
+      orbitalAssembly: false,
+      cryoInsulation: false,
+      fusionThrusters: false,
+      orbitalPhotovoltaics: false,
+      magneticBottles: false,
     },
     faith: {
       devotion: 0,
@@ -277,6 +303,14 @@ test('createInitialState starts with enough food to buy the first Garden Plot an
         caravanConfederacy: { discovered: false, embassies: 0, trades: 0 },
         scholarRepublic: { discovered: false, embassies: 0, trades: 0 },
         maritimeLeague: { discovered: false, embassies: 0, trades: 0 },
+      },
+    },
+    space: {
+      missions: {
+        lowOrbitMission: false,
+        lunarMission: false,
+        redPlanetMission: false,
+        outerGiantsMission: false,
       },
     },
   });
@@ -368,6 +402,9 @@ test('gardenPlot generates 0.8/sec across TICKS_PER_SECOND ticks and clamps at c
     kerosene: 0,
     starchart: 0,
     uranium: 0,
+    helion: 0,
+    exoticIsotope: 0,
+    antimatter: 0,
   });
   assert.deepEqual(getResourceCaps(state), {
     food: 1000,
@@ -404,6 +441,9 @@ test('gardenPlot generates 0.8/sec across TICKS_PER_SECOND ticks and clamps at c
     kerosene: Infinity,
     starchart: Infinity,
     uranium: 50,
+    helion: 50,
+    exoticIsotope: Infinity,
+    antimatter: 25,
   });
 
   state = tick(state).state;

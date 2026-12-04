@@ -7,6 +7,8 @@ import {
   POLITIES,
   RECIPES,
   RESOURCES,
+  SPACE_MISSIONS,
+  SPACE_ZONES,
   TECHNOLOGIES,
   UPGRADES,
 } from './definitions.js';
@@ -50,6 +52,14 @@ export const TOGGLEABLE_BUILDING_IDS = Object.freeze(
     (a, b) => (BUILDINGS[b].togglePriority ?? 0) - (BUILDINGS[a].togglePriority ?? 0),
   ),
 );
+export const ENERGY_OR_GLOBAL_TOGGLEABLE_SET = new Set(
+  TOGGLEABLE_BUILDING_IDS.filter(
+    (id) =>
+      (BUILDINGS[id].energyProduction ?? 0) > 0 ||
+      (BUILDINGS[id].energyConsumption ?? 0) > 0 ||
+      (BUILDINGS[id].globalProductionBonus ?? 0) > 0,
+  ),
+);
 export const ENERGY_BUILDINGS = Object.freeze(
   BUILDING_ENTRIES.filter(
     ([, def]) => (def.energyProduction ?? 0) > 0 || (def.energyConsumption ?? 0) > 0,
@@ -57,6 +67,12 @@ export const ENERGY_BUILDINGS = Object.freeze(
 );
 export const GLOBAL_PROD_BUILDINGS = Object.freeze(
   BUILDING_ENTRIES.filter(([, def]) => (def.globalProductionBonus ?? 0) > 0),
+);
+export const GLOBAL_STORAGE_BUILDINGS = Object.freeze(
+  BUILDING_ENTRIES.filter(([, def]) => (def.globalStorageBonus ?? 0) > 0),
+);
+export const LAUNCH_DISCOUNT_BUILDINGS = Object.freeze(
+  BUILDING_ENTRIES.filter(([, def]) => (def.launchCostReduction ?? 0) > 0),
 );
 
 export const HOUSING_BUILDINGS = Object.freeze(
@@ -66,6 +82,23 @@ export const STORAGE_BUILDINGS = Object.freeze(
   BUILDING_ENTRIES
     .filter(([, def]) => def.storageBonus && Object.keys(def.storageBonus).length > 0)
     .map(([id, def]) => [id, Object.entries(def.storageBonus)]),
+);
+export const STORAGE_BUILDINGS_BY_RESOURCE = Object.freeze(
+  (() => {
+    const byRes = {};
+    for (let i = 0; i < STORAGE_BUILDINGS.length; i += 1) {
+      const [buildingId, entries] = STORAGE_BUILDINGS[i];
+      for (let j = 0; j < entries.length; j += 1) {
+        const [resId, bonus] = entries[j];
+        if (!byRes[resId]) byRes[resId] = [];
+        byRes[resId].push([buildingId, bonus]);
+      }
+    }
+    for (const resId in byRes) {
+      Object.freeze(byRes[resId]);
+    }
+    return byRes;
+  })(),
 );
 export const MULTIPLIER_BUILDINGS = Object.freeze(
   BUILDING_ENTRIES
@@ -347,6 +380,55 @@ export const REPEATABLE_TOPO_ORDER = Object.freeze(
 
 export const RESOURCE_GATED_BUILDING_SET = new Set(RESOURCE_GATED_BUILDINGS);
 
+export const CAP_AFFECTING_BUILDING_SET = new Set(
+  BUILDING_ENTRIES.filter(
+    ([id, def]) =>
+      (def.storageBonus && Object.keys(def.storageBonus).length > 0) ||
+      (def.globalStorageBonus ?? 0) > 0 ||
+      id === 'tradeShip',
+  ).map(([id]) => id),
+);
+
+export const BUILDING_MAX_REQUIRED_COUNT = Object.freeze(
+  (() => {
+    const maxReq = {};
+    const scanRequires = (req) => {
+      if (!req) return;
+      if (req.buildings) {
+        for (const [bId, n] of Object.entries(req.buildings)) {
+          if (n > (maxReq[bId] ?? 0)) {
+            maxReq[bId] = n;
+          }
+        }
+      }
+      if (Array.isArray(req.any)) {
+        for (let i = 0; i < req.any.length; i += 1) {
+          scanRequires(req.any[i]);
+        }
+      }
+    };
+    const maps = [
+      BUILDINGS,
+      TECHNOLOGIES,
+      UPGRADES,
+      DOCTRINES,
+      POLITIES,
+      RECIPES,
+      JOBS,
+      EXPEDITIONS,
+      SPACE_MISSIONS,
+      RESOURCES,
+    ];
+    for (let i = 0; i < maps.length; i += 1) {
+      const entries = Object.values(maps[i]);
+      for (let j = 0; j < entries.length; j += 1) {
+        scanRequires(entries[j]?.requires);
+      }
+    }
+    return maxReq;
+  })(),
+);
+
 const STATIC_PROD_BUILDING_SET = new Set(STATIC_PROD_BUILDINGS.map(([id]) => id));
 export const RATE_AFFECTING_BUILDING_SET = new Set(
   BUILDING_ENTRIES.filter(
@@ -380,7 +462,11 @@ export const RESOURCE_GATED_EXPEDITION_SET = new Set(
 
 export const SETTLEMENT_BUILDING_IDS = Object.freeze(
   BUILDING_ENTRIES.filter(
-    ([, def]) => def.domain !== 'faith' && def.domain !== 'trade' && def.domain !== 'industry',
+    ([, def]) =>
+      def.domain !== 'faith' &&
+      def.domain !== 'trade' &&
+      def.domain !== 'industry' &&
+      def.domain !== 'space',
   ).map(([id]) => id),
 );
 export const INDUSTRY_BUILDING_IDS = Object.freeze(
@@ -391,6 +477,19 @@ export const FAITH_BUILDING_IDS = Object.freeze(
 );
 export const TRADE_BUILDING_IDS = Object.freeze(
   BUILDING_ENTRIES.filter(([, def]) => def.domain === 'trade').map(([id]) => id),
+);
+export const SPACE_BUILDING_IDS = Object.freeze(
+  BUILDING_ENTRIES.filter(([, def]) => def.domain === 'space').map(([id]) => id),
+);
+
+export const SPACE_ZONE_IDS = Object.freeze(SPACE_ZONES.map((zone) => zone.id));
+export const SPACE_MISSION_IDS = Object.freeze(Object.keys(SPACE_MISSIONS));
+export const SPACE_MISSION_ENTRIES = Object.freeze(Object.entries(SPACE_MISSIONS));
+export const SPACE_MISSION_COST_ENTRIES = Object.freeze(
+  Object.fromEntries(SPACE_MISSION_ENTRIES.map(([id, def]) => [id, Object.entries(def.cost ?? {})])),
+);
+export const RESOURCE_GATED_SPACE_MISSION_SET = new Set(
+  SPACE_MISSION_ENTRIES.filter(([, def]) => hasResourceRequirement(def.requires)).map(([id]) => id),
 );
 
 export const POLITY_IDS = Object.freeze(Object.keys(POLITIES));

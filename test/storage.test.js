@@ -75,6 +75,9 @@ function makeResources(overrides = {}) {
     kerosene: 0,
     starchart: 0,
     uranium: 0,
+    helion: 0,
+    exoticIsotope: 0,
+    antimatter: 0,
     ...overrides,
   };
 }
@@ -115,6 +118,18 @@ function makeBuildings(overrides = {}) {
     vault: 0,
     accelerator: 0,
     reactor: 0,
+    spaceport: 0,
+    satellite: 0,
+    orbitalStation: 0,
+    lunarOutpost: 0,
+    cryoStorage: 0,
+    dustExtractor: 0,
+    beltHarvester: 0,
+    orbitalRefinery: 0,
+    gasSkimmer: 0,
+    solarArray: 0,
+    antimatterContainment: 0,
+    deepSpaceBeacon: 0,
     ...overrides,
   };
 }
@@ -128,6 +143,8 @@ function makeActiveBuildings(overrides = {}) {
     magneto: 0,
     accelerator: 0,
     reactor: 0,
+    orbitalRefinery: 0,
+    antimatterContainment: 0,
     ...overrides,
   };
 }
@@ -177,6 +194,10 @@ function makeTechnologies(overrides = {}) {
     nuclearFission: false,
     particlePhysics: false,
     robotics: false,
+    rocketry: false,
+    orbitalEngineering: false,
+    deepSpacePropulsion: false,
+    exoticPhysics: false,
     ...overrides,
   };
 }
@@ -220,6 +241,11 @@ function makeUpgrades(overrides = {}) {
     automatedAssembly: false,
     synchrotronCoils: false,
     reinforcedVaults: false,
+    orbitalAssembly: false,
+    cryoInsulation: false,
+    fusionThrusters: false,
+    orbitalPhotovoltaics: false,
+    magneticBottles: false,
     ...overrides,
   };
 }
@@ -254,6 +280,18 @@ function makeDiplomacy(overrides = {}) {
       caravanConfederacy: { discovered: false, embassies: 0, trades: 0, ...overrides.caravanConfederacy },
       scholarRepublic: { discovered: false, embassies: 0, trades: 0, ...overrides.scholarRepublic },
       maritimeLeague: { discovered: false, embassies: 0, trades: 0, ...overrides.maritimeLeague },
+    },
+  };
+}
+
+function makeSpace(overrides = {}) {
+  return {
+    missions: {
+      lowOrbitMission: false,
+      lunarMission: false,
+      redPlanetMission: false,
+      outerGiantsMission: false,
+      ...overrides.missions,
     },
   };
 }
@@ -295,6 +333,18 @@ function makeAutoplayConfig(overrides = {}) {
       vault: false,
       accelerator: false,
       reactor: false,
+      spaceport: false,
+      satellite: false,
+      orbitalStation: false,
+      lunarOutpost: false,
+      cryoStorage: false,
+      dustExtractor: false,
+      beltHarvester: false,
+      orbitalRefinery: false,
+      gasSkimmer: false,
+      solarArray: false,
+      antimatterContainment: false,
+      deepSpaceBeacon: false,
       ...overrides.buildings,
     },
     activeBuildings: {
@@ -305,6 +355,8 @@ function makeAutoplayConfig(overrides = {}) {
       magneto: false,
       accelerator: false,
       reactor: false,
+      orbitalRefinery: false,
+      antimatterContainment: false,
       ...overrides.activeBuildings,
     },
     recipes: {
@@ -387,6 +439,13 @@ function makeAutoplayConfig(overrides = {}) {
       maritimeLeague: false,
       ...overrides.trades,
     },
+    spaceMissions: {
+      lowOrbitMission: false,
+      lunarMission: false,
+      redPlanetMission: false,
+      outerGiantsMission: false,
+      ...overrides.spaceMissions,
+    },
   };
 }
 
@@ -420,6 +479,7 @@ test('saveState writes under chronociv:state and loadSavedState round-trips exac
     faith: makeFaith(),
     buffs: makeBuffs(),
     diplomacy: makeDiplomacy(),
+    space: makeSpace(),
   };
 
   assert.equal(saveState(state, storage), true);
@@ -467,6 +527,7 @@ test('sanitizeState clamps out-of-range resources and resets invalid counts and 
       faith: makeFaith(),
       buffs: makeBuffs(),
       diplomacy: makeDiplomacy(),
+    space: makeSpace(),
     },
   );
 
@@ -489,6 +550,7 @@ test('sanitizeState clamps out-of-range resources and resets invalid counts and 
       faith: makeFaith(),
       buffs: makeBuffs(),
       diplomacy: makeDiplomacy(),
+    space: makeSpace(),
     },
   );
 
@@ -512,6 +574,7 @@ test('sanitizeState clamps out-of-range resources and resets invalid counts and 
       faith: makeFaith(),
       buffs: makeBuffs(),
       diplomacy: makeDiplomacy(),
+    space: makeSpace(),
     },
   );
 
@@ -534,6 +597,7 @@ test('sanitizeState clamps out-of-range resources and resets invalid counts and 
       faith: makeFaith(),
       buffs: makeBuffs(),
       diplomacy: makeDiplomacy(),
+    space: makeSpace(),
     },
   );
 
@@ -558,6 +622,7 @@ test('sanitizeState clamps out-of-range resources and resets invalid counts and 
       faith: makeFaith(),
       buffs: makeBuffs(),
       diplomacy: makeDiplomacy(),
+    space: makeSpace(),
     },
   );
 
@@ -583,6 +648,7 @@ test('sanitizeState clamps out-of-range resources and resets invalid counts and 
       faith: makeFaith(),
       buffs: makeBuffs(),
       diplomacy: makeDiplomacy(),
+    space: makeSpace(),
     },
   );
 
@@ -607,6 +673,7 @@ test('sanitizeState clamps out-of-range resources and resets invalid counts and 
       faith: makeFaith(),
       buffs: makeBuffs(),
       diplomacy: makeDiplomacy(),
+    space: makeSpace(),
     },
   );
 
@@ -633,6 +700,7 @@ test('sanitizeState clamps out-of-range resources and resets invalid counts and 
       faith: makeFaith(),
       buffs: makeBuffs(),
       diplomacy: makeDiplomacy(),
+    space: makeSpace(),
     },
   );
 
@@ -658,6 +726,7 @@ test('sanitizeState clamps out-of-range resources and resets invalid counts and 
       faith: makeFaith(),
       buffs: makeBuffs(),
       diplomacy: makeDiplomacy(),
+    space: makeSpace(),
     },
   );
 
@@ -683,6 +752,7 @@ test('sanitizeState clamps out-of-range resources and resets invalid counts and 
       faith: makeFaith(),
       buffs: makeBuffs(),
       diplomacy: makeDiplomacy(),
+    space: makeSpace(),
     },
   );
 
@@ -725,6 +795,7 @@ test('sanitizeState clamps out-of-range resources and resets invalid counts and 
       faith: makeFaith(),
       buffs: makeBuffs(),
       diplomacy: makeDiplomacy(),
+    space: makeSpace(),
     },
   );
 
@@ -842,6 +913,7 @@ test('saveTimelinesWorkspace, loadTimelinesWorkspace, and clearTimelinesWorkspac
           faith: makeFaith(),
           buffs: makeBuffs(),
           diplomacy: makeDiplomacy(),
+    space: makeSpace(),
         },
         autoplay: makeAutoplayConfig({
           buildings: { gardenPlot: true, hut: true },
@@ -865,6 +937,7 @@ test('saveTimelinesWorkspace, loadTimelinesWorkspace, and clearTimelinesWorkspac
           faith: makeFaith(),
           buffs: makeBuffs(),
           diplomacy: makeDiplomacy(),
+    space: makeSpace(),
         },
         autoplay: makeAutoplayConfig(),
         speed: 100,
@@ -914,6 +987,7 @@ test('loadTimelinesWorkspace migrates legacy chronociv:state and chronociv:autop
           faith: makeFaith(),
           buffs: makeBuffs(),
           diplomacy: makeDiplomacy(),
+    space: makeSpace(),
         },
         autoplay: makeAutoplayConfig({ buildings: { gardenPlot: true } }),
         speed: 1,
@@ -994,6 +1068,7 @@ test('sanitizeTimelinesWorkspace rejects corrupt payloads, deduplicates IDs, and
           faith: makeFaith(),
           buffs: makeBuffs(),
           diplomacy: makeDiplomacy(),
+    space: makeSpace(),
         },
         autoplay: makeAutoplayConfig({ buildings: { gardenPlot: true } }),
         speed: 1,
@@ -1013,6 +1088,7 @@ test('sanitizeTimelinesWorkspace rejects corrupt payloads, deduplicates IDs, and
           faith: makeFaith(),
           buffs: makeBuffs(),
           diplomacy: makeDiplomacy(),
+    space: makeSpace(),
         },
         autoplay: makeAutoplayConfig(),
         speed: 1,
@@ -1029,7 +1105,7 @@ test('saveUiPreferences writes under chronociv:ui and round-trips safely', () =>
   assert.equal(DEFAULT_CRAFT_QUANTITY, 1);
   assert.deepEqual(CRAFT_QUANTITY_OPTIONS, [1, 5, 25, 'all']);
   assert.equal(DEFAULT_WORKSPACE_TAB, 'settlement');
-  assert.deepEqual(WORKSPACE_TAB_IDS, ['settlement', 'industry', 'research', 'trade', 'faith']);
+  assert.deepEqual(WORKSPACE_TAB_IDS, ['settlement', 'industry', 'research', 'trade', 'faith', 'space']);
   assert.deepEqual(COLLAPSIBLE_SECTION_IDS, [
     'timelines',
     'timelineControls',
@@ -1049,6 +1125,12 @@ test('saveUiPreferences writes under chronociv:ui and round-trips safely', () =>
     'faithDevotion',
     'doctrines',
     'sanctuaries',
+    'spaceMissions',
+    'spaceGround',
+    'spaceLowOrbit',
+    'spaceLunar',
+    'spaceRedPlanet',
+    'spaceDeepSpace',
     'activityLog',
   ]);
   assert.deepEqual(createDefaultUiPreferences(), {
@@ -1424,6 +1506,8 @@ test('sanitizeState migrates pre-metalWorking saves, strips locked smelter/activ
     magneto: 0,
     accelerator: 0,
     reactor: 0,
+    orbitalRefinery: 0,
+    antimatterContainment: 0,
   });
   assert.equal(migrated.technologies.metalWorking, false);
 
@@ -1444,6 +1528,8 @@ test('sanitizeState migrates pre-metalWorking saves, strips locked smelter/activ
     magneto: 0,
     accelerator: 0,
     reactor: 0,
+    orbitalRefinery: 0,
+    antimatterContainment: 0,
   });
   assert.equal(lockedSmelterReset.resources.iron, 50);
 
@@ -1464,6 +1550,8 @@ test('sanitizeState migrates pre-metalWorking saves, strips locked smelter/activ
     magneto: 0,
     accelerator: 0,
     reactor: 0,
+    orbitalRefinery: 0,
+    antimatterContainment: 0,
   });
   assert.equal(clampedActive.resources.iron, 100);
 });
@@ -2186,4 +2274,118 @@ test('Wave 4 storage migration initializes starchart, uranium, engineer, strips 
   assert.equal(auto.activeBuildings.reactor, true);
   assert.equal(auto.jobs.engineer, true);
   assert.equal(auto.expeditions.skySurvey, true);
+});
+
+test('Wave 5 storage migration initializes space slice, strips locked space entities, clamps resources/activeBuildings, and sanitizes autoplay.spaceMissions', () => {
+  const preWave5Save = {
+    version: 1,
+    tick: 5000,
+    resources: { food: 400, helion: 350, exoticIsotope: 42, antimatter: 80 },
+    buildings: {
+      gardenPlot: 6,
+      hut: 2,
+      workshop: 1,
+      observatory: 1,
+      factory: 1,
+      spaceport: 1,
+      satellite: 2,
+      lunarOutpost: 2,
+      cryoStorage: 1,
+      orbitalRefinery: 2,
+      antimatterContainment: 2,
+    },
+    activeBuildings: {
+      orbitalRefinery: 5,
+      antimatterContainment: 4,
+    },
+    technologies: {
+      agriculture: true,
+      chemistry: true,
+      astronomy: true,
+      industrialization: true,
+      combustion: true,
+      physics: true,
+      nuclearFission: true,
+      particlePhysics: true,
+      rocketry: false,
+      orbitalEngineering: false,
+      deepSpacePropulsion: false,
+      exoticPhysics: false,
+    },
+    upgrades: {
+      orbitalAssembly: true,
+      cryoInsulation: true,
+    },
+    space: {
+      missions: {
+        lowOrbitMission: true,
+        lunarMission: true,
+        redPlanetMission: true,
+        outerGiantsMission: false,
+      },
+    },
+  };
+
+  // Without Rocketry, all Space missions, buildings, and upgrades are stripped and resources clamp to base caps
+  const lockedMigrated = sanitizeState(preWave5Save);
+  assert.deepEqual(lockedMigrated.space, makeSpace());
+  assert.equal(lockedMigrated.buildings.spaceport, 0);
+  assert.equal(lockedMigrated.buildings.satellite, 0);
+  assert.equal(lockedMigrated.buildings.lunarOutpost, 0);
+  assert.equal(lockedMigrated.buildings.orbitalRefinery, 0);
+  assert.equal(lockedMigrated.activeBuildings.orbitalRefinery, 0);
+  assert.equal(lockedMigrated.upgrades.orbitalAssembly, false);
+  assert.equal(lockedMigrated.upgrades.cryoInsulation, false);
+  assert.equal(lockedMigrated.resources.helion, 50);
+  assert.equal(lockedMigrated.resources.exoticIsotope, 42);
+  assert.equal(lockedMigrated.resources.antimatter, 25);
+
+  // When prerequisites are met, valid space progression survives with activeBuildings clamped and Cryo cap applied
+  const unlockedWave5 = sanitizeState({
+    ...preWave5Save,
+    technologies: {
+      ...preWave5Save.technologies,
+      rocketry: true,
+      orbitalEngineering: true,
+      deepSpacePropulsion: true,
+      exoticPhysics: true,
+    },
+  });
+  assert.deepEqual(unlockedWave5.space, {
+    missions: {
+      lowOrbitMission: true,
+      lunarMission: true,
+      redPlanetMission: true,
+      outerGiantsMission: false,
+    },
+  });
+  assert.equal(unlockedWave5.buildings.spaceport, 1);
+  assert.equal(unlockedWave5.buildings.satellite, 2);
+  assert.equal(unlockedWave5.buildings.lunarOutpost, 2);
+  assert.equal(unlockedWave5.buildings.cryoStorage, 1);
+  assert.equal(unlockedWave5.buildings.orbitalRefinery, 2);
+  // outerGiantsMission is false, so deep-space antimatterContainment stays stripped
+  assert.equal(unlockedWave5.buildings.antimatterContainment, 0);
+  assert.equal(unlockedWave5.activeBuildings.orbitalRefinery, 2);
+  assert.equal(unlockedWave5.activeBuildings.antimatterContainment, 0);
+  assert.equal(unlockedWave5.upgrades.orbitalAssembly, true);
+  assert.equal(unlockedWave5.upgrades.cryoInsulation, true);
+  // lunarOutpost: 2 + cryoStorage: 1 with orbitalAssembly + cryoInsulation boosts -> helion cap 274.125;
+  // antimatter base 25 * 1.075 = 26.875
+  assert.equal(unlockedWave5.resources.helion, 274.125);
+  assert.equal(unlockedWave5.resources.antimatter, 26.875);
+
+  const auto = sanitizeAutoplayConfig({
+    buildings: { spaceport: true, cryoStorage: true },
+    activeBuildings: { orbitalRefinery: true, antimatterContainment: true },
+    spaceMissions: { lowOrbitMission: true, outerGiantsMission: true },
+  });
+  assert.equal(auto.buildings.spaceport, true);
+  assert.equal(auto.buildings.cryoStorage, true);
+  assert.equal(auto.buildings.solarArray, false);
+  assert.equal(auto.activeBuildings.orbitalRefinery, true);
+  assert.equal(auto.activeBuildings.antimatterContainment, true);
+  assert.equal(auto.spaceMissions.lowOrbitMission, true);
+  assert.equal(auto.spaceMissions.lunarMission, false);
+  assert.equal(auto.spaceMissions.outerGiantsMission, true);
 });

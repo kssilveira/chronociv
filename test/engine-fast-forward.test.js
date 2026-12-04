@@ -18,6 +18,7 @@ import {
   RECIPES,
   RESOURCES,
   SETTLER_FOOD_UPKEEP_PER_SECOND,
+  SPACE_MISSIONS,
   TECHNOLOGIES,
   TICKS_PER_SEASON,
   TICKS_PER_SECOND,
@@ -51,6 +52,7 @@ import {
   getExpeditionYields,
   getFoodUpkeepReduction,
   getGameClock,
+  getGlobalStorageMultiplier,
   getIdleSettlers,
   getJobMultipliers,
   getLuxuryUpkeepReduction,
@@ -76,6 +78,7 @@ import {
   isExpeditionUnlocked,
   isJobUnlocked,
   isRecipeUnlocked,
+  isSpaceMissionCompleted,
   isTechResearched,
   isTechUnlocked,
   isToggleableBuilding,
@@ -104,6 +107,7 @@ test('fastForward handles zero, negative, and invalid ticks without mutating inp
     assert.deepEqual(res.summary, {
       buildings: {},
       technologies: [],
+      spaceMissions: [],
       upgrades: [],
       jobs: {},
       recipes: {},
@@ -311,9 +315,10 @@ test('fastForward simulates 365 days at 100x speed with all autoplay enabled qui
   assert.ok(ff.state.buildings.sanctuaryGrove >= 1);
   assert.ok(ff.state.buildings.monument >= 1);
   assert.ok(ff.state.resources.antiquities > 0);
-  assert.equal(getSettlementEra(ff.state).id, 'era7');
+  assert.equal(getSettlementEra(ff.state).id, 'era8');
   assert.equal(getDevotionTier(ff.state).tier, 10);
   assert.ok(Object.keys(TECHNOLOGIES).every((id) => ff.state.technologies[id] === true));
+  assert.ok(Object.keys(SPACE_MISSIONS).every((id) => isSpaceMissionCompleted(ff.state, id)));
   assert.ok(Object.keys(UPGRADES).every((id) => ff.state.upgrades[id] === true));
   assert.ok(Object.keys(DOCTRINES).every((id) => ff.state.faith.tenets[id] === true));
   assert.ok(Object.keys(BUILDINGS).every((id) => (ff.state.buildings[id] ?? 0) >= 1));
@@ -331,6 +336,19 @@ test('fastForward simulates 365 days at 100x speed with all autoplay enabled qui
   assert.ok(ff.state.buildings.vault >= 1);
   assert.ok(ff.state.buildings.accelerator >= 1);
   assert.ok(ff.state.buildings.reactor >= 1);
+  assert.ok(ff.state.buildings.spaceport >= 1);
+  assert.ok(ff.state.buildings.satellite >= 1);
+  assert.ok(ff.state.buildings.orbitalStation >= 1);
+  assert.ok(ff.state.buildings.lunarOutpost >= 1);
+  assert.ok(ff.state.buildings.cryoStorage >= 1);
+  assert.ok(ff.state.buildings.dustExtractor >= 1);
+  assert.ok(ff.state.buildings.beltHarvester >= 1);
+  assert.ok(ff.state.buildings.orbitalRefinery >= 1);
+  assert.ok(ff.state.buildings.gasSkimmer >= 1);
+  assert.ok(ff.state.buildings.solarArray >= 1);
+  assert.ok(ff.state.buildings.antimatterContainment >= 1);
+  assert.ok(ff.state.buildings.deepSpaceBeacon >= 1);
+  assert.ok(getGlobalStorageMultiplier(ff.state) > 1);
   assert.equal(isJobUnlocked(ff.state, 'geologist'), true);
   assert.equal(isJobUnlocked(ff.state, 'engineer'), true);
   assert.equal(getEnergyContext(ff.state).brownout, false);
@@ -344,6 +362,9 @@ test('fastForward simulates 365 days at 100x speed with all autoplay enabled qui
   assert.ok(ff.state.resources.kerosene > 0);
   assert.ok(ff.state.resources.starchart > 0);
   assert.ok(ff.state.resources.uranium > 0);
+  assert.ok(ff.state.resources.helion > 0);
+  assert.ok(ff.state.resources.exoticIsotope > 0);
+  assert.ok(ff.state.resources.antimatter > 0);
   assert.ok((ff.summary.expeditions.skySurvey ?? 0) > 0);
   for (const polityId of Object.keys(POLITIES)) {
     assert.equal(ff.state.diplomacy.polities[polityId].discovered, true, `${polityId} discovered`);
@@ -1518,6 +1539,178 @@ test('fastForward matches stepTicks across Wave 4 Observatory, Vault, Accelerato
       ref.state.resources[r] ?? 0,
       `wave4 ${r}`,
       { absTol: 20, relTol: 0.03 },
+    );
+  }
+});
+
+test('fastForward matches stepTicks across Wave 5 Spaceport discount, Space missions, Cryo Storage, Solar Array, Orbital Refinery, and Antimatter Containment', () => {
+  const base = createInitialState();
+  const start = {
+    ...base,
+    resources: {
+      ...base.resources,
+      food: 5000,
+      wood: 2000,
+      minerals: 2500,
+      iron: 600,
+      gold: 150,
+      coal: 300,
+      oil: 1200,
+      titanium: 1100,
+      steel: 500,
+      slab: 1000,
+      concrete: 800,
+      alloy: 700,
+      kerosene: 550,
+      blueprint: 200,
+      science: 130000,
+      starchart: 1600,
+      uranium: 250,
+      helion: 250,
+      exoticIsotope: 120,
+      antimatter: 0,
+    },
+    buildings: {
+      ...base.buildings,
+      gardenPlot: 16,
+      hut: 8,
+      library: 20,
+      academy: 12,
+      observatory: 120,
+      barn: 8,
+      warehouse: 4,
+      harbor: 8,
+      vault: 4,
+      workshop: 2,
+      factory: 2,
+      mine: 4,
+      quarry: 4,
+      oilWell: 6,
+      calciner: 2,
+      accelerator: 2,
+      reactor: 4,
+      spaceport: 4,
+      satellite: 6,
+      lunarOutpost: 6,
+      cryoStorage: 1,
+    },
+    activeBuildings: {
+      ...base.activeBuildings,
+      calciner: 2,
+      accelerator: 2,
+      reactor: 4,
+    },
+    jobs: {
+      ...base.jobs,
+      woodcutter: 1,
+      scholar: 6,
+      farmer: 3,
+      miner: 2,
+      engineer: 2,
+    },
+    technologies: {
+      ...base.technologies,
+      agriculture: true,
+      archery: true,
+      mining: true,
+      metalWorking: true,
+      mathematics: true,
+      construction: true,
+      engineering: true,
+      machinery: true,
+      writing: true,
+      currency: true,
+      philosophy: true,
+      theology: true,
+      civilService: true,
+      navigation: true,
+      cartography: true,
+      chemistry: true,
+      electricity: true,
+      metallurgy: true,
+      industrialization: true,
+      combustion: true,
+      astronomy: true,
+      acoustics: true,
+      physics: true,
+      nuclearFission: true,
+      particlePhysics: true,
+      robotics: true,
+      rocketry: true,
+      orbitalEngineering: true,
+      deepSpacePropulsion: true,
+      exoticPhysics: false,
+    },
+    upgrades: {
+      ...base.upgrades,
+      goldOre: true,
+      deepMining: true,
+      coalFurnace: true,
+      rotaryKilns: true,
+      lunarTelemetry: true,
+      thoriumEnrichment: true,
+      automatedAssembly: true,
+      synchrotronCoils: true,
+      reinforcedVaults: true,
+      orbitalAssembly: true,
+      cryoInsulation: true,
+    },
+    space: {
+      missions: {
+        lowOrbitMission: true,
+        lunarMission: true,
+        redPlanetMission: false,
+        outerGiantsMission: false,
+      },
+    },
+  };
+
+  const autoplay = {
+    ...createDefaultAutoplay(false),
+    technologies: { exoticPhysics: true },
+    spaceMissions: { redPlanetMission: true, outerGiantsMission: true },
+    buildings: {
+      cryoStorage: true,
+      beltHarvester: true,
+      orbitalRefinery: true,
+      solarArray: true,
+      antimatterContainment: true,
+    },
+    activeBuildings: {
+      calciner: true,
+      accelerator: true,
+      reactor: true,
+      orbitalRefinery: true,
+      antimatterContainment: true,
+    },
+    jobs: { woodcutter: true, scholar: true, farmer: true, miner: true, engineer: true },
+  };
+
+  const totalTicks = 4_000;
+  const ref = stepTicks(start, totalTicks, [], autoplay);
+  const ff = fastForward(start, totalTicks, autoplay);
+
+  assert.equal(ff.state.tick, ref.state.tick);
+  assert.deepEqual(ff.state.technologies, ref.state.technologies);
+  assert.deepEqual(ff.state.space, ref.state.space);
+  assert.equal(isSpaceMissionCompleted(ff.state, 'redPlanetMission'), true);
+  assert.equal(isSpaceMissionCompleted(ff.state, 'outerGiantsMission'), true);
+  assert.deepEqual(ff.state.buildings, ref.state.buildings);
+  assert.deepEqual(ff.state.activeBuildings, ref.state.activeBuildings);
+  assert.deepEqual(ff.state.jobs, ref.state.jobs);
+  assert.deepEqual(getEnergyContext(ff.state), getEnergyContext(ref.state));
+  assert.equal(getEnergyContext(ff.state).brownout, false);
+  assert.ok(ff.state.buildings.cryoStorage >= 1);
+  assert.ok(ff.state.buildings.orbitalRefinery >= 1);
+  assert.ok(ff.state.buildings.solarArray >= 1);
+  assert.ok(ff.state.buildings.antimatterContainment >= 1);
+  assert.ok(ff.state.resources.antimatter > 0);
+  for (const r of ['kerosene', 'starchart', 'uranium', 'helion', 'exoticIsotope', 'antimatter']) {
+    assertCloseResource(
+      ff.state.resources[r] ?? 0,
+      ref.state.resources[r] ?? 0,
+      `wave5 ${r}`,
+      { absTol: 1, relTol: 0.02 },
     );
   }
 });

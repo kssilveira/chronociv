@@ -24,6 +24,7 @@ import {
   getExpeditionYields,
   getFoodUpkeepReduction,
   getJobMultipliers,
+  getLaunchCostReduction,
   getLuxuryUpkeepReduction,
   getMaxSustainableActiveBuildings,
   getMoralePenaltyReduction,
@@ -50,6 +51,8 @@ import {
   isPolityDiscovered,
   isPolityUnlocked,
   isRecipeUnlocked,
+  isSpaceMissionCompleted,
+  isSpaceMissionUnlocked,
   isTechResearched,
   isTechUnlocked,
   isUpgradePurchased,
@@ -61,6 +64,8 @@ import {
   AUTOPLAY_RECIPE_IDS,
   BUILDING_CONSUMPTION_ENTRIES,
   BUILDING_IDS,
+  BUILDING_MAX_REQUIRED_COUNT,
+  CAP_AFFECTING_BUILDING_SET,
   CAP_BONUS_RESOURCES,
   CRAFTED_INPUT_RECIPE_IDS,
   DOCTRINE_IDS,
@@ -74,9 +79,11 @@ import {
   RESOURCE_GATED_EXPEDITION_SET,
   RESOURCE_GATED_POLITY_SET,
   RESOURCE_GATED_RECIPE_SET,
+  RESOURCE_GATED_SPACE_MISSION_SET,
   RESOURCE_GATED_TECH_SET,
   RESOURCE_GATED_UPGRADE_SET,
   RESOURCE_IDS,
+  SPACE_MISSION_IDS,
   STATIC_PROD_BUILDINGS,
   TECH_IDS,
   TOGGLEABLE_BUILDING_IDS,
@@ -122,6 +129,19 @@ function computeCapBonusMaxed(state, caps = null) {
     const baseCap = caps ? caps[entry.targetResource] : undefined;
     const details = getResourceCapBonusDetails(state, entry.id, baseCap);
     if (details.bonus < details.maxBonus - EPSILON) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function canBuildingOrEmbassyFitCaps(state, cost, caps) {
+  if (!cost || !caps) return true;
+  for (const r in cost) {
+    const req = cost[r];
+    if (req <= 0) continue;
+    const cap = caps[r];
+    if (Number.isFinite(cap) && req > cap + EPSILON && (state.resources?.[r] ?? 0) + EPSILON < req) {
       return false;
     }
   }
@@ -200,6 +220,7 @@ export function createStepCache(autoplay) {
   let craftedDemandMask = 0;
 
   let pendingAutoTechs = [];
+  let pendingAutoSpaceMissions = [];
   let pendingAutoUpgrades = [];
   let pendingAutoDoctrines = [];
   let pendingAutoPolities = [];
@@ -232,9 +253,45 @@ export function createStepCache(autoplay) {
   let hasSyncedFlags = false;
   const prevUpgrades = new Uint8Array(UPGRADE_IDS.length);
   const prevTenets = new Uint8Array(DOCTRINE_IDS.length);
+  const prevTechs = new Uint8Array(TECH_IDS.length);
+  const prevMissions = new Uint8Array(SPACE_MISSION_IDS.length);
+  const prevPolityDiscovered = new Uint8Array(POLITY_IDS.length);
   const prevBuildingCounts = new Int32Array(BUILDING_IDS.length).fill(-1);
   const prevEmbassyCounts = new Int32Array(POLITY_IDS.length).fill(-1);
+  let prevCompendiumWhole = -1;
+  let unlockedBuildings = null;
+  let allResourceGatesUnlocked = false;
+  let prevTradeShipCount = -1;
   let prevCraftMultiplier = null;
+  let prevLaunchCostReduction = null;
+
+  function computeAllResourceGatesUnlocked(state) {
+    for (const id of RESOURCE_GATED_BUILDING_SET) {
+      if (!isBuildingUnlocked(state, id)) return false;
+    }
+    for (const id of RESOURCE_GATED_TECH_SET) {
+      if (!isTechUnlocked(state, id)) return false;
+    }
+    for (const id of RESOURCE_GATED_UPGRADE_SET) {
+      if (!isUpgradeUnlocked(state, id)) return false;
+    }
+    for (const id of RESOURCE_GATED_DOCTRINE_SET) {
+      if (!isDoctrineUnlocked(state, id)) return false;
+    }
+    for (const id of RESOURCE_GATED_RECIPE_SET) {
+      if (!isRecipeUnlocked(state, id)) return false;
+    }
+    for (const id of RESOURCE_GATED_EXPEDITION_SET) {
+      if (!isExpeditionUnlocked(state, id)) return false;
+    }
+    for (const id of RESOURCE_GATED_POLITY_SET) {
+      if (!isPolityUnlocked(state, id)) return false;
+    }
+    for (const id of RESOURCE_GATED_SPACE_MISSION_SET) {
+      if (!isSpaceMissionUnlocked(state, id)) return false;
+    }
+    return true;
+  }
 
   function rebuildToggleableCappedOutputs(state) {
     const seen = new Set();
@@ -338,7 +395,7 @@ export function createStepCache(autoplay) {
     return { rates, canStarve };
   }
 
-  function rebuildAutoplayLists(state) {
+  function rebuildAutoplayLists(state, unlockedBuildings = null) {
     pendingAutoTechs = [];
     if (autoplay?.technologies && typeof autoplay.technologies === 'object') {
       for (let i = 0; i < TECH_IDS.length; i += 1) {
@@ -349,6 +406,20 @@ export function createStepCache(autoplay) {
           (RESOURCE_GATED_TECH_SET.has(id) || isTechUnlocked(state, id))
         ) {
           pendingAutoTechs.push(id);
+        }
+      }
+    }
+
+    pendingAutoSpaceMissions = [];
+    if (autoplay?.spaceMissions && typeof autoplay.spaceMissions === 'object') {
+      for (let i = 0; i < SPACE_MISSION_IDS.length; i += 1) {
+        const id = SPACE_MISSION_IDS[i];
+        if (
+          autoplay.spaceMissions[id] === true &&
+          !isSpaceMissionCompleted(state, id) &&
+          (RESOURCE_GATED_SPACE_MISSION_SET.has(id) || isSpaceMissionUnlocked(state, id))
+        ) {
+          pendingAutoSpaceMissions.push(id);
         }
       }
     }
@@ -399,10 +470,14 @@ export function createStepCache(autoplay) {
     if (autoplay?.buildings && typeof autoplay.buildings === 'object') {
       for (let i = 0; i < BUILDING_IDS.length; i += 1) {
         const id = BUILDING_IDS[i];
+        const unlockedOrResourceGated =
+          RESOURCE_GATED_BUILDING_SET.has(id) ||
+          (unlockedBuildings ? unlockedBuildings[id] === true : isBuildingUnlocked(state, id));
         if (
           autoplay.buildings[id] === true &&
           !isBuildingAtCapacity(state, id) &&
-          (RESOURCE_GATED_BUILDING_SET.has(id) || isBuildingUnlocked(state, id))
+          unlockedOrResourceGated &&
+          canBuildingOrEmbassyFitCaps(state, buildingCosts?.[id], caps)
         ) {
           enabledAutoBuildings.push(id);
         }
@@ -413,7 +488,11 @@ export function createStepCache(autoplay) {
     if (autoplay?.embassies && typeof autoplay.embassies === 'object') {
       for (let i = 0; i < POLITY_IDS.length; i += 1) {
         const id = POLITY_IDS[i];
-        if (autoplay.embassies[id] === true && isPolityDiscovered(state, id)) {
+        if (
+          autoplay.embassies[id] === true &&
+          isPolityDiscovered(state, id) &&
+          canBuildingOrEmbassyFitCaps(state, embassyCosts?.[id], caps)
+        ) {
           enabledAutoEmbassies.push(id);
         }
       }
@@ -470,10 +549,10 @@ export function createStepCache(autoplay) {
     if (autoplay?.activeBuildings && typeof autoplay.activeBuildings === 'object') {
       for (let i = 0; i < TOGGLEABLE_BUILDING_IDS.length; i += 1) {
         const id = TOGGLEABLE_BUILDING_IDS[i];
-        if (
-          autoplay.activeBuildings[id] === true &&
-          (RESOURCE_GATED_BUILDING_SET.has(id) || isBuildingUnlocked(state, id))
-        ) {
+        const unlockedOrResourceGated =
+          RESOURCE_GATED_BUILDING_SET.has(id) ||
+          (unlockedBuildings ? unlockedBuildings[id] === true : isBuildingUnlocked(state, id));
+        if (autoplay.activeBuildings[id] === true && unlockedOrResourceGated) {
           hasAutoActiveBuildings = true;
           break;
         }
@@ -498,7 +577,9 @@ export function createStepCache(autoplay) {
     }
 
     if (structureDirty) {
-      let upgradesChanged = !hasSyncedFlags;
+      const wasSynced = hasSyncedFlags;
+      const prevDevotionTier = devotionTier;
+      let upgradesChanged = !wasSynced;
       for (let i = 0; i < UPGRADE_IDS.length; i += 1) {
         const nextBit = state.upgrades?.[UPGRADE_IDS[i]] === true ? 1 : 0;
         if (nextBit !== prevUpgrades[i]) {
@@ -506,7 +587,7 @@ export function createStepCache(autoplay) {
           upgradesChanged = true;
         }
       }
-      let tenetsChanged = !hasSyncedFlags;
+      let tenetsChanged = !wasSynced;
       for (let i = 0; i < DOCTRINE_IDS.length; i += 1) {
         const nextBit = state.faith?.tenets?.[DOCTRINE_IDS[i]] === true ? 1 : 0;
         if (nextBit !== prevTenets[i]) {
@@ -514,10 +595,37 @@ export function createStepCache(autoplay) {
           tenetsChanged = true;
         }
       }
+      let techsChanged = !wasSynced;
+      for (let i = 0; i < TECH_IDS.length; i += 1) {
+        const nextBit = state.technologies?.[TECH_IDS[i]] === true ? 1 : 0;
+        if (nextBit !== prevTechs[i]) {
+          prevTechs[i] = nextBit;
+          techsChanged = true;
+        }
+      }
+      let missionsChanged = !wasSynced;
+      for (let i = 0; i < SPACE_MISSION_IDS.length; i += 1) {
+        const nextBit = state.space?.missions?.[SPACE_MISSION_IDS[i]] === true ? 1 : 0;
+        if (nextBit !== prevMissions[i]) {
+          prevMissions[i] = nextBit;
+          missionsChanged = true;
+        }
+      }
+      let politiesDiscoveredChanged = !wasSynced;
+      for (let i = 0; i < POLITY_IDS.length; i += 1) {
+        const nextBit = state.diplomacy?.polities?.[POLITY_IDS[i]]?.discovered === true ? 1 : 0;
+        if (nextBit !== prevPolityDiscovered[i]) {
+          prevPolityDiscovered[i] = nextBit;
+          politiesDiscoveredChanged = true;
+        }
+      }
       hasSyncedFlags = true;
 
-      caps = getResourceCaps(state);
-      capBonusMaxed = computeCapBonusMaxed(state);
+      const devotionTierChanged = !wasSynced || loopDevotionTier !== prevDevotionTier;
+      const compendiumWhole = Math.floor(Math.max(0, state.resources?.compendium ?? 0) + EPSILON);
+      const compendiumChanged = !wasSynced || compendiumWhole !== prevCompendiumWhole;
+      prevCompendiumWhole = compendiumWhole;
+
       energy = getEnergyContext(state);
       multipliers = getResourceMultipliers(state, { energy });
       population = getPopulation(state);
@@ -528,21 +636,46 @@ export function createStepCache(autoplay) {
         ? getCraftMultiplier(state, { energy, jobMultipliers })
         : 1;
       buildingMoraleBonus = getBuildingMoraleBonus(state);
-      doctrineMoraleBonus = getDoctrineMoraleBonus(state);
+      if (!wasSynced || tenetsChanged) {
+        doctrineMoraleBonus = getDoctrineMoraleBonus(state);
+      }
       moralePenaltyReduction = getMoralePenaltyReduction(state);
       foodUpkeepReduction = getFoodUpkeepReduction(state);
       luxuryUpkeepReduction = getLuxuryUpkeepReduction(state);
       festivalActive = loopFestivalActive;
       devotionTier = loopDevotionTier;
 
+      const launchCostReduction = getLaunchCostReduction(state);
+      const launchDiscountChanged =
+        prevLaunchCostReduction === null || launchCostReduction !== prevLaunchCostReduction;
+      prevLaunchCostReduction = launchCostReduction;
+
       if (buildingCosts === null) {
         buildingCosts = {};
         buildingCostEntries = {};
       }
+      let capsBuildingsChanged = false;
+      let buildingUnlocksChanged = false;
+      const changedBuildingIds = [];
       for (let i = 0; i < BUILDING_IDS.length; i += 1) {
         const bId = BUILDING_IDS[i];
+        const prevCount = prevBuildingCounts[i];
         const count = state.buildings?.[bId] ?? 0;
-        if (upgradesChanged || count !== prevBuildingCounts[i]) {
+        if (count !== prevCount) {
+          changedBuildingIds.push(bId);
+          if (CAP_AFFECTING_BUILDING_SET.has(bId)) {
+            capsBuildingsChanged = true;
+          }
+          const maxReq = BUILDING_MAX_REQUIRED_COUNT[bId] ?? 0;
+          if (prevCount <= 0 || count <= 0 || prevCount < maxReq || count < maxReq) {
+            buildingUnlocksChanged = true;
+          }
+        }
+        const isDiscountedSpace =
+          launchDiscountChanged &&
+          BUILDINGS[bId].domain === 'space' &&
+          BUILDINGS[bId].zone !== 'ground';
+        if (upgradesChanged || isDiscountedSpace || count !== prevCount) {
           prevBuildingCounts[i] = count;
           const cost = getBuildingCost(bId, count, state);
           buildingCosts[bId] = cost;
@@ -550,6 +683,24 @@ export function createStepCache(autoplay) {
         }
       }
 
+      const capsChanged =
+        !wasSynced ||
+        upgradesChanged ||
+        tenetsChanged ||
+        capsBuildingsChanged ||
+        compendiumChanged ||
+        caps === null;
+      if (capsChanged) {
+        caps = getResourceCaps(state);
+        capBonusMaxed = computeCapBonusMaxed(state);
+      }
+
+      const tradeShipCount = state.buildings?.tradeShip ?? 0;
+      const tradeShipsChanged = !wasSynced || tradeShipCount !== prevTradeShipCount;
+      prevTradeShipCount = tradeShipCount;
+
+      const tradeYieldsNull = polityTradeYields === null;
+      let anyEmbassyChanged = false;
       if (embassyCosts === null) {
         embassyCosts = {};
         embassyCostEntries = {};
@@ -558,13 +709,17 @@ export function createStepCache(autoplay) {
       for (let i = 0; i < POLITY_IDS.length; i += 1) {
         const pId = POLITY_IDS[i];
         const embassies = Math.max(0, state.diplomacy?.polities?.[pId]?.embassies ?? 0);
-        if (embassies !== prevEmbassyCounts[i]) {
+        const embChanged = embassies !== prevEmbassyCounts[i];
+        if (embChanged) {
+          anyEmbassyChanged = true;
           prevEmbassyCounts[i] = embassies;
           const embCost = getEmbassyCost(pId, embassies);
           embassyCosts[pId] = embCost;
           embassyCostEntries[pId] = Object.entries(embCost);
         }
-        polityTradeYields[pId] = getPolityTradeYields(state, pId);
+        if (tradeYieldsNull || upgradesChanged || techsChanged || tradeShipsChanged || embChanged) {
+          polityTradeYields[pId] = getPolityTradeYields(state, pId);
+        }
       }
 
       if (buildingProd === null || upgradesChanged) {
@@ -592,10 +747,39 @@ export function createStepCache(autoplay) {
       rebuildToggleableCappedOutputs(state);
       toggleableOutputFullMask = -1;
 
-      resourceGatedUnlockMask = computeResourceGatedUnlockMask(state);
+      const nextResourceMask = computeResourceGatedUnlockMask(state);
+      const unlocksDirty =
+        !wasSynced ||
+        techsChanged ||
+        upgradesChanged ||
+        tenetsChanged ||
+        missionsChanged ||
+        politiesDiscoveredChanged ||
+        devotionTierChanged ||
+        buildingUnlocksChanged ||
+        nextResourceMask !== resourceGatedUnlockMask ||
+        unlockedBuildings === null;
+      resourceGatedUnlockMask = nextResourceMask;
 
+      if (unlocksDirty) {
+        unlockedBuildings = {};
+        for (let i = 0; i < BUILDING_IDS.length; i += 1) {
+          const bId = BUILDING_IDS[i];
+          unlockedBuildings[bId] = isBuildingUnlocked(state, bId);
+        }
+        allResourceGatesUnlocked = computeAllResourceGatesUnlocked(state);
+      } else if (!allResourceGatesUnlocked) {
+        allResourceGatesUnlocked = computeAllResourceGatesUnlocked(state);
+      }
+
+      const unlockReservesDirty = unlocksDirty || capsChanged || launchDiscountChanged;
       if (hasReserveConsumer || (hasAutoFestivalConfig && isFestivalUnlocked(state))) {
-        unlockReserves = getAutoplayUnlockReserves(state, caps);
+        if (unlockReservesDirty || unlockReserves === null) {
+          unlockReserves = getAutoplayUnlockReserves(state, caps, {
+            buildingCosts,
+            unlockedBuildings,
+          });
+        }
       } else {
         unlockReserves = null;
       }
@@ -603,17 +787,22 @@ export function createStepCache(autoplay) {
       if (hasReserveConsumer) {
         reserves = getAutoplayRecipeInputReserves(state, caps, {
           buildingCosts,
+          buildingCostEntries,
           embassyCosts,
+          embassyCostEntries,
           unlockReserves,
+          unlockedBuildings,
         });
       } else {
         reserves = null;
       }
 
       if (hasAutoFestivalConfig && isFestivalUnlocked(state)) {
-        festivalThreshold = getAutoplayFestivalThresholdCost(state, caps, unlockReserves, {
-          buildingCosts,
-        });
+        if (unlockReservesDirty || festivalThreshold === null) {
+          festivalThreshold = getAutoplayFestivalThresholdCost(state, caps, unlockReserves, {
+            buildingCosts,
+          });
+        }
       } else {
         festivalThreshold = null;
       }
@@ -691,7 +880,21 @@ export function createStepCache(autoplay) {
       }
       rebuildExpeditionThresholds(state);
 
-      rebuildAutoplayLists(state);
+      if (unlocksDirty || capsChanged || launchDiscountChanged || anyEmbassyChanged || tradeShipsChanged) {
+        rebuildAutoplayLists(state, unlockedBuildings);
+      } else {
+        if (changedBuildingIds.length > 0 && autoplay?.buildings && typeof autoplay.buildings === 'object') {
+          const changedSet = new Set(changedBuildingIds);
+          enabledAutoBuildings = enabledAutoBuildings.filter(
+            (id) =>
+              !changedSet.has(id) ||
+              (!isBuildingAtCapacity(state, id) &&
+                canBuildingOrEmbassyFitCaps(state, buildingCosts?.[id], caps)),
+          );
+        }
+        hasAutoFestival = hasAutoFestivalConfig && isFestivalUnlocked(state) && !festivalActive;
+        hasAutoConsecrateFaith = autoplay?.civic?.consecrateFaith === true && isFaithUnlocked(state);
+      }
 
       baseRates = null;
       cachedStepRates = null;
@@ -708,12 +911,25 @@ export function createStepCache(autoplay) {
       const nextDemandMask = hasEnabledRecipes ? computeCraftedDemandMask(state, reserves) : 0;
       if (nextMask !== resourceGatedUnlockMask) {
         resourceGatedUnlockMask = nextMask;
-        unlockReserves = getAutoplayUnlockReserves(state, caps);
+        for (let i = 0; i < RESOURCE_GATED_BUILDINGS.length; i += 1) {
+          const bId = RESOURCE_GATED_BUILDINGS[i];
+          if (unlockedBuildings) {
+            unlockedBuildings[bId] = isBuildingUnlocked(state, bId);
+          }
+        }
+        allResourceGatesUnlocked = computeAllResourceGatesUnlocked(state);
+        unlockReserves = getAutoplayUnlockReserves(state, caps, {
+          buildingCosts,
+          unlockedBuildings,
+        });
         if (hasReserveConsumer) {
           reserves = getAutoplayRecipeInputReserves(state, caps, {
             buildingCosts,
+            buildingCostEntries,
             embassyCosts,
+            embassyCostEntries,
             unlockReserves,
+            unlockedBuildings,
           });
         }
         if (hasAutoFestivalConfig && isFestivalUnlocked(state)) {
@@ -867,6 +1083,7 @@ export function createStepCache(autoplay) {
       brownoutBlocked,
       anyActiveToggleable,
       pendingAutoTechs,
+      pendingAutoSpaceMissions,
       pendingAutoUpgrades,
       pendingAutoDoctrines,
       pendingAutoPolities,
@@ -879,6 +1096,8 @@ export function createStepCache(autoplay) {
       hasAutoActiveBuildings,
       hasAutoFestival,
       hasAutoConsecrateFaith,
+      unlockedBuildings,
+      allResourceGatesUnlocked,
     };
   }
 
@@ -897,13 +1116,19 @@ export function createStepCache(autoplay) {
   function refreshCaps(state) {
     caps = getResourceCaps(state);
     capBonusMaxed = computeCapBonusMaxed(state);
+    if (!allResourceGatesUnlocked) {
+      allResourceGatesUnlocked = computeAllResourceGatesUnlocked(state);
+    }
     rebuildToggleableCappedOutputs(state);
     toggleableOutputFullMask = -1;
     cachedStepRates = null;
     toggleableCanStarve = true;
     activeBuildingsBalanced = false;
     if (hasReserveConsumer || (hasAutoFestivalConfig && isFestivalUnlocked(state))) {
-      unlockReserves = getAutoplayUnlockReserves(state, caps);
+      unlockReserves = getAutoplayUnlockReserves(state, caps, {
+        buildingCosts,
+        unlockedBuildings,
+      });
     }
     if (hasAutoFestivalConfig && isFestivalUnlocked(state)) {
       festivalThreshold = getAutoplayFestivalThresholdCost(state, caps, unlockReserves, {
@@ -913,8 +1138,11 @@ export function createStepCache(autoplay) {
     if (hasReserveConsumer) {
       reserves = getAutoplayRecipeInputReserves(state, caps, {
         buildingCosts,
+        buildingCostEntries,
         embassyCosts,
+        embassyCostEntries,
         unlockReserves,
+        unlockedBuildings,
       });
       recipeReserves = applyPendingFestivalReserve(
         state,
@@ -941,6 +1169,7 @@ export function createStepCache(autoplay) {
       recipeThresholdEntries = buildEntriesMap(recipeThresholds);
     }
     rebuildExpeditionThresholds(state);
+    rebuildAutoplayLists(state, unlockedBuildings);
   }
 
   return {

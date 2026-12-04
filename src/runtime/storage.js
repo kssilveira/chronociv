@@ -8,6 +8,7 @@ import {
   POLITIES,
   RECIPES,
   RESOURCES,
+  SPACE_MISSIONS,
   TECHNOLOGIES,
   UPGRADES,
 } from '../engine/definitions.js';
@@ -22,6 +23,7 @@ import {
   isDoctrineUnlocked,
   isJobUnlocked,
   isPolityUnlocked,
+  isSpaceMissionUnlocked,
   isUpgradeUnlocked,
 } from '../engine/simulation.js';
 import {
@@ -38,7 +40,14 @@ export const DEFAULT_JOB_QUANTITY = 1;
 export const DEFAULT_CRAFT_QUANTITY = 1;
 export const DEFAULT_COMPACT_MODE = false;
 export const DEFAULT_WORKSPACE_TAB = 'settlement';
-export const WORKSPACE_TAB_IDS = Object.freeze(['settlement', 'industry', 'research', 'trade', 'faith']);
+export const WORKSPACE_TAB_IDS = Object.freeze([
+  'settlement',
+  'industry',
+  'research',
+  'trade',
+  'faith',
+  'space',
+]);
 export const JOB_QUANTITY_OPTIONS = Object.freeze([1, 5, 'all']);
 export const CRAFT_QUANTITY_OPTIONS = Object.freeze([1, 5, 25, 'all']);
 export const COLLAPSIBLE_SECTION_IDS = Object.freeze([
@@ -60,6 +69,12 @@ export const COLLAPSIBLE_SECTION_IDS = Object.freeze([
   'faithDevotion',
   'doctrines',
   'sanctuaries',
+  'spaceMissions',
+  'spaceGround',
+  'spaceLowOrbit',
+  'spaceLunar',
+  'spaceRedPlanet',
+  'spaceDeepSpace',
   'activityLog',
 ]);
 
@@ -208,6 +223,11 @@ export function sanitizeState(raw) {
     diplomacy.polities[id] = { discovered, embassies, trades };
   }
 
+  const space = { missions: {} };
+  for (const id of Object.keys(SPACE_MISSIONS)) {
+    space.missions[id] = raw.space?.missions?.[id] === true;
+  }
+
   const unlockedContext = {
     ...base,
     tick,
@@ -218,10 +238,17 @@ export function sanitizeState(raw) {
     faith,
     buffs,
     diplomacy,
+    space,
   };
   let changed = true;
   while (changed) {
     changed = false;
+    for (const id of Object.keys(SPACE_MISSIONS)) {
+      if (space.missions[id] === true && !isSpaceMissionUnlocked(unlockedContext, id)) {
+        space.missions[id] = false;
+        changed = true;
+      }
+    }
     for (const id of Object.keys(BUILDINGS)) {
       if (buildings[id] > 0 && !isBuildingUnlocked(unlockedContext, id)) {
         buildings[id] = 0;
@@ -312,6 +339,7 @@ export function sanitizeState(raw) {
     faith,
     buffs,
     diplomacy,
+    space,
   };
 }
 
@@ -377,6 +405,11 @@ export function sanitizeAutoplayConfig(raw) {
     trades[id] = Boolean(raw.trades?.[id] ?? base.trades[id]);
   }
 
+  const spaceMissions = {};
+  for (const id of Object.keys(SPACE_MISSIONS)) {
+    spaceMissions[id] = Boolean(raw.spaceMissions?.[id] ?? base.spaceMissions[id]);
+  }
+
   return {
     buildings,
     activeBuildings,
@@ -390,6 +423,7 @@ export function sanitizeAutoplayConfig(raw) {
     diplomacy,
     embassies,
     trades,
+    spaceMissions,
   };
 }
 

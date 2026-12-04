@@ -9,6 +9,7 @@ import {
   POLITIES,
   RECIPES,
   RESOURCES,
+  SPACE_MISSIONS,
   TECHNOLOGIES,
   TRADE_LUXURY_AUTO_TARGET,
   UPGRADES,
@@ -21,6 +22,7 @@ import {
   canBuildEmbassy,
   canBuyUpgrade,
   canDiscoverPolity,
+  canLaunchSpaceMission,
   canResearchTech,
   getBaseResourceRates,
   getBuildingCost,
@@ -48,6 +50,7 @@ import {
   getResourceRates,
   getSeasonalFoodContext,
   getSettlerFoodUpkeepPerSecond,
+  getSpaceMissionCost,
   getTechCost,
   hasBuildingOutputRoom,
   hasExpeditionOutputRoom,
@@ -66,6 +69,8 @@ import {
   isPolityDiscovered,
   isPolityUnlocked,
   isRecipeUnlocked,
+  isSpaceMissionCompleted,
+  isSpaceMissionUnlocked,
   isTechResearched,
   isTechUnlocked,
   isUpgradePurchased,
@@ -86,6 +91,7 @@ import {
   EXPEDITION_IDS,
   HIGHER_PRIORITY_SHARED_INPUT_RECIPES,
   HIGHER_PRIORITY_SHARED_INPUT_TRADES,
+  JOB_ENTRIES,
   JOB_IDS,
   LUXURY_RESOURCES,
   POLITY_DISCOVERY_COST_ENTRIES,
@@ -98,6 +104,7 @@ import {
   RESOURCE_GATED_EXPEDITION_SET,
   RESOURCE_GATED_RECIPE_SET,
   SHARED_INPUT_POLITIES_BY_RECIPE,
+  SPACE_MISSION_IDS,
   STATIC_FOOD_PROD_BUILDINGS,
   TECH_ENTRIES,
   TECH_IDS,
@@ -153,26 +160,72 @@ export function getAutoplayRecipeInputReserves(state, caps = null, derived = nul
     ? { ...derived.unlockReserves }
     : getAutoplayUnlockReserves(state, resolvedCaps, derived);
 
+  const unlockedBuildings = derived?.unlockedBuildings ?? null;
+  const buildingCostEntries = derived?.buildingCostEntries ?? null;
+  const embassyCostEntries = derived?.embassyCostEntries ?? null;
+
   for (let i = 0; i < BUILDING_IDS.length; i += 1) {
     const buildingId = BUILDING_IDS[i];
     const owned = state.buildings?.[buildingId] ?? 0;
     if (owned <= 0) continue;
-    if (!isBuildingUnlocked(state, buildingId) || isBuildingAtCapacity(state, buildingId)) {
+    const isUnlocked = unlockedBuildings
+      ? unlockedBuildings[buildingId] === true
+      : isBuildingUnlocked(state, buildingId);
+    if (!isUnlocked || isBuildingAtCapacity(state, buildingId)) {
       continue;
     }
-    const cost =
-      derived?.buildingCosts?.[buildingId] ?? getBuildingCost(buildingId, owned, state);
-    reserveCostIfFitsCaps(reserves, cost, resolvedCaps);
+    const costEntries = buildingCostEntries?.[buildingId];
+    if (costEntries) {
+      for (let j = 0; j < costEntries.length; j += 1) {
+        const [resourceId, required] = costEntries[j];
+        const cap = resolvedCaps[resourceId] ?? Infinity;
+        if (
+          required > (reserves[resourceId] ?? 0) &&
+          (!Number.isFinite(cap) || required <= cap + EPSILON)
+        ) {
+          reserves[resourceId] = required;
+        }
+      }
+    } else {
+      const cost =
+        derived?.buildingCosts?.[buildingId] ?? getBuildingCost(buildingId, owned, state);
+      reserveCostIfFitsCaps(reserves, cost, resolvedCaps);
+    }
   }
 
   for (let i = 0; i < POLITY_ENTRIES.length; i += 1) {
     const [polityId] = POLITY_ENTRIES[i];
     if (!isPolityDiscovered(state, polityId)) continue;
-    const embassies = Math.max(0, state.diplomacy?.polities?.[polityId]?.embassies ?? 0);
-    const embassyCost =
-      derived?.embassyCosts?.[polityId] ?? getEmbassyCost(polityId, embassies);
-    if (allCostResourcesFitCaps(embassyCost, resolvedCaps)) {
-      reserveCostIfFitsCaps(reserves, embassyCost, resolvedCaps);
+    const embEntries = embassyCostEntries?.[polityId];
+    if (embEntries) {
+      let fits = true;
+      for (let j = 0; j < embEntries.length; j += 1) {
+        const [resourceId, required] = embEntries[j];
+        const cap = resolvedCaps[resourceId] ?? Infinity;
+        if (Number.isFinite(cap) && required > cap + EPSILON) {
+          fits = false;
+          break;
+        }
+      }
+      if (fits) {
+        for (let j = 0; j < embEntries.length; j += 1) {
+          const [resourceId, required] = embEntries[j];
+          const cap = resolvedCaps[resourceId] ?? Infinity;
+          if (
+            required > (reserves[resourceId] ?? 0) &&
+            (!Number.isFinite(cap) || required <= cap + EPSILON)
+          ) {
+            reserves[resourceId] = required;
+          }
+        }
+      }
+    } else {
+      const embassies = Math.max(0, state.diplomacy?.polities?.[polityId]?.embassies ?? 0);
+      const embassyCost =
+        derived?.embassyCosts?.[polityId] ?? getEmbassyCost(polityId, embassies);
+      if (allCostResourcesFitCaps(embassyCost, resolvedCaps)) {
+        reserveCostIfFitsCaps(reserves, embassyCost, resolvedCaps);
+      }
     }
   }
 
@@ -194,11 +247,15 @@ export function getAutoplayRecipeInputReserves(state, caps = null, derived = nul
 export function getAutoplayUnlockReserves(state, caps = null, derived = null) {
   const resolvedCaps = caps ?? derived?.caps ?? getResourceCaps(state);
   const reserves = {};
+  const unlockedBuildings = derived?.unlockedBuildings ?? null;
 
   for (let i = 0; i < BUILDING_IDS.length; i += 1) {
     const buildingId = BUILDING_IDS[i];
     if ((state.buildings?.[buildingId] ?? 0) > 0) continue;
-    if (!isBuildingUnlocked(state, buildingId) || isBuildingAtCapacity(state, buildingId)) {
+    const isUnlocked = unlockedBuildings
+      ? unlockedBuildings[buildingId] === true
+      : isBuildingUnlocked(state, buildingId);
+    if (!isUnlocked || isBuildingAtCapacity(state, buildingId)) {
       continue;
     }
     const cost =
@@ -210,6 +267,14 @@ export function getAutoplayUnlockReserves(state, caps = null, derived = null) {
     const [techId] = TECH_ENTRIES[i];
     if (isTechResearched(state, techId) || !isTechUnlocked(state, techId)) continue;
     reserveCostIfFitsCaps(reserves, getTechCost(state, techId), resolvedCaps);
+  }
+
+  for (let i = 0; i < SPACE_MISSION_IDS.length; i += 1) {
+    const missionId = SPACE_MISSION_IDS[i];
+    if (isSpaceMissionCompleted(state, missionId) || !isSpaceMissionUnlocked(state, missionId)) {
+      continue;
+    }
+    reserveCostIfFitsCaps(reserves, getSpaceMissionCost(state, missionId), resolvedCaps);
   }
 
   for (let i = 0; i < UPGRADE_ENTRIES.length; i += 1) {
@@ -1224,6 +1289,10 @@ export function createDefaultAutoplay(defaultEnabled = false) {
     embassies[id] = value;
     trades[id] = value;
   }
+  const spaceMissions = {};
+  for (let i = 0; i < SPACE_MISSION_IDS.length; i += 1) {
+    spaceMissions[SPACE_MISSION_IDS[i]] = value;
+  }
   return {
     buildings,
     activeBuildings,
@@ -1237,13 +1306,14 @@ export function createDefaultAutoplay(defaultEnabled = false) {
     diplomacy,
     embassies,
     trades,
+    spaceMissions,
   };
 }
 
 /**
  * Summarize enabled autoplay flags across all buildings, active buildings,
  * recipes, jobs, technologies, upgrades, expeditions, doctrines, civic directives,
- * diplomacy, embassies, and trades.
+ * diplomacy, embassies, trades, and space missions.
  */
 export function getAutoplaySummary(autoplay) {
   const sections = [
@@ -1258,6 +1328,7 @@ export function getAutoplaySummary(autoplay) {
     [POLITIES, autoplay?.diplomacy],
     [POLITIES, autoplay?.embassies],
     [POLITIES, autoplay?.trades],
+    [SPACE_MISSIONS, autoplay?.spaceMissions],
   ];
 
   let total = 0;
@@ -1676,20 +1747,12 @@ export function computeAutoplayJobTargets(state, autoplay, derived = null) {
     targetJobs[jobId] = state.jobs?.[jobId] ?? 0;
   }
 
-  let totalPool = 0;
-  let totalPop = 0;
-  for (let i = 0; i < BUILDING_IDS.length; i += 1) {
-    const bId = BUILDING_IDS[i];
-    const housing = BUILDINGS[bId].housing;
-    if (housing > 0) {
-      totalPop += (state.buildings?.[bId] ?? 0) * housing;
-    }
-  }
+  const totalPop = derived?.population ?? getPopulation(state);
   let assigned = 0;
   for (let i = 0; i < JOB_IDS.length; i += 1) {
     assigned += targetJobs[JOB_IDS[i]];
   }
-  totalPool = Math.max(0, totalPop - assigned);
+  let totalPool = Math.max(0, totalPop - assigned);
 
   for (let i = 0; i < enabledJobs.length; i += 1) {
     const jobId = enabledJobs[i];
@@ -1712,14 +1775,14 @@ export function computeAutoplayJobTargets(state, autoplay, derived = null) {
     const jobMultipliers = derived?.jobMultipliers ?? getJobMultipliers(state);
     const seasonalFoodMultiplier =
       derived?.seasonalFoodMultiplier ?? getSeasonalFoodContext(state).foodMultiplier;
+    const foodUpkeepReduction = derived?.foodUpkeepReduction ?? getFoodUpkeepReduction(state);
     const draftDerived = {
-      caps: derived?.caps ?? getResourceCaps(state),
       energy,
       multipliers,
       buildingProd: derived?.buildingProd,
       jobMultipliers,
       seasonalFoodMultiplier,
-      foodUpkeepReduction: derived?.foodUpkeepReduction ?? getFoodUpkeepReduction(state),
+      foodUpkeepReduction,
       luxuryUpkeepReduction: derived?.luxuryUpkeepReduction ?? getLuxuryUpkeepReduction(state),
       buildingMoraleBonus: derived?.buildingMoraleBonus ?? getBuildingMoraleBonus(state),
       doctrineMoraleBonus: derived?.doctrineMoraleBonus ?? getDoctrineMoraleBonus(state),
@@ -1730,16 +1793,75 @@ export function computeAutoplayJobTargets(state, autoplay, derived = null) {
     const morale = getMorale(draft, draftDerived);
     draftDerived.morale = morale;
 
-    const baseFoodRate = getResourceRates(draft, draftDerived).food ?? 0;
-    if (baseFoodRate < -EPSILON) {
-      const farmerMult = jobMultipliers.farmer ?? 1;
-      const farmerOutput =
-        (JOBS.farmer.productionPerSecond.food ?? 0) *
-        farmerMult *
-        morale *
-        (multipliers.food ?? 1) *
-        seasonalFoodMultiplier;
-      if (farmerOutput > EPSILON) {
+    const farmerMult = jobMultipliers.farmer ?? 1;
+    const farmerBaseProd = JOBS.farmer.productionPerSecond.food ?? 0;
+    const farmerOutput =
+      farmerBaseProd *
+      farmerMult *
+      morale *
+      (multipliers.food ?? 1) *
+      seasonalFoodMultiplier;
+
+    if (!TOGGLEABLE_AFFECTS_FOOD) {
+      let buildingFoodProd = 0;
+      for (let i = 0; i < STATIC_FOOD_PROD_BUILDINGS.length; i += 1) {
+        const [bId] = STATIC_FOOD_PROD_BUILDINGS[i];
+        const count = state.buildings?.[bId] ?? 0;
+        if (count <= 0) continue;
+        const powerEff = (BUILDINGS[bId]?.energyConsumption ?? 0) > 0 ? energy.efficiency : 1;
+        const prodMap =
+          derived?.buildingProd?.[bId] ?? getBuildingProductionPerSecond(state, bId);
+        const foodPerSec = prodMap.food ?? 0;
+        if (foodPerSec !== 0) {
+          buildingFoodProd = roundResource(buildingFoodProd + count * foodPerSec * powerEff);
+        }
+      }
+
+      let nonFarmerJobFoodProd = 0;
+      for (let i = 0; i < JOB_ENTRIES.length; i += 1) {
+        const [jobId, prodEntries] = JOB_ENTRIES[i];
+        if (jobId === 'farmer') continue;
+        const count = targetJobs[jobId] ?? 0;
+        if (count <= 0) continue;
+        const jMult = jobMultipliers[jobId] ?? 1;
+        for (let j = 0; j < prodEntries.length; j += 1) {
+          if (prodEntries[j][0] === 'food') {
+            nonFarmerJobFoodProd = roundResource(
+              nonFarmerJobFoodProd + count * prodEntries[j][1] * jMult,
+            );
+          }
+        }
+      }
+
+      const foodMult = multipliers.food ?? 1;
+      const foodUpkeepPerSettler = getSettlerFoodUpkeepPerSecond(state, draftDerived);
+      const computeFoodRate = (farmers) => {
+        const jobFoodProd =
+          farmers > 0
+            ? roundResource(nonFarmerJobFoodProd + farmers * farmerBaseProd * farmerMult)
+            : nonFarmerJobFoodProd;
+        const combined = buildingFoodProd + jobFoodProd * morale;
+        const gross = combined === 0 ? 0 : roundResource(combined * foodMult);
+        const seasonal =
+          seasonalFoodMultiplier !== 1 ? roundResource(gross * seasonalFoodMultiplier) : gross;
+        return totalPop > 0 ? roundResource(seasonal - totalPop * foodUpkeepPerSettler) : seasonal;
+      };
+
+      const baseFoodRate = computeFoodRate(0);
+      if (baseFoodRate < -EPSILON && farmerOutput > EPSILON) {
+        minFarmers = Math.min(totalPool, Math.max(0, Math.ceil((-baseFoodRate - EPSILON) / farmerOutput)));
+        while (minFarmers < totalPool && computeFoodRate(minFarmers) < -EPSILON) {
+          minFarmers += 1;
+        }
+        while (minFarmers > 0 && computeFoodRate(minFarmers - 1) >= -EPSILON) {
+          minFarmers -= 1;
+        }
+        targetJobs.farmer = minFarmers;
+      }
+    } else {
+      draftDerived.caps = derived?.caps ?? getResourceCaps(state);
+      const baseFoodRate = getResourceRates(draft, draftDerived).food ?? 0;
+      if (baseFoodRate < -EPSILON && farmerOutput > EPSILON) {
         minFarmers = Math.min(totalPool, Math.max(0, Math.ceil((-baseFoodRate - EPSILON) / farmerOutput)));
         targetJobs.farmer = minFarmers;
         while (minFarmers < totalPool && (getResourceRates(draft, draftDerived).food ?? 0) < -EPSILON) {
@@ -1912,18 +2034,24 @@ export function computeAutoplayActiveBuildingTargets(state, autoplay, derived = 
       const id = TOGGLEABLE_BUILDING_IDS[i];
       const def = BUILDINGS[id];
       const owned = Math.max(0, state.buildings?.[id] ?? 0);
+      if (owned <= 0) {
+        targets[id] = 0;
+        continue;
+      }
       const current = clamp(state.activeBuildings?.[id] ?? 0, 0, owned);
       let nextActive = current;
       const perUnitPower = getBuildingEnergyProduction(state, id);
+      let roomChecked = false;
+      let hasRoom = false;
 
       if (autoplay.activeBuildings[id] === true && isBuildingUnlocked(state, id)) {
-        if (
-          hasBuildingOutputRoom(state, id, {
-            caps,
-            baseRates: runningRates,
-            buildingProd: buildingProdCache,
-          })
-        ) {
+        hasRoom = hasBuildingOutputRoom(state, id, {
+          caps,
+          baseRates: runningRates,
+          buildingProd: buildingProdCache,
+        });
+        roomChecked = true;
+        if (hasRoom) {
           const capFrac = def.autoplayInputCapFraction ?? 1;
           let safeUnits = getMaxSustainableActiveBuildings(state, id, runningRates, capFrac);
           if (perUnitPower > 0) {
@@ -1973,11 +2101,13 @@ export function computeAutoplayActiveBuildingTargets(state, autoplay, derived = 
           : 1;
       if (
         nextActive > 0 &&
-        hasBuildingOutputRoom(state, id, {
-          caps,
-          baseRates: runningRates,
-          buildingProd: buildingProdCache,
-        })
+        (roomChecked
+          ? hasRoom
+          : hasBuildingOutputRoom(state, id, {
+              caps,
+              baseRates: runningRates,
+              buildingProd: buildingProdCache,
+            }))
       ) {
         const effectiveActive = isConverterStarving(state, def, nextActive, runningRates)
           ? Math.min(nextActive, getMaxSustainableActiveBuildings(state, id, runningRates))
@@ -2199,6 +2329,16 @@ export function hasImmediateAutoplayAction(state, autoplay, derived = null) {
     for (let i = 0; i < techList.length; i += 1) {
       const techId = techList[i];
       if (autoplay.technologies[techId] === true && canResearchTech(state, techId)) {
+        return true;
+      }
+    }
+  }
+
+  if (autoplay.spaceMissions && typeof autoplay.spaceMissions === 'object') {
+    const missionList = derived?.pendingAutoSpaceMissions ?? SPACE_MISSION_IDS;
+    for (let i = 0; i < missionList.length; i += 1) {
+      const missionId = missionList[i];
+      if (autoplay.spaceMissions[missionId] === true && canLaunchSpaceMission(state, missionId)) {
         return true;
       }
     }

@@ -5,6 +5,7 @@ import {
   JOBS,
   POLITIES,
   RECIPES,
+  SPACE_MISSIONS,
   TECHNOLOGIES,
   UPGRADES,
 } from '../engine/definitions.js';
@@ -34,6 +35,8 @@ export function getEventTargetId(event) {
       return typeof event.buildingId === 'string' ? event.buildingId : null;
     case 'TECH_RESEARCHED':
       return typeof event.techId === 'string' ? event.techId : null;
+    case 'SPACE_MISSION_COMPLETED':
+      return typeof event.missionId === 'string' ? event.missionId : null;
     case 'UPGRADE_PURCHASED':
       return typeof event.upgradeId === 'string' ? event.upgradeId : null;
     case 'JOB_ASSIGNED':
@@ -66,6 +69,7 @@ function canCoalesceEntry(latest, event, source, targetId) {
   }
   if (
     event.type === 'TECH_RESEARCHED' ||
+    event.type === 'SPACE_MISSION_COMPLETED' ||
     event.type === 'UPGRADE_PURCHASED' ||
     event.type === 'DOCTRINE_ADOPTED' ||
     event.type === 'POLITY_DISCOVERED'
@@ -233,6 +237,11 @@ export function formatActivityEntry(entry) {
     case 'TECH_RESEARCHED': {
       const name = TECHNOLOGIES[entry.targetId]?.name ?? entry.targetId;
       message = `Researched ${name}`;
+      break;
+    }
+    case 'SPACE_MISSION_COMPLETED': {
+      const name = SPACE_MISSIONS[entry.targetId]?.name ?? entry.targetId;
+      message = `Completed ${name}`;
       break;
     }
     case 'UPGRADE_PURCHASED': {

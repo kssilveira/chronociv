@@ -11,12 +11,16 @@ import {
   POLITIES,
   RECIPES,
   RESOURCES,
+  SEASONS,
+  SPACE_MISSIONS,
   TECHNOLOGIES,
   TICKS_PER_SEASON,
   TICKS_PER_SECOND,
   TRADE_LUXURY_AUTO_TARGET,
   UPGRADES,
+  WEATHER_CYCLE,
   WEATHER_CYCLE_TICKS,
+  WEATHER_STATES,
 } from './definitions.js';
 import { runTick } from './actions.js';
 import {
@@ -57,6 +61,7 @@ import {
   getJobMultipliers,
   getLuxuryUpkeepReduction,
   getMeanSeasonalFoodMultiplier,
+  getMinSeasonalFoodMultiplier,
   getMorale,
   getMoralePenaltyReduction,
   getOverpopulationMoralePenalty,
@@ -69,7 +74,9 @@ import {
   getResourceMultipliers,
   getResourceRates,
   getSeasonalFoodContext,
+  getSeasonalPenaltyMitigation,
   getSettlerFoodUpkeepPerSecond,
+  getSpaceMissionCost,
   getTechCost,
   hasActiveToggleableConsumer,
   hasBuildingOutputRoom,
@@ -87,6 +94,8 @@ import {
   isPolityDiscovered,
   isPolityUnlocked,
   isRecipeUnlocked,
+  isSpaceMissionCompleted,
+  isSpaceMissionUnlocked,
   isTechResearched,
   isTechUnlocked,
   isUpgradePurchased,
@@ -111,9 +120,11 @@ import {
   RESOURCE_GATED_EXPEDITION_SET,
   RESOURCE_GATED_POLITY_SET,
   RESOURCE_GATED_RECIPE_SET,
+  RESOURCE_GATED_SPACE_MISSION_SET,
   RESOURCE_GATED_TECH_SET,
   RESOURCE_GATED_UPGRADE_SET,
   RESOURCE_IDS,
+  SPACE_MISSION_IDS,
   TECH_IDS,
   TOGGLEABLE_BUILDING_IDS,
   UPGRADE_IDS,
@@ -168,6 +179,9 @@ const RESOURCE_GATE_WAITERS = (() => {
   for (const id of RESOURCE_GATED_POLITY_SET) {
     addWaiter(POLITIES[id]?.requires?.resources, (s) => isPolityUnlocked(s, id));
   }
+  for (const id of RESOURCE_GATED_SPACE_MISSION_SET) {
+    addWaiter(SPACE_MISSIONS[id]?.requires?.resources, (s) => isSpaceMissionUnlocked(s, id));
+  }
   return waiters;
 })();
 
@@ -175,6 +189,7 @@ function createEmptyFastForwardSummary() {
   return {
     buildings: {},
     technologies: [],
+    spaceMissions: [],
     upgrades: [],
     jobs: {},
     recipes: {},
@@ -193,6 +208,7 @@ function recordEventsInSummary(events, summary) {
   let hasStructural = false;
   let capBonusCrafted = false;
   let hasRepeatable = false;
+  let hasFestival = false;
   for (let i = 0; i < events.length; i += 1) {
     const event = events[i];
     if (event.type === 'BUILDING_PURCHASED') {
@@ -202,6 +218,9 @@ function recordEventsInSummary(events, summary) {
       hasStructural = true;
     } else if (event.type === 'TECH_RESEARCHED') {
       summary.technologies.push(event.techId);
+      hasStructural = true;
+    } else if (event.type === 'SPACE_MISSION_COMPLETED') {
+      summary.spaceMissions.push(event.missionId);
       hasStructural = true;
     } else if (event.type === 'UPGRADE_PURCHASED') {
       summary.upgrades.push(event.upgradeId);
@@ -235,7 +254,7 @@ function recordEventsInSummary(events, summary) {
       hasRepeatable = true;
     } else if (event.type === 'FESTIVAL_STARTED') {
       summary.festivals += 1;
-      hasStructural = true;
+      hasFestival = true;
     } else if (event.type === 'FAITH_CONSECRATED') {
       summary.consecrations += 1;
       summary.devotionGained = roundResource(
@@ -248,7 +267,7 @@ function recordEventsInSummary(events, summary) {
       }
     }
   }
-  return { hasStructural, capBonusCrafted, hasRepeatable };
+  return { hasStructural, capBonusCrafted, hasRepeatable, hasFestival };
 }
 
 function getOrderedRepeatableKeys(state, reserves) {
@@ -460,7 +479,9 @@ function getTicksUntilNextEvent(state, autoplay, derived) {
     }
   }
 
-  consider(getResourceGateWakeTicks(state, caps, rates), 'structural');
+  if (derived?.allResourceGatesUnlocked !== true) {
+    consider(getResourceGateWakeTicks(state, caps, rates), 'structural');
+  }
 
   if (derived?.anyActiveToggleable !== false) {
     consider(
@@ -478,6 +499,26 @@ function getTicksUntilNextEvent(state, autoplay, derived) {
       if (isTechResearched(state, id)) continue;
       if ((!prefiltered || RESOURCE_GATED_TECH_SET.has(id)) && !isTechUnlocked(state, id)) continue;
       consider(getTicksUntilCostUnderRateMap(state, getTechCost(state, id), caps, rates), 'structural');
+    }
+  }
+
+  if (autoplay?.spaceMissions && typeof autoplay.spaceMissions === 'object') {
+    const missionList = derived?.pendingAutoSpaceMissions ?? SPACE_MISSION_IDS;
+    const prefiltered = derived?.pendingAutoSpaceMissions != null;
+    for (let i = 0; i < missionList.length; i += 1) {
+      const id = missionList[i];
+      if (autoplay.spaceMissions[id] !== true) continue;
+      if (isSpaceMissionCompleted(state, id)) continue;
+      if (
+        (!prefiltered || RESOURCE_GATED_SPACE_MISSION_SET.has(id)) &&
+        !isSpaceMissionUnlocked(state, id)
+      ) {
+        continue;
+      }
+      consider(
+        getTicksUntilCostUnderRateMap(state, getSpaceMissionCost(state, id), caps, rates),
+        'structural',
+      );
     }
   }
 
@@ -866,7 +907,7 @@ function computeMacroFlowContext(
     for (let i = 0; i < enabledExpeditions.length; i += 1) {
       const expId = enabledExpeditions[i];
       const def = EXPEDITIONS[expId];
-      const yields = getExpeditionYields(state, expId);
+      const yields = derived?.expeditionYields?.[expId] ?? getExpeditionYields(state, expId);
       let cadence = Infinity;
       for (const r in def.cost) {
         const c = def.cost[r];
@@ -1086,7 +1127,7 @@ function computeMacroFlowContext(
     if (def.reserveSafe === true) continue;
     if (autoplay?.expeditions?.[expId] !== true || !isExpeditionUnlocked(state, expId)) continue;
     if (!hasExpeditionOutputRoom(state, expId, { caps })) continue;
-    const yields = getExpeditionYields(state, expId);
+    const yields = derived?.expeditionYields?.[expId] ?? getExpeditionYields(state, expId);
     let launchesPerSec = Infinity;
     for (const rIn in def.cost) {
       const c = def.cost[rIn];
@@ -1180,7 +1221,7 @@ function computeMacroFlowContext(
     if (def.reserveSafe !== true) continue;
     if (autoplay?.expeditions?.[expId] !== true || !isExpeditionUnlocked(state, expId)) continue;
     if (!hasExpeditionOutputRoom(state, expId, { caps })) continue;
-    const yields = getExpeditionYields(state, expId);
+    const yields = derived?.expeditionYields?.[expId] ?? getExpeditionYields(state, expId);
     let launchesPerSec = Infinity;
     for (const rIn in def.cost) {
       const c = def.cost[rIn];
@@ -1199,8 +1240,11 @@ function computeMacroFlowContext(
       for (const rOut in yields) {
         effRates[rOut] = (effRates[rOut] ?? 0) + yields[rOut] * launchesPerSec;
       }
-      recordBurstProducer(yields, () =>
-        getAutoplayExpeditionThresholdCost(state, expId, caps, baseReserves, derived),
+      recordBurstProducer(
+        yields,
+        () =>
+          derived?.expeditionThresholds?.[expId] ??
+          getAutoplayExpeditionThresholdCost(state, expId, caps, baseReserves, derived),
       );
     }
   }
@@ -1218,6 +1262,8 @@ function computeMacroFlowContext(
     burstProducers,
     useMeanSeason,
     festivalActive: curFestActive,
+    meanSeasonalFoodMult: foodSeasonalTarget,
+    totalSettlerFoodUpkeep,
   };
   if (macroControl) {
     if (!macroControl.flowCache) {
@@ -1335,9 +1381,12 @@ function getMacroStepLimitTicks(state, autoplay, derived, macroFlow, maxTicks) {
   }
 
   // Upcoming structural unlocks, techs, upgrades, doctrines, buildings
-  capTicks(getResourceGateWakeTicks(state, caps, rawFlowRates, effRates));
+  if (derived?.allResourceGatesUnlocked !== true) {
+    capTicks(getResourceGateWakeTicks(state, caps, rawFlowRates, effRates));
+  }
 
   const prefilteredTechs = derived?.pendingAutoTechs != null;
+  const prefilteredSpaceMissions = derived?.pendingAutoSpaceMissions != null;
   const prefilteredUpgrades = derived?.pendingAutoUpgrades != null;
   const prefilteredDoctrines = derived?.pendingAutoDoctrines != null;
   const prefilteredPolities = derived?.pendingAutoPolities != null;
@@ -1354,6 +1403,23 @@ function getMacroStepLimitTicks(state, autoplay, derived, macroFlow, maxTicks) {
           : autoplay.technologies[id] === true && !isTechResearched(state, id) && isTechUnlocked(state, id)
       ) {
         const cost = getTechCost(state, id);
+        if (hasCapGrowth) checkCapBlockedCost(cost);
+        checkCost(cost);
+      }
+    }
+  }
+  if (autoplay?.spaceMissions) {
+    const list = derived?.pendingAutoSpaceMissions ?? SPACE_MISSION_IDS;
+    for (let i = 0; i < list.length; i += 1) {
+      const id = list[i];
+      if (
+        prefilteredSpaceMissions
+          ? !RESOURCE_GATED_SPACE_MISSION_SET.has(id) || isSpaceMissionUnlocked(state, id)
+          : autoplay.spaceMissions[id] === true &&
+            !isSpaceMissionCompleted(state, id) &&
+            isSpaceMissionUnlocked(state, id)
+      ) {
+        const cost = getSpaceMissionCost(state, id);
         if (hasCapGrowth) checkCapBlockedCost(cost);
         checkCost(cost);
       }
@@ -1416,13 +1482,22 @@ function getMacroStepLimitTicks(state, autoplay, derived, macroFlow, maxTicks) {
       const cost =
         derived?.buildingCosts?.[id] ?? getBuildingCost(id, state.buildings?.[id] ?? 0, state);
       if (hasCapGrowth) checkCapBlockedCost(cost);
+      const t = getTicksUntilCostUnderRateMap(
+        state,
+        cost,
+        caps,
+        rawFlowRates,
+        effRates,
+        firstBurstInfo,
+      );
       if (
-        wouldBuildingMakeRateNegative(state, id, autoplay, derived) ||
-        wouldBuildingCauseBrownout(state, id, autoplay, derived)
+        t > 0 &&
+        t < limit &&
+        !wouldBuildingMakeRateNegative(state, id, autoplay, derived) &&
+        !wouldBuildingCauseBrownout(state, id, autoplay, derived)
       ) {
-        continue;
+        limit = t;
       }
-      checkCost(cost);
     }
   }
   if (autoplay?.embassies) {
@@ -1523,7 +1598,7 @@ function applyMacroStep(state, dt, macroFlow, summary, autoplay, derived) {
       if (c > 0) k = Math.min(k, Math.floor((pool[rIn] + EPSILON) / c));
     }
     if (k > 0 && Number.isFinite(k)) {
-      const yields = getExpeditionYields(state, expId);
+      const yields = derived?.expeditionYields?.[expId] ?? getExpeditionYields(state, expId);
       for (const rIn in def.cost) {
         pool[rIn] = Math.max(0, pool[rIn] - k * def.cost[rIn]);
       }
@@ -1790,7 +1865,7 @@ function applyMacroStep(state, dt, macroFlow, summary, autoplay, derived) {
       k = Math.min(k, Math.floor((pool[rIn] - effReserve + EPSILON) / unitCost));
     }
     if (k > 0 && Number.isFinite(k)) {
-      const yields = getExpeditionYields(state, expId);
+      const yields = derived?.expeditionYields?.[expId] ?? getExpeditionYields(state, expId);
       for (const rIn in def.cost) {
         pool[rIn] = Math.max(0, pool[rIn] - k * def.cost[rIn]);
       }
@@ -1868,6 +1943,42 @@ function applyMacroStep(state, dt, macroFlow, summary, autoplay, derived) {
   return { capBonusCrafted, devotionStructural };
 }
 
+function getSpanMeanSeasonalFoodMultiplier(state, startTick, dt) {
+  if (state?.technologies?.calendar !== true || dt <= 0) return 1;
+  const mitigation = getSeasonalPenaltyMitigation(state);
+  const fullCycles = Math.floor(dt / WEATHER_CYCLE_TICKS);
+  let weightedSum =
+    fullCycles > 0 ? fullCycles * WEATHER_CYCLE_TICKS * getMeanSeasonalFoodMultiplier(state) : 0;
+  let cursor = startTick + fullCycles * WEATHER_CYCLE_TICKS;
+  const endTick = startTick + dt;
+  while (cursor < endTick) {
+    const seasonIdx = Math.floor(cursor / TICKS_PER_SEASON);
+    const nextBoundary = Math.min(endTick, (seasonIdx + 1) * TICKS_PER_SEASON);
+    const span = nextBoundary - cursor;
+    const season = SEASONS[seasonIdx % SEASONS.length];
+    const weather = WEATHER_STATES[WEATHER_CYCLE[seasonIdx % WEATHER_CYCLE.length]];
+    const rawDelta = season.foodModifier + weather.foodModifier;
+    const effectiveDelta = rawDelta < 0 ? rawDelta * (1 - mitigation) : rawDelta;
+    const mult = roundResource(Math.max(0.1, 1 + effectiveDelta));
+    weightedSum += span * mult;
+    cursor = nextBoundary;
+  }
+  return weightedSum / dt;
+}
+
+function canSpanSeasonsSafely(state, derived, autoplay) {
+  if (state?.technologies?.calendar !== true) return false;
+  if (isFestivalActive(state) && autoplay?.civic?.holdFestival !== true) return false;
+  const minMult = getMinSeasonalFoodMultiplier(state);
+  const curMult = derived?.seasonalFoodMultiplier ?? getSeasonalFoodContext(state).foodMultiplier;
+  if (curMult <= EPSILON) return false;
+  const totalFoodUpkeep =
+    (derived?.population ?? getPopulation(state)) * getSettlerFoodUpkeepPerSecond(state, derived);
+  const grossFoodCur = (derived?.baseRates?.food ?? 0) + totalFoodUpkeep;
+  const minFoodRate = grossFoodCur * (minMult / curMult) - totalFoodUpkeep;
+  return minFoodRate >= EPSILON;
+}
+
 function tryMacroJump(next, autoplay, derived, remainingTicks, summary, stepCache, macroControl) {
   const calendarOn = next.technologies?.calendar === true;
   const remSeason = calendarOn ? TICKS_PER_SEASON - (next.tick % TICKS_PER_SEASON) : remainingTicks;
@@ -1881,18 +1992,53 @@ function tryMacroJump(next, autoplay, derived, remainingTicks, summary, stepCach
       ? Math.min(remainingTicks, Math.floor(16 * 4 ** Math.min(13, macroControl.macroBackoff - 1)))
       : 2;
 
+  const adjustFlowForSpan = (flow, dt) => {
+    if (dt % WEATHER_CYCLE_TICKS === 0 || (flow.meanSeasonalFoodMult ?? 1) <= EPSILON) {
+      return flow;
+    }
+    const spanMult = getSpanMeanSeasonalFoodMultiplier(next, next.tick, dt);
+    if (Math.abs(spanMult - flow.meanSeasonalFoodMult) <= EPSILON) {
+      return flow;
+    }
+    const totalUpkeep = flow.totalSettlerFoodUpkeep ?? 0;
+    const grossMean = (flow.macroLinearRates?.food ?? 0) + totalUpkeep;
+    return {
+      ...flow,
+      macroLinearRates: {
+        ...flow.macroLinearRates,
+        food: roundResource(grossMean * (spanMult / flow.meanSeasonalFoodMult) - totalUpkeep),
+      },
+    };
+  };
+
   let activeFlow;
   let dt;
+  const safeMultiSeason = calendarOn && canSpanSeasonsSafely(next, derived, autoplay);
 
-  if (calendarOn && remainingTicks >= WEATHER_CYCLE_TICKS && macroControl.preferMeanSeason) {
+  if (safeMultiSeason) {
     const superFlow = computeMacroFlowContext(next, autoplay, derived, {
       useMeanSeason: true,
-      festivalActive: true,
+      festivalActive: isFestivalActive(next) || autoplay?.civic?.holdFestival === true,
+      macroControl,
+    });
+    const rawSuperDt = getMacroStepLimitTicks(next, autoplay, derived, superFlow, remainingTicks);
+    const superDt = Math.max(rawSuperDt, minStep);
+    if (superDt >= WEATHER_CYCLE_TICKS) {
+      macroControl.sawSuperJump = true;
+    }
+    macroControl.preferMeanSeason = true;
+    dt = Math.min(remainingTicks, superDt);
+    activeFlow = adjustFlowForSpan(superFlow, dt);
+  } else if (calendarOn && remainingTicks >= WEATHER_CYCLE_TICKS && macroControl.preferMeanSeason) {
+    const superFlow = computeMacroFlowContext(next, autoplay, derived, {
+      useMeanSeason: true,
+      festivalActive: isFestivalActive(next) || autoplay?.civic?.holdFestival === true,
       macroControl,
     });
     const rawSuperDt = getMacroStepLimitTicks(next, autoplay, derived, superFlow, remainingTicks);
     const superDt = macroControl.macroBackoff >= 3 ? Math.max(rawSuperDt, minStep) : rawSuperDt;
     if (superDt >= WEATHER_CYCLE_TICKS) {
+      macroControl.sawSuperJump = true;
       activeFlow = superFlow;
       dt = Math.min(
         remainingTicks,
@@ -1929,13 +2075,14 @@ function tryMacroJump(next, autoplay, derived, remainingTicks, summary, stepCach
     ) {
       const superFlow = computeMacroFlowContext(next, autoplay, derived, {
         useMeanSeason: true,
-        festivalActive: true,
+        festivalActive: isFestivalActive(next) || autoplay?.civic?.holdFestival === true,
         macroControl,
       });
       const rawSuperDt = getMacroStepLimitTicks(next, autoplay, derived, superFlow, remainingTicks);
       const superDt = Math.max(rawSuperDt, minStep);
       if (superDt >= WEATHER_CYCLE_TICKS) {
         macroControl.preferMeanSeason = true;
+        macroControl.sawSuperJump = true;
         activeFlow = superFlow;
         dt = Math.min(
           remainingTicks,
@@ -1985,6 +2132,7 @@ export function fastForward(state, totalTicks, autoplay = null) {
     structureGen: 0,
     flowCache: null,
     preferMeanSeason: next.technologies?.calendar === true && remainingTicks >= WEATHER_CYCLE_TICKS,
+    sawSuperJump: false,
   };
   let iterations = 0;
 
@@ -2003,8 +2151,15 @@ export function fastForward(state, totalTicks, autoplay = null) {
         stepCache.markStructural();
         macroControl.structureGen += 1;
         macroControl.flowCache = null;
-        repeatableStreak = 0;
+        repeatableStreak = flags.hasRepeatable ? 1 : 0;
         macroControl.macroBackoff = 0;
+        if (
+          macroControl.sawSuperJump &&
+          next.technologies?.calendar === true &&
+          remainingTicks >= WEATHER_CYCLE_TICKS
+        ) {
+          macroControl.preferMeanSeason = true;
+        }
         continue;
       }
       if (flags.capBonusCrafted && !stepDerived.capBonusMaxed) {
@@ -2039,10 +2194,10 @@ export function fastForward(state, totalTicks, autoplay = null) {
     if (
       remainingTicks > 20 &&
       ((calendarOn &&
-        remainingTicks >= WEATHER_CYCLE_TICKS &&
         (wakeKind === 'season' ||
           wakeKind === 'festivalExpiry' ||
-          nextEventTicks >= WEATHER_CYCLE_TICKS)) ||
+          nextEventTicks >= WEATHER_CYCLE_TICKS) &&
+        (remainingTicks >= WEATHER_CYCLE_TICKS || canSpanSeasonsSafely(next, stepDerived, autoplay))) ||
         (wakeKind === 'repeatable' && repeatableStreak >= 1))
     ) {
       const jumped = tryMacroJump(
@@ -2177,6 +2332,7 @@ export function stepTicks(state, count, actions = [], autoplay = null, { include
         ev.type === 'BUILDING_PURCHASED' ||
         ev.type === 'BUILDING_TOGGLED' ||
         ev.type === 'TECH_RESEARCHED' ||
+        ev.type === 'SPACE_MISSION_COMPLETED' ||
         ev.type === 'UPGRADE_PURCHASED' ||
         ev.type === 'JOB_ASSIGNED' ||
         ev.type === 'DOCTRINE_ADOPTED' ||
