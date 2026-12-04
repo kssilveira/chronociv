@@ -906,15 +906,23 @@ test('Philosophy, Compendium, and Temple unlocks, effects, caps, auto-craft, and
   const blockedAuto = tick(reserveState, [], { recipes: { craftCompendium: true } });
   assert.equal(blockedAuto.state.resources.compendium, 1000);
 
-  // Above threshold (manuscript=26 >= 25, science=3300 >= 3200): crafts even with Compendium cap already saturated!
-  const surplusAuto = {
+  // Below 95% of Science cap (manuscript=26 >= 25, science=3300 < 3800): holds for near-cap batching
+  const heldAuto = {
     ...reserveState,
     resources: { ...reserveState.resources, manuscript: 26, science: 3300 },
+  };
+  const heldResult = tick(heldAuto, [], { recipes: { craftCompendium: true } });
+  assert.equal(heldResult.state.resources.compendium, 1000);
+
+  // At 95% of Science cap (science=3800 >= 0.95 * 4000): crafts even with Compendium cap already saturated!
+  const surplusAuto = {
+    ...reserveState,
+    resources: { ...reserveState.resources, manuscript: 26, science: 3800 },
   };
   const craftedAuto = tick(surplusAuto, [], { recipes: { craftCompendium: true } });
   assert.equal(craftedAuto.state.resources.compendium, 1001.06);
   assert.equal(craftedAuto.state.resources.manuscript, 16);
-  assert.equal(craftedAuto.state.resources.science, 2300);
+  assert.equal(craftedAuto.state.resources.science, 2800);
 
   // 5. fastForward parity test with craftCompendium actively raising Science cap
   const ffStart = {
@@ -1001,19 +1009,28 @@ test('Autoplay prioritizes craftSteel over craftPlate when Coal is ready and fas
   assert.equal(afterWait.state.resources.plate, 0);
   assert.equal(afterWait.state.resources.steel, 0);
 
-  // Once iron >= ironReserve + 60, craftSteel fires first
+  // Once coal hits 95% of cap and iron >= ironReserve + 60, craftSteel fires first without craftPlate stealing Iron
+  const caps = getResourceCaps(waitingForSteel);
   const readyForSteel = {
     ...waitingForSteel,
-    resources: { ...waitingForSteel.resources, iron: ironReserve + 62 },
+    resources: {
+      ...waitingForSteel.resources,
+      iron: ironReserve + 62,
+      coal: Math.ceil(caps.coal * 0.95),
+    },
   };
   const afterSteel = tick(readyForSteel, [], craftAuto);
   assert.ok(afterSteel.state.resources.steel > 0);
   assert.equal(afterSteel.state.resources.plate, 0);
 
-  // When coal < 60, craftPlate crafts normally without blocking
+  // When coal < 60 and iron reaches 95% of cap, craftPlate crafts normally without blocking
   const lowCoal = {
     ...waitingForSteel,
-    resources: { ...waitingForSteel.resources, iron: ironReserve + 55, coal: 20 },
+    resources: {
+      ...waitingForSteel.resources,
+      iron: Math.ceil(caps.iron * 0.95),
+      coal: 20,
+    },
   };
   const afterPlate = tick(lowCoal, [], craftAuto);
   assert.ok(afterPlate.state.resources.plate > 0);

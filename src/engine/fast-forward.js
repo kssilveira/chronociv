@@ -1,4 +1,6 @@
 import {
+  AUTOPLAY_CAP_TRIGGER_RATIO,
+  AUTOPLAY_UNCAPPED_BATCH_MULTIPLIER,
   BASE_MORALE,
   BUILDINGS,
   DOCTRINES,
@@ -32,6 +34,7 @@ import {
   getAutoplayUnlockReserves,
   hasAutoplayTradeNeed,
   hasImmediateAutoplayAction,
+  hasOutputInReserves,
   isCraftedRecipeInConsumerDemand,
   isInputReservedForHigherPriorityRecipe,
   isInputReservedForHigherPriorityTrade,
@@ -102,9 +105,12 @@ import {
   CAP_BONUS_RESOURCES,
   DOCTRINE_ENTRIES,
   DOCTRINE_IDS,
+  EXPEDITION_CAPPED_INPUTS,
   EXPEDITION_IDS,
   LUXURY_RESOURCES,
+  POLITY_CAPPED_TRADE_INPUTS,
   POLITY_IDS,
+  RECIPE_CAPPED_INPUTS,
   REPEATABLE_TOPO_ORDER,
   RESOURCE_GATED_BUILDING_SET,
   RESOURCE_GATED_DOCTRINE_SET,
@@ -139,34 +145,41 @@ const CAP_BONUS_TARGET_RESOURCE_SET = new Set(
 
 const RESOURCE_GATE_WAITERS = (() => {
   const waiters = {};
-  const addWaiter = (reqResources, isUnlockedFn) => {
-    if (!reqResources) return;
-    for (const [resId, minAmount] of Object.entries(reqResources)) {
-      if (minAmount <= 0) continue;
-      if (!waiters[resId]) waiters[resId] = [];
-      waiters[resId].push({ minAmount, isUnlockedFn });
+  const addWaiter = (requires, isUnlockedFn) => {
+    if (!requires) return;
+    if (requires.resources) {
+      for (const [resId, minAmount] of Object.entries(requires.resources)) {
+        if (minAmount <= 0) continue;
+        if (!waiters[resId]) waiters[resId] = [];
+        waiters[resId].push({ minAmount, isUnlockedFn });
+      }
+    }
+    if (Array.isArray(requires.any)) {
+      for (let i = 0; i < requires.any.length; i += 1) {
+        addWaiter(requires.any[i], isUnlockedFn);
+      }
     }
   };
   for (const id of RESOURCE_GATED_BUILDING_SET) {
-    addWaiter(BUILDINGS[id]?.requires?.resources, (s) => isBuildingUnlocked(s, id));
+    addWaiter(BUILDINGS[id]?.requires, (s) => isBuildingUnlocked(s, id));
   }
   for (const id of RESOURCE_GATED_TECH_SET) {
-    addWaiter(TECHNOLOGIES[id]?.requires?.resources, (s) => isTechUnlocked(s, id));
+    addWaiter(TECHNOLOGIES[id]?.requires, (s) => isTechUnlocked(s, id));
   }
   for (const id of RESOURCE_GATED_UPGRADE_SET) {
-    addWaiter(UPGRADES[id]?.requires?.resources, (s) => isUpgradeUnlocked(s, id));
+    addWaiter(UPGRADES[id]?.requires, (s) => isUpgradeUnlocked(s, id));
   }
   for (const id of RESOURCE_GATED_DOCTRINE_SET) {
-    addWaiter(DOCTRINES[id]?.requires?.resources, (s) => isDoctrineUnlocked(s, id));
+    addWaiter(DOCTRINES[id]?.requires, (s) => isDoctrineUnlocked(s, id));
   }
   for (const id of RESOURCE_GATED_RECIPE_SET) {
-    addWaiter(RECIPES[id]?.requires?.resources, (s) => isRecipeUnlocked(s, id));
+    addWaiter(RECIPES[id]?.requires, (s) => isRecipeUnlocked(s, id));
   }
   for (const id of RESOURCE_GATED_EXPEDITION_SET) {
-    addWaiter(EXPEDITIONS[id]?.requires?.resources, (s) => isExpeditionUnlocked(s, id));
+    addWaiter(EXPEDITIONS[id]?.requires, (s) => isExpeditionUnlocked(s, id));
   }
   for (const id of RESOURCE_GATED_POLITY_SET) {
-    addWaiter(POLITIES[id]?.requires?.resources, (s) => isPolityUnlocked(s, id));
+    addWaiter(POLITIES[id]?.requires, (s) => isPolityUnlocked(s, id));
   }
   return waiters;
 })();
@@ -295,27 +308,59 @@ function getTicksUntilCostUnderRateMap(
       return Infinity;
     }
 
+    const linearTicks = Math.max(1, Math.ceil((deficit - EPSILON) / (rate / TICKS_PER_SECOND)));
     let ticks;
-    if (
-      directRate <= EPSILON &&
-      firstBurstInfo?.ticks &&
-      firstBurstInfo.ticks[resourceId] !== undefined
-    ) {
+    if (firstBurstInfo?.ticks && firstBurstInfo.ticks[resourceId] !== undefined) {
       const startup = firstBurstInfo.ticks[resourceId];
       const firstYield = firstBurstInfo.yields[resourceId] ?? 0;
-      const remDeficit = Math.max(0, deficit - firstYield);
-      ticks =
+      const directBeforeBurst =
+        directRate > EPSILON ? directRate * (startup / TICKS_PER_SECOND) : 0;
+      const remDeficit = Math.max(0, deficit - firstYield - directBeforeBurst);
+      const burstTicks =
         remDeficit <= EPSILON
           ? Math.max(1, startup)
           : startup + Math.max(1, Math.ceil((remDeficit - EPSILON) / (rate / TICKS_PER_SECOND)));
+      ticks = directRate <= EPSILON ? burstTicks : Math.min(linearTicks, burstTicks);
     } else {
-      ticks = Math.max(1, Math.ceil((deficit - EPSILON) / (rate / TICKS_PER_SECOND)));
+      ticks = linearTicks;
     }
     if (ticks > maxTicks) {
       maxTicks = ticks;
     }
   }
   return maxTicks;
+}
+
+function getTicksUntilNearCap(state, cappedInputs, caps, rates, effRates = null) {
+  if (!cappedInputs || cappedInputs.length === 0) return 0;
+  let minTicks = Infinity;
+  for (let i = 0; i < cappedInputs.length; i += 1) {
+    const resId = cappedInputs[i];
+    const cap = caps?.[resId] ?? Infinity;
+    if (!Number.isFinite(cap) || cap <= 0) continue;
+    const target = roundResource(cap * AUTOPLAY_CAP_TRIGGER_RATIO);
+    const cur = state.resources?.[resId] ?? 0;
+    if (cur + EPSILON >= target) return 0;
+    const direct = rates?.[resId] ?? 0;
+    const rate = effRates ? Math.max(direct, effRates[resId] ?? 0) : direct;
+    if (rate <= EPSILON) continue;
+    const t = Math.max(1, Math.ceil((target - cur - EPSILON) / (rate / TICKS_PER_SECOND)));
+    if (t < minTicks) minTicks = t;
+  }
+  return minTicks;
+}
+
+function hasNearCapPoolInput(pool, cappedInputs, caps) {
+  if (!cappedInputs || cappedInputs.length === 0) return true;
+  for (let i = 0; i < cappedInputs.length; i += 1) {
+    const resId = cappedInputs[i];
+    const cap = caps?.[resId] ?? Infinity;
+    if (!Number.isFinite(cap) || cap <= 0) continue;
+    if ((pool[resId] ?? 0) + EPSILON >= roundResource(cap * AUTOPLAY_CAP_TRIGGER_RATIO)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function computeFirstBurstInfo(state, macroFlow) {
@@ -325,11 +370,13 @@ function computeFirstBurstInfo(state, macroFlow) {
   const yields = {};
   const info = { ticks, yields };
   for (let i = 0; i < burstProducers.length; i += 1) {
-    const { costMap, outputs } = burstProducers[i];
-    const delay = getTicksUntilCostUnderRateMap(state, costMap, caps, rawFlowRates, effRates, info);
+    const { costMap, outputs, cappedInputs } = burstProducers[i];
+    const baseDelay = getTicksUntilCostUnderRateMap(state, costMap, caps, rawFlowRates, effRates, info);
+    const capDelay = getTicksUntilNearCap(state, cappedInputs, caps, rawFlowRates, effRates);
+    const delay = Math.max(baseDelay, capDelay);
     if (!Number.isFinite(delay)) continue;
     for (const rOut in outputs) {
-      if ((rawFlowRates[rOut] ?? 0) <= EPSILON && delay < (ticks[rOut] ?? Infinity)) {
+      if (delay < (ticks[rOut] ?? Infinity)) {
         ticks[rOut] = delay;
         yields[rOut] = outputs[rOut];
       }
@@ -638,7 +685,9 @@ function getTicksUntilNextEvent(state, autoplay, derived) {
         const threshold =
           tradeThresholdsCache?.[polityId] ??
           getAutoplayTradeThresholdCost(state, polityId, caps, tradeReserves, derived);
-        consider(getTicksUntilCostUnderRateMap(state, threshold, caps, rates), 'repeatable');
+        const tBase = getTicksUntilCostUnderRateMap(state, threshold, caps, rates);
+        const tCap = getTicksUntilNearCap(state, POLITY_CAPPED_TRADE_INPUTS[polityId], caps, rates);
+        consider(Math.max(tBase, tCap), 'repeatable');
       }
     }
   }
@@ -679,7 +728,9 @@ function getTicksUntilNextEvent(state, autoplay, derived) {
         const threshold =
           recipeThresholdsCache?.[recipeId] ??
           getAutoplayRecipeThresholdCost(state, recipeId, caps, reserves, derived);
-        consider(getTicksUntilCostUnderRateMap(state, threshold, caps, rates), 'repeatable');
+        const tBase = getTicksUntilCostUnderRateMap(state, threshold, caps, rates);
+        const tCap = getTicksUntilNearCap(state, RECIPE_CAPPED_INPUTS[recipeId], caps, rates);
+        consider(Math.max(tBase, tCap), 'repeatable');
       }
     }
   }
@@ -712,7 +763,9 @@ function getTicksUntilNextEvent(state, autoplay, derived) {
         }
         costMap = getAutoplayExpeditionThresholdCost(state, expId, caps, expReserves, derived);
       }
-      consider(getTicksUntilCostUnderRateMap(state, costMap, caps, rates), 'repeatable');
+      const tBase = getTicksUntilCostUnderRateMap(state, costMap, caps, rates);
+      const tCap = getTicksUntilNearCap(state, EXPEDITION_CAPPED_INPUTS[expId], caps, rates);
+      consider(Math.max(tBase, tCap), 'repeatable');
     }
   }
 
@@ -1013,12 +1066,10 @@ function computeMacroFlowContext(
 
   const craftMultiplier = derived?.craftMultiplier ?? getCraftMultiplier(state);
   const burstProducers = [];
-  const recordBurstProducer = (outputs, getCostMap) => {
-    for (const rOut in outputs) {
-      if ((rawFlowRates[rOut] ?? 0) <= EPSILON) {
-        burstProducers.push({ costMap: getCostMap(), outputs });
-        return;
-      }
+  const recordBurstProducer = (outputs, cappedInputs, getCostMap) => {
+    for (const _rOut in outputs) {
+      burstProducers.push({ costMap: getCostMap(), outputs, cappedInputs });
+      return;
     }
   };
   const propagateRecipeFlow = (recipeId) => {
@@ -1070,6 +1121,7 @@ function computeMacroFlowContext(
       }
       recordBurstProducer(
         outputs,
+        RECIPE_CAPPED_INPUTS[recipeId],
         () =>
           derived?.recipeThresholds?.[recipeId] ??
           getAutoplayRecipeThresholdCost(state, recipeId, caps, baseReserves, derived),
@@ -1105,7 +1157,7 @@ function computeMacroFlowContext(
       for (const rOut in yields) {
         effRates[rOut] = (effRates[rOut] ?? 0) + yields[rOut] * launchesPerSec;
       }
-      recordBurstProducer(yields, () => def.cost);
+      recordBurstProducer(yields, EXPEDITION_CAPPED_INPUTS[expId], () => def.cost);
     }
   }
 
@@ -1161,6 +1213,7 @@ function computeMacroFlowContext(
         }
         recordBurstProducer(
           yields,
+          POLITY_CAPPED_TRADE_INPUTS[polityId],
           () =>
             derived?.tradeThresholds?.[polityId] ??
             getAutoplayTradeThresholdCost(state, polityId, caps, baseReserves, derived),
@@ -1199,7 +1252,7 @@ function computeMacroFlowContext(
       for (const rOut in yields) {
         effRates[rOut] = (effRates[rOut] ?? 0) + yields[rOut] * launchesPerSec;
       }
-      recordBurstProducer(yields, () =>
+      recordBurstProducer(yields, EXPEDITION_CAPPED_INPUTS[expId], () =>
         getAutoplayExpeditionThresholdCost(state, expId, caps, baseReserves, derived),
       );
     }
@@ -1235,12 +1288,25 @@ function computeMacroFlowContext(
   return bundle;
 }
 
+function quantizeNearCapBurstCount(poolAmount, unitCost, cap, effReserve) {
+  if (!Number.isFinite(cap) || cap <= 0 || unitCost <= 0) return Infinity;
+  const trigger = Math.min(
+    cap,
+    Math.max(effReserve + unitCost, roundResource(cap * AUTOPLAY_CAP_TRIGGER_RATIO)),
+  );
+  if (poolAmount + EPSILON < trigger) return 0;
+  const burstCount = Math.max(1, Math.floor((trigger - effReserve + EPSILON) / unitCost));
+  const burstSpend = burstCount * unitCost;
+  const bursts = 1 + Math.floor((poolAmount - trigger + EPSILON) / burstSpend);
+  return bursts * burstCount;
+}
+
 function getMacroStepLimitTicks(state, autoplay, derived, macroFlow, maxTicks) {
   const { caps, rawFlowRates, effRates } = macroFlow;
   const firstBurstInfo = computeFirstBurstInfo(state, macroFlow);
   let limit = maxTicks;
   const capTicks = (t) => {
-    if (t > 0 && t < limit) {
+    if (t >= 0 && t < limit) {
       limit = t;
     }
   };
@@ -1448,9 +1514,10 @@ function getMacroStepLimitTicks(state, autoplay, derived, macroFlow, maxTicks) {
 function applyMacroStep(state, dt, macroFlow, summary, autoplay, derived) {
   if (dt <= 0) return false;
   const dtSec = dt / TICKS_PER_SECOND;
-  const { caps, macroLinearRates, luxuryUpkeepByLux, actionOrder } = macroFlow;
-
   // Build unclamped flow pool over dtSec
+  const { caps, macroLinearRates, luxuryUpkeepByLux, dutyByLux, actionOrder } = macroFlow;
+  const firstBurstInfo =
+    macroFlow.burstProducers?.length > 0 ? computeFirstBurstInfo(state, macroFlow) : null;
   const pool = {};
   for (let i = 0; i < RESOURCE_IDS.length; i += 1) {
     const r = RESOURCE_IDS[i];
@@ -1507,6 +1574,7 @@ function applyMacroStep(state, dt, macroFlow, summary, autoplay, derived) {
 
   let capBonusCrafted = false;
   let devotionStructural = false;
+  let lastHuntBurst = null;
 
   // 2. Non-reserveSafe Expeditions first, then hunt luxury upkeep, then Trades & Recipes in topological order, then trade luxury upkeep, then reserveSafe Expeditions
   for (let i = 0; i < actionOrder.length; i += 1) {
@@ -1516,11 +1584,28 @@ function applyMacroStep(state, dt, macroFlow, summary, autoplay, derived) {
     const def = EXPEDITIONS[expId];
     if (def.reserveSafe === true) continue;
     if (autoplay?.expeditions?.[expId] !== true || !isExpeditionUnlocked(state, expId)) continue;
+    if (!hasNearCapPoolInput(pool, EXPEDITION_CAPPED_INPUTS[expId], caps)) continue;
     if (!hasExpeditionOutputRoom(state, expId, { caps })) continue;
     let k = Infinity;
     for (const rIn in def.cost) {
       const c = def.cost[rIn];
       if (c > 0) k = Math.min(k, Math.floor((pool[rIn] + EPSILON) / c));
+    }
+    let burstCount = 0;
+    let burstTrigger = 0;
+    let burstSpend = 0;
+    let singleCapRes = null;
+    if (EXPEDITION_CAPPED_INPUTS[expId].length === 1) {
+      singleCapRes = EXPEDITION_CAPPED_INPUTS[expId][0];
+      const unitCost = def.cost[singleCapRes];
+      const cap = caps[singleCapRes] ?? Infinity;
+      burstTrigger = Math.min(
+        cap,
+        Math.max(unitCost, roundResource(cap * AUTOPLAY_CAP_TRIGGER_RATIO)),
+      );
+      burstCount = Math.max(1, Math.floor((burstTrigger + EPSILON) / unitCost));
+      burstSpend = burstCount * unitCost;
+      k = Math.min(k, quantizeNearCapBurstCount(pool[singleCapRes], unitCost, cap, 0));
     }
     if (k > 0 && Number.isFinite(k)) {
       const yields = getExpeditionYields(state, expId);
@@ -1531,6 +1616,18 @@ function applyMacroStep(state, dt, macroFlow, summary, autoplay, derived) {
         pool[rOut] += k * yields[rOut];
       }
       summary.expeditions[expId] = (summary.expeditions[expId] ?? 0) + k;
+      if (singleCapRes) {
+        const rate = macroLinearRates[singleCapRes] ?? 0;
+        const elapsedSinceLastBurstSec =
+          rate > EPSILON
+            ? clamp((pool[singleCapRes] - (burstTrigger - burstSpend)) / rate, 0, dtSec)
+            : 0;
+        const burstYields = {};
+        for (const rOut in yields) {
+          burstYields[rOut] = burstCount * yields[rOut];
+        }
+        lastHuntBurst = { burstYields, elapsedSinceLastBurstSec };
+      }
     }
   }
 
@@ -1539,18 +1636,54 @@ function applyMacroStep(state, dt, macroFlow, summary, autoplay, derived) {
     if (id === 'spices' || id === 'silk') continue;
     const upkeep = luxuryUpkeepByLux[id] ?? 0;
     if (upkeep > EPSILON) {
-      pool[id] = Math.max(0, pool[id] - upkeep * dtSec);
+      const startup = firstBurstInfo?.ticks?.[id];
+      const activeSec =
+        (state.resources?.[id] ?? 0) <= EPSILON &&
+        Number.isFinite(startup) &&
+        startup > 0 &&
+        startup < dt
+          ? (dt - startup) / TICKS_PER_SECOND
+          : dtSec;
+      const rawRemaining = pool[id] - upkeep * activeSec;
+      if (
+        lastHuntBurst &&
+        (lastHuntBurst.burstYields[id] ?? 0) > 0 &&
+        (dutyByLux[id] ?? 1) < 1 - EPSILON
+      ) {
+        const minSawtooth =
+          lastHuntBurst.burstYields[id] - upkeep * lastHuntBurst.elapsedSinceLastBurstSec;
+        pool[id] = Math.max(0, Math.max(rawRemaining, minSawtooth));
+      } else {
+        pool[id] = Math.max(0, rawRemaining);
+      }
     }
   }
 
   // Helper to apply a single recipe batch safely within macro step
   const applyMacroRecipe = (recipeId) => {
     if (autoplay?.recipes?.[recipeId] !== true || !isRecipeUnlocked(state, recipeId)) return;
+    if (!hasNearCapPoolInput(pool, RECIPE_CAPPED_INPUTS[recipeId], caps)) return;
     const inputs = derived?.recipeInputs?.[recipeId] ?? getRecipeInputs(state, recipeId);
     const outputs =
       derived?.recipeOutputs?.[recipeId] ?? getRecipeOutputs(state, recipeId, { craftMultiplier });
 
     const inDemand = isCraftedRecipeInConsumerDemand(state, recipeId, macroFlow.baseReserves);
+    if (
+      RECIPE_CAPPED_INPUTS[recipeId]?.length === 0 &&
+      !hasOutputInReserves(state, outputs, macroFlow.unlockReserves) &&
+      !hasOutputInReserves({ resources: pool }, outputs, macroFlow.unlockReserves)
+    ) {
+      const activeRes = inDemand ? macroFlow.unlockReserves : recipeReserves;
+      for (const rIn in inputs) {
+        const unitCost = inputs[rIn];
+        if (unitCost <= 0) continue;
+        const cap = caps[rIn] ?? Infinity;
+        const reserve = activeRes?.[rIn] ?? 0;
+        const rawThresh = roundResource(unitCost * AUTOPLAY_UNCAPPED_BATCH_MULTIPLIER + reserve);
+        const effThresh = Number.isFinite(cap) ? Math.min(cap, rawThresh) : rawThresh;
+        if ((pool[rIn] ?? 0) + EPSILON < effThresh) return;
+      }
+    }
     const maxForReserves = (resMap) => {
       let count = Infinity;
       for (const rIn in inputs) {
@@ -1586,6 +1719,18 @@ function applyMacroStep(state, dt, macroFlow, summary, autoplay, derived) {
     }
 
     let kSurplus = maxForReserves(recipeReserves);
+    if (kSurplus > 0 && !inDemand && RECIPE_CAPPED_INPUTS[recipeId]?.length === 1) {
+      const rCap = RECIPE_CAPPED_INPUTS[recipeId][0];
+      const unitCost = inputs[rCap] ?? 0;
+      if (unitCost > 0) {
+        const cap = caps[rCap] ?? Infinity;
+        const effReserve = computeEffectiveReserve(cap, recipeReserves?.[rCap] ?? 0, unitCost);
+        kSurplus = Math.min(
+          kSurplus,
+          quantizeNearCapBurstCount(pool[rCap], unitCost, cap, effReserve),
+        );
+      }
+    }
     if (kSurplus > 0) {
       let allFinite = true;
       let maxRoomCrafts = 0;
@@ -1695,9 +1840,26 @@ function applyMacroStep(state, dt, macroFlow, summary, autoplay, derived) {
 
   const applyMacroTrade = (polityId) => {
     if (autoplay?.trades?.[polityId] !== true || !isPolityDiscovered(state, polityId)) return;
+    if (!hasNearCapPoolInput(pool, POLITY_CAPPED_TRADE_INPUTS[polityId], caps)) return;
     const def = POLITIES[polityId];
     const yields =
       derived?.polityTradeYields?.[polityId] ?? getPolityTradeYields(state, polityId);
+    if (
+      POLITY_CAPPED_TRADE_INPUTS[polityId]?.length === 0 &&
+      !hasOutputInReserves(state, yields, macroFlow.unlockReserves) &&
+      !hasOutputInReserves({ resources: pool }, yields, macroFlow.unlockReserves)
+    ) {
+      for (const rIn in def.tradeCost) {
+        const unitCost = def.tradeCost[rIn];
+        if (unitCost <= 0) continue;
+        const cap = caps[rIn] ?? Infinity;
+        const extraSafety = rIn === 'food' ? FESTIVAL_FOOD_SAFETY_RESERVE : 0;
+        const reserve = (recipeReserves?.[rIn] ?? 0) + extraSafety;
+        const rawThresh = roundResource(unitCost * AUTOPLAY_UNCAPPED_BATCH_MULTIPLIER + reserve);
+        const effThresh = Number.isFinite(cap) ? Math.min(cap, rawThresh) : rawThresh;
+        if ((pool[rIn] ?? 0) + EPSILON < effThresh) return;
+      }
+    }
 
     let maxForTradeReserves = Infinity;
     for (const rIn in def.tradeCost) {
@@ -1779,6 +1941,7 @@ function applyMacroStep(state, dt, macroFlow, summary, autoplay, derived) {
     const def = EXPEDITIONS[expId];
     if (def.reserveSafe !== true) continue;
     if (autoplay?.expeditions?.[expId] !== true || !isExpeditionUnlocked(state, expId)) continue;
+    if (!hasNearCapPoolInput(pool, EXPEDITION_CAPPED_INPUTS[expId], caps)) continue;
     if (!hasExpeditionOutputRoom(state, expId, { caps })) continue;
     let k = Infinity;
     for (const rIn in def.cost) {
@@ -1788,6 +1951,15 @@ function applyMacroStep(state, dt, macroFlow, summary, autoplay, derived) {
       const reserve = recipeReserves?.[rIn] ?? 0;
       const effReserve = computeEffectiveReserve(cap, reserve, unitCost);
       k = Math.min(k, Math.floor((pool[rIn] - effReserve + EPSILON) / unitCost));
+    }
+    if (EXPEDITION_CAPPED_INPUTS[expId].length === 1) {
+      const rCap = EXPEDITION_CAPPED_INPUTS[expId][0];
+      const unitCost = def.cost[rCap] ?? 0;
+      if (unitCost > 0) {
+        const cap = caps[rCap] ?? Infinity;
+        const effReserve = computeEffectiveReserve(cap, recipeReserves?.[rCap] ?? 0, unitCost);
+        k = Math.min(k, quantizeNearCapBurstCount(pool[rCap], unitCost, cap, effReserve));
+      }
     }
     if (k > 0 && Number.isFinite(k)) {
       const yields = getExpeditionYields(state, expId);
@@ -1804,7 +1976,7 @@ function applyMacroStep(state, dt, macroFlow, summary, autoplay, derived) {
   for (const id of ['spices', 'silk']) {
     const upkeep = luxuryUpkeepByLux[id] ?? 0;
     if (upkeep > EPSILON) {
-      const startup = macroFlow.startupInfo?.startupTicksByResource?.[id];
+      const startup = firstBurstInfo?.ticks?.[id];
       const activeSec =
         (state.resources?.[id] ?? 0) <= EPSILON &&
         Number.isFinite(startup) &&
@@ -1891,6 +2063,7 @@ function tryMacroJump(next, autoplay, derived, remainingTicks, summary, stepCach
       macroControl,
     });
     const rawSuperDt = getMacroStepLimitTicks(next, autoplay, derived, superFlow, remainingTicks);
+    if (rawSuperDt <= 0) return 0;
     const superDt = macroControl.macroBackoff >= 3 ? Math.max(rawSuperDt, minStep) : rawSuperDt;
     if (superDt >= WEATHER_CYCLE_TICKS) {
       activeFlow = superFlow;
@@ -1911,6 +2084,7 @@ function tryMacroJump(next, autoplay, derived, remainingTicks, summary, stepCach
         activeFlow,
         Math.min(remainingTicks, capBound),
       );
+      if (singleDt <= 0) return 0;
       dt = Math.min(capBound, remainingTicks, Math.max(singleDt, minStep));
     }
   } else {
@@ -1920,6 +2094,7 @@ function tryMacroJump(next, autoplay, derived, remainingTicks, summary, stepCach
     });
     const limit = calendarOn ? Math.min(remainingTicks, capBound) : remainingTicks;
     const rawDt = getMacroStepLimitTicks(next, autoplay, derived, activeFlow, limit);
+    if (rawDt <= 0) return 0;
     const candidateDt = Math.max(rawDt, minStep);
     if (
       calendarOn &&
@@ -1933,6 +2108,7 @@ function tryMacroJump(next, autoplay, derived, remainingTicks, summary, stepCach
         macroControl,
       });
       const rawSuperDt = getMacroStepLimitTicks(next, autoplay, derived, superFlow, remainingTicks);
+      if (rawSuperDt <= 0) return 0;
       const superDt = Math.max(rawSuperDt, minStep);
       if (superDt >= WEATHER_CYCLE_TICKS) {
         macroControl.preferMeanSeason = true;
