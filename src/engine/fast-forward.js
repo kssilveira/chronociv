@@ -1308,19 +1308,28 @@ function getMacroStepLimitTicks(state, autoplay, derived, macroFlow, maxTicks) {
   }
 
   // Compendium / cap-bonus growth step so cap-locked techs/upgrades unlock cleanly
-  let capGrowingTarget = false;
+  const growingCapBonuses = [];
   if (!derived?.capBonusMaxed) {
     for (let i = 0; i < CAP_BONUS_RESOURCES.length; i += 1) {
       const entry = CAP_BONUS_RESOURCES[i];
-      if ((effRates[entry.id] ?? 0) <= EPSILON) continue;
+      const rate = effRates[entry.id] ?? 0;
+      if (rate <= EPSILON) continue;
+      const targetCap = caps[entry.targetResource] ?? Infinity;
       const details = getResourceCapBonusDetails(state, entry.id);
       if (details.bonus < details.maxBonus - EPSILON) {
-        capGrowingTarget = true;
-        break;
+        growingCapBonuses.push({
+          id: entry.id,
+          targetResource: entry.targetResource,
+          rate,
+          curUnits: state.resources?.[entry.id] ?? 0,
+          baseCapWithoutBonus: targetCap - details.bonus,
+          maxBonus: details.maxBonus,
+          perUnit: details.perUnit,
+        });
       }
     }
   }
-  if (capGrowingTarget) {
+  if (growingCapBonuses.length > 0) {
     // Check pending techs / upgrades / doctrines / buildings blocked only by science cap
     const checkCapBlockedCost = (cost) => {
       for (const resId in cost) {
@@ -1328,18 +1337,14 @@ function getMacroStepLimitTicks(state, autoplay, derived, macroFlow, maxTicks) {
         const required = cost[resId];
         const curCap = caps[resId] ?? Infinity;
         if (Number.isFinite(curCap) && required > curCap + EPSILON) {
-          for (let i = 0; i < CAP_BONUS_RESOURCES.length; i += 1) {
-            const entry = CAP_BONUS_RESOURCES[i];
-            if (entry.targetResource !== resId) continue;
-            const rate = effRates[entry.id] ?? 0;
-            if (rate <= EPSILON) continue;
-            const details = getResourceCapBonusDetails(state, entry.id);
-            const neededBonus = required - (curCap - details.bonus);
-            if (neededBonus <= details.maxBonus + EPSILON) {
-              const neededUnits = Math.ceil(neededBonus / details.perUnit);
-              const curUnits = state.resources?.[entry.id] ?? 0;
-              if (neededUnits > curUnits) {
-                capTicks(Math.ceil((neededUnits - curUnits) / (rate / TICKS_PER_SECOND)));
+          for (let i = 0; i < growingCapBonuses.length; i += 1) {
+            const g = growingCapBonuses[i];
+            if (g.targetResource !== resId) continue;
+            const neededBonus = required - g.baseCapWithoutBonus;
+            if (neededBonus <= g.maxBonus + EPSILON) {
+              const neededUnits = Math.ceil(neededBonus / g.perUnit);
+              if (neededUnits > g.curUnits) {
+                capTicks(Math.ceil((neededUnits - g.curUnits) / (g.rate / TICKS_PER_SECOND)));
               }
             }
           }
@@ -2047,6 +2052,7 @@ export function fastForward(state, totalTicks, autoplay = null) {
       const flags = recordEventsInSummary(result.events, summary);
       remainingTicks -= 1;
       stepCache.markJobsBalanced();
+      stepCache.markActiveBuildingsBalanced();
 
       if (flags.hasStructural) {
         stepCache.markStructural();
@@ -2080,6 +2086,7 @@ export function fastForward(state, totalTicks, autoplay = null) {
     }
 
     stepCache.markJobsBalanced();
+    stepCache.markActiveBuildingsBalanced();
     const { ticks: nextEventTicks, wakeKind } = getTicksUntilNextEvent(next, autoplay, stepDerived);
     const jumpTicks = Math.min(remainingTicks, nextEventTicks);
 

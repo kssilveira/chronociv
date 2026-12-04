@@ -1379,11 +1379,6 @@ export function hasBuildingOutputRoom(state, buildingId, derived = null) {
 export function getBaseResourceRates(state, derived = null) {
   const buildingProd = {};
   const jobProd = {};
-  for (let i = 0; i < RESOURCE_IDS.length; i += 1) {
-    const id = RESOURCE_IDS[i];
-    buildingProd[id] = 0;
-    jobProd[id] = 0;
-  }
 
   const energy = derived?.energy ?? getEnergyContext(state);
 

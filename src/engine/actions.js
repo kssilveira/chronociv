@@ -835,7 +835,10 @@ export function runTick(
   if (
     autoplay?.activeBuildings &&
     typeof autoplay.activeBuildings === 'object' &&
-    (structureChanged || ratesDirty || initialDerived?.hasAutoActiveBuildings !== false)
+    (structureChanged ||
+      ratesDirty ||
+      (initialDerived?.hasAutoActiveBuildings !== false &&
+        initialDerived?.activeBuildingsBalanced !== true))
   ) {
     const activeDerived = !structureChanged && !ratesDirty ? initialDerived : null;
     if (runAutoplayActiveBuildings(next, autoplay, events, activeDerived)) {
@@ -892,26 +895,29 @@ export function runTick(
         ? initialDerived.recipeReserves
         : applyPendingFestivalReserve(next, autoplay, flowCaps, baseReserves, festivalThreshold);
 
+    let activeTradeYields =
+      !structureChanged && !capsDirty ? (initialDerived?.polityTradeYields ?? null) : null;
+    let activeTradeThresholds =
+      !structureChanged && !capsDirty ? (initialDerived?.tradeThresholds ?? null) : null;
+
     if (tradeList.length > 0) {
       const reuseTradeTables = !structureChanged && !capsDirty && initialDerived;
-      const tradeYields =
-        reuseTradeTables && initialDerived.polityTradeYields
-          ? initialDerived.polityTradeYields
-          : Object.fromEntries(
-              AUTOPLAY_POLITY_IDS.map((id) => [id, getPolityTradeYields(next, id)]),
-            );
-      const tradeThresholds =
-        reuseTradeTables && initialDerived.tradeThresholds
-          ? initialDerived.tradeThresholds
-          : buildTradeThresholds(next, flowCaps, recipeReserves);
+      if (!activeTradeYields) {
+        activeTradeYields = Object.fromEntries(
+          AUTOPLAY_POLITY_IDS.map((id) => [id, getPolityTradeYields(next, id)]),
+        );
+      }
+      if (!activeTradeThresholds) {
+        activeTradeThresholds = buildTradeThresholds(next, flowCaps, recipeReserves);
+      }
       const tradeDerived = {
         caps: flowCaps,
         reserves: recipeReserves,
         baseReserves,
         unlockReserves,
         autoplay,
-        polityTradeYields: tradeYields,
-        tradeThresholds,
+        polityTradeYields: activeTradeYields,
+        tradeThresholds: activeTradeThresholds,
         tradeThresholdEntries: reuseTradeTables ? initialDerived.tradeThresholdEntries : null,
         prefilteredTrades: !structureChanged && initialDerived?.enabledAutoTrades != null,
         preValidated: true,
@@ -943,6 +949,8 @@ export function runTick(
         festivalThreshold,
         craftMultiplier,
         autoplay,
+        polityTradeYields: activeTradeYields,
+        tradeThresholds: activeTradeThresholds,
         recipeInputs: reuseRecipeTables ? initialDerived.recipeInputs : null,
         recipeInputEntries: reuseRecipeTables ? initialDerived.recipeInputEntries : null,
         recipeOutputs: reuseRecipeTables ? initialDerived.recipeOutputs : null,
@@ -1025,8 +1033,15 @@ export function runTick(
 
   const buildingProdCache =
     !structureChanged && initialDerived?.buildingProd ? initialDerived.buildingProd : null;
+  const sameOutputMask =
+    !structureChanged &&
+    !ratesDirty &&
+    !luxuryChanged &&
+    initialDerived != null &&
+    (!resourcesChanged || initialDerived.hasSameToggleableOutputFullMask?.(next) === true);
   const starved =
-    !structureChanged && !ratesDirty && initialDerived?.anyActiveToggleable === false
+    sameOutputMask &&
+    (initialDerived.anyActiveToggleable === false || initialDerived.toggleableCanStarve === false)
       ? false
       : resolveStarvingBuildings(next, events, {
           caps,
@@ -1043,7 +1058,7 @@ export function runTick(
 
   let canReuseToggleableRates = false;
   if (baseRatesValid && !starved && initialDerived?.rates != null) {
-    if (!resourcesChanged || (!structureChanged && !ratesDirty && initialDerived?.anyActiveToggleable === false)) {
+    if (sameOutputMask || !resourcesChanged || (!structureChanged && !ratesDirty && initialDerived?.anyActiveToggleable === false)) {
       canReuseToggleableRates = true;
     } else if (!structureChanged && !ratesDirty) {
       canReuseToggleableRates = true;
@@ -1145,6 +1160,7 @@ export function stepTicks(state, count, actions = [], autoplay = null, { include
     const result = runTick(cur, stepActions, autoplay, stepDerived, { mutate: true });
     cur = result.state;
     stepCache.markJobsBalanced();
+    stepCache.markActiveBuildingsBalanced();
 
     let anyStructural = stepActions.length > 0;
     let capBonusCrafted = false;

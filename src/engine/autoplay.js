@@ -713,13 +713,10 @@ function computeSafeCraftCountForReserves(state, inputs, caps, reserves, maxPhys
     if (unitCost <= 0) continue;
     const cap = caps[r] ?? Infinity;
     const reserve = reserves?.[r] ?? 0;
-    if (Number.isFinite(cap) && reserve >= cap - EPSILON) {
-      safeCount = Math.min(safeCount, 1);
-    } else {
-      const current = state.resources?.[r] ?? 0;
-      const countForInput = Math.floor((current - reserve + EPSILON) / unitCost);
-      safeCount = Math.min(safeCount, countForInput);
-    }
+    const effectiveReserve = computeEffectiveReserve(cap, reserve, unitCost);
+    const current = state.resources?.[r] ?? 0;
+    const countForInput = Math.floor((current - effectiveReserve + EPSILON) / unitCost);
+    safeCount = Math.min(safeCount, countForInput);
     if (safeCount <= 0) {
       return 0;
     }
@@ -1274,11 +1271,63 @@ export function wouldBuildingCauseBrownout(
   }
 
   const beforeEnergy = derived?.energy ?? getEnergyContext(state);
+  const owned = state.buildings?.[building.id] ?? 0;
+
+  let reservedEnergy = 0;
+  if (owned > 0 && autoplay?.buildings && typeof autoplay.buildings === 'object') {
+    for (let i = 0; i < ENERGY_BUILDINGS.length; i += 1) {
+      const [otherId, other] = ENERGY_BUILDINGS[i];
+      if (
+        otherId === building.id ||
+        other.toggleable === true ||
+        (other.energyConsumption ?? 0) <= 0
+      ) {
+        continue;
+      }
+      if (
+        (state.buildings?.[otherId] ?? 0) === 0 &&
+        autoplay.buildings[otherId] === true &&
+        isBuildingUnlocked(state, otherId) &&
+        !isBuildingAtCapacity(state, otherId)
+      ) {
+        reservedEnergy += other.energyConsumption;
+      }
+    }
+  }
+
+  if (
+    !building.consumptionPerSecond &&
+    !(building.housing > 0) &&
+    beforeEnergy.net - building.energyConsumption >= reservedEnergy - EPSILON
+  ) {
+    let toggleablesAtFloor = true;
+    if (owned > 0) {
+      for (let i = 0; i < ENERGY_BUILDINGS.length; i += 1) {
+        const [otherId, other] = ENERGY_BUILDINGS[i];
+        if (other.toggleable !== true || (other.energyConsumption ?? 0) <= 0) continue;
+        if (
+          (state.buildings?.[otherId] ?? 0) > 0 &&
+          autoplay?.activeBuildings?.[otherId] === true &&
+          (state.activeBuildings?.[otherId] ?? 0) < 1
+        ) {
+          toggleablesAtFloor = false;
+          break;
+        }
+      }
+    }
+    if (toggleablesAtFloor) {
+      if (derived?.brownoutBlocked) {
+        derived.brownoutBlocked[buildingId] = false;
+      }
+      return false;
+    }
+  }
+
   const afterState = {
     ...state,
     buildings: {
       ...state.buildings,
-      [building.id]: (state.buildings?.[building.id] ?? 0) + 1,
+      [building.id]: owned + 1,
     },
     activeBuildings: { ...state.activeBuildings },
     jobs: { ...state.jobs },
@@ -1286,11 +1335,12 @@ export function wouldBuildingCauseBrownout(
     upgrades: { ...state.upgrades },
   };
 
-  const targetJobs = computeAutoplayJobTargets(afterState, autoplay);
-  if (targetJobs) {
-    afterState.jobs = targetJobs;
+  if (building.housing > 0) {
+    const targetJobs = computeAutoplayJobTargets(afterState, autoplay);
+    if (targetJobs) {
+      afterState.jobs = targetJobs;
+    }
   }
-  const owned = state.buildings?.[building.id] ?? 0;
   const targetActive = computeAutoplayActiveBuildingTargets(afterState, autoplay, {
     caps: derived?.caps,
     multipliers: derived?.multipliers,
@@ -1312,28 +1362,6 @@ export function wouldBuildingCauseBrownout(
         : beforeActive;
     if ((afterState.activeBuildings[otherId] ?? 0) < floorActive) {
       afterState.activeBuildings[otherId] = floorActive;
-    }
-  }
-
-  let reservedEnergy = 0;
-  if (owned > 0 && autoplay?.buildings && typeof autoplay.buildings === 'object') {
-    for (let i = 0; i < ENERGY_BUILDINGS.length; i += 1) {
-      const [otherId, other] = ENERGY_BUILDINGS[i];
-      if (
-        otherId === building.id ||
-        other.toggleable === true ||
-        (other.energyConsumption ?? 0) <= 0
-      ) {
-        continue;
-      }
-      if (
-        (state.buildings?.[otherId] ?? 0) === 0 &&
-        autoplay.buildings[otherId] === true &&
-        isBuildingUnlocked(state, otherId) &&
-        !isBuildingAtCapacity(state, otherId)
-      ) {
-        reservedEnergy += other.energyConsumption;
-      }
     }
   }
 
@@ -1380,26 +1408,66 @@ export function wouldBuildingMakeRateNegative(
     upgrades: { ...state.upgrades },
   };
 
-  const targetJobs = computeAutoplayJobTargets(afterState, autoplay);
+  const targetJobs =
+    !(building.housing > 0) && derived?.jobsBalanced === true
+      ? null
+      : computeAutoplayJobTargets(afterState, autoplay);
   if (targetJobs) {
     afterState.jobs = targetJobs;
   }
+
+  const energyImpact =
+    (building.energyProduction ?? 0) !== 0 || (building.energyConsumption ?? 0) !== 0;
+  const afterEnergy =
+    !energyImpact && derived?.energy ? derived.energy : getEnergyContext(afterState);
+  const multImpact =
+    energyImpact ||
+    Boolean(building.productionMultiplier) ||
+    (building.globalProductionBonus ?? 0) !== 0;
+  const afterMultipliers =
+    !multImpact && derived?.multipliers
+      ? derived.multipliers
+      : getResourceMultipliers(afterState, { energy: afterEnergy });
+
+  const afterDerivedBase = {
+    energy: afterEnergy,
+    multipliers: afterMultipliers,
+    buildingProd: derived?.buildingProd,
+    seasonalFoodMultiplier: derived?.seasonalFoodMultiplier,
+    jobMultipliers: derived?.jobMultipliers,
+    doctrineMoraleBonus: derived?.doctrineMoraleBonus,
+    festivalActive: derived?.festivalActive,
+    buildingMoraleBonus: !(building.moraleBonus > 0) ? derived?.buildingMoraleBonus : undefined,
+    moralePenaltyReduction: !(building.moralePenaltyReduction > 0)
+      ? derived?.moralePenaltyReduction
+      : undefined,
+    foodUpkeepReduction: !(building.foodUpkeepReduction > 0)
+      ? derived?.foodUpkeepReduction
+      : undefined,
+    luxuryUpkeepReduction: !(building.luxuryUpkeepReduction > 0)
+      ? derived?.luxuryUpkeepReduction
+      : undefined,
+    population: !(building.housing > 0) ? derived?.population : undefined,
+  };
+  const afterBaseRates = getBaseResourceRates(afterState, afterDerivedBase);
+
   const targetActive = computeAutoplayActiveBuildingTargets(afterState, autoplay, {
     caps: derived?.caps,
-    multipliers: derived?.multipliers,
+    energy: afterEnergy,
+    multipliers: afterMultipliers,
     buildingProd: derived?.buildingProd,
+    baseRates: afterBaseRates,
   });
   if (targetActive) {
     afterState.activeBuildings = targetActive;
   }
 
-  const afterEnergy = getEnergyContext(afterState);
-  const afterMultipliers = getResourceMultipliers(afterState, { energy: afterEnergy });
   const afterRates = getResourceRates(afterState, {
     caps: derived?.caps,
     multipliers: afterMultipliers,
     energy: afterEnergy,
     buildingProd: derived?.buildingProd,
+    baseRates: afterBaseRates,
   });
 
   let blocked = false;
@@ -1984,6 +2052,7 @@ export function hasImmediateAutoplayAction(state, autoplay, derived = null) {
 
   if (
     derived?.hasAutoActiveBuildings !== false &&
+    derived?.activeBuildingsBalanced !== true &&
     needsAutoplayActiveBuildingRebalance(state, autoplay, derived)
   ) {
     return true;
@@ -2021,12 +2090,14 @@ export function hasImmediateAutoplayAction(state, autoplay, derived = null) {
     const recipeList = derived?.enabledAutoRecipes ?? AUTOPLAY_RECIPE_IDS;
     if (recipeList.length > 0) {
       const recipeCaps = derived?.caps ?? getResourceCaps(state);
-      const recipeReserves = derived?.reserves ?? getAutoplayRecipeInputReserves(state, recipeCaps, derived);
+      const baseRecipeReserves =
+        derived?.reserves ?? getAutoplayRecipeInputReserves(state, recipeCaps, derived);
+      const recipeReserves = derived?.recipeReserves ?? baseRecipeReserves;
       const craftMultiplier = derived?.craftMultiplier ?? getCraftMultiplier(state);
       const recipeCheckDerived = {
         caps: recipeCaps,
         reserves: recipeReserves,
-        baseReserves: derived?.reserves ?? recipeReserves,
+        baseReserves: baseRecipeReserves,
         unlockReserves: derived?.unlockReserves ?? getAutoplayUnlockReserves(state, recipeCaps),
         craftMultiplier,
         autoplay,
@@ -2035,6 +2106,8 @@ export function hasImmediateAutoplayAction(state, autoplay, derived = null) {
         recipeOutputs: derived?.recipeOutputs ?? null,
         recipeThresholds: derived?.recipeThresholds ?? null,
         recipeThresholdEntries: derived?.recipeThresholdEntries ?? null,
+        polityTradeYields: derived?.polityTradeYields ?? null,
+        tradeThresholds: derived?.tradeThresholds ?? null,
         prefilteredRecipes: derived?.enabledAutoRecipes != null,
       };
       for (let i = 0; i < recipeList.length; i += 1) {

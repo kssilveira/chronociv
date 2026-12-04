@@ -7,8 +7,9 @@ import {
   getAutoplayUnlockReserves,
   isCraftedRecipeInConsumerDemand,
 } from './autoplay.js';
-import { TICKS_PER_SEASON } from './definitions.js';
+import { BUILDINGS, TICKS_PER_SEASON } from './definitions.js';
 import {
+  applyConverterRates,
   getActiveLuxuryMask,
   getBaseResourceRates,
   getBuildingCost,
@@ -22,6 +23,7 @@ import {
   getFoodUpkeepReduction,
   getJobMultipliers,
   getLuxuryUpkeepReduction,
+  getMaxSustainableActiveBuildings,
   getMoralePenaltyReduction,
   getPolityTradeYields,
   getPopulation,
@@ -30,10 +32,11 @@ import {
   getResourceCapBonusDetails,
   getResourceCaps,
   getResourceMultipliers,
-  getResourceRates,
   getSeasonalFoodContext,
+  hasBuildingOutputRoom,
   isBuildingAtCapacity,
   isBuildingUnlocked,
+  isConverterStarving,
   isDoctrineAdopted,
   isDoctrineUnlocked,
   isExpeditionUnlocked,
@@ -49,10 +52,11 @@ import {
   isUpgradePurchased,
   isUpgradeUnlocked,
 } from './derived.js';
-import { EPSILON } from './math.js';
+import { EPSILON, clamp } from './math.js';
 import {
   AUTOPLAY_POLITY_IDS,
   AUTOPLAY_RECIPE_IDS,
+  BUILDING_CONSUMPTION_ENTRIES,
   BUILDING_IDS,
   CAP_BONUS_RESOURCES,
   CRAFTED_INPUT_RECIPE_IDS,
@@ -203,9 +207,102 @@ export function createStepCache(autoplay) {
   let devotionTier = 0;
   let baseRates = null;
   let jobsBalanced = false;
+  let activeBuildingsBalanced = false;
+  let toggleableCappedOutputs = [];
+  let toggleableOutputFullMask = -1;
+  let cachedStepRates = null;
+  let toggleableCanStarve = true;
   let negativeRateBlocked = {};
   let brownoutBlocked = {};
   let prevStepRates = null;
+
+  let hasSyncedFlags = false;
+  const prevUpgrades = new Uint8Array(UPGRADE_IDS.length);
+  const prevTenets = new Uint8Array(DOCTRINE_IDS.length);
+  const prevBuildingCounts = new Int32Array(BUILDING_IDS.length).fill(-1);
+  const prevEmbassyCounts = new Int32Array(POLITY_IDS.length).fill(-1);
+  let prevCraftMultiplier = null;
+
+  function rebuildToggleableCappedOutputs(state) {
+    const seen = new Set();
+    const next = [];
+    for (let i = 0; i < TOGGLEABLE_BUILDING_IDS.length; i += 1) {
+      const bId = TOGGLEABLE_BUILDING_IDS[i];
+      if ((state.buildings?.[bId] ?? 0) <= 0) continue;
+      const prod = buildingProd?.[bId];
+      if (!prod) continue;
+      for (const resId in prod) {
+        if (prod[resId] <= 0 || seen.has(resId)) continue;
+        const cap = caps?.[resId];
+        if (Number.isFinite(cap)) {
+          seen.add(resId);
+          next.push([resId, cap]);
+        }
+      }
+    }
+    toggleableCappedOutputs = next;
+  }
+
+  function computeToggleableOutputFullMask(state) {
+    let mask = 0;
+    for (let i = 0; i < toggleableCappedOutputs.length; i += 1) {
+      const [resId, cap] = toggleableCappedOutputs[i];
+      if ((state.resources?.[resId] ?? 0) >= cap - EPSILON) {
+        mask |= 1 << i;
+      }
+    }
+    return mask;
+  }
+
+  function hasSameToggleableOutputFullMask(state) {
+    return computeToggleableOutputFullMask(state) === toggleableOutputFullMask;
+  }
+
+  function computeStepRatesAndStarveFlag(state) {
+    const rates = { ...baseRates };
+    let canStarve = false;
+    for (let i = 0; i < TOGGLEABLE_BUILDING_IDS.length; i += 1) {
+      const buildingId = TOGGLEABLE_BUILDING_IDS[i];
+      const def = BUILDINGS[buildingId];
+      const owned = Math.max(0, state.buildings?.[buildingId] ?? 0);
+      const active = clamp(state.activeBuildings?.[buildingId] ?? 0, 0, owned);
+      if (active <= 0) continue;
+      if (
+        !hasBuildingOutputRoom(state, buildingId, {
+          caps,
+          baseRates: rates,
+          buildingProd,
+        })
+      ) {
+        continue;
+      }
+      const starving = isConverterStarving(state, def, active, rates);
+      if (starving) {
+        canStarve = true;
+      }
+      const effectiveActive = starving
+        ? Math.min(active, getMaxSustainableActiveBuildings(state, buildingId, rates))
+        : active;
+      if (effectiveActive <= 0) continue;
+      applyConverterRates(
+        rates,
+        def,
+        effectiveActive,
+        multipliers,
+        buildingProd?.[buildingId],
+        energy.efficiency,
+      );
+      const consEntries = BUILDING_CONSUMPTION_ENTRIES[buildingId];
+      for (let j = 0; j < consEntries.length; j += 1) {
+        const [rId, perUnit] = consEntries[j];
+        if (perUnit > 0 && (rates[rId] ?? 0) < -EPSILON) {
+          canStarve = true;
+          break;
+        }
+      }
+    }
+    return { rates, canStarve };
+  }
 
   function rebuildAutoplayLists(state) {
     pendingAutoTechs = [];
@@ -367,13 +464,33 @@ export function createStepCache(autoplay) {
     }
 
     if (structureDirty) {
+      let upgradesChanged = !hasSyncedFlags;
+      for (let i = 0; i < UPGRADE_IDS.length; i += 1) {
+        const nextBit = state.upgrades?.[UPGRADE_IDS[i]] === true ? 1 : 0;
+        if (nextBit !== prevUpgrades[i]) {
+          prevUpgrades[i] = nextBit;
+          upgradesChanged = true;
+        }
+      }
+      let tenetsChanged = !hasSyncedFlags;
+      for (let i = 0; i < DOCTRINE_IDS.length; i += 1) {
+        const nextBit = state.faith?.tenets?.[DOCTRINE_IDS[i]] === true ? 1 : 0;
+        if (nextBit !== prevTenets[i]) {
+          prevTenets[i] = nextBit;
+          tenetsChanged = true;
+        }
+      }
+      hasSyncedFlags = true;
+
       caps = getResourceCaps(state);
       capBonusMaxed = computeCapBonusMaxed(state);
       energy = getEnergyContext(state);
       multipliers = getResourceMultipliers(state, { energy });
       craftMultiplier = hasEnabledRecipes ? getCraftMultiplier(state, { energy }) : 1;
       population = getPopulation(state);
-      jobMultipliers = getJobMultipliers(state);
+      if (jobMultipliers === null || upgradesChanged || tenetsChanged) {
+        jobMultipliers = getJobMultipliers(state);
+      }
       buildingMoraleBonus = getBuildingMoraleBonus(state);
       doctrineMoraleBonus = getDoctrineMoraleBonus(state);
       moralePenaltyReduction = getMoralePenaltyReduction(state);
@@ -382,35 +499,48 @@ export function createStepCache(autoplay) {
       festivalActive = loopFestivalActive;
       devotionTier = loopDevotionTier;
 
-      buildingCosts = {};
-      buildingCostEntries = {};
+      if (buildingCosts === null) {
+        buildingCosts = {};
+        buildingCostEntries = {};
+      }
       for (let i = 0; i < BUILDING_IDS.length; i += 1) {
         const bId = BUILDING_IDS[i];
-        const cost = getBuildingCost(bId, state.buildings?.[bId] ?? 0, state);
-        buildingCosts[bId] = cost;
-        buildingCostEntries[bId] = Object.entries(cost);
+        const count = state.buildings?.[bId] ?? 0;
+        if (upgradesChanged || count !== prevBuildingCounts[i]) {
+          prevBuildingCounts[i] = count;
+          const cost = getBuildingCost(bId, count, state);
+          buildingCosts[bId] = cost;
+          buildingCostEntries[bId] = Object.entries(cost);
+        }
       }
 
-      embassyCosts = {};
-      embassyCostEntries = {};
-      polityTradeYields = {};
+      if (embassyCosts === null) {
+        embassyCosts = {};
+        embassyCostEntries = {};
+        polityTradeYields = {};
+      }
       for (let i = 0; i < POLITY_IDS.length; i += 1) {
         const pId = POLITY_IDS[i];
         const embassies = Math.max(0, state.diplomacy?.polities?.[pId]?.embassies ?? 0);
-        const embCost = getEmbassyCost(pId, embassies);
-        embassyCosts[pId] = embCost;
-        embassyCostEntries[pId] = Object.entries(embCost);
+        if (embassies !== prevEmbassyCounts[i]) {
+          prevEmbassyCounts[i] = embassies;
+          const embCost = getEmbassyCost(pId, embassies);
+          embassyCosts[pId] = embCost;
+          embassyCostEntries[pId] = Object.entries(embCost);
+        }
         polityTradeYields[pId] = getPolityTradeYields(state, pId);
       }
 
-      buildingProd = {};
-      for (let i = 0; i < TOGGLEABLE_BUILDING_IDS.length; i += 1) {
-        const bId = TOGGLEABLE_BUILDING_IDS[i];
-        buildingProd[bId] = getBuildingProductionPerSecond(state, bId);
-      }
-      for (let i = 0; i < STATIC_PROD_BUILDINGS.length; i += 1) {
-        const [bId] = STATIC_PROD_BUILDINGS[i];
-        buildingProd[bId] = getBuildingProductionPerSecond(state, bId);
+      if (buildingProd === null || upgradesChanged) {
+        buildingProd = {};
+        for (let i = 0; i < TOGGLEABLE_BUILDING_IDS.length; i += 1) {
+          const bId = TOGGLEABLE_BUILDING_IDS[i];
+          buildingProd[bId] = getBuildingProductionPerSecond(state, bId);
+        }
+        for (let i = 0; i < STATIC_PROD_BUILDINGS.length; i += 1) {
+          const [bId] = STATIC_PROD_BUILDINGS[i];
+          buildingProd[bId] = getBuildingProductionPerSecond(state, bId);
+        }
       }
 
       anyActiveToggleable = false;
@@ -422,6 +552,9 @@ export function createStepCache(autoplay) {
           break;
         }
       }
+
+      rebuildToggleableCappedOutputs(state);
+      toggleableOutputFullMask = -1;
 
       resourceGatedUnlockMask = computeResourceGatedUnlockMask(state);
 
@@ -466,19 +599,27 @@ export function createStepCache(autoplay) {
       }
 
       if (hasEnabledRecipes) {
-        recipeInputs = {};
-        recipeInputEntries = {};
-        recipeOutputs = {};
-        recipeOutputEntries = {};
-        const craftDerived = { craftMultiplier };
-        for (let i = 0; i < RECIPE_IDS.length; i += 1) {
-          const rId = RECIPE_IDS[i];
-          const inMap = getRecipeInputs(state, rId);
-          const outMap = getRecipeOutputs(state, rId, craftDerived);
-          recipeInputs[rId] = inMap;
-          recipeInputEntries[rId] = Object.entries(inMap);
-          recipeOutputs[rId] = outMap;
-          recipeOutputEntries[rId] = Object.entries(outMap);
+        if (recipeInputs === null || upgradesChanged) {
+          recipeInputs = {};
+          recipeInputEntries = {};
+          for (let i = 0; i < RECIPE_IDS.length; i += 1) {
+            const rId = RECIPE_IDS[i];
+            const inMap = getRecipeInputs(state, rId);
+            recipeInputs[rId] = inMap;
+            recipeInputEntries[rId] = Object.entries(inMap);
+          }
+        }
+        if (recipeOutputs === null || craftMultiplier !== prevCraftMultiplier) {
+          prevCraftMultiplier = craftMultiplier;
+          recipeOutputs = {};
+          recipeOutputEntries = {};
+          const craftDerived = { craftMultiplier };
+          for (let i = 0; i < RECIPE_IDS.length; i += 1) {
+            const rId = RECIPE_IDS[i];
+            const outMap = getRecipeOutputs(state, rId, craftDerived);
+            recipeOutputs[rId] = outMap;
+            recipeOutputEntries[rId] = Object.entries(outMap);
+          }
         }
         craftedDemandMask = computeCraftedDemandMask(state, reserves);
         recipeThresholds = buildRecipeThresholds(
@@ -498,13 +639,17 @@ export function createStepCache(autoplay) {
         recipeOutputEntries = null;
         recipeThresholds = null;
         recipeThresholdEntries = null;
+        prevCraftMultiplier = null;
       }
 
       rebuildAutoplayLists(state);
 
       baseRates = null;
+      cachedStepRates = null;
+      toggleableCanStarve = true;
       seasonKey = null;
       jobsBalanced = false;
+      activeBuildingsBalanced = false;
       negativeRateBlocked = {};
       brownoutBlocked = {};
       prevStepRates = null;
@@ -585,32 +730,40 @@ export function createStepCache(autoplay) {
         festivalActive,
       });
       jobsBalanced = false;
+      activeBuildingsBalanced = false;
+      cachedStepRates = null;
+      toggleableCanStarve = true;
+      toggleableOutputFullMask = -1;
       negativeRateBlocked = {};
       brownoutBlocked = {};
       prevStepRates = null;
     }
 
-    const stepRates = anyActiveToggleable
-      ? getResourceRates(state, {
-          caps,
-          energy,
-          multipliers,
-          baseRates,
-          buildingProd,
-          seasonalFoodMultiplier,
-          population,
-          jobMultipliers,
-          buildingMoraleBonus,
-          doctrineMoraleBonus,
-          moralePenaltyReduction,
-          foodUpkeepReduction,
-          luxuryUpkeepReduction,
-          festivalActive,
-        })
-      : baseRates;
-    if (prevStepRates !== null && !ratesMatch(prevStepRates, stepRates)) {
+    const nextOutputFullMask = anyActiveToggleable ? computeToggleableOutputFullMask(state) : 0;
+    if (nextOutputFullMask !== toggleableOutputFullMask) {
+      toggleableOutputFullMask = nextOutputFullMask;
+      cachedStepRates = null;
+      activeBuildingsBalanced = false;
+    }
+
+    let stepRates;
+    if (!anyActiveToggleable) {
+      stepRates = baseRates;
+      cachedStepRates = baseRates;
+      toggleableCanStarve = false;
+    } else if (cachedStepRates !== null && !toggleableCanStarve) {
+      stepRates = cachedStepRates;
+    } else {
+      const computed = computeStepRatesAndStarveFlag(state);
+      stepRates = computed.rates;
+      toggleableCanStarve = computed.canStarve;
+      cachedStepRates = stepRates;
+    }
+
+    if (prevStepRates !== null && prevStepRates !== stepRates && !ratesMatch(prevStepRates, stepRates)) {
       negativeRateBlocked = {};
       brownoutBlocked = {};
+      activeBuildingsBalanced = false;
     }
     prevStepRates = stepRates;
 
@@ -651,6 +804,9 @@ export function createStepCache(autoplay) {
       recipeThresholds,
       recipeThresholdEntries,
       jobsBalanced,
+      activeBuildingsBalanced,
+      toggleableCanStarve,
+      hasSameToggleableOutputFullMask,
       negativeRateBlocked,
       brownoutBlocked,
       anyActiveToggleable,
@@ -678,9 +834,18 @@ export function createStepCache(autoplay) {
     jobsBalanced = true;
   }
 
+  function markActiveBuildingsBalanced() {
+    activeBuildingsBalanced = true;
+  }
+
   function refreshCaps(state) {
     caps = getResourceCaps(state);
     capBonusMaxed = computeCapBonusMaxed(state);
+    rebuildToggleableCappedOutputs(state);
+    toggleableOutputFullMask = -1;
+    cachedStepRates = null;
+    toggleableCanStarve = true;
+    activeBuildingsBalanced = false;
     if (hasTradeOrRecipe || (hasAutoFestivalConfig && isFestivalUnlocked(state))) {
       unlockReserves = getAutoplayUnlockReserves(state, caps);
     }
@@ -721,6 +886,7 @@ export function createStepCache(autoplay) {
     prepare,
     markStructural,
     markJobsBalanced,
+    markActiveBuildingsBalanced,
     refreshCaps,
   };
 }
