@@ -279,6 +279,18 @@ export const STATIC_PROD_BUILDINGS = Object.freeze(
         BUILDING_PROD_UPGRADES.some(([, upDef]) => Boolean(upDef.buildingProductionBonus?.[id]))),
   ),
 );
+export const STATIC_FOOD_PROD_BUILDINGS = Object.freeze(
+  STATIC_PROD_BUILDINGS.filter(
+    ([id, def]) =>
+      (def.productionPerSecond?.food ?? 0) > 0 ||
+      BUILDING_PROD_UPGRADES.some(([, upDef]) => (upDef.buildingProductionBonus?.[id]?.food ?? 0) > 0),
+  ),
+);
+export const TOGGLEABLE_AFFECTS_FOOD = TOGGLEABLE_BUILDING_IDS.some(
+  (id) =>
+    (BUILDINGS[id].productionPerSecond?.food ?? 0) > 0 ||
+    (BUILDINGS[id].consumptionPerSecond?.food ?? 0) > 0,
+);
 
 export const REPEATABLE_TOPO_ORDER = Object.freeze(
   (() => {

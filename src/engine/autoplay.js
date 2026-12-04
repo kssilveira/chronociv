@@ -40,12 +40,14 @@ import {
   getMorale,
   getMoralePenaltyReduction,
   getPolityTradeYields,
+  getPopulation,
   getRecipeInputs,
   getRecipeOutputs,
   getResourceCaps,
   getResourceMultipliers,
   getResourceRates,
   getSeasonalFoodContext,
+  getSettlerFoodUpkeepPerSecond,
   getTechCost,
   hasBuildingOutputRoom,
   hasExpeditionOutputRoom,
@@ -96,8 +98,10 @@ import {
   RESOURCE_GATED_EXPEDITION_SET,
   RESOURCE_GATED_RECIPE_SET,
   SHARED_INPUT_POLITIES_BY_RECIPE,
+  STATIC_FOOD_PROD_BUILDINGS,
   TECH_ENTRIES,
   TECH_IDS,
+  TOGGLEABLE_AFFECTS_FOOD,
   TOGGLEABLE_BUILDING_IDS,
   TOGGLEABLE_BUILDINGS,
   UPGRADE_COST_ENTRIES,
@@ -145,78 +149,30 @@ function allCostResourcesFitCaps(cost, caps) {
  */
 export function getAutoplayRecipeInputReserves(state, caps = null, derived = null) {
   const resolvedCaps = caps ?? derived?.caps ?? getResourceCaps(state);
-  const reserves = {};
+  const reserves = derived?.unlockReserves
+    ? { ...derived.unlockReserves }
+    : getAutoplayUnlockReserves(state, resolvedCaps, derived);
 
   for (let i = 0; i < BUILDING_IDS.length; i += 1) {
     const buildingId = BUILDING_IDS[i];
+    const owned = state.buildings?.[buildingId] ?? 0;
+    if (owned <= 0) continue;
     if (!isBuildingUnlocked(state, buildingId) || isBuildingAtCapacity(state, buildingId)) {
       continue;
     }
-    const owned = state.buildings?.[buildingId] ?? 0;
     const cost =
       derived?.buildingCosts?.[buildingId] ?? getBuildingCost(buildingId, owned, state);
     reserveCostIfFitsCaps(reserves, cost, resolvedCaps);
   }
 
-  for (let i = 0; i < TECH_ENTRIES.length; i += 1) {
-    const [techId] = TECH_ENTRIES[i];
-    if (isTechResearched(state, techId) || !isTechUnlocked(state, techId)) continue;
-    reserveCostIfFitsCaps(reserves, getTechCost(state, techId), resolvedCaps);
-  }
-
-  for (let i = 0; i < UPGRADE_ENTRIES.length; i += 1) {
-    const [upgradeId] = UPGRADE_ENTRIES[i];
-    if (isUpgradePurchased(state, upgradeId) || !isUpgradeUnlocked(state, upgradeId)) continue;
-    const costEntries = UPGRADE_COST_ENTRIES[upgradeId];
-    for (let j = 0; j < costEntries.length; j += 1) {
-      const [resourceId, required] = costEntries[j];
-      const cap = resolvedCaps[resourceId] ?? Infinity;
-      if (
-        required > (reserves[resourceId] ?? 0) &&
-        (!Number.isFinite(cap) || required <= cap + EPSILON)
-      ) {
-        reserves[resourceId] = required;
-      }
-    }
-  }
-
-  for (let i = 0; i < DOCTRINE_ENTRIES.length; i += 1) {
-    const [doctrineId] = DOCTRINE_ENTRIES[i];
-    if (isDoctrineAdopted(state, doctrineId) || !isDoctrineUnlocked(state, doctrineId)) continue;
-    const costEntries = DOCTRINE_COST_ENTRIES[doctrineId];
-    for (let j = 0; j < costEntries.length; j += 1) {
-      const [resourceId, required] = costEntries[j];
-      const cap = resolvedCaps[resourceId] ?? Infinity;
-      if (
-        required > (reserves[resourceId] ?? 0) &&
-        (!Number.isFinite(cap) || required <= cap + EPSILON)
-      ) {
-        reserves[resourceId] = required;
-      }
-    }
-  }
-
   for (let i = 0; i < POLITY_ENTRIES.length; i += 1) {
     const [polityId] = POLITY_ENTRIES[i];
-    if (isPolityDiscovered(state, polityId)) {
-      const embassies = Math.max(0, state.diplomacy?.polities?.[polityId]?.embassies ?? 0);
-      const embassyCost =
-        derived?.embassyCosts?.[polityId] ?? getEmbassyCost(polityId, embassies);
-      if (allCostResourcesFitCaps(embassyCost, resolvedCaps)) {
-        reserveCostIfFitsCaps(reserves, embassyCost, resolvedCaps);
-      }
-    } else if (isPolityUnlocked(state, polityId)) {
-      const discEntries = POLITY_DISCOVERY_COST_ENTRIES[polityId];
-      for (let j = 0; j < discEntries.length; j += 1) {
-        const [resourceId, required] = discEntries[j];
-        const cap = resolvedCaps[resourceId] ?? Infinity;
-        if (
-          required > (reserves[resourceId] ?? 0) &&
-          (!Number.isFinite(cap) || required <= cap + EPSILON)
-        ) {
-          reserves[resourceId] = required;
-        }
-      }
+    if (!isPolityDiscovered(state, polityId)) continue;
+    const embassies = Math.max(0, state.diplomacy?.polities?.[polityId]?.embassies ?? 0);
+    const embassyCost =
+      derived?.embassyCosts?.[polityId] ?? getEmbassyCost(polityId, embassies);
+    if (allCostResourcesFitCaps(embassyCost, resolvedCaps)) {
+      reserveCostIfFitsCaps(reserves, embassyCost, resolvedCaps);
     }
   }
 
@@ -235,8 +191,8 @@ export function getAutoplayRecipeInputReserves(state, caps = null, derived = nul
  * doctrines, and polity envoys) so Festival renewal and crafted-input demand are not blocked
  * by exponentially scaling building or embassy costs.
  */
-export function getAutoplayUnlockReserves(state, caps = null) {
-  const resolvedCaps = caps ?? getResourceCaps(state);
+export function getAutoplayUnlockReserves(state, caps = null, derived = null) {
+  const resolvedCaps = caps ?? derived?.caps ?? getResourceCaps(state);
   const reserves = {};
 
   for (let i = 0; i < BUILDING_IDS.length; i += 1) {
@@ -245,7 +201,9 @@ export function getAutoplayUnlockReserves(state, caps = null) {
     if (!isBuildingUnlocked(state, buildingId) || isBuildingAtCapacity(state, buildingId)) {
       continue;
     }
-    reserveCostIfFitsCaps(reserves, getBuildingCost(buildingId, 0, state), resolvedCaps);
+    const cost =
+      derived?.buildingCosts?.[buildingId] ?? getBuildingCost(buildingId, 0, state);
+    reserveCostIfFitsCaps(reserves, cost, resolvedCaps);
   }
 
   for (let i = 0; i < TECH_ENTRIES.length; i += 1) {
@@ -899,11 +857,13 @@ export function getAutoplayExpeditionLaunchCount(state, expeditionId, derived = 
       ? applyPendingFestivalReserve(state, derived.autoplay, caps, baseReserves, festivalThreshold)
       : baseReserves);
 
-  const threshold = getAutoplayExpeditionThresholdCost(state, expeditionId, caps, recipeReserves, {
-    ...derived,
-    baseReserves,
-    unlockReserves,
-  });
+  const threshold =
+    derived?.expeditionThresholds?.[expeditionId] ??
+    getAutoplayExpeditionThresholdCost(state, expeditionId, caps, recipeReserves, {
+      ...derived,
+      baseReserves,
+      unlockReserves,
+    });
   if (!canAfford(state, threshold)) {
     return 0;
   }
@@ -1371,31 +1331,49 @@ export function wouldBuildingCauseBrownout(
     }
   }
 
-  if (
-    !building.consumptionPerSecond &&
-    !(building.housing > 0) &&
-    beforeEnergy.net - building.energyConsumption >= reservedEnergy - EPSILON
-  ) {
-    let toggleablesAtFloor = true;
-    if (owned > 0) {
-      for (let i = 0; i < ENERGY_BUILDINGS.length; i += 1) {
-        const [otherId, other] = ENERGY_BUILDINGS[i];
-        if (other.toggleable !== true || (other.energyConsumption ?? 0) <= 0) continue;
-        if (
-          (state.buildings?.[otherId] ?? 0) > 0 &&
-          autoplay?.activeBuildings?.[otherId] === true &&
-          (state.activeBuildings?.[otherId] ?? 0) < 1
-        ) {
-          toggleablesAtFloor = false;
-          break;
-        }
+  let floorExtraDemand = 0;
+  let maxExtraGenSupply = 0;
+  for (let i = 0; i < ENERGY_BUILDINGS.length; i += 1) {
+    const [otherId, other] = ENERGY_BUILDINGS[i];
+    if (other.toggleable !== true) continue;
+    const otherOwned = state.buildings?.[otherId] ?? 0;
+    if (otherOwned <= 0) continue;
+    const otherActive = clamp(state.activeBuildings?.[otherId] ?? 0, 0, otherOwned);
+    if (
+      owned > 0 &&
+      (other.energyConsumption ?? 0) > 0 &&
+      autoplay?.activeBuildings?.[otherId] === true &&
+      otherActive < 1
+    ) {
+      floorExtraDemand = roundResource(floorExtraDemand + other.energyConsumption);
+    }
+    if (
+      autoplay?.activeBuildings?.[otherId] === true &&
+      isBuildingUnlocked(state, otherId) &&
+      otherOwned > otherActive
+    ) {
+      const perUnitPower = getBuildingEnergyProduction(state, otherId);
+      if (perUnitPower > 0) {
+        maxExtraGenSupply = roundResource(
+          maxExtraGenSupply + (otherOwned - otherActive) * perUnitPower,
+        );
       }
     }
-    if (toggleablesAtFloor) {
+  }
+
+  if (!building.consumptionPerSecond && !(building.housing > 0)) {
+    const newNet = roundResource(beforeEnergy.net - building.energyConsumption - floorExtraDemand);
+    if (newNet >= reservedEnergy - EPSILON) {
       if (derived?.brownoutBlocked) {
         derived.brownoutBlocked[buildingId] = false;
       }
       return false;
+    }
+    if (newNet + maxExtraGenSupply < reservedEnergy - EPSILON) {
+      if (derived?.brownoutBlocked) {
+        derived.brownoutBlocked[buildingId] = true;
+      }
+      return true;
     }
   }
 
@@ -1480,6 +1458,99 @@ export function wouldBuildingMakeRateNegative(
 
   if (derived?.negativeRateBlocked && derived.negativeRateBlocked[buildingId] !== undefined) {
     return derived.negativeRateBlocked[buildingId];
+  }
+
+  const isPureHousing =
+    building.housing > 0 &&
+    !building.consumptionPerSecond &&
+    !(building.energyProduction > 0) &&
+    !(building.energyConsumption > 0) &&
+    !building.productionPerSecond &&
+    !building.productionMultiplier &&
+    !(building.globalProductionBonus > 0) &&
+    !(building.moraleBonus > 0) &&
+    !(building.moralePenaltyReduction > 0) &&
+    !(building.foodUpkeepReduction > 0) &&
+    !(building.luxuryUpkeepReduction > 0);
+
+  if (isPureHousing && !TOGGLEABLE_AFFECTS_FOOD) {
+    let anyUnmanagedActiveToggleable = false;
+    if (derived?.anyActiveToggleable !== false) {
+      for (let i = 0; i < TOGGLEABLE_BUILDING_IDS.length; i += 1) {
+        const tId = TOGGLEABLE_BUILDING_IDS[i];
+        const tOwned = Math.max(0, state.buildings?.[tId] ?? 0);
+        const tActive = clamp(state.activeBuildings?.[tId] ?? 0, 0, tOwned);
+        if (tActive > 0 && autoplay?.activeBuildings?.[tId] !== true) {
+          anyUnmanagedActiveToggleable = true;
+          break;
+        }
+      }
+    }
+
+    if (!anyUnmanagedActiveToggleable) {
+      const beforeRates = derived?.rates ?? getResourceRates(state, derived);
+      const beforeFood = beforeRates.food ?? 0;
+      const popAfter = (derived?.population ?? getPopulation(state)) + building.housing;
+      const energy = derived?.energy ?? getEnergyContext(state);
+      const multipliers =
+        derived?.multipliers ?? getResourceMultipliers(state, { energy });
+      const jobMultipliers = derived?.jobMultipliers ?? getJobMultipliers(state);
+      const seasonalFoodMultiplier =
+        derived?.seasonalFoodMultiplier ?? getSeasonalFoodContext(state).foodMultiplier;
+      const foodUpkeepPerSettler = getSettlerFoodUpkeepPerSecond(state, derived);
+      const moraleAfter = getMorale(state, { ...(derived ?? {}), population: popAfter });
+
+      let buildingFoodProd = 0;
+      for (let i = 0; i < STATIC_FOOD_PROD_BUILDINGS.length; i += 1) {
+        const [bId] = STATIC_FOOD_PROD_BUILDINGS[i];
+        const count = state.buildings?.[bId] ?? 0;
+        if (count <= 0) continue;
+        const powerEff = (BUILDINGS[bId]?.energyConsumption ?? 0) > 0 ? energy.efficiency : 1;
+        const prodMap =
+          derived?.buildingProd?.[bId] ?? getBuildingProductionPerSecond(state, bId);
+        const foodPerSec = prodMap.food ?? 0;
+        if (foodPerSec !== 0) {
+          buildingFoodProd = roundResource(buildingFoodProd + count * foodPerSec * powerEff);
+        }
+      }
+
+      let maxFarmers;
+      if (autoplay?.jobs?.farmer === true && isJobUnlocked(state, 'farmer')) {
+        let locked = 0;
+        for (let i = 0; i < JOB_IDS.length; i += 1) {
+          const jobId = JOB_IDS[i];
+          if (autoplay?.jobs?.[jobId] !== true || !isJobUnlocked(state, jobId)) {
+            locked += state.jobs?.[jobId] ?? 0;
+          }
+        }
+        maxFarmers = Math.max(0, popAfter - locked);
+      } else {
+        maxFarmers = state.jobs?.farmer ?? 0;
+      }
+
+      const jobFoodProd =
+        maxFarmers > 0
+          ? roundResource(
+              maxFarmers *
+                (JOBS.farmer.productionPerSecond.food ?? 0) *
+                (jobMultipliers.farmer ?? 1),
+            )
+          : 0;
+      const combined = buildingFoodProd + jobFoodProd * moraleAfter;
+      const grossFood =
+        combined === 0 ? 0 : roundResource(combined * (multipliers.food ?? 1));
+      const seasonalFood =
+        seasonalFoodMultiplier !== 1
+          ? roundResource(grossFood * seasonalFoodMultiplier)
+          : grossFood;
+      const afterFoodRate = roundResource(seasonalFood - popAfter * foodUpkeepPerSettler);
+      const blocked = afterFoodRate < -EPSILON && afterFoodRate < beforeFood - EPSILON;
+
+      if (derived?.negativeRateBlocked) {
+        derived.negativeRateBlocked[buildingId] = blocked;
+      }
+      return blocked;
+    }
   }
 
   const beforeRates = derived?.rates ?? getResourceRates(state, derived);
@@ -2321,6 +2392,7 @@ export function hasImmediateAutoplayAction(state, autoplay, derived = null) {
             baseReserves,
             unlockReserves,
             festivalThreshold,
+            expeditionThresholds: derived?.expeditionThresholds ?? null,
             autoplay,
           };
         }

@@ -2,6 +2,7 @@ import {
   applyPendingFestivalReserve,
   buildRecipeThresholds,
   buildTradeThresholds,
+  getAutoplayExpeditionThresholdCost,
   getAutoplayFestivalThresholdCost,
   getAutoplayRecipeInputReserves,
   getAutoplayUnlockReserves,
@@ -20,6 +21,7 @@ import {
   getDoctrineMoraleBonus,
   getEmbassyCost,
   getEnergyContext,
+  getExpeditionYields,
   getFoodUpkeepReduction,
   getJobMultipliers,
   getLuxuryUpkeepReduction,
@@ -191,6 +193,8 @@ export function createStepCache(autoplay) {
   let recipeOutputEntries = null;
   let recipeThresholds = null;
   let recipeThresholdEntries = null;
+  let expeditionYields = null;
+  let expeditionThresholds = null;
   let anyActiveToggleable = false;
   let resourceGatedUnlockMask = 0;
   let craftedDemandMask = 0;
@@ -251,6 +255,26 @@ export function createStepCache(autoplay) {
       }
     }
     toggleableCappedOutputs = next;
+  }
+
+  function rebuildExpeditionThresholds(state) {
+    if (!hasEnabledReserveSafeExpeditions) {
+      expeditionThresholds = null;
+      return;
+    }
+    expeditionThresholds = {};
+    for (let i = 0; i < EXPEDITION_IDS.length; i += 1) {
+      const expId = EXPEDITION_IDS[i];
+      if (EXPEDITIONS[expId].reserveSafe === true) {
+        expeditionThresholds[expId] = getAutoplayExpeditionThresholdCost(
+          state,
+          expId,
+          caps,
+          recipeReserves,
+          { reserves: recipeReserves },
+        );
+      }
+    }
   }
 
   function computeToggleableOutputFullMask(state) {
@@ -577,7 +601,11 @@ export function createStepCache(autoplay) {
       }
 
       if (hasReserveConsumer) {
-        reserves = getAutoplayRecipeInputReserves(state, caps, { buildingCosts, embassyCosts });
+        reserves = getAutoplayRecipeInputReserves(state, caps, {
+          buildingCosts,
+          embassyCosts,
+          unlockReserves,
+        });
       } else {
         reserves = null;
       }
@@ -654,6 +682,15 @@ export function createStepCache(autoplay) {
         prevCraftMultiplier = null;
       }
 
+      if (expeditionYields === null || upgradesChanged) {
+        expeditionYields = {};
+        for (let i = 0; i < EXPEDITION_IDS.length; i += 1) {
+          const expId = EXPEDITION_IDS[i];
+          expeditionYields[expId] = getExpeditionYields(state, expId);
+        }
+      }
+      rebuildExpeditionThresholds(state);
+
       rebuildAutoplayLists(state);
 
       baseRates = null;
@@ -673,7 +710,11 @@ export function createStepCache(autoplay) {
         resourceGatedUnlockMask = nextMask;
         unlockReserves = getAutoplayUnlockReserves(state, caps);
         if (hasReserveConsumer) {
-          reserves = getAutoplayRecipeInputReserves(state, caps, { buildingCosts, embassyCosts });
+          reserves = getAutoplayRecipeInputReserves(state, caps, {
+            buildingCosts,
+            embassyCosts,
+            unlockReserves,
+          });
         }
         if (hasAutoFestivalConfig && isFestivalUnlocked(state)) {
           festivalThreshold = getAutoplayFestivalThresholdCost(state, caps, unlockReserves, {
@@ -705,6 +746,7 @@ export function createStepCache(autoplay) {
           );
           recipeThresholdEntries = buildEntriesMap(recipeThresholds);
         }
+        rebuildExpeditionThresholds(state);
       } else if (hasEnabledRecipes && nextDemandMask !== craftedDemandMask) {
         craftedDemandMask = nextDemandMask;
         recipeThresholds = buildRecipeThresholds(
@@ -815,6 +857,8 @@ export function createStepCache(autoplay) {
       recipeOutputEntries,
       recipeThresholds,
       recipeThresholdEntries,
+      expeditionYields,
+      expeditionThresholds,
       jobsBalanced,
       activeBuildingsBalanced,
       toggleableCanStarve,
@@ -867,7 +911,11 @@ export function createStepCache(autoplay) {
       });
     }
     if (hasReserveConsumer) {
-      reserves = getAutoplayRecipeInputReserves(state, caps, { buildingCosts, embassyCosts });
+      reserves = getAutoplayRecipeInputReserves(state, caps, {
+        buildingCosts,
+        embassyCosts,
+        unlockReserves,
+      });
       recipeReserves = applyPendingFestivalReserve(
         state,
         autoplay,
@@ -892,6 +940,7 @@ export function createStepCache(autoplay) {
       );
       recipeThresholdEntries = buildEntriesMap(recipeThresholds);
     }
+    rebuildExpeditionThresholds(state);
   }
 
   return {

@@ -128,5 +128,5 @@ export {
   wouldBuildingCauseBrownout,
   wouldBuildingMakeRateNegative,
 } from './autoplay.js';
-export { stepTicks, tick } from './actions.js';
-export { fastForward } from './fast-forward.js';
+export { tick } from './actions.js';
+export { fastForward, stepTicks } from './fast-forward.js';

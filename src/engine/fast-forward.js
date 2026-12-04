@@ -92,7 +92,7 @@ import {
   isUpgradePurchased,
   isUpgradeUnlocked,
 } from './derived.js';
-import { EPSILON, clamp, roundResource } from './math.js';
+import { EPSILON, LARGE_RESOURCE_THRESHOLD, clamp, roundResource } from './math.js';
 import {
   AUTOPLAY_POLITY_IDS,
   AUTOPLAY_RECIPE_IDS,
@@ -274,7 +274,7 @@ function getTicksUntilCostUnderRateMap(
   caps,
   ratesPerSecond,
   effRatesPerSecond = null,
-  startupInfo = null,
+  firstBurstInfo = null,
 ) {
   let maxTicks = 0;
   for (const resourceId in cost) {
@@ -296,9 +296,13 @@ function getTicksUntilCostUnderRateMap(
     }
 
     let ticks;
-    if (directRate <= EPSILON && startupInfo?.startupTicksByResource?.[resourceId] !== undefined) {
-      const startup = startupInfo.startupTicksByResource[resourceId];
-      const firstYield = startupInfo.firstYieldByResource[resourceId] ?? 0;
+    if (
+      directRate <= EPSILON &&
+      firstBurstInfo?.ticks &&
+      firstBurstInfo.ticks[resourceId] !== undefined
+    ) {
+      const startup = firstBurstInfo.ticks[resourceId];
+      const firstYield = firstBurstInfo.yields[resourceId] ?? 0;
       const remDeficit = Math.max(0, deficit - firstYield);
       ticks =
         remDeficit <= EPSILON
@@ -306,23 +310,32 @@ function getTicksUntilCostUnderRateMap(
           : startup + Math.max(1, Math.ceil((remDeficit - EPSILON) / (rate / TICKS_PER_SECOND)));
     } else {
       ticks = Math.max(1, Math.ceil((deficit - EPSILON) / (rate / TICKS_PER_SECOND)));
-      if (directRate > EPSILON && startupInfo?.startupTicksByResource?.[resourceId] !== undefined) {
-        const startup = startupInfo.startupTicksByResource[resourceId];
-        const firstYield = startupInfo.firstYieldByResource[resourceId] ?? 0;
-        const directByStartup = directRate * (startup / TICKS_PER_SECOND);
-        const remDeficit = Math.max(0, deficit - directByStartup - firstYield);
-        const burstTicks =
-          remDeficit <= EPSILON
-            ? Math.max(1, startup)
-            : startup + Math.max(1, Math.ceil((remDeficit - EPSILON) / (rate / TICKS_PER_SECOND)));
-        ticks = Math.min(ticks, burstTicks);
-      }
     }
     if (ticks > maxTicks) {
       maxTicks = ticks;
     }
   }
   return maxTicks;
+}
+
+function computeFirstBurstInfo(state, macroFlow) {
+  const { burstProducers, caps, rawFlowRates, effRates } = macroFlow;
+  if (!burstProducers || burstProducers.length === 0) return null;
+  const ticks = {};
+  const yields = {};
+  const info = { ticks, yields };
+  for (let i = 0; i < burstProducers.length; i += 1) {
+    const { costMap, outputs } = burstProducers[i];
+    const delay = getTicksUntilCostUnderRateMap(state, costMap, caps, rawFlowRates, effRates, info);
+    if (!Number.isFinite(delay)) continue;
+    for (const rOut in outputs) {
+      if ((rawFlowRates[rOut] ?? 0) <= EPSILON && delay < (ticks[rOut] ?? Infinity)) {
+        ticks[rOut] = delay;
+        yields[rOut] = outputs[rOut];
+      }
+    }
+  }
+  return info;
 }
 
 function getResourceGateWakeTicks(state, caps, rates, effRates = null) {
@@ -723,112 +736,6 @@ function advanceResourcesLinear(state, ticks, derived = null) {
   state.tick += ticks;
 }
 
-function computeMacroStartupInfo(
-  state,
-  autoplay,
-  derived,
-  caps,
-  rawFlowRates,
-  effRates,
-  baseReserves,
-  actionOrder,
-) {
-  const startupTicksByResource = {};
-  const firstYieldByResource = {};
-  const startupInfo = { startupTicksByResource, firstYieldByResource };
-  const recipeThresholdsCache = derived?.recipeThresholds ?? null;
-  const tradeThresholdsCache = derived?.tradeThresholds ?? null;
-
-  for (let i = 0; i < actionOrder.length; i += 1) {
-    const key = actionOrder[i];
-    if (key.startsWith('E:')) {
-      const expId = key.slice(2);
-      if (autoplay?.expeditions?.[expId] !== true || !isExpeditionUnlocked(state, expId)) continue;
-      if (!hasExpeditionOutputRoom(state, expId, { caps })) continue;
-      const def = EXPEDITIONS[expId];
-      const costMap =
-        def.reserveSafe === true
-          ? getAutoplayExpeditionThresholdCost(state, expId, caps, baseReserves, derived)
-          : def.cost;
-      const delay = getTicksUntilCostUnderRateMap(
-        state,
-        costMap,
-        caps,
-        rawFlowRates,
-        effRates,
-        startupInfo,
-      );
-      if (Number.isFinite(delay)) {
-        const yields = getExpeditionYields(state, expId);
-        for (const rOut in yields) {
-          const prev = startupTicksByResource[rOut] ?? Infinity;
-          if (delay < prev) {
-            startupTicksByResource[rOut] = delay;
-            firstYieldByResource[rOut] = yields[rOut];
-          }
-        }
-      }
-    } else if (key.startsWith('T:')) {
-      const polityId = key.slice(2);
-      if (autoplay?.trades?.[polityId] !== true || !isPolityDiscovered(state, polityId)) continue;
-      const yields = derived?.polityTradeYields?.[polityId] ?? getPolityTradeYields(state, polityId);
-      if (!hasTradeOutputRoom(state, polityId, { caps, polityTradeYields: { [polityId]: yields } })) {
-        continue;
-      }
-      const thresholdCost =
-        tradeThresholdsCache?.[polityId] ??
-        getAutoplayTradeThresholdCost(state, polityId, caps, baseReserves, derived);
-      const delay = getTicksUntilCostUnderRateMap(
-        state,
-        thresholdCost,
-        caps,
-        rawFlowRates,
-        effRates,
-        startupInfo,
-      );
-      if (Number.isFinite(delay)) {
-        for (const rOut in yields) {
-          const prev = startupTicksByResource[rOut] ?? Infinity;
-          if (delay < prev) {
-            startupTicksByResource[rOut] = delay;
-            firstYieldByResource[rOut] = yields[rOut];
-          }
-        }
-      }
-    } else {
-      const recipeId = key.slice(2);
-      if (autoplay?.recipes?.[recipeId] !== true || !isRecipeUnlocked(state, recipeId)) continue;
-      const thresholdCost =
-        recipeThresholdsCache?.[recipeId] ??
-        getAutoplayRecipeThresholdCost(state, recipeId, caps, baseReserves, derived);
-      const delay = getTicksUntilCostUnderRateMap(
-        state,
-        thresholdCost,
-        caps,
-        rawFlowRates,
-        effRates,
-        startupInfo,
-      );
-      if (Number.isFinite(delay)) {
-        const outputs =
-          derived?.recipeOutputs?.[recipeId] ??
-          getRecipeOutputs(state, recipeId, {
-            craftMultiplier: derived?.craftMultiplier ?? getCraftMultiplier(state),
-          });
-        for (const rOut in outputs) {
-          const prev = startupTicksByResource[rOut] ?? Infinity;
-          if (delay < prev) {
-            startupTicksByResource[rOut] = delay;
-            firstYieldByResource[rOut] = outputs[rOut];
-          }
-        }
-      }
-    }
-  }
-
-  return startupInfo;
-}
-
 /**
  * Compute smooth steady-state production/flow rates for macro-stepping,
  * replacing oscillating luxury zero-crossings with continuous duty-cycle averaging.
@@ -855,20 +762,7 @@ function computeMacroFlowContext(
     cachedEntry.seasonKey === seasonKey &&
     cachedEntry.luxuryMask === curLuxuryMask
   ) {
-    const bundle = cachedEntry.bundle;
-    return {
-      ...bundle,
-      startupInfo: computeMacroStartupInfo(
-        state,
-        autoplay,
-        derived,
-        bundle.caps,
-        bundle.rawFlowRates,
-        bundle.effRates,
-        bundle.baseReserves,
-        bundle.actionOrder,
-      ),
-    };
+    return cachedEntry.bundle;
   }
 
   const caps = derived?.caps ?? getResourceCaps(state);
@@ -1118,6 +1012,15 @@ function computeMacroFlowContext(
   const actionOrder = getOrderedRepeatableKeys(state, baseReserves);
 
   const craftMultiplier = derived?.craftMultiplier ?? getCraftMultiplier(state);
+  const burstProducers = [];
+  const recordBurstProducer = (outputs, getCostMap) => {
+    for (const rOut in outputs) {
+      if ((rawFlowRates[rOut] ?? 0) <= EPSILON) {
+        burstProducers.push({ costMap: getCostMap(), outputs });
+        return;
+      }
+    }
+  };
   const propagateRecipeFlow = (recipeId) => {
     if (autoplay?.recipes?.[recipeId] !== true || !isRecipeUnlocked(state, recipeId)) return;
     const inputs = derived?.recipeInputs?.[recipeId] ?? getRecipeInputs(state, recipeId);
@@ -1165,6 +1068,12 @@ function computeMacroFlowContext(
       for (const rOut in outputs) {
         effRates[rOut] = (effRates[rOut] ?? 0) + outputs[rOut] * craftsPerSec;
       }
+      recordBurstProducer(
+        outputs,
+        () =>
+          derived?.recipeThresholds?.[recipeId] ??
+          getAutoplayRecipeThresholdCost(state, recipeId, caps, baseReserves, derived),
+      );
     }
   };
 
@@ -1196,6 +1105,7 @@ function computeMacroFlowContext(
       for (const rOut in yields) {
         effRates[rOut] = (effRates[rOut] ?? 0) + yields[rOut] * launchesPerSec;
       }
+      recordBurstProducer(yields, () => def.cost);
     }
   }
 
@@ -1249,6 +1159,12 @@ function computeMacroFlowContext(
         for (const rOut in yields) {
           effRates[rOut] = (effRates[rOut] ?? 0) + yields[rOut] * tradesPerSec;
         }
+        recordBurstProducer(
+          yields,
+          () =>
+            derived?.tradeThresholds?.[polityId] ??
+            getAutoplayTradeThresholdCost(state, polityId, caps, baseReserves, derived),
+        );
       }
     } else {
       propagateRecipeFlow(key.slice(2));
@@ -1283,6 +1199,9 @@ function computeMacroFlowContext(
       for (const rOut in yields) {
         effRates[rOut] = (effRates[rOut] ?? 0) + yields[rOut] * launchesPerSec;
       }
+      recordBurstProducer(yields, () =>
+        getAutoplayExpeditionThresholdCost(state, expId, caps, baseReserves, derived),
+      );
     }
   }
 
@@ -1296,6 +1215,7 @@ function computeMacroFlowContext(
     baseReserves,
     unlockReserves,
     actionOrder,
+    burstProducers,
     useMeanSeason,
     festivalActive: curFestActive,
   };
@@ -1312,29 +1232,22 @@ function computeMacroFlowContext(
     };
   }
 
-  return {
-    ...bundle,
-    startupInfo: computeMacroStartupInfo(
-      state,
-      autoplay,
-      derived,
-      caps,
-      rawFlowRates,
-      effRates,
-      baseReserves,
-      actionOrder,
-    ),
-  };
+  return bundle;
 }
 
 function getMacroStepLimitTicks(state, autoplay, derived, macroFlow, maxTicks) {
-  const { caps, rawFlowRates, effRates, startupInfo } = macroFlow;
+  const { caps, rawFlowRates, effRates } = macroFlow;
+  const firstBurstInfo = computeFirstBurstInfo(state, macroFlow);
   let limit = maxTicks;
   const capTicks = (t) => {
     if (t > 0 && t < limit) {
       limit = t;
     }
   };
+  const checkCost = (cost) =>
+    capTicks(
+      getTicksUntilCostUnderRateMap(state, cost, caps, rawFlowRates, effRates, firstBurstInfo),
+    );
 
   // Festival expiry (if Festival won't be kept continuously active by macro step)
   if (isFestivalActive(state) && !macroFlow.festivalActive) {
@@ -1347,16 +1260,7 @@ function getMacroStepLimitTicks(state, autoplay, derived, macroFlow, maxTicks) {
     const festThresh =
       derived?.festivalThreshold ??
       getAutoplayFestivalThresholdCost(state, caps, macroFlow.unlockReserves, derived);
-    capTicks(
-      getTicksUntilCostUnderRateMap(
-        state,
-        festThresh,
-        caps,
-        rawFlowRates,
-        effRates,
-        startupInfo,
-      ),
-    );
+    checkCost(festThresh);
   }
 
   // Compendium / cap-bonus growth step so cap-locked techs/upgrades unlock cleanly
@@ -1381,102 +1285,27 @@ function getMacroStepLimitTicks(state, autoplay, derived, macroFlow, maxTicks) {
       }
     }
   }
-  if (growingCapBonuses.length > 0) {
-    // Check pending techs / upgrades / doctrines / buildings blocked only by science cap
-    const checkCapBlockedCost = (cost) => {
-      for (const resId in cost) {
-        if (!CAP_BONUS_TARGET_RESOURCE_SET.has(resId)) continue;
-        const required = cost[resId];
-        const curCap = caps[resId] ?? Infinity;
-        if (Number.isFinite(curCap) && required > curCap + EPSILON) {
-          for (let i = 0; i < growingCapBonuses.length; i += 1) {
-            const g = growingCapBonuses[i];
-            if (g.targetResource !== resId) continue;
-            const neededBonus = required - g.baseCapWithoutBonus;
-            if (neededBonus <= g.maxBonus + EPSILON) {
-              const neededUnits = Math.ceil(neededBonus / g.perUnit);
-              if (neededUnits > g.curUnits) {
-                capTicks(Math.ceil((neededUnits - g.curUnits) / (g.rate / TICKS_PER_SECOND)));
-              }
+  const hasCapGrowth = growingCapBonuses.length > 0;
+  const checkCapBlockedCost = (cost) => {
+    for (const resId in cost) {
+      if (!CAP_BONUS_TARGET_RESOURCE_SET.has(resId)) continue;
+      const required = cost[resId];
+      const curCap = caps[resId] ?? Infinity;
+      if (Number.isFinite(curCap) && required > curCap + EPSILON) {
+        for (let i = 0; i < growingCapBonuses.length; i += 1) {
+          const g = growingCapBonuses[i];
+          if (g.targetResource !== resId) continue;
+          const neededBonus = required - g.baseCapWithoutBonus;
+          if (neededBonus <= g.maxBonus + EPSILON) {
+            const neededUnits = Math.ceil(neededBonus / g.perUnit);
+            if (neededUnits > g.curUnits) {
+              capTicks(Math.ceil((neededUnits - g.curUnits) / (g.rate / TICKS_PER_SECOND)));
             }
           }
         }
       }
-    };
-    const prefilteredTechs = derived?.pendingAutoTechs != null;
-    const prefilteredUpgrades = derived?.pendingAutoUpgrades != null;
-    const prefilteredPolities = derived?.pendingAutoPolities != null;
-    const prefilteredBuildings = derived?.enabledAutoBuildings != null;
-    const prefilteredEmbassies = derived?.enabledAutoEmbassies != null;
-
-    if (autoplay?.technologies) {
-      const list = derived?.pendingAutoTechs ?? TECH_IDS;
-      for (let i = 0; i < list.length; i += 1) {
-        const id = list[i];
-        if (
-          prefilteredTechs
-            ? !RESOURCE_GATED_TECH_SET.has(id) || isTechUnlocked(state, id)
-            : autoplay.technologies[id] === true && !isTechResearched(state, id) && isTechUnlocked(state, id)
-        ) {
-          checkCapBlockedCost(getTechCost(state, id));
-        }
-      }
     }
-    if (autoplay?.upgrades) {
-      const list = derived?.pendingAutoUpgrades ?? UPGRADE_IDS;
-      for (let i = 0; i < list.length; i += 1) {
-        const id = list[i];
-        if (
-          prefilteredUpgrades
-            ? !RESOURCE_GATED_UPGRADE_SET.has(id) || isUpgradeUnlocked(state, id)
-            : autoplay.upgrades[id] === true && !isUpgradePurchased(state, id) && isUpgradeUnlocked(state, id)
-        ) {
-          checkCapBlockedCost(UPGRADES[id].cost);
-        }
-      }
-    }
-    if (autoplay?.diplomacy) {
-      const list = derived?.pendingAutoPolities ?? POLITY_IDS;
-      for (let i = 0; i < list.length; i += 1) {
-        const id = list[i];
-        if (
-          prefilteredPolities
-            ? !RESOURCE_GATED_POLITY_SET.has(id) || isPolityUnlocked(state, id)
-            : autoplay.diplomacy[id] === true && !isPolityDiscovered(state, id) && isPolityUnlocked(state, id)
-        ) {
-          checkCapBlockedCost(POLITIES[id].discoveryCost);
-        }
-      }
-    }
-    if (autoplay?.buildings) {
-      const list = derived?.enabledAutoBuildings ?? BUILDING_IDS;
-      for (let i = 0; i < list.length; i += 1) {
-        const id = list[i];
-        if (
-          prefilteredBuildings
-            ? !RESOURCE_GATED_BUILDING_SET.has(id) || isBuildingUnlocked(state, id)
-            : autoplay.buildings[id] === true && !isBuildingAtCapacity(state, id) && isBuildingUnlocked(state, id)
-        ) {
-          checkCapBlockedCost(
-            derived?.buildingCosts?.[id] ?? getBuildingCost(id, state.buildings?.[id] ?? 0, state),
-          );
-        }
-      }
-    }
-    if (autoplay?.embassies) {
-      const list = derived?.enabledAutoEmbassies ?? POLITY_IDS;
-      for (let i = 0; i < list.length; i += 1) {
-        const id = list[i];
-        if (
-          prefilteredEmbassies ||
-          (autoplay.embassies[id] === true && isPolityDiscovered(state, id))
-        ) {
-          const embassies = Math.max(0, state.diplomacy?.polities?.[id]?.embassies ?? 0);
-          checkCapBlockedCost(derived?.embassyCosts?.[id] ?? getEmbassyCost(id, embassies));
-        }
-      }
-    }
-  }
+  };
 
   // Devotion tier & doctrine minDevotion milestones
   if (
@@ -1524,16 +1353,9 @@ function getMacroStepLimitTicks(state, autoplay, derived, macroFlow, maxTicks) {
           ? !RESOURCE_GATED_TECH_SET.has(id) || isTechUnlocked(state, id)
           : autoplay.technologies[id] === true && !isTechResearched(state, id) && isTechUnlocked(state, id)
       ) {
-        capTicks(
-          getTicksUntilCostUnderRateMap(
-            state,
-            getTechCost(state, id),
-            caps,
-            rawFlowRates,
-            effRates,
-            startupInfo,
-          ),
-        );
+        const cost = getTechCost(state, id);
+        if (hasCapGrowth) checkCapBlockedCost(cost);
+        checkCost(cost);
       }
     }
   }
@@ -1546,16 +1368,9 @@ function getMacroStepLimitTicks(state, autoplay, derived, macroFlow, maxTicks) {
           ? !RESOURCE_GATED_UPGRADE_SET.has(id) || isUpgradeUnlocked(state, id)
           : autoplay.upgrades[id] === true && !isUpgradePurchased(state, id) && isUpgradeUnlocked(state, id)
       ) {
-        capTicks(
-          getTicksUntilCostUnderRateMap(
-            state,
-            UPGRADES[id].cost,
-            caps,
-            rawFlowRates,
-            effRates,
-            startupInfo,
-          ),
-        );
+        const cost = UPGRADES[id].cost;
+        if (hasCapGrowth) checkCapBlockedCost(cost);
+        checkCost(cost);
       }
     }
   }
@@ -1568,16 +1383,7 @@ function getMacroStepLimitTicks(state, autoplay, derived, macroFlow, maxTicks) {
           ? isDoctrineUnlocked(state, id)
           : autoplay.doctrines[id] === true && !isDoctrineAdopted(state, id) && isDoctrineUnlocked(state, id)
       ) {
-        capTicks(
-          getTicksUntilCostUnderRateMap(
-            state,
-            DOCTRINES[id].cost,
-            caps,
-            rawFlowRates,
-            effRates,
-            startupInfo,
-          ),
-        );
+        checkCost(DOCTRINES[id].cost);
       }
     }
   }
@@ -1590,16 +1396,9 @@ function getMacroStepLimitTicks(state, autoplay, derived, macroFlow, maxTicks) {
           ? !RESOURCE_GATED_POLITY_SET.has(id) || isPolityUnlocked(state, id)
           : autoplay.diplomacy[id] === true && !isPolityDiscovered(state, id) && isPolityUnlocked(state, id)
       ) {
-        capTicks(
-          getTicksUntilCostUnderRateMap(
-            state,
-            POLITIES[id].discoveryCost,
-            caps,
-            rawFlowRates,
-            effRates,
-            startupInfo,
-          ),
-        );
+        const cost = POLITIES[id].discoveryCost;
+        if (hasCapGrowth) checkCapBlockedCost(cost);
+        checkCost(cost);
       }
     }
   }
@@ -1614,24 +1413,16 @@ function getMacroStepLimitTicks(state, autoplay, derived, macroFlow, maxTicks) {
       ) {
         continue;
       }
+      const cost =
+        derived?.buildingCosts?.[id] ?? getBuildingCost(id, state.buildings?.[id] ?? 0, state);
+      if (hasCapGrowth) checkCapBlockedCost(cost);
       if (
         wouldBuildingMakeRateNegative(state, id, autoplay, derived) ||
         wouldBuildingCauseBrownout(state, id, autoplay, derived)
       ) {
         continue;
       }
-      const cost =
-        derived?.buildingCosts?.[id] ?? getBuildingCost(id, state.buildings?.[id] ?? 0, state);
-      capTicks(
-        getTicksUntilCostUnderRateMap(
-          state,
-          cost,
-          caps,
-          rawFlowRates,
-          effRates,
-          startupInfo,
-        ),
-      );
+      checkCost(cost);
     }
   }
   if (autoplay?.embassies) {
@@ -1646,16 +1437,8 @@ function getMacroStepLimitTicks(state, autoplay, derived, macroFlow, maxTicks) {
       }
       const embassies = Math.max(0, state.diplomacy?.polities?.[id]?.embassies ?? 0);
       const cost = derived?.embassyCosts?.[id] ?? getEmbassyCost(id, embassies);
-      capTicks(
-        getTicksUntilCostUnderRateMap(
-          state,
-          cost,
-          caps,
-          rawFlowRates,
-          effRates,
-          startupInfo,
-        ),
-      );
+      if (hasCapGrowth) checkCapBlockedCost(cost);
+      checkCost(cost);
     }
   }
 
@@ -2302,4 +2085,134 @@ export function fastForward(state, totalTicks, autoplay = null) {
     ticksSimulated: totalTicks - remainingTicks,
     summary,
   };
+}
+
+function advanceResourcesLinearExact(state, ticks, derived) {
+  const caps = derived.caps;
+  const rates = derived.rates;
+  for (const resourceId in rates) {
+    const perSecond = rates[resourceId];
+    if (perSecond === 0) continue;
+    let val = state.resources[resourceId] ?? 0;
+    const cap = caps[resourceId] ?? Infinity;
+    const perTick = perSecond / TICKS_PER_SECOND;
+    if (
+      roundResource(perTick) === perTick &&
+      roundResource(val) === val &&
+      Math.abs(val) < LARGE_RESOURCE_THRESHOLD &&
+      Math.abs(val + perTick * ticks) < LARGE_RESOURCE_THRESHOLD
+    ) {
+      val = roundResource(clamp(val + perTick * ticks, 0, cap));
+    } else {
+      for (let i = 0; i < ticks; i += 1) {
+        val = roundResource(clamp(val + perTick, 0, cap));
+      }
+    }
+    state.resources[resourceId] = val;
+  }
+  state.tick += ticks;
+}
+
+/**
+ * Advance `state` by `count` fixed ticks (`actions` applied on tick 0),
+ * reusing derived tables across non-structural ticks and skipping purely linear idle spans
+ * while staying bit-for-bit identical to calling `tick()` `count` times.
+ */
+export function stepTicks(state, count, actions = [], autoplay = null, { includeTick = false } = {}) {
+  if (!Number.isInteger(count) || count <= 0) {
+    return { state, events: [] };
+  }
+  if (count === 1) {
+    const result = runTick(state, actions, autoplay, null);
+    if (!includeTick || result.events.length === 0) {
+      return result;
+    }
+    return {
+      state: result.state,
+      events: result.events.map((ev) => ({ ...ev, tick: result.state.tick })),
+    };
+  }
+
+  let cur = cloneState(state);
+  const allEvents = [];
+  const stepCache = createStepCache(autoplay);
+  let remaining = count;
+  let isFirstTick = true;
+  let idleStreak = 0;
+
+  while (remaining > 0) {
+    if (!isFirstTick && idleStreak >= 1 && remaining >= 2) {
+      const stepDerived = stepCache.prepare(cur);
+      if (!hasImmediateAutoplayAction(cur, autoplay, stepDerived)) {
+        const { ticks: nextEventTicks } = getTicksUntilNextEvent(cur, autoplay, stepDerived);
+        const skip = Math.min(remaining, nextEventTicks);
+        if (skip >= 2) {
+          advanceResourcesLinearExact(cur, skip, stepDerived);
+          stepCache.markJobsBalanced();
+          stepCache.markActiveBuildingsBalanced();
+          remaining -= skip;
+          idleStreak = 0;
+          continue;
+        }
+      }
+    }
+
+    const stepActions = isFirstTick ? actions : [];
+    isFirstTick = false;
+    if (stepActions.length > 0) {
+      stepCache.markStructural();
+    }
+
+    const stepDerived = stepCache.prepare(cur);
+    const result = runTick(cur, stepActions, autoplay, stepDerived, { mutate: true });
+    cur = result.state;
+    stepCache.markJobsBalanced();
+    stepCache.markActiveBuildingsBalanced();
+
+    let anyStructural = stepActions.length > 0;
+    let capBonusCrafted = false;
+    for (let i = 0; i < result.events.length; i += 1) {
+      const ev = result.events[i];
+      if (
+        ev.type === 'BUILDING_PURCHASED' ||
+        ev.type === 'BUILDING_TOGGLED' ||
+        ev.type === 'TECH_RESEARCHED' ||
+        ev.type === 'UPGRADE_PURCHASED' ||
+        ev.type === 'JOB_ASSIGNED' ||
+        ev.type === 'DOCTRINE_ADOPTED' ||
+        ev.type === 'FESTIVAL_STARTED' ||
+        ev.type === 'POLITY_DISCOVERED' ||
+        ev.type === 'EMBASSY_BUILT' ||
+        (ev.type === 'FAITH_CONSECRATED' && (ev.tierUp || ev.unlockedDoctrine))
+      ) {
+        anyStructural = true;
+      } else if (
+        ev.type === 'RECIPE_CRAFTED' &&
+        CAP_BONUS_RECIPE_IDS.has(ev.recipeId) &&
+        !stepDerived.capBonusMaxed
+      ) {
+        capBonusCrafted = true;
+      }
+      if (includeTick) {
+        allEvents.push({ ...ev, tick: cur.tick });
+      } else {
+        allEvents.push(ev);
+      }
+    }
+
+    if (anyStructural) {
+      stepCache.markStructural();
+      idleStreak = 0;
+    } else if (capBonusCrafted) {
+      stepCache.refreshCaps(cur);
+      idleStreak = 0;
+    } else if (stepActions.length === 0 && result.events.length === 0) {
+      idleStreak += 1;
+    } else {
+      idleStreak = 0;
+    }
+    remaining -= 1;
+  }
+
+  return { state: cur, events: allEvents };
 }

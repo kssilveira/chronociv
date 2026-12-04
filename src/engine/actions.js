@@ -95,7 +95,6 @@ import {
   TOGGLEABLE_BUILDING_IDS,
   UPGRADE_IDS,
 } from './registries.js';
-import { createStepCache } from './step-cache.js';
 
 function tryBuyBuilding(next, buildingId, source, events) {
   const building = BUILDINGS[buildingId];
@@ -297,7 +296,8 @@ function tryLaunchExpedition(
   }
   if (actualCount <= 0) return false;
 
-  const unitYields = getExpeditionYields(next, expedition.id);
+  const unitYields =
+    derived?.expeditionYields?.[expedition.id] ?? getExpeditionYields(next, expedition.id);
   const totalCost = actualCount === 1 ? expedition.cost : {};
   const totalYields = actualCount === 1 ? unitYields : {};
 
@@ -718,7 +718,7 @@ export function runTick(
     for (let i = 0; i < buildingList.length; i += 1) {
       const buildingId = buildingList[i];
       if (autoplay.buildings[buildingId] !== true) continue;
-      if (isBuildingAtCapacity(next, buildingId)) continue;
+      if (!usePrefiltered && isBuildingAtCapacity(next, buildingId)) continue;
       if (
         (!usePrefiltered || RESOURCE_GATED_BUILDING_SET.has(buildingId)) &&
         !isBuildingUnlocked(next, buildingId)
@@ -779,7 +779,12 @@ export function runTick(
     const embassyList = usePrefiltered ? initialDerived.enabledAutoEmbassies : POLITY_IDS;
     for (let i = 0; i < embassyList.length; i += 1) {
       const polityId = embassyList[i];
-      if (autoplay.embassies[polityId] !== true || !isPolityDiscovered(next, polityId)) continue;
+      if (
+        autoplay.embassies[polityId] !== true ||
+        (!usePrefiltered && !isPolityDiscovered(next, polityId))
+      ) {
+        continue;
+      }
       const embassies = Math.max(0, next.diplomacy?.polities?.[polityId]?.embassies ?? 0);
       const embassyCostEntries =
         !structureChanged && initialDerived?.embassyCostEntries
@@ -903,14 +908,14 @@ export function runTick(
 
   if (tradeList.length > 0 || recipeList.length > 0 || hasReserveSafeAutoExpedition) {
     const flowCaps = getCurrentCaps();
-    const baseReserves =
-      !structureChanged && initialDerived?.reserves
-        ? initialDerived.reserves
-        : getAutoplayRecipeInputReserves(next, flowCaps);
     const unlockReserves =
       !structureChanged && initialDerived?.unlockReserves
         ? initialDerived.unlockReserves
         : getAutoplayUnlockReserves(next, flowCaps);
+    const baseReserves =
+      !structureChanged && initialDerived?.reserves
+        ? initialDerived.reserves
+        : getAutoplayRecipeInputReserves(next, flowCaps, { unlockReserves });
     const festivalThreshold =
       !structureChanged && initialDerived?.festivalThreshold
         ? initialDerived.festivalThreshold
@@ -1009,6 +1014,9 @@ export function runTick(
   if (expList.length > 0) {
     const usePrefiltered = !structureChanged && initialDerived?.enabledAutoExpeditions != null;
     const expCaps = getCurrentCaps();
+    const reuseExpYields = !structureChanged ? initialDerived?.expeditionYields : null;
+    const reuseExpThresholds =
+      !structureChanged && !capsDirty ? initialDerived?.expeditionThresholds : null;
     const expDerived = hasReserveSafeAutoExpedition
       ? {
           caps: expCaps,
@@ -1016,9 +1024,11 @@ export function runTick(
           baseReserves: flowBaseReserves,
           unlockReserves: flowUnlockReserves,
           festivalThreshold: flowFestivalThreshold,
+          expeditionThresholds: reuseExpThresholds,
           autoplay,
         }
       : { caps: expCaps };
+    const launchDerived = { caps: expCaps, expeditionYields: reuseExpYields };
     for (let i = 0; i < expList.length; i += 1) {
       const expeditionId = expList[i];
       if (
@@ -1032,7 +1042,7 @@ export function runTick(
       const launchCount = getAutoplayExpeditionLaunchCount(next, expeditionId, expDerived);
       if (
         launchCount > 0 &&
-        tryLaunchExpedition(next, expeditionId, 'autoplay', events, { caps: expCaps }, launchCount)
+        tryLaunchExpedition(next, expeditionId, 'autoplay', events, launchDerived, launchCount)
       ) {
         resourcesChanged = true;
       }
@@ -1160,81 +1170,4 @@ export function runTick(
  */
 export function tick(state, actions = [], autoplay = null) {
   return runTick(state, actions, autoplay, null);
-}
-
-/**
- * Advance `state` by `count` fixed ticks (`actions` applied on tick 0),
- * reusing derived tables across non-structural ticks for high-speed execution
- * while staying bit-for-bit identical to calling `tick()` `count` times.
- */
-export function stepTicks(state, count, actions = [], autoplay = null, { includeTick = false } = {}) {
-  if (!Number.isInteger(count) || count <= 0) {
-    return { state, events: [] };
-  }
-  if (count === 1) {
-    const result = runTick(state, actions, autoplay, null);
-    if (!includeTick || result.events.length === 0) {
-      return result;
-    }
-    return {
-      state: result.state,
-      events: result.events.map((ev) => ({ ...ev, tick: result.state.tick })),
-    };
-  }
-
-  let cur = cloneState(state);
-  const allEvents = [];
-  const stepCache = createStepCache(autoplay);
-
-  for (let step = 0; step < count; step += 1) {
-    const stepActions = step === 0 ? actions : [];
-    if (stepActions.length > 0) {
-      stepCache.markStructural();
-    }
-
-    const stepDerived = stepCache.prepare(cur);
-    const result = runTick(cur, stepActions, autoplay, stepDerived, { mutate: true });
-    cur = result.state;
-    stepCache.markJobsBalanced();
-    stepCache.markActiveBuildingsBalanced();
-
-    let anyStructural = stepActions.length > 0;
-    let capBonusCrafted = false;
-    for (let i = 0; i < result.events.length; i += 1) {
-      const ev = result.events[i];
-      if (
-        ev.type === 'BUILDING_PURCHASED' ||
-        ev.type === 'BUILDING_TOGGLED' ||
-        ev.type === 'TECH_RESEARCHED' ||
-        ev.type === 'UPGRADE_PURCHASED' ||
-        ev.type === 'JOB_ASSIGNED' ||
-        ev.type === 'DOCTRINE_ADOPTED' ||
-        ev.type === 'FESTIVAL_STARTED' ||
-        ev.type === 'POLITY_DISCOVERED' ||
-        ev.type === 'EMBASSY_BUILT' ||
-        (ev.type === 'FAITH_CONSECRATED' && (ev.tierUp || ev.unlockedDoctrine))
-      ) {
-        anyStructural = true;
-      } else if (
-        ev.type === 'RECIPE_CRAFTED' &&
-        CAP_BONUS_RECIPE_IDS.has(ev.recipeId) &&
-        !stepDerived.capBonusMaxed
-      ) {
-        capBonusCrafted = true;
-      }
-      if (includeTick) {
-        allEvents.push({ ...ev, tick: cur.tick });
-      } else {
-        allEvents.push(ev);
-      }
-    }
-
-    if (anyStructural) {
-      stepCache.markStructural();
-    } else if (capBonusCrafted) {
-      stepCache.refreshCaps(cur);
-    }
-  }
-
-  return { state: cur, events: allEvents };
 }
