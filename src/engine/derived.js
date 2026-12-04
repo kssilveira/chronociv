@@ -53,6 +53,15 @@ import {
   BUILDING_TRADE_YIELD_UPGRADES,
   CAP_BONUS_RESOURCE_ID_SET,
   CAP_BONUS_RESOURCES,
+  COMPILED_BUILDING_REQUIRES,
+  COMPILED_DOCTRINE_REQUIRES,
+  COMPILED_EXPEDITION_REQUIRES,
+  COMPILED_JOB_REQUIRES,
+  COMPILED_POLITY_REQUIRES,
+  COMPILED_RECIPE_REQUIRES,
+  COMPILED_SPACE_MISSION_REQUIRES,
+  COMPILED_TECH_REQUIRES,
+  COMPILED_UPGRADE_REQUIRES,
   CRAFT_BONUS_BUILDINGS,
   CRAFT_BONUS_JOBS,
   DEVOTION_CONVERSION_UPGRADES,
@@ -61,7 +70,7 @@ import {
   DOCTRINE_IDS,
   DOCTRINE_JOB_MULT,
   DOCTRINE_MORALE_BONUS,
-  DOCTRINE_PROD_MULT,
+  DOCTRINE_PROD_MULT_INDEXED,
   DOCTRINE_STORAGE_BONUS_BY_BUILDING,
   ENERGY_BUILDINGS,
   EXPEDITION_YIELD_ENTRIES,
@@ -70,7 +79,7 @@ import {
   GLOBAL_PROD_BUILDINGS,
   GLOBAL_STORAGE_BUILDINGS,
   HOUSING_BUILDINGS,
-  JOB_ENTRIES,
+  JOB_ENTRIES_INDEXED,
   JOB_IDS,
   JOB_MULT_UPGRADES,
   LAUNCH_DISCOUNT_BUILDINGS,
@@ -78,7 +87,7 @@ import {
   LUXURY_UPKEEP_BUILDINGS,
   MORALE_BONUS_BUILDINGS,
   MORALE_PENALTY_BUILDINGS,
-  MULTIPLIER_BUILDINGS,
+  MULTIPLIER_BUILDINGS_INDEXED,
   POLITY_EMBASSY_BASE_COST_ENTRIES,
   POLITY_IDS,
   POLITY_TRADE_COST_ENTRIES,
@@ -86,23 +95,36 @@ import {
   RECIPE_INPUT_ENTRIES,
   RECIPE_INPUT_UPGRADES,
   RECIPE_OUTPUT_ENTRIES,
+  RESOURCE_BASE_CAPS,
+  RESOURCE_COUNT,
   RESOURCE_ENTRIES,
   RESOURCE_IDS,
+  RESOURCE_INDEX,
   SEASONAL_MITIGATION_UPGRADES,
   SHIP_HARBOR_STORAGE_UPGRADES,
   SPACE_MISSION_IDS,
-  STATIC_PROD_BUILDINGS,
-  STORAGE_BUILDINGS,
+  STATIC_PROD_BUILDINGS_INDEXED,
   STORAGE_BUILDINGS_BY_RESOURCE,
+  STORAGE_BUILDINGS_INDEXED,
   STORAGE_BONUS_UPGRADES_BY_BUILDING,
   TECH_DISCOUNT_POLITIES,
-  TECH_PROD_MULT,
+  TECH_PROD_MULT_INDEXED,
   TOGGLEABLE_BUILDING_IDS,
   TOGGLEABLE_CONSUMERS_BY_RESOURCE,
   TRADE_YIELD_TECHS,
+  compileRequires,
 } from './registries.js';
 
 const EMPTY_OBJECT = Object.freeze({});
+const COMPILED_ERA_REQUIRES = ERAS.map((era) => compileRequires(era.requires));
+const CAP_BONUS_RESOURCES_INDEXED = CAP_BONUS_RESOURCES.map((entry) => ({
+  ...entry,
+  targetIdx: RESOURCE_INDEX[entry.targetResource],
+}));
+const _capsBuf = new Float64Array(RESOURCE_COUNT);
+const _multBuf = new Float64Array(RESOURCE_COUNT);
+const _bProdBuf = new Float64Array(RESOURCE_COUNT);
+const _jProdBuf = new Float64Array(RESOURCE_COUNT);
 
 /**
  * Create a fresh, JSON-serializable initial GameState.
@@ -327,13 +349,87 @@ export function isRequirementMet(state, requires) {
   return true;
 }
 
+function isCompiledRequirementMet(state, compiled) {
+  if (!compiled) {
+    return true;
+  }
+
+  if (compiled.buildings) {
+    const bState = state.buildings;
+    for (let i = 0; i < compiled.buildings.length; i += 1) {
+      const entry = compiled.buildings[i];
+      if ((bState?.[entry[0]] ?? 0) < entry[1]) {
+        return false;
+      }
+    }
+  }
+
+  if (compiled.technologies) {
+    const tState = state.technologies;
+    for (let i = 0; i < compiled.technologies.length; i += 1) {
+      if (tState?.[compiled.technologies[i]] !== true) {
+        return false;
+      }
+    }
+  }
+
+  if (compiled.upgrades) {
+    const uState = state.upgrades;
+    for (let i = 0; i < compiled.upgrades.length; i += 1) {
+      if (uState?.[compiled.upgrades[i]] !== true) {
+        return false;
+      }
+    }
+  }
+
+  if (compiled.missions) {
+    const mState = state.space?.missions;
+    for (let i = 0; i < compiled.missions.length; i += 1) {
+      if (mState?.[compiled.missions[i]] !== true) {
+        return false;
+      }
+    }
+  }
+
+  if (compiled.resources) {
+    const rState = state.resources;
+    for (let i = 0; i < compiled.resources.length; i += 1) {
+      const entry = compiled.resources[i];
+      if ((rState?.[entry[0]] ?? 0) + EPSILON < entry[1]) {
+        return false;
+      }
+    }
+  }
+
+  if (compiled.minDevotion !== null) {
+    if ((state.faith?.devotion ?? 0) + EPSILON < compiled.minDevotion) {
+      return false;
+    }
+  }
+
+  if (compiled.any) {
+    let matched = false;
+    for (let i = 0; i < compiled.any.length; i += 1) {
+      if (isCompiledRequirementMet(state, compiled.any[i])) {
+        matched = true;
+        break;
+      }
+    }
+    if (!matched) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
 /**
  * Derive the highest unlocked settlement Era definition from `state`.
  */
 export function getSettlementEra(state) {
   let current = ERAS[0];
   for (let i = 1; i < ERAS.length; i += 1) {
-    if (isRequirementMet(state, ERAS[i].requires)) {
+    if (isCompiledRequirementMet(state, COMPILED_ERA_REQUIRES[i])) {
       current = ERAS[i];
     }
   }
@@ -552,7 +648,7 @@ export function isDoctrineAdopted(state, doctrineId) {
 export function isDoctrineUnlocked(state, doctrineId) {
   const doctrine = DOCTRINES[doctrineId];
   if (!doctrine) return false;
-  return isRequirementMet(state, doctrine.requires);
+  return isCompiledRequirementMet(state, COMPILED_DOCTRINE_REQUIRES[doctrineId]);
 }
 
 /**
@@ -617,7 +713,7 @@ export function isSpaceMissionCompleted(state, missionId) {
 export function isSpaceMissionUnlocked(state, missionId) {
   const mission = SPACE_MISSIONS[missionId];
   if (!mission) return false;
-  return isRequirementMet(state, mission.requires);
+  return isCompiledRequirementMet(state, COMPILED_SPACE_MISSION_REQUIRES[missionId]);
 }
 
 /**
@@ -692,7 +788,7 @@ export function getGlobalStorageMultiplier(state) {
 export function isBuildingUnlocked(state, buildingId) {
   const building = BUILDINGS[buildingId];
   if (!building) return false;
-  return isRequirementMet(state, building.requires);
+  return isCompiledRequirementMet(state, COMPILED_BUILDING_REQUIRES[buildingId]);
 }
 
 /**
@@ -701,7 +797,7 @@ export function isBuildingUnlocked(state, buildingId) {
 export function isJobUnlocked(state, jobId) {
   const job = JOBS[jobId];
   if (!job) return false;
-  return isRequirementMet(state, job.requires);
+  return isCompiledRequirementMet(state, COMPILED_JOB_REQUIRES[jobId]);
 }
 
 /**
@@ -719,7 +815,7 @@ export function isTechResearched(state, techId) {
 export function isTechUnlocked(state, techId) {
   const tech = TECHNOLOGIES[techId];
   if (!tech) return false;
-  return isRequirementMet(state, tech.requires);
+  return isCompiledRequirementMet(state, COMPILED_TECH_REQUIRES[techId]);
 }
 
 /**
@@ -782,7 +878,7 @@ export function isUpgradePurchased(state, upgradeId) {
 export function isUpgradeUnlocked(state, upgradeId) {
   const upgrade = UPGRADES[upgradeId];
   if (!upgrade) return false;
-  return isRequirementMet(state, upgrade.requires);
+  return isCompiledRequirementMet(state, COMPILED_UPGRADE_REQUIRES[upgradeId]);
 }
 
 /**
@@ -1304,46 +1400,46 @@ export function getCompendiumScienceCapDetails(state, buildingScienceCap = null)
  * Compute storage caps for all defined resources.
  */
 export function getResourceCaps(state) {
-  const caps = {};
-  for (let i = 0; i < RESOURCE_ENTRIES.length; i += 1) {
-    const [id, def] = RESOURCE_ENTRIES[i];
-    caps[id] = def.baseCap === null || def.baseCap === undefined ? Infinity : def.baseCap;
-  }
+  _capsBuf.set(RESOURCE_BASE_CAPS);
 
-  for (let i = 0; i < STORAGE_BUILDINGS.length; i += 1) {
-    const [buildingId, entries] = STORAGE_BUILDINGS[i];
+  for (let i = 0; i < STORAGE_BUILDINGS_INDEXED.length; i += 1) {
+    const [buildingId, entries] = STORAGE_BUILDINGS_INDEXED[i];
     const count = state.buildings?.[buildingId] ?? 0;
     if (count <= 0) continue;
     const storageMult = getBuildingStorageMultiplier(state, buildingId);
 
     for (let j = 0; j < entries.length; j += 1) {
-      const [resourceId, bonus] = entries[j];
-      if (Number.isFinite(caps[resourceId])) {
-        caps[resourceId] = roundResource(caps[resourceId] + count * bonus * storageMult);
+      const entry = entries[j];
+      const idx = entry[0];
+      if (Number.isFinite(_capsBuf[idx])) {
+        _capsBuf[idx] = roundResource(_capsBuf[idx] + count * entry[1] * storageMult);
       }
     }
   }
 
   const globalStorageMult = getGlobalStorageMultiplier(state);
   if (globalStorageMult !== 1) {
-    for (let i = 0; i < RESOURCE_IDS.length; i += 1) {
-      const id = RESOURCE_IDS[i];
-      if (Number.isFinite(caps[id])) {
-        caps[id] = roundResource(caps[id] * globalStorageMult);
+    for (let i = 0; i < RESOURCE_COUNT; i += 1) {
+      if (Number.isFinite(_capsBuf[i])) {
+        _capsBuf[i] = roundResource(_capsBuf[i] * globalStorageMult);
       }
     }
   }
 
-  for (let i = 0; i < CAP_BONUS_RESOURCES.length; i += 1) {
-    const entry = CAP_BONUS_RESOURCES[i];
-    const baseTargetCap = caps[entry.targetResource];
+  for (let i = 0; i < CAP_BONUS_RESOURCES_INDEXED.length; i += 1) {
+    const entry = CAP_BONUS_RESOURCES_INDEXED[i];
+    const baseTargetCap = _capsBuf[entry.targetIdx];
     if (!Number.isFinite(baseTargetCap)) continue;
     const bonus = getResourceCapBonusDetails(state, entry.id, baseTargetCap).bonus;
     if (bonus > 0) {
-      caps[entry.targetResource] = roundResource(caps[entry.targetResource] + bonus);
+      _capsBuf[entry.targetIdx] = roundResource(_capsBuf[entry.targetIdx] + bonus);
     }
   }
 
+  const caps = {};
+  for (let i = 0; i < RESOURCE_COUNT; i += 1) {
+    caps[RESOURCE_IDS[i]] = _capsBuf[i];
+  }
   return caps;
 }
 
@@ -1449,48 +1545,46 @@ export function getResourceMultipliers(state, derived = null) {
   const baseMult = roundResource(
     1 + getDevotionProductionBonus(state) + getGlobalBuildingProductionBonus(state),
   );
-  const multipliers = {};
-  for (let i = 0; i < RESOURCE_IDS.length; i += 1) {
-    multipliers[RESOURCE_IDS[i]] = baseMult;
-  }
+  _multBuf.fill(baseMult);
 
-  for (let i = 0; i < MULTIPLIER_BUILDINGS.length; i += 1) {
-    const [buildingId, entries] = MULTIPLIER_BUILDINGS[i];
+  for (let i = 0; i < MULTIPLIER_BUILDINGS_INDEXED.length; i += 1) {
+    const [buildingId, hasEnergyCons, entries] = MULTIPLIER_BUILDINGS_INDEXED[i];
     const count = state.buildings?.[buildingId] ?? 0;
     if (count <= 0) continue;
     const effectMult = getBuildingEffectMultiplier(state, buildingId);
-    const powerEff = (BUILDINGS[buildingId]?.energyConsumption ?? 0) > 0 ? energy.efficiency : 1;
+    const powerEff = hasEnergyCons ? energy.efficiency : 1;
 
     for (let j = 0; j < entries.length; j += 1) {
-      const [resourceId, bonus] = entries[j];
-      multipliers[resourceId] = roundResource(
-        (multipliers[resourceId] ?? baseMult) + count * bonus * effectMult * powerEff,
-      );
+      const entry = entries[j];
+      const idx = entry[0];
+      _multBuf[idx] = roundResource(_multBuf[idx] + count * entry[1] * effectMult * powerEff);
     }
   }
 
-  for (let i = 0; i < DOCTRINE_PROD_MULT.length; i += 1) {
-    const [doctrineId, def] = DOCTRINE_PROD_MULT[i];
+  for (let i = 0; i < DOCTRINE_PROD_MULT_INDEXED.length; i += 1) {
+    const [doctrineId, entries] = DOCTRINE_PROD_MULT_INDEXED[i];
     if (state.faith?.tenets?.[doctrineId] !== true) continue;
-    for (const resourceId in def.productionMultiplier) {
-      const bonus = def.productionMultiplier[resourceId];
-      if (bonus !== 0) {
-        multipliers[resourceId] = roundResource((multipliers[resourceId] ?? baseMult) + bonus);
-      }
+    for (let j = 0; j < entries.length; j += 1) {
+      const entry = entries[j];
+      const idx = entry[0];
+      _multBuf[idx] = roundResource(_multBuf[idx] + entry[1]);
     }
   }
 
-  for (let i = 0; i < TECH_PROD_MULT.length; i += 1) {
-    const [techId, def] = TECH_PROD_MULT[i];
+  for (let i = 0; i < TECH_PROD_MULT_INDEXED.length; i += 1) {
+    const [techId, entries] = TECH_PROD_MULT_INDEXED[i];
     if (state.technologies?.[techId] !== true) continue;
-    for (const resourceId in def.productionMultiplier) {
-      const bonus = def.productionMultiplier[resourceId];
-      if (bonus !== 0) {
-        multipliers[resourceId] = roundResource((multipliers[resourceId] ?? baseMult) + bonus);
-      }
+    for (let j = 0; j < entries.length; j += 1) {
+      const entry = entries[j];
+      const idx = entry[0];
+      _multBuf[idx] = roundResource(_multBuf[idx] + entry[1]);
     }
   }
 
+  const multipliers = {};
+  for (let i = 0; i < RESOURCE_COUNT; i += 1) {
+    multipliers[RESOURCE_IDS[i]] = _multBuf[i];
+  }
   return multipliers;
 }
 
@@ -1602,41 +1696,8 @@ export function hasBuildingOutputRoom(state, buildingId, derived = null) {
 }
 
 export function getBaseResourceRates(state, derived = null) {
-  const buildingProd = {};
-  const jobProd = {};
-
   const energy = derived?.energy ?? getEnergyContext(state);
-
-  for (let i = 0; i < STATIC_PROD_BUILDINGS.length; i += 1) {
-    const [buildingId] = STATIC_PROD_BUILDINGS[i];
-    const count = state.buildings?.[buildingId] ?? 0;
-    if (count <= 0) continue;
-
-    const powerEff = (BUILDINGS[buildingId]?.energyConsumption ?? 0) > 0 ? energy.efficiency : 1;
-    const prodMap =
-      derived?.buildingProd?.[buildingId] ?? getBuildingProductionPerSecond(state, buildingId);
-    for (const resourceId in prodMap) {
-      buildingProd[resourceId] = roundResource(
-        (buildingProd[resourceId] ?? 0) + count * prodMap[resourceId] * powerEff,
-      );
-    }
-  }
-
   const jobMultipliers = derived?.jobMultipliers ?? getJobMultipliers(state);
-  for (let i = 0; i < JOB_ENTRIES.length; i += 1) {
-    const [jobId, prodEntries] = JOB_ENTRIES[i];
-    const count = state.jobs?.[jobId] ?? 0;
-    if (count <= 0) continue;
-    const jobMult = jobMultipliers[jobId] ?? 1;
-
-    for (let j = 0; j < prodEntries.length; j += 1) {
-      const [resourceId, perSecond] = prodEntries[j];
-      jobProd[resourceId] = roundResource(
-        (jobProd[resourceId] ?? 0) + count * perSecond * jobMult,
-      );
-    }
-  }
-
   const population = derived?.population ?? getPopulation(state);
   const moraleDerived =
     derived && derived.population !== undefined ? derived : { ...(derived ?? {}), population };
@@ -1644,10 +1705,53 @@ export function getBaseResourceRates(state, derived = null) {
   const multipliers = derived?.multipliers ?? getResourceMultipliers(state, { energy });
   const seasonalFoodMultiplier =
     derived?.seasonalFoodMultiplier ?? getSeasonalFoodContext(state).foodMultiplier;
+
+  _bProdBuf.fill(0);
+  _jProdBuf.fill(0);
+
+  const customBuildingProd = derived?.buildingProd;
+  for (let i = 0; i < STATIC_PROD_BUILDINGS_INDEXED.length; i += 1) {
+    const [buildingId, hasEnergyCons, hasProdUpgrades, baseIdxEntries] =
+      STATIC_PROD_BUILDINGS_INDEXED[i];
+    const count = state.buildings?.[buildingId] ?? 0;
+    if (count <= 0) continue;
+
+    const powerEff = hasEnergyCons ? energy.efficiency : 1;
+    if (!customBuildingProd && !hasProdUpgrades) {
+      for (let j = 0; j < baseIdxEntries.length; j += 1) {
+        const entry = baseIdxEntries[j];
+        const idx = entry[0];
+        _bProdBuf[idx] = roundResource(_bProdBuf[idx] + count * entry[1] * powerEff);
+      }
+    } else {
+      const prodMap =
+        customBuildingProd?.[buildingId] ?? getBuildingProductionPerSecond(state, buildingId);
+      for (const resourceId in prodMap) {
+        const idx = RESOURCE_INDEX[resourceId];
+        if (idx !== undefined) {
+          _bProdBuf[idx] = roundResource(_bProdBuf[idx] + count * prodMap[resourceId] * powerEff);
+        }
+      }
+    }
+  }
+
+  for (let i = 0; i < JOB_ENTRIES_INDEXED.length; i += 1) {
+    const [jobId, prodEntries] = JOB_ENTRIES_INDEXED[i];
+    const count = state.jobs?.[jobId] ?? 0;
+    if (count <= 0) continue;
+    const jobMult = jobMultipliers[jobId] ?? 1;
+
+    for (let j = 0; j < prodEntries.length; j += 1) {
+      const entry = prodEntries[j];
+      const idx = entry[0];
+      _jProdBuf[idx] = roundResource(_jProdBuf[idx] + count * entry[1] * jobMult);
+    }
+  }
+
   const rates = {};
-  for (let i = 0; i < RESOURCE_IDS.length; i += 1) {
+  for (let i = 0; i < RESOURCE_COUNT; i += 1) {
     const id = RESOURCE_IDS[i];
-    const combined = (buildingProd[id] ?? 0) + (jobProd[id] ?? 0) * morale;
+    const combined = _bProdBuf[i] + _jProdBuf[i] * morale;
     rates[id] = combined === 0 ? 0 : roundResource(combined * (multipliers[id] ?? 1));
   }
   if (seasonalFoodMultiplier !== 1) {
@@ -1734,11 +1838,19 @@ export function applyConverterRates(
     if (perUnit <= 0) continue;
     rates[resourceId] = roundResource((rates[resourceId] ?? 0) - units * perUnit);
   }
-  const prod = prodMap ?? def.productionPerSecond;
   const powerEff = (def.energyConsumption ?? 0) > 0 ? energyEfficiency : 1;
-  if (prod) {
-    for (const resourceId in prod) {
-      const perSecond = prod[resourceId];
+  if (!prodMap || prodMap === def.productionPerSecond) {
+    const prodEntries = BUILDING_PRODUCTION_ENTRIES[def.id];
+    for (let i = 0; i < prodEntries.length; i += 1) {
+      const [resourceId, perSecond] = prodEntries[i];
+      if (perSecond <= 0) continue;
+      rates[resourceId] = roundResource(
+        (rates[resourceId] ?? 0) + units * perSecond * powerEff * (multipliers[resourceId] ?? 1),
+      );
+    }
+  } else {
+    for (const resourceId in prodMap) {
+      const perSecond = prodMap[resourceId];
       if (perSecond <= 0) continue;
       rates[resourceId] = roundResource(
         (rates[resourceId] ?? 0) + units * perSecond * powerEff * (multipliers[resourceId] ?? 1),
@@ -2135,6 +2247,19 @@ export function hasRecipeOutputRoom(state, recipeId, derived = null) {
   if (!recipe) return false;
 
   const caps = derived?.caps ?? getResourceCaps(state);
+  const outEntries = derived?.recipeOutputEntries?.[recipeId];
+  if (outEntries) {
+    const resources = state.resources;
+    for (let i = 0; i < outEntries.length; i += 1) {
+      const entry = outEntries[i];
+      if (entry[1] <= 0) continue;
+      const cap = caps[entry[0]] ?? Infinity;
+      if ((resources?.[entry[0]] ?? 0) < cap - EPSILON) {
+        return true;
+      }
+    }
+    return false;
+  }
   const outputs = derived?.recipeOutputs?.[recipeId] ?? getRecipeOutputs(state, recipeId, derived);
   for (const resourceId in outputs) {
     if (outputs[resourceId] <= 0) continue;
@@ -2153,7 +2278,7 @@ export function hasRecipeOutputRoom(state, recipeId, derived = null) {
 export function isRecipeUnlocked(state, recipeId) {
   const recipe = RECIPES[recipeId];
   if (!recipe) return false;
-  return isRequirementMet(state, recipe.requires);
+  return isCompiledRequirementMet(state, COMPILED_RECIPE_REQUIRES[recipeId]);
 }
 
 /**
@@ -2161,46 +2286,72 @@ export function isRecipeUnlocked(state, recipeId) {
  */
 export function getMaxCraftCount(state, recipeId, derived = null) {
   const recipe = RECIPES[recipeId];
-  if (!recipe || !isRecipeUnlocked(state, recipeId)) return 0;
-
-  const caps = derived?.caps ?? getResourceCaps(state);
-  if (
-    !hasRecipeOutputRoom(state, recipeId, {
-      caps,
-      recipeOutputs: derived?.recipeOutputs,
-      craftMultiplier: derived?.craftMultiplier,
-    })
-  ) {
-    return 0;
+  if (!recipe) return 0;
+  if (derived?.preValidated !== true) {
+    if (!isRecipeUnlocked(state, recipeId)) return 0;
+    if (!hasRecipeOutputRoom(state, recipeId, derived)) return 0;
   }
 
-  const inputs = derived?.recipeInputs?.[recipeId] ?? getRecipeInputs(state, recipeId);
+  const caps = derived?.caps ?? getResourceCaps(state);
+  const resources = state.resources;
   let maxByInputs = Infinity;
-  for (const resourceId in inputs) {
-    const required = inputs[resourceId];
-    if (required <= 0) continue;
-    const available = state.resources?.[resourceId] ?? 0;
-    maxByInputs = Math.min(maxByInputs, Math.floor((available + EPSILON) / required));
+  const inputEntries = derived?.recipeInputEntries?.[recipeId];
+  if (inputEntries) {
+    for (let i = 0; i < inputEntries.length; i += 1) {
+      const entry = inputEntries[i];
+      const required = entry[1];
+      if (required <= 0) continue;
+      const available = resources?.[entry[0]] ?? 0;
+      maxByInputs = Math.min(maxByInputs, Math.floor((available + EPSILON) / required));
+    }
+  } else {
+    const inputs = derived?.recipeInputs?.[recipeId] ?? getRecipeInputs(state, recipeId);
+    for (const resourceId in inputs) {
+      const required = inputs[resourceId];
+      if (required <= 0) continue;
+      const available = resources?.[resourceId] ?? 0;
+      maxByInputs = Math.min(maxByInputs, Math.floor((available + EPSILON) / required));
+    }
   }
   if (!Number.isFinite(maxByInputs) || maxByInputs <= 0) {
     return 0;
   }
 
-  const outputs = derived?.recipeOutputs?.[recipeId] ?? getRecipeOutputs(state, recipeId, derived);
   let allOutputsCapped = true;
   let maxByRoom = 0;
-  for (const resourceId in outputs) {
-    const gain = outputs[resourceId];
-    if (gain <= 0) continue;
-    const cap = caps[resourceId] ?? Infinity;
-    if (!Number.isFinite(cap)) {
-      allOutputsCapped = false;
-      break;
+  const outEntries = derived?.recipeOutputEntries?.[recipeId];
+  if (outEntries) {
+    for (let i = 0; i < outEntries.length; i += 1) {
+      const entry = outEntries[i];
+      const resourceId = entry[0];
+      const gain = entry[1];
+      if (gain <= 0) continue;
+      const cap = caps[resourceId] ?? Infinity;
+      if (!Number.isFinite(cap)) {
+        allOutputsCapped = false;
+        break;
+      }
+      const current = resources?.[resourceId] ?? 0;
+      const room = Math.max(0, cap - current - EPSILON);
+      if (room > 0) {
+        maxByRoom = Math.max(maxByRoom, Math.ceil(room / gain));
+      }
     }
-    const current = state.resources?.[resourceId] ?? 0;
-    const room = Math.max(0, cap - current - EPSILON);
-    if (room > 0) {
-      maxByRoom = Math.max(maxByRoom, Math.ceil(room / gain));
+  } else {
+    const outputs = derived?.recipeOutputs?.[recipeId] ?? getRecipeOutputs(state, recipeId, derived);
+    for (const resourceId in outputs) {
+      const gain = outputs[resourceId];
+      if (gain <= 0) continue;
+      const cap = caps[resourceId] ?? Infinity;
+      if (!Number.isFinite(cap)) {
+        allOutputsCapped = false;
+        break;
+      }
+      const current = resources?.[resourceId] ?? 0;
+      const room = Math.max(0, cap - current - EPSILON);
+      if (room > 0) {
+        maxByRoom = Math.max(maxByRoom, Math.ceil(room / gain));
+      }
     }
   }
 
@@ -2227,7 +2378,7 @@ export function canCraftRecipe(state, recipeId, derived = null) {
 export function isExpeditionUnlocked(state, expeditionId) {
   const expedition = EXPEDITIONS[expeditionId];
   if (!expedition) return false;
-  return isRequirementMet(state, expedition.requires);
+  return isCompiledRequirementMet(state, COMPILED_EXPEDITION_REQUIRES[expeditionId]);
 }
 
 /**
@@ -2273,7 +2424,7 @@ export function canLaunchExpedition(state, expeditionId, derived = null) {
 export function isPolityUnlocked(state, polityId) {
   const polity = POLITIES[polityId];
   if (!polity) return false;
-  return isRequirementMet(state, polity.requires);
+  return isCompiledRequirementMet(state, COMPILED_POLITY_REQUIRES[polityId]);
 }
 
 /**
@@ -2485,7 +2636,13 @@ export function getMaxTradeCount(state, polityId, derived = null) {
   if (!polity || !isPolityDiscovered(state, polityId)) return 0;
   const caps = derived?.caps ?? getResourceCaps(state);
   const yields = derived?.polityTradeYields?.[polityId] ?? getPolityTradeYields(state, polityId);
-  if (!hasTradeOutputRoom(state, polityId, { caps, polityTradeYields: { [polityId]: yields } })) {
+  if (
+    !hasTradeOutputRoom(
+      state,
+      polityId,
+      derived?.polityTradeYields ? derived : { caps, polityTradeYields: { [polityId]: yields } },
+    )
+  ) {
     return 0;
   }
 

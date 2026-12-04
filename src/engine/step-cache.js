@@ -8,7 +8,14 @@ import {
   getAutoplayUnlockReserves,
   isCraftedRecipeInConsumerDemand,
 } from './autoplay.js';
-import { EXPEDITIONS, BUILDINGS, TICKS_PER_SEASON } from './definitions.js';
+import {
+  DEVOTION_TIERS,
+  EXPEDITIONS,
+  BUILDINGS,
+  RECIPES,
+  TICKS_PER_SEASON,
+  TICKS_PER_SECOND,
+} from './definitions.js';
 import {
   applyConverterRates,
   getActiveLuxuryMask,
@@ -112,15 +119,62 @@ function computeResourceGatedUnlockMask(state) {
   return mask;
 }
 
-function computeCraftedDemandMask(state, reserves) {
-  if (!reserves) return 0;
-  let mask = 0;
+function shallowEqualNumericMap(a, b) {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  let countA = 0;
+  for (const k in a) {
+    countA += 1;
+    if (a[k] !== b[k]) return false;
+  }
+  let countB = 0;
+  for (const _ in b) {
+    countB += 1;
+  }
+  return countA === countB;
+}
+
+function buildCraftedDemandWatch(reserves) {
+  const watch = [];
+  if (!reserves) return watch;
   for (let i = 0; i < CRAFTED_INPUT_RECIPE_IDS.length; i += 1) {
-    if (isCraftedRecipeInConsumerDemand(state, CRAFTED_INPUT_RECIPE_IDS[i], reserves)) {
-      mask |= 1 << i;
+    const outputs = RECIPES[CRAFTED_INPUT_RECIPE_IDS[i]]?.outputs;
+    if (!outputs) continue;
+    for (const rOut in outputs) {
+      const needed = reserves[rOut] ?? 0;
+      if (needed > 0) {
+        watch.push([i, rOut, needed]);
+      }
+    }
+  }
+  return watch;
+}
+
+function computeCraftedDemandMaskFromWatch(state, watch) {
+  let mask = 0;
+  const resources = state.resources;
+  for (let i = 0; i < watch.length; i += 1) {
+    const entry = watch[i];
+    if ((resources?.[entry[1]] ?? 0) + EPSILON < entry[2]) {
+      mask |= 1 << entry[0];
     }
   }
   return mask;
+}
+
+function buildActiveRateEntries(state, rates, caps) {
+  const entries = [];
+  const resources = state?.resources;
+  for (let i = 0; i < RESOURCE_IDS.length; i += 1) {
+    const id = RESOURCE_IDS[i];
+    const perSecond = rates[id] ?? 0;
+    const cap = caps[id] ?? Infinity;
+    const cur = resources?.[id] ?? 0;
+    if (perSecond !== 0 || cur > cap || cur < 0) {
+      entries.push([id, perSecond / TICKS_PER_SECOND, cap]);
+    }
+  }
+  return entries;
 }
 
 function computeCapBonusMaxed(state, caps = null) {
@@ -239,12 +293,26 @@ export function createStepCache(autoplay) {
   let seasonalFoodMultiplier = 1;
   let festivalActive = false;
   let devotionTier = 0;
+  let prevDevotionMin = 0;
+  let nextDevotionThreshold = DEVOTION_TIERS[1]?.minDevotion ?? Infinity;
+  let craftedDemandWatch = [];
+  let activeRateEntries = [];
+  let hasReserveSafeAutoExpedition = false;
+  let tradeDerived = null;
+  let recipeDerived = null;
+  let expDerived = null;
+  let launchDerived = null;
+  let jobDerived = null;
+  let activeDerived = null;
   let baseRates = null;
+  let stepRates = null;
   let jobsBalanced = false;
   let activeBuildingsBalanced = false;
   let toggleableCappedOutputs = [];
   let toggleableOutputFullMask = -1;
   let cachedStepRates = null;
+  let cachedRatesForEntries = null;
+  let cachedCapsForEntries = null;
   let toggleableCanStarve = true;
   let negativeRateBlocked = {};
   let brownoutBlocked = {};
@@ -314,6 +382,10 @@ export function createStepCache(autoplay) {
     toggleableCappedOutputs = next;
   }
 
+  function hasSameToggleableOutputFullMask(state) {
+    return computeToggleableOutputFullMask(state) === toggleableOutputFullMask;
+  }
+
   function rebuildExpeditionThresholds(state) {
     if (!hasEnabledReserveSafeExpeditions) {
       expeditionThresholds = null;
@@ -345,8 +417,232 @@ export function createStepCache(autoplay) {
     return mask;
   }
 
-  function hasSameToggleableOutputFullMask(state) {
-    return computeToggleableOutputFullMask(state) === toggleableOutputFullMask;
+  function syncDerivedSubcontexts() {
+    hasReserveSafeAutoExpedition = false;
+    for (let i = 0; i < enabledAutoExpeditions.length; i += 1) {
+      if (EXPEDITIONS[enabledAutoExpeditions[i]]?.reserveSafe === true) {
+        hasReserveSafeAutoExpedition = true;
+        break;
+      }
+    }
+    tradeDerived = hasEnabledTrades
+      ? {
+          caps,
+          reserves: recipeReserves,
+          baseReserves: reserves,
+          unlockReserves,
+          autoplay,
+          polityTradeYields,
+          tradeThresholds,
+          tradeThresholdEntries,
+          prefilteredTrades: true,
+          preValidated: true,
+        }
+      : null;
+    recipeDerived = hasEnabledRecipes
+      ? {
+          caps,
+          reserves: recipeReserves,
+          baseReserves: reserves,
+          unlockReserves,
+          festivalThreshold,
+          craftMultiplier,
+          autoplay,
+          polityTradeYields,
+          tradeThresholds,
+          recipeInputs,
+          recipeInputEntries,
+          recipeOutputs,
+          recipeOutputEntries,
+          recipeThresholds,
+          recipeThresholdEntries,
+          prefilteredRecipes: true,
+          preValidated: true,
+        }
+      : null;
+    expDerived = hasReserveSafeAutoExpedition
+      ? {
+          caps,
+          reserves: recipeReserves,
+          baseReserves: reserves,
+          unlockReserves,
+          festivalThreshold,
+          expeditionThresholds,
+          autoplay,
+        }
+      : { caps };
+    launchDerived = { caps, expeditionYields };
+    jobDerived = {
+      caps,
+      energy,
+      multipliers,
+      buildingProd,
+      jobMultipliers,
+      population,
+      doctrineMoraleBonus,
+      buildingMoraleBonus,
+      moralePenaltyReduction,
+      foodUpkeepReduction,
+      luxuryUpkeepReduction,
+      seasonalFoodMultiplier,
+      festivalActive,
+    };
+    activeDerived = {
+      caps,
+      energy,
+      multipliers,
+      buildingProd,
+      baseRates,
+    };
+  }
+
+  function rebuildReservesAndThresholds(
+    state,
+    {
+      unlockReservesDirty = true,
+      forceThresholds = false,
+      craftMultChanged = false,
+      upgradesChanged = false,
+    } = {},
+  ) {
+    const festUnlocked = hasAutoFestivalConfig && isFestivalUnlocked(state);
+    if (hasReserveConsumer || festUnlocked) {
+      if (unlockReservesDirty || unlockReserves === null) {
+        unlockReserves = getAutoplayUnlockReserves(state, caps, {
+          buildingCosts,
+          unlockedBuildings,
+        });
+      }
+    } else {
+      unlockReserves = null;
+    }
+
+    const prevReserves = reserves;
+    let reservesChanged = forceThresholds || reserves === null;
+    if (hasReserveConsumer) {
+      const nextReserves = getAutoplayRecipeInputReserves(state, caps, {
+        buildingCosts,
+        buildingCostEntries,
+        embassyCosts,
+        embassyCostEntries,
+        unlockReserves,
+        unlockedBuildings,
+      });
+      if (!shallowEqualNumericMap(prevReserves, nextReserves)) {
+        reserves = nextReserves;
+        reservesChanged = true;
+      }
+    } else {
+      reserves = null;
+    }
+
+    const prevFestivalThreshold = festivalThreshold;
+    let festivalThreshChanged = false;
+    if (festUnlocked) {
+      if (unlockReservesDirty || festivalThreshold === null) {
+        const nextFestThresh = getAutoplayFestivalThresholdCost(state, caps, unlockReserves, {
+          buildingCosts,
+        });
+        if (!shallowEqualNumericMap(prevFestivalThreshold, nextFestThresh)) {
+          festivalThreshold = nextFestThresh;
+          festivalThreshChanged = true;
+        }
+      }
+    } else if (festivalThreshold !== null) {
+      festivalThreshold = null;
+      festivalThreshChanged = true;
+    }
+
+    const prevRecipeReserves = recipeReserves;
+    let recipeReservesChanged = reservesChanged || festivalThreshChanged || recipeReserves === null;
+    if (hasReserveConsumer) {
+      if (reservesChanged || festivalThreshChanged || recipeReserves === null) {
+        const nextRecipeReserves = applyPendingFestivalReserve(
+          state,
+          autoplay,
+          caps,
+          reserves,
+          festivalThreshold,
+        );
+        if (shallowEqualNumericMap(prevRecipeReserves, nextRecipeReserves)) {
+          recipeReservesChanged = false;
+        } else {
+          recipeReserves = nextRecipeReserves;
+          recipeReservesChanged = true;
+        }
+      }
+    } else {
+      recipeReserves = null;
+    }
+
+    if (reservesChanged) {
+      craftedDemandWatch = buildCraftedDemandWatch(reserves);
+    }
+
+    if (hasEnabledTrades && (forceThresholds || recipeReservesChanged || tradeThresholds === null)) {
+      tradeThresholds = buildTradeThresholds(state, caps, recipeReserves);
+      tradeThresholdEntries = buildEntriesMap(tradeThresholds);
+    } else if (!hasEnabledTrades) {
+      tradeThresholds = null;
+      tradeThresholdEntries = null;
+    }
+
+    if (hasEnabledRecipes) {
+      if (recipeInputs === null || upgradesChanged) {
+        recipeInputs = {};
+        recipeInputEntries = {};
+        for (let i = 0; i < RECIPE_IDS.length; i += 1) {
+          const rId = RECIPE_IDS[i];
+          const inMap = getRecipeInputs(state, rId);
+          recipeInputs[rId] = inMap;
+          recipeInputEntries[rId] = Object.entries(inMap);
+        }
+      }
+      if (recipeOutputs === null || craftMultChanged || craftMultiplier !== prevCraftMultiplier) {
+        prevCraftMultiplier = craftMultiplier;
+        recipeOutputs = {};
+        recipeOutputEntries = {};
+        const craftDerived = { craftMultiplier };
+        for (let i = 0; i < RECIPE_IDS.length; i += 1) {
+          const rId = RECIPE_IDS[i];
+          const outMap = getRecipeOutputs(state, rId, craftDerived);
+          recipeOutputs[rId] = outMap;
+          recipeOutputEntries[rId] = Object.entries(outMap);
+        }
+      }
+      if (
+        forceThresholds ||
+        reservesChanged ||
+        recipeReservesChanged ||
+        unlockReservesDirty ||
+        upgradesChanged ||
+        recipeThresholds === null
+      ) {
+        craftedDemandMask = computeCraftedDemandMaskFromWatch(state, craftedDemandWatch);
+        recipeThresholds = buildRecipeThresholds(
+          state,
+          caps,
+          recipeReserves,
+          unlockReserves,
+          recipeInputs,
+          reserves,
+        );
+        recipeThresholdEntries = buildEntriesMap(recipeThresholds);
+      }
+    } else {
+      craftedDemandMask = 0;
+      recipeInputs = null;
+      recipeInputEntries = null;
+      recipeOutputs = null;
+      recipeOutputEntries = null;
+      recipeThresholds = null;
+      recipeThresholdEntries = null;
+      prevCraftMultiplier = null;
+    }
+
+    if (forceThresholds || recipeReservesChanged || unlockReservesDirty || expeditionThresholds === null) {
+      rebuildExpeditionThresholds(state);
+    }
   }
 
   function computeStepRatesAndStarveFlag(state) {
@@ -393,6 +689,44 @@ export function createStepCache(autoplay) {
       }
     }
     return { rates, canStarve };
+  }
+
+  function rebuildAutoplayCapFilteredLists(state, unlockedBuildings = null) {
+    enabledAutoBuildings = [];
+    if (autoplay?.buildings && typeof autoplay.buildings === 'object') {
+      for (let i = 0; i < BUILDING_IDS.length; i += 1) {
+        const id = BUILDING_IDS[i];
+        const unlockedOrResourceGated =
+          RESOURCE_GATED_BUILDING_SET.has(id) ||
+          (unlockedBuildings ? unlockedBuildings[id] === true : isBuildingUnlocked(state, id));
+        if (
+          autoplay.buildings[id] === true &&
+          !isBuildingAtCapacity(state, id) &&
+          unlockedOrResourceGated &&
+          canBuildingOrEmbassyFitCaps(state, buildingCosts?.[id], caps)
+        ) {
+          enabledAutoBuildings.push(id);
+        }
+      }
+    }
+
+    enabledAutoEmbassies = [];
+    if (autoplay?.embassies && typeof autoplay.embassies === 'object') {
+      for (let i = 0; i < POLITY_IDS.length; i += 1) {
+        const id = POLITY_IDS[i];
+        if (
+          autoplay.embassies[id] === true &&
+          isPolityDiscovered(state, id) &&
+          canBuildingOrEmbassyFitCaps(state, embassyCosts?.[id], caps)
+        ) {
+          enabledAutoEmbassies.push(id);
+        }
+      }
+    }
+
+    hasAutoFestival = hasAutoFestivalConfig && isFestivalUnlocked(state) && !isFestivalActive(state);
+    hasAutoConsecrateFaith =
+      autoplay?.civic?.consecrateFaith === true && isFaithUnlocked(state);
   }
 
   function rebuildAutoplayLists(state, unlockedBuildings = null) {
@@ -466,38 +800,6 @@ export function createStepCache(autoplay) {
       }
     }
 
-    enabledAutoBuildings = [];
-    if (autoplay?.buildings && typeof autoplay.buildings === 'object') {
-      for (let i = 0; i < BUILDING_IDS.length; i += 1) {
-        const id = BUILDING_IDS[i];
-        const unlockedOrResourceGated =
-          RESOURCE_GATED_BUILDING_SET.has(id) ||
-          (unlockedBuildings ? unlockedBuildings[id] === true : isBuildingUnlocked(state, id));
-        if (
-          autoplay.buildings[id] === true &&
-          !isBuildingAtCapacity(state, id) &&
-          unlockedOrResourceGated &&
-          canBuildingOrEmbassyFitCaps(state, buildingCosts?.[id], caps)
-        ) {
-          enabledAutoBuildings.push(id);
-        }
-      }
-    }
-
-    enabledAutoEmbassies = [];
-    if (autoplay?.embassies && typeof autoplay.embassies === 'object') {
-      for (let i = 0; i < POLITY_IDS.length; i += 1) {
-        const id = POLITY_IDS[i];
-        if (
-          autoplay.embassies[id] === true &&
-          isPolityDiscovered(state, id) &&
-          canBuildingOrEmbassyFitCaps(state, embassyCosts?.[id], caps)
-        ) {
-          enabledAutoEmbassies.push(id);
-        }
-      }
-    }
-
     enabledAutoTrades = [];
     if (autoplay?.trades && typeof autoplay.trades === 'object') {
       for (let i = 0; i < AUTOPLAY_POLITY_IDS.length; i += 1) {
@@ -559,16 +861,24 @@ export function createStepCache(autoplay) {
       }
     }
 
-    hasAutoFestival = hasAutoFestivalConfig && isFestivalUnlocked(state) && !isFestivalActive(state);
-    hasAutoConsecrateFaith =
-      autoplay?.civic?.consecrateFaith === true && isFaithUnlocked(state);
+    rebuildAutoplayCapFilteredLists(state, unlockedBuildings);
   }
 
   function prepare(state) {
     const loopFestivalActive = isFestivalActive(state);
-    const loopDevotionTier = getDevotionTier(state).tier;
-    if (!structureDirty && loopDevotionTier !== devotionTier) {
-      structureDirty = true;
+    const curDevotion = state.faith?.devotion ?? 0;
+    let loopDevotionInfo = null;
+    if (
+      !structureDirty &&
+      (curDevotion + EPSILON >= nextDevotionThreshold || curDevotion + EPSILON < prevDevotionMin)
+    ) {
+      loopDevotionInfo = getDevotionTier(state);
+      if (loopDevotionInfo.tier !== devotionTier) {
+        structureDirty = true;
+      } else {
+        prevDevotionMin = loopDevotionInfo.minDevotion;
+        nextDevotionThreshold = loopDevotionInfo.nextTier?.minDevotion ?? Infinity;
+      }
     }
     if (!structureDirty && loopFestivalActive !== festivalActive) {
       festivalActive = loopFestivalActive;
@@ -576,7 +886,15 @@ export function createStepCache(autoplay) {
       baseRates = null;
     }
 
+    let derivedSubcontextsDirty = false;
     if (structureDirty) {
+      if (!loopDevotionInfo) {
+        loopDevotionInfo = getDevotionTier(state);
+      }
+      const loopDevotionTier = loopDevotionInfo.tier;
+      prevDevotionMin = loopDevotionInfo.minDevotion;
+      nextDevotionThreshold = loopDevotionInfo.nextTier?.minDevotion ?? Infinity;
+
       const wasSynced = hasSyncedFlags;
       const prevDevotionTier = devotionTier;
       let upgradesChanged = !wasSynced;
@@ -632,9 +950,11 @@ export function createStepCache(autoplay) {
       if (jobMultipliers === null || upgradesChanged || tenetsChanged) {
         jobMultipliers = getJobMultipliers(state);
       }
-      craftMultiplier = hasEnabledRecipes
+      const nextCraftMultiplier = hasEnabledRecipes
         ? getCraftMultiplier(state, { energy, jobMultipliers })
         : 1;
+      const craftMultChanged = nextCraftMultiplier !== craftMultiplier;
+      craftMultiplier = nextCraftMultiplier;
       buildingMoraleBonus = getBuildingMoraleBonus(state);
       if (!wasSynced || tenetsChanged) {
         doctrineMoraleBonus = getDoctrineMoraleBonus(state);
@@ -747,7 +1067,9 @@ export function createStepCache(autoplay) {
       rebuildToggleableCappedOutputs(state);
       toggleableOutputFullMask = -1;
 
-      const nextResourceMask = computeResourceGatedUnlockMask(state);
+      const nextResourceMask = allResourceGatesUnlocked
+        ? resourceGatedUnlockMask
+        : computeResourceGatedUnlockMask(state);
       const unlocksDirty =
         !wasSynced ||
         techsChanged ||
@@ -772,104 +1094,12 @@ export function createStepCache(autoplay) {
         allResourceGatesUnlocked = computeAllResourceGatesUnlocked(state);
       }
 
-      const unlockReservesDirty = unlocksDirty || capsChanged || launchDiscountChanged;
-      if (hasReserveConsumer || (hasAutoFestivalConfig && isFestivalUnlocked(state))) {
-        if (unlockReservesDirty || unlockReserves === null) {
-          unlockReserves = getAutoplayUnlockReserves(state, caps, {
-            buildingCosts,
-            unlockedBuildings,
-          });
-        }
-      } else {
-        unlockReserves = null;
-      }
-
-      if (hasReserveConsumer) {
-        reserves = getAutoplayRecipeInputReserves(state, caps, {
-          buildingCosts,
-          buildingCostEntries,
-          embassyCosts,
-          embassyCostEntries,
-          unlockReserves,
-          unlockedBuildings,
-        });
-      } else {
-        reserves = null;
-      }
-
-      if (hasAutoFestivalConfig && isFestivalUnlocked(state)) {
-        if (unlockReservesDirty || festivalThreshold === null) {
-          festivalThreshold = getAutoplayFestivalThresholdCost(state, caps, unlockReserves, {
-            buildingCosts,
-          });
-        }
-      } else {
-        festivalThreshold = null;
-      }
-
-      if (hasReserveConsumer) {
-        recipeReserves = applyPendingFestivalReserve(
-          state,
-          autoplay,
-          caps,
-          reserves,
-          festivalThreshold,
-        );
-      } else {
-        recipeReserves = null;
-      }
-
-      if (hasEnabledTrades) {
-        tradeThresholds = buildTradeThresholds(state, caps, recipeReserves);
-        tradeThresholdEntries = buildEntriesMap(tradeThresholds);
-      } else {
-        tradeThresholds = null;
-        tradeThresholdEntries = null;
-      }
-
-      if (hasEnabledRecipes) {
-        if (recipeInputs === null || upgradesChanged) {
-          recipeInputs = {};
-          recipeInputEntries = {};
-          for (let i = 0; i < RECIPE_IDS.length; i += 1) {
-            const rId = RECIPE_IDS[i];
-            const inMap = getRecipeInputs(state, rId);
-            recipeInputs[rId] = inMap;
-            recipeInputEntries[rId] = Object.entries(inMap);
-          }
-        }
-        if (recipeOutputs === null || craftMultiplier !== prevCraftMultiplier) {
-          prevCraftMultiplier = craftMultiplier;
-          recipeOutputs = {};
-          recipeOutputEntries = {};
-          const craftDerived = { craftMultiplier };
-          for (let i = 0; i < RECIPE_IDS.length; i += 1) {
-            const rId = RECIPE_IDS[i];
-            const outMap = getRecipeOutputs(state, rId, craftDerived);
-            recipeOutputs[rId] = outMap;
-            recipeOutputEntries[rId] = Object.entries(outMap);
-          }
-        }
-        craftedDemandMask = computeCraftedDemandMask(state, reserves);
-        recipeThresholds = buildRecipeThresholds(
-          state,
-          caps,
-          recipeReserves,
-          unlockReserves,
-          recipeInputs,
-          reserves,
-        );
-        recipeThresholdEntries = buildEntriesMap(recipeThresholds);
-      } else {
-        craftedDemandMask = 0;
-        recipeInputs = null;
-        recipeInputEntries = null;
-        recipeOutputs = null;
-        recipeOutputEntries = null;
-        recipeThresholds = null;
-        recipeThresholdEntries = null;
-        prevCraftMultiplier = null;
-      }
+      rebuildReservesAndThresholds(state, {
+        unlockReservesDirty: unlocksDirty || capsChanged || launchDiscountChanged,
+        forceThresholds: !wasSynced || capsChanged || upgradesChanged || anyEmbassyChanged,
+        craftMultChanged,
+        upgradesChanged,
+      });
 
       if (expeditionYields === null || upgradesChanged) {
         expeditionYields = {};
@@ -878,10 +1108,11 @@ export function createStepCache(autoplay) {
           expeditionYields[expId] = getExpeditionYields(state, expId);
         }
       }
-      rebuildExpeditionThresholds(state);
 
-      if (unlocksDirty || capsChanged || launchDiscountChanged || anyEmbassyChanged || tradeShipsChanged) {
+      if (unlocksDirty) {
         rebuildAutoplayLists(state, unlockedBuildings);
+      } else if (capsChanged || launchDiscountChanged || anyEmbassyChanged || tradeShipsChanged) {
+        rebuildAutoplayCapFilteredLists(state, unlockedBuildings);
       } else {
         if (changedBuildingIds.length > 0 && autoplay?.buildings && typeof autoplay.buildings === 'object') {
           const changedSet = new Set(changedBuildingIds);
@@ -906,9 +1137,14 @@ export function createStepCache(autoplay) {
       brownoutBlocked = {};
       prevStepRates = null;
       structureDirty = false;
+      derivedSubcontextsDirty = true;
     } else if (hasReserveConsumer || hasAutoFestival) {
-      const nextMask = computeResourceGatedUnlockMask(state);
-      const nextDemandMask = hasEnabledRecipes ? computeCraftedDemandMask(state, reserves) : 0;
+      const nextMask = allResourceGatesUnlocked
+        ? resourceGatedUnlockMask
+        : computeResourceGatedUnlockMask(state);
+      const nextDemandMask = hasEnabledRecipes
+        ? computeCraftedDemandMaskFromWatch(state, craftedDemandWatch)
+        : 0;
       if (nextMask !== resourceGatedUnlockMask) {
         resourceGatedUnlockMask = nextMask;
         for (let i = 0; i < RESOURCE_GATED_BUILDINGS.length; i += 1) {
@@ -918,51 +1154,8 @@ export function createStepCache(autoplay) {
           }
         }
         allResourceGatesUnlocked = computeAllResourceGatesUnlocked(state);
-        unlockReserves = getAutoplayUnlockReserves(state, caps, {
-          buildingCosts,
-          unlockedBuildings,
-        });
-        if (hasReserveConsumer) {
-          reserves = getAutoplayRecipeInputReserves(state, caps, {
-            buildingCosts,
-            buildingCostEntries,
-            embassyCosts,
-            embassyCostEntries,
-            unlockReserves,
-            unlockedBuildings,
-          });
-        }
-        if (hasAutoFestivalConfig && isFestivalUnlocked(state)) {
-          festivalThreshold = getAutoplayFestivalThresholdCost(state, caps, unlockReserves, {
-            buildingCosts,
-          });
-        }
-        if (hasReserveConsumer) {
-          recipeReserves = applyPendingFestivalReserve(
-            state,
-            autoplay,
-            caps,
-            reserves,
-            festivalThreshold,
-          );
-        }
-        if (hasEnabledTrades) {
-          tradeThresholds = buildTradeThresholds(state, caps, recipeReserves);
-          tradeThresholdEntries = buildEntriesMap(tradeThresholds);
-        }
-        if (hasEnabledRecipes) {
-          craftedDemandMask = computeCraftedDemandMask(state, reserves);
-          recipeThresholds = buildRecipeThresholds(
-            state,
-            caps,
-            recipeReserves,
-            unlockReserves,
-            recipeInputs,
-            reserves,
-          );
-          recipeThresholdEntries = buildEntriesMap(recipeThresholds);
-        }
-        rebuildExpeditionThresholds(state);
+        rebuildReservesAndThresholds(state, { unlockReservesDirty: true });
+        derivedSubcontextsDirty = true;
       } else if (hasEnabledRecipes && nextDemandMask !== craftedDemandMask) {
         craftedDemandMask = nextDemandMask;
         recipeThresholds = buildRecipeThresholds(
@@ -974,6 +1167,7 @@ export function createStepCache(autoplay) {
           reserves,
         );
         recipeThresholdEntries = buildEntriesMap(recipeThresholds);
+        derivedSubcontextsDirty = true;
       }
     }
 
@@ -1007,6 +1201,7 @@ export function createStepCache(autoplay) {
       negativeRateBlocked = {};
       brownoutBlocked = {};
       prevStepRates = null;
+      derivedSubcontextsDirty = true;
     }
 
     const nextOutputFullMask = anyActiveToggleable ? computeToggleableOutputFullMask(state) : 0;
@@ -1016,7 +1211,6 @@ export function createStepCache(autoplay) {
       activeBuildingsBalanced = false;
     }
 
-    let stepRates;
     if (!anyActiveToggleable) {
       stepRates = baseRates;
       cachedStepRates = baseRates;
@@ -1037,6 +1231,20 @@ export function createStepCache(autoplay) {
     }
     prevStepRates = stepRates;
 
+    if (stepRates !== cachedRatesForEntries || caps !== cachedCapsForEntries) {
+      cachedRatesForEntries = stepRates;
+      cachedCapsForEntries = caps;
+      activeRateEntries = buildActiveRateEntries(state, stepRates, caps);
+    }
+
+    if (derivedSubcontextsDirty || !jobDerived) {
+      syncDerivedSubcontexts();
+    }
+
+    return buildDerivedSnapshot();
+  }
+
+  function buildDerivedSnapshot() {
     return {
       caps,
       capBonusMaxed,
@@ -1044,6 +1252,7 @@ export function createStepCache(autoplay) {
       multipliers,
       baseRates,
       rates: stepRates,
+      activeRateEntries,
       reserves,
       unlockReserves,
       recipeReserves,
@@ -1098,7 +1307,19 @@ export function createStepCache(autoplay) {
       hasAutoConsecrateFaith,
       unlockedBuildings,
       allResourceGatesUnlocked,
+      hasReserveSafeAutoExpedition,
+      tradeDerived,
+      recipeDerived,
+      expDerived,
+      launchDerived,
+      jobDerived,
+      activeDerived,
     };
+  }
+
+  function syncStructural(state) {
+    structureDirty = true;
+    return prepare(state);
   }
 
   function markStructural() {
@@ -1113,6 +1334,133 @@ export function createStepCache(autoplay) {
     activeBuildingsBalanced = true;
   }
 
+  function syncJobsChanged(state) {
+    if (hasEnabledRecipes) {
+      const nextCraftMultiplier = getCraftMultiplier(state, { energy, jobMultipliers });
+      if (nextCraftMultiplier !== craftMultiplier) {
+        craftMultiplier = nextCraftMultiplier;
+        prevCraftMultiplier = craftMultiplier;
+        recipeOutputs = {};
+        recipeOutputEntries = {};
+        const craftDerived = { craftMultiplier };
+        for (let i = 0; i < RECIPE_IDS.length; i += 1) {
+          const rId = RECIPE_IDS[i];
+          const outMap = getRecipeOutputs(state, rId, craftDerived);
+          recipeOutputs[rId] = outMap;
+          recipeOutputEntries[rId] = Object.entries(outMap);
+        }
+        if (recipeDerived) {
+          recipeDerived.craftMultiplier = craftMultiplier;
+          recipeDerived.recipeOutputs = recipeOutputs;
+          recipeDerived.recipeOutputEntries = recipeOutputEntries;
+        }
+      }
+    }
+    baseRates = getBaseResourceRates(state, jobDerived);
+    luxuryMask = getActiveLuxuryMask(state);
+    cachedStepRates = null;
+    toggleableCanStarve = true;
+    negativeRateBlocked = {};
+    brownoutBlocked = {};
+    if (!anyActiveToggleable) {
+      stepRates = baseRates;
+      cachedStepRates = baseRates;
+      toggleableCanStarve = false;
+    } else {
+      const computed = computeStepRatesAndStarveFlag(state);
+      stepRates = computed.rates;
+      toggleableCanStarve = computed.canStarve;
+      cachedStepRates = stepRates;
+    }
+    prevStepRates = stepRates;
+    cachedRatesForEntries = stepRates;
+    cachedCapsForEntries = caps;
+    activeRateEntries = buildActiveRateEntries(state, stepRates, caps);
+    activeDerived.baseRates = baseRates;
+    jobsBalanced = true;
+    return buildDerivedSnapshot();
+  }
+
+  function syncActiveBuildingsChanged(state, energyOrGlobalChanged) {
+    anyActiveToggleable = false;
+    for (let i = 0; i < TOGGLEABLE_BUILDING_IDS.length; i += 1) {
+      const bId = TOGGLEABLE_BUILDING_IDS[i];
+      const owned = Math.max(0, state.buildings?.[bId] ?? 0);
+      if (owned > 0 && (state.activeBuildings?.[bId] ?? 0) > 0) {
+        anyActiveToggleable = true;
+        break;
+      }
+    }
+    if (energyOrGlobalChanged) {
+      energy = getEnergyContext(state);
+      multipliers = getResourceMultipliers(state, { energy });
+      const nextCraftMultiplier = hasEnabledRecipes
+        ? getCraftMultiplier(state, { energy, jobMultipliers })
+        : 1;
+      const craftMultChanged = nextCraftMultiplier !== craftMultiplier;
+      craftMultiplier = nextCraftMultiplier;
+      baseRates = getBaseResourceRates(state, {
+        energy,
+        multipliers,
+        buildingProd,
+        seasonalFoodMultiplier,
+        population,
+        jobMultipliers,
+        buildingMoraleBonus,
+        doctrineMoraleBonus,
+        moralePenaltyReduction,
+        foodUpkeepReduction,
+        luxuryUpkeepReduction,
+        festivalActive,
+      });
+      luxuryMask = getActiveLuxuryMask(state);
+      if (craftMultChanged && hasEnabledRecipes) {
+        prevCraftMultiplier = craftMultiplier;
+        recipeOutputs = {};
+        recipeOutputEntries = {};
+        const craftDerived = { craftMultiplier };
+        for (let i = 0; i < RECIPE_IDS.length; i += 1) {
+          const rId = RECIPE_IDS[i];
+          const outMap = getRecipeOutputs(state, rId, craftDerived);
+          recipeOutputs[rId] = outMap;
+          recipeOutputEntries[rId] = Object.entries(outMap);
+        }
+      }
+      jobDerived.energy = energy;
+      jobDerived.multipliers = multipliers;
+      activeDerived.energy = energy;
+      activeDerived.multipliers = multipliers;
+      activeDerived.baseRates = baseRates;
+      if (recipeDerived) {
+        recipeDerived.craftMultiplier = craftMultiplier;
+        recipeDerived.recipeOutputs = recipeOutputs;
+        recipeDerived.recipeOutputEntries = recipeOutputEntries;
+      }
+    }
+    rebuildToggleableCappedOutputs(state);
+    toggleableOutputFullMask = anyActiveToggleable ? computeToggleableOutputFullMask(state) : 0;
+    cachedStepRates = null;
+    toggleableCanStarve = true;
+    negativeRateBlocked = {};
+    brownoutBlocked = {};
+    if (!anyActiveToggleable) {
+      stepRates = baseRates;
+      cachedStepRates = baseRates;
+      toggleableCanStarve = false;
+    } else {
+      const computed = computeStepRatesAndStarveFlag(state);
+      stepRates = computed.rates;
+      toggleableCanStarve = computed.canStarve;
+      cachedStepRates = stepRates;
+    }
+    prevStepRates = stepRates;
+    cachedRatesForEntries = stepRates;
+    cachedCapsForEntries = caps;
+    activeRateEntries = buildActiveRateEntries(state, stepRates, caps);
+    activeBuildingsBalanced = true;
+    return buildDerivedSnapshot();
+  }
+
   function refreshCaps(state) {
     caps = getResourceCaps(state);
     capBonusMaxed = computeCapBonusMaxed(state);
@@ -1120,60 +1468,28 @@ export function createStepCache(autoplay) {
       allResourceGatesUnlocked = computeAllResourceGatesUnlocked(state);
     }
     rebuildToggleableCappedOutputs(state);
-    toggleableOutputFullMask = -1;
+    toggleableOutputFullMask = anyActiveToggleable ? computeToggleableOutputFullMask(state) : 0;
     cachedStepRates = null;
     toggleableCanStarve = true;
     activeBuildingsBalanced = false;
-    if (hasReserveConsumer || (hasAutoFestivalConfig && isFestivalUnlocked(state))) {
-      unlockReserves = getAutoplayUnlockReserves(state, caps, {
-        buildingCosts,
-        unlockedBuildings,
-      });
+    rebuildReservesAndThresholds(state, {
+      unlockReservesDirty: true,
+      forceThresholds: true,
+    });
+    rebuildAutoplayCapFilteredLists(state, unlockedBuildings);
+    syncDerivedSubcontexts();
+    if (stepRates) {
+      cachedRatesForEntries = stepRates;
+      cachedCapsForEntries = caps;
+      activeRateEntries = buildActiveRateEntries(state, stepRates, caps);
     }
-    if (hasAutoFestivalConfig && isFestivalUnlocked(state)) {
-      festivalThreshold = getAutoplayFestivalThresholdCost(state, caps, unlockReserves, {
-        buildingCosts,
-      });
-    }
-    if (hasReserveConsumer) {
-      reserves = getAutoplayRecipeInputReserves(state, caps, {
-        buildingCosts,
-        buildingCostEntries,
-        embassyCosts,
-        embassyCostEntries,
-        unlockReserves,
-        unlockedBuildings,
-      });
-      recipeReserves = applyPendingFestivalReserve(
-        state,
-        autoplay,
-        caps,
-        reserves,
-        festivalThreshold,
-      );
-    }
-    if (hasEnabledTrades) {
-      tradeThresholds = buildTradeThresholds(state, caps, recipeReserves);
-      tradeThresholdEntries = buildEntriesMap(tradeThresholds);
-    }
-    if (hasEnabledRecipes) {
-      craftedDemandMask = computeCraftedDemandMask(state, reserves);
-      recipeThresholds = buildRecipeThresholds(
-        state,
-        caps,
-        recipeReserves,
-        unlockReserves,
-        recipeInputs,
-        reserves,
-      );
-      recipeThresholdEntries = buildEntriesMap(recipeThresholds);
-    }
-    rebuildExpeditionThresholds(state);
-    rebuildAutoplayLists(state, unlockedBuildings);
   }
 
   return {
     prepare,
+    syncStructural,
+    syncJobsChanged,
+    syncActiveBuildingsChanged,
     markStructural,
     markJobsBalanced,
     markActiveBuildingsBalanced,

@@ -26,6 +26,38 @@ export function hasResourceRequirement(requires) {
 
 export const RESOURCE_IDS = Object.freeze(Object.keys(RESOURCES));
 export const RESOURCE_ENTRIES = Object.freeze(Object.entries(RESOURCES));
+export const RESOURCE_COUNT = RESOURCE_IDS.length;
+export const RESOURCE_INDEX = Object.freeze(
+  Object.fromEntries(RESOURCE_IDS.map((id, idx) => [id, idx])),
+);
+export const RESOURCE_BASE_CAPS = new Float64Array(
+  RESOURCE_ENTRIES.map(([, def]) =>
+    def.baseCap === null || def.baseCap === undefined ? Infinity : def.baseCap,
+  ),
+);
+export function compileRequires(requires) {
+  if (!requires) return null;
+  return {
+    buildings: requires.buildings ? Object.entries(requires.buildings) : null,
+    technologies: requires.technologies ?? null,
+    upgrades: requires.upgrades ?? null,
+    missions: requires.missions ?? null,
+    resources: requires.resources ? Object.entries(requires.resources) : null,
+    minDevotion: typeof requires.minDevotion === 'number' ? requires.minDevotion : null,
+    any:
+      Array.isArray(requires.any) && requires.any.length > 0
+        ? requires.any.map((branch) => compileRequires(branch))
+        : null,
+  };
+}
+function compileRequiresMap(entries) {
+  const map = {};
+  for (let i = 0; i < entries.length; i += 1) {
+    const [id, def] = entries[i];
+    map[id] = compileRequires(def?.requires);
+  }
+  return Object.freeze(map);
+}
 export const LUXURY_RESOURCES = Object.freeze(
   Object.values(RESOURCES).filter((def) => def.luxury === true),
 );
@@ -137,10 +169,40 @@ export const BUILDING_PRODUCTION_ENTRIES = Object.freeze(
     BUILDING_ENTRIES.map(([id, def]) => [id, Object.entries(def.productionPerSecond ?? {})]),
   ),
 );
+export const BUILDING_PRODUCTION_INDEXED = Object.freeze(
+  Object.fromEntries(
+    BUILDING_ENTRIES.map(([id, def]) => [
+      id,
+      Object.entries(def.productionPerSecond ?? {}).map(([resId, val]) => [
+        RESOURCE_INDEX[resId],
+        val,
+      ]),
+    ]),
+  ),
+);
+export const STORAGE_BUILDINGS_INDEXED = Object.freeze(
+  STORAGE_BUILDINGS.map(([id, entries]) => [
+    id,
+    entries.map(([resId, bonus]) => [RESOURCE_INDEX[resId], bonus]),
+  ]),
+);
+export const MULTIPLIER_BUILDINGS_INDEXED = Object.freeze(
+  MULTIPLIER_BUILDINGS.map(([id, entries]) => [
+    id,
+    (BUILDINGS[id]?.energyConsumption ?? 0) > 0,
+    entries.map(([resId, bonus]) => [RESOURCE_INDEX[resId], bonus]),
+  ]),
+);
 
 export const JOB_IDS = Object.freeze(Object.keys(JOBS));
 export const JOB_ENTRIES = Object.freeze(
   Object.entries(JOBS).map(([id, def]) => [id, Object.entries(def.productionPerSecond ?? {})]),
+);
+export const JOB_ENTRIES_INDEXED = Object.freeze(
+  JOB_ENTRIES.map(([id, entries]) => [
+    id,
+    entries.map(([resId, val]) => [RESOURCE_INDEX[resId], val]),
+  ]),
 );
 export const CRAFT_BONUS_JOBS = Object.freeze(
   Object.entries(JOBS).filter(([, def]) => (def.craftBonusPerWorker ?? 0) > 0),
@@ -196,6 +258,14 @@ export const TECH_COST_ENTRIES = Object.freeze(
 );
 export const TECH_PROD_MULT = Object.freeze(
   TECH_ENTRIES.filter(([, def]) => def.productionMultiplier && Object.keys(def.productionMultiplier).length > 0),
+);
+export const TECH_PROD_MULT_INDEXED = Object.freeze(
+  TECH_PROD_MULT.map(([id, def]) => [
+    id,
+    Object.entries(def.productionMultiplier)
+      .filter(([, bonus]) => bonus !== 0)
+      .map(([resId, bonus]) => [RESOURCE_INDEX[resId], bonus]),
+  ]),
 );
 
 export const UPGRADE_IDS = Object.freeze(Object.keys(UPGRADES));
@@ -311,6 +381,14 @@ export const STATIC_PROD_BUILDINGS = Object.freeze(
       (Boolean(def.productionPerSecond && Object.keys(def.productionPerSecond).length > 0) ||
         BUILDING_PROD_UPGRADES.some(([, upDef]) => Boolean(upDef.buildingProductionBonus?.[id]))),
   ),
+);
+export const STATIC_PROD_BUILDINGS_INDEXED = Object.freeze(
+  STATIC_PROD_BUILDINGS.map(([id, def]) => [
+    id,
+    (def.energyConsumption ?? 0) > 0,
+    Boolean(BUILDING_PROD_UPGRADES_BY_BUILDING[id]),
+    BUILDING_PRODUCTION_INDEXED[id],
+  ]),
 );
 export const STATIC_FOOD_PROD_BUILDINGS = Object.freeze(
   STATIC_PROD_BUILDINGS.filter(
@@ -601,6 +679,14 @@ export const DOCTRINE_JOB_MULT = Object.freeze(
 export const DOCTRINE_PROD_MULT = Object.freeze(
   DOCTRINE_ENTRIES.filter(([, def]) => def.productionMultiplier),
 );
+export const DOCTRINE_PROD_MULT_INDEXED = Object.freeze(
+  DOCTRINE_PROD_MULT.map(([id, def]) => [
+    id,
+    Object.entries(def.productionMultiplier)
+      .filter(([, bonus]) => bonus !== 0)
+      .map(([resId, bonus]) => [RESOURCE_INDEX[resId], bonus]),
+  ]),
+);
 export const DOCTRINE_FOOD_UPKEEP = Object.freeze(
   DOCTRINE_ENTRIES.filter(([, def]) => (def.foodUpkeepReduction ?? 0) > 0),
 );
@@ -615,3 +701,13 @@ export const DEVOTION_CONVERSION_UPGRADES = Object.freeze(
   UPGRADE_ENTRIES.filter(([, def]) => (def.devotionConversionBonus ?? 0) > 0),
 );
 export const CIVIC_AUTOPLAY_IDS = CIVIC_AUTOPLAY_KEYS;
+
+export const COMPILED_BUILDING_REQUIRES = compileRequiresMap(BUILDING_ENTRIES);
+export const COMPILED_TECH_REQUIRES = compileRequiresMap(TECH_ENTRIES);
+export const COMPILED_UPGRADE_REQUIRES = compileRequiresMap(UPGRADE_ENTRIES);
+export const COMPILED_RECIPE_REQUIRES = compileRequiresMap(Object.entries(RECIPES));
+export const COMPILED_JOB_REQUIRES = compileRequiresMap(Object.entries(JOBS));
+export const COMPILED_EXPEDITION_REQUIRES = compileRequiresMap(EXPEDITION_ENTRIES);
+export const COMPILED_DOCTRINE_REQUIRES = compileRequiresMap(DOCTRINE_ENTRIES);
+export const COMPILED_POLITY_REQUIRES = compileRequiresMap(POLITY_ENTRIES);
+export const COMPILED_SPACE_MISSION_REQUIRES = compileRequiresMap(SPACE_MISSION_ENTRIES);
