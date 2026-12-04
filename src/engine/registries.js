@@ -109,6 +109,28 @@ export const JOB_IDS = Object.freeze(Object.keys(JOBS));
 export const JOB_ENTRIES = Object.freeze(
   Object.entries(JOBS).map(([id, def]) => [id, Object.entries(def.productionPerSecond ?? {})]),
 );
+export const CRAFT_BONUS_JOBS = Object.freeze(
+  Object.entries(JOBS).filter(([, def]) => (def.craftBonusPerWorker ?? 0) > 0),
+);
+export const TOGGLEABLE_CONSUMERS_BY_RESOURCE = Object.freeze(
+  (() => {
+    const byRes = {};
+    for (let i = 0; i < TOGGLEABLE_BUILDING_IDS.length; i += 1) {
+      const id = TOGGLEABLE_BUILDING_IDS[i];
+      const cons = BUILDINGS[id].consumptionPerSecond ?? {};
+      for (const resId in cons) {
+        if ((cons[resId] ?? 0) > 0) {
+          if (!byRes[resId]) byRes[resId] = [];
+          byRes[resId].push(id);
+        }
+      }
+    }
+    for (const resId in byRes) {
+      Object.freeze(byRes[resId]);
+    }
+    return byRes;
+  })(),
+);
 
 export const RECIPE_IDS = Object.freeze(Object.keys(RECIPES));
 export const AUTOPLAY_RECIPE_IDS = Object.freeze(
@@ -138,6 +160,9 @@ export const TECH_IDS = Object.freeze(Object.keys(TECHNOLOGIES));
 export const TECH_ENTRIES = Object.freeze(Object.entries(TECHNOLOGIES));
 export const TECH_COST_ENTRIES = Object.freeze(
   Object.fromEntries(TECH_ENTRIES.map(([id, def]) => [id, Object.entries(def.cost ?? {})])),
+);
+export const TECH_PROD_MULT = Object.freeze(
+  TECH_ENTRIES.filter(([, def]) => def.productionMultiplier && Object.keys(def.productionMultiplier).length > 0),
 );
 
 export const UPGRADE_IDS = Object.freeze(Object.keys(UPGRADES));
@@ -170,20 +195,48 @@ export const BUILDING_ENERGY_UPGRADES = Object.freeze(
 export const BUILDING_COST_UPGRADES = Object.freeze(
   UPGRADE_ENTRIES.filter(([, def]) => def.buildingCostMultiplier),
 );
-export const BUILDING_COST_UPGRADES_BY_BUILDING = Object.freeze(
-  (() => {
-    const byBuilding = {};
-    for (let i = 0; i < BUILDING_COST_UPGRADES.length; i += 1) {
-      const [upgradeId, def] = BUILDING_COST_UPGRADES[i];
-      for (const [buildingId, resourceMap] of Object.entries(def.buildingCostMultiplier)) {
-        if (!byBuilding[buildingId]) {
-          byBuilding[buildingId] = [];
-        }
-        byBuilding[buildingId].push([upgradeId, resourceMap]);
+
+function buildByBuildingIndex(entries, getMap, includeZero = false) {
+  const byBuilding = {};
+  for (let i = 0; i < entries.length; i += 1) {
+    const [entryId, def] = entries[i];
+    const map = getMap(def);
+    if (!map) continue;
+    for (const [buildingId, value] of Object.entries(map)) {
+      if (!includeZero && value === 0) continue;
+      if (!byBuilding[buildingId]) {
+        byBuilding[buildingId] = [];
       }
+      byBuilding[buildingId].push([entryId, value]);
     }
-    return byBuilding;
-  })(),
+  }
+  for (const buildingId in byBuilding) {
+    Object.freeze(byBuilding[buildingId]);
+  }
+  return Object.freeze(byBuilding);
+}
+
+export const BUILDING_COST_UPGRADES_BY_BUILDING = buildByBuildingIndex(
+  BUILDING_COST_UPGRADES,
+  (def) => def.buildingCostMultiplier,
+  true,
+);
+export const STORAGE_BONUS_UPGRADES_BY_BUILDING = buildByBuildingIndex(
+  STORAGE_BONUS_UPGRADES,
+  (def) => def.buildingStorageBonus,
+);
+export const BUILDING_EFFECT_UPGRADES_BY_BUILDING = buildByBuildingIndex(
+  BUILDING_EFFECT_UPGRADES,
+  (def) => def.buildingEffectMultiplier,
+);
+export const BUILDING_PROD_UPGRADES_BY_BUILDING = buildByBuildingIndex(
+  BUILDING_PROD_UPGRADES,
+  (def) => def.buildingProductionBonus,
+  true,
+);
+export const BUILDING_ENERGY_UPGRADES_BY_BUILDING = buildByBuildingIndex(
+  BUILDING_ENERGY_UPGRADES,
+  (def) => def.buildingEnergyBonus,
 );
 
 export const HIGHER_PRIORITY_SHARED_INPUT_RECIPES = Object.freeze(
@@ -423,6 +476,10 @@ export const RESOURCE_GATED_DOCTRINE_SET = new Set(
 );
 export const DOCTRINE_STORAGE_BONUS = Object.freeze(
   DOCTRINE_ENTRIES.filter(([, def]) => def.buildingStorageBonus),
+);
+export const DOCTRINE_STORAGE_BONUS_BY_BUILDING = buildByBuildingIndex(
+  DOCTRINE_STORAGE_BONUS,
+  (def) => def.buildingStorageBonus,
 );
 export const DOCTRINE_CRAFT_BONUS = Object.freeze(
   DOCTRINE_ENTRIES.filter(([, def]) => (def.craftBonus ?? 0) > 0),

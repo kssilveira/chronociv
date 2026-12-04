@@ -225,7 +225,11 @@ export function createSettlementView({
   for (const def of Object.values(JOBS)) {
     const card = el('div', 'job-card');
     card.dataset.tooltip = def.description;
-    card.dataset.tooltipEffect = `${formatRateMap(def.productionPerSecond)} each`;
+    const baseEffectParts = [`${formatRateMap(def.productionPerSecond)} each`];
+    if ((def.craftBonusPerWorker ?? 0) > 0) {
+      baseEffectParts.push(`+${preciseAmountFormatter.format(def.craftBonusPerWorker * 100)}% Craft output each`);
+    }
+    card.dataset.tooltipEffect = baseEffectParts.join(' · ');
     setTooltipStatus(card, 'Build a Hut for settlers', 'muted');
     const mainEl = el('div', 'job-main');
 
@@ -502,10 +506,20 @@ export function createSettlementView({
         perWorkerRates[resourceId] = effectivePerSecond;
         totalRates[resourceId] = assigned * effectivePerSecond;
       }
-      const effectText =
-        assigned > 0
-          ? `${formatRateMap(perWorkerRates)} each · Total: ${formatRateMap(totalRates)}`
-          : `${formatRateMap(perWorkerRates)} each`;
+      const craftPerWorkerPct = (card.def.craftBonusPerWorker ?? 0) * jobMult * 100;
+      let effectText;
+      if (craftPerWorkerPct > 0) {
+        const perWorkerStr = `${formatRateMap(perWorkerRates)}, +${preciseAmountFormatter.format(craftPerWorkerPct)}% Craft output each`;
+        effectText =
+          assigned > 0
+            ? `${perWorkerStr} · Total: ${formatRateMap(totalRates)}, +${preciseAmountFormatter.format(assigned * craftPerWorkerPct)}% Craft output`
+            : perWorkerStr;
+      } else {
+        effectText =
+          assigned > 0
+            ? `${formatRateMap(perWorkerRates)} each · Total: ${formatRateMap(totalRates)}`
+            : `${formatRateMap(perWorkerRates)} each`;
+      }
       if (card.card.dataset.tooltipEffect !== effectText) {
         card.card.dataset.tooltipEffect = effectText;
       }

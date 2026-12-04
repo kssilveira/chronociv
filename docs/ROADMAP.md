@@ -1,6 +1,6 @@
 # ChronoCiv Expansion Roadmap (`Era IV+` → Endgame)
 
-> **Status:** Living master roadmap for expanding `chronociv` beyond v0.1 (`Era I–IV`). **Waves 1–3 (`Era IV–VI`) are completed**; Waves 4–7 remain upcoming.
+> **Status:** Living master roadmap for expanding `chronociv` beyond v0.1 (`Era I–IV`). **Waves 1–4 (`Era IV–VII`) are completed**; Waves 5–7 remain upcoming.
 > **Workflow:**
 > 1. This document defines the **clean-room rules**, **upfront architectural prerequisites**, and **ordered playable waves**.
 > 2. Immediately before implementing each wave, write a focused **per-wave design spec** (exact formulas, registry entries, balance targets, UI layout, and autoplay rules) informed by how the previous wave actually plays.
@@ -213,18 +213,21 @@ Every system below changes core engine, runtime, or UI assumptions. Designing th
 
 ---
 
-### Wave 4 — Atomic Age, Astronomy & Deep Engineering (`Era VI–VII`)
-*Bridges late terrestrial industry to orbital capability through astronomy, nuclear energy, and precision automation.*
+### Wave 4 — Atomic Age, Astronomy & Deep Engineering (`Era VI–VII`) — **Completed**
+*Bridges late terrestrial industry to orbital capability through astronomy, nuclear energy, and precision automation. Spec: [`docs/waves/wave-4-atomic-astronomy-engineering.md`](./waves/wave-4-atomic-astronomy-engineering.md).*
 
 - **Architecture Prerequisites:** **A3** (Deterministic Astronomical Cadence).
 - **Features:**
-  - **Resources:** `uranium` (heavy reactor fuel), `starchart` (astronomical telemetry replacing clickable sky popups with deterministic `Observatory` generation + active scan missions).
-  - **Buildings:** `Observatory` (`science` cap + `starchart` rate), `Nuclear Reactor` (toggleable `uranium`-fueled high-output power + global production boost), `Accelerator` (power-heavy `titanium` → `uranium` / `science` cap converter), `Bank` / `Vault` (late storage & gold capacity).
-  - **Job:** `Engineer` (craft-efficiency / passive component assembly synergy integrated cleanly with `fastForward()` batching, without per-tick micro-oscillation).
-  - **Technologies & Upgrades:** `Astronomy`, `Acoustics`, `Physics`, `Nuclear Fission`, `Particle Physics`, `Robotics`, `Thorium Enrichment`, `Automated Assembly`, `Lunar Telemetry`.
+  - **Era VI–VII Resources (2):** `Star Chart` (`starchart`) for deterministic astronomical telemetry and `Uranium` (`uranium`, base cap `50`) as fissile reactor fuel.
+  - **Buildings (4):** `Observatory` (`+0.05 Star Chart/s`, `+25% Science`, `+1000 Science` cap), `Vault` (bulk late storage for `Wood`, `Minerals`, `Iron`, `Coal`, `Gold`, `Titanium`, `Oil`, and `Uranium`), `Accelerator` (`domain: 'industry'`, toggleable `-2W` `Titanium` → `Uranium` + `Science`/`Uranium` caps, `togglePriority: 18`), and `Nuclear Reactor` (`reactor`, `domain: 'industry'`, toggleable `Uranium`-fueled `+12W` power + `+10% Global production`, `togglePriority: 15`).
+  - **Job (1):** `Engineer` (unlocked by `Robotics`, granting `craftBonusPerWorker: 0.04` `+4%` Craft output per worker alongside linear `Science`, `Gear`, and `Alloy` assembly).
+  - **Technologies (6) & Upgrades (5):** `Astronomy`, `Acoustics`, `Physics`, `Nuclear Fission`, `Particle Physics`, and `Robotics` (`Era VII · Atomic Age`); `Lunar Telemetry`, `Thorium Enrichment`, `Automated Assembly`, `Synchrotron Coils`, and `Reinforced Vaults`.
+  - **Expedition (1):** `Sky Survey` (`skySurvey`, `reserveSafe: true`) converting surplus `Science` above unlocked research/upgrade reserves into `Star Chart`s.
 - **Autoplay & Fast-Forward:**
-  - `Observatory` telemetry and `Engineer` craft production remain purely linear/deterministic between structural changes so `fastForward()` runs multi-year atomic saves in milliseconds.
-- **Exit Criteria:** Era VI–VII progression smoothly unlocks `Rocketry` and orbital telemetry without `100×` frame drops.
+  - `derived.js` adds `hasActiveToggleableConsumer` uranium-cap continuity so `Accelerator` keeps output room when `Nuclear Reactor` is active, plus `TECH_PROD_MULT` (`Acoustics`, `Particle Physics`) and `CRAFT_BONUS_JOBS` (`Engineer`).
+  - `autoplay.js` implements 2-pass power-credit convergence in `computeAutoplayActiveBuildingTargets` so lower-priority `Nuclear Reactor` power unlocks `Accelerator`/`Calciner` expansion without brownout stalls, plus `getAutoplayExpeditionThresholdCost` for reserve-safe `Sky Survey`.
+  - `fast-forward.js` integrates `hasActiveToggleableConsumer` wakeups and Phase 5 / post-Phase-5 reserve-safe expedition macro-steps cleanly under `fastForward()`.
+- **Exit Criteria:** **Verified** — `fastForward()` parity, 2-pass `Reactor` power budgeting, `Sky Survey` Science reserve protection, and 0-reset `Auto all` reachability (`Era I–VII`, all 34 resources, 34 buildings, 8 jobs, 29 techs, 37 upgrades, 2 expeditions) pass `node --test` (238/238) under the `< 5000ms` 365-day `100×` benchmark.
 
 ---
 

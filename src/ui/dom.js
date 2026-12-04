@@ -210,7 +210,8 @@ export function formatBuildingEffect(def, state = null, rates = null, caps = nul
     }
   }
   if (def.craftBonus) {
-    parts.push(`+${integerFormatter.format(Math.round(def.craftBonus * 100))}% Craft output`);
+    const effectMult = state ? getBuildingEffectMultiplier(state, def.id) : 1;
+    parts.push(`+${integerFormatter.format(Math.round(def.craftBonus * effectMult * 100))}% Craft output`);
   }
   if (def.foodUpkeepReduction) {
     const foodName = RESOURCES.food?.name ?? 'Food';

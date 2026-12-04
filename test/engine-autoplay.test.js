@@ -36,6 +36,8 @@ import {
   createInitialState,
   fastForward,
   getActiveLuxuries,
+  getAutoplayExpeditionLaunchCount,
+  getAutoplayExpeditionThresholdCost,
   getAutoplayRecipeInputReserve,
   getAutoplayRecipeThresholdCost,
   getAutoplaySummary,
@@ -47,6 +49,7 @@ import {
   getCompendiumScienceCapDetails,
   getCostProgress,
   getCraftMultiplier,
+  getEnergyContext,
   getExpeditionYields,
   getFoodUpkeepReduction,
   getGameClock,
@@ -118,8 +121,20 @@ test('createDefaultAutoplay defaults all buildings, activeBuildings, recipes, jo
       magneto: false,
       factory: false,
       biolab: false,
+      observatory: false,
+      vault: false,
+      accelerator: false,
+      reactor: false,
     },
-    activeBuildings: { smelter: false, mint: false, steamworks: false, calciner: false, magneto: false },
+    activeBuildings: {
+      smelter: false,
+      mint: false,
+      steamworks: false,
+      calciner: false,
+      magneto: false,
+      accelerator: false,
+      reactor: false,
+    },
     recipes: {
       refineFood: false,
       craftBeam: false,
@@ -145,6 +160,7 @@ test('createDefaultAutoplay defaults all buildings, activeBuildings, recipes, jo
       miner: false,
       priest: false,
       geologist: false,
+      engineer: false,
     },
     technologies: {
       agriculture: false,
@@ -170,6 +186,12 @@ test('createDefaultAutoplay defaults all buildings, activeBuildings, recipes, jo
       metallurgy: false,
       industrialization: false,
       combustion: false,
+      astronomy: false,
+      acoustics: false,
+      physics: false,
+      nuclearFission: false,
+      particlePhysics: false,
+      robotics: false,
     },
     upgrades: {
       foodEnrichment: false,
@@ -204,8 +226,13 @@ test('createDefaultAutoplay defaults all buildings, activeBuildings, recipes, jo
       bessemerProcess: false,
       concreteFoundations: false,
       pumpjack: false,
+      lunarTelemetry: false,
+      thoriumEnrichment: false,
+      automatedAssembly: false,
+      synchrotronCoils: false,
+      reinforcedVaults: false,
     },
-    expeditions: { sendHunters: false },
+    expeditions: { sendHunters: false, skySurvey: false },
     doctrines: {
       solarChant: false,
       harvestBlessing: false,
@@ -505,6 +532,7 @@ test('job autoplay assigns Farmers first to cover food deficit, round-robins rem
     miner: 0,
     priest: 0,
     geologist: 0,
+    engineer: 0,
   });
   assert.ok(getResourceRates(balanced.state).food >= 0);
 
@@ -524,6 +552,7 @@ test('job autoplay assigns Farmers first to cover food deficit, round-robins rem
     miner: 0,
     priest: 0,
     geologist: 0,
+    engineer: 0,
   });
 
   // Auto-buy Hut succeeds when Auto-assign Farmer is enabled & unlocked because the 2 new settlers cover food upkeep
@@ -751,6 +780,7 @@ test('autoplay rebalances enabled jobs when zero idle settlers exist and is idem
     miner: 0,
     priest: 0,
     geologist: 0,
+    engineer: 0,
   });
 
   const first = tick(state, [], autoplay);
@@ -962,6 +992,8 @@ test('autoplay.activeBuildings scales Smelters to sustainable rate and does not 
     steamworks: 0,
     magneto: 0,
     calciner: 0,
+    accelerator: 0,
+    reactor: 0,
     mint: 0,
   });
   const r1 = tick(state, [], autoplay);
@@ -1005,6 +1037,8 @@ test('autoplay.activeBuildings scales Smelters to sustainable rate and does not 
     steamworks: 0,
     magneto: 0,
     calciner: 0,
+    accelerator: 0,
+    reactor: 0,
     mint: 0,
   });
   const rFull = tick(fullIron, [], autoplay);
@@ -1735,4 +1769,151 @@ test('Wave 3 autoplay enforces brownout safety, toggleable priority order, fuel 
   assert.ok(endRates.oil > 0, `oil rate should stay positive, got ${endRates.oil}`);
   assert.ok(endRates.gold > 0, `gold rate should stay positive, got ${endRates.gold}`);
   assert.ok(endRates.stamina > 0, `stamina rate should stay positive, got ${endRates.stamina}`);
+});
+
+test('Wave 4 autoplay supports 2-pass Reactor power budgeting, brownout safety, and reserve-safe Sky Survey', () => {
+  const base = createInitialState();
+
+  // 1. 2-pass power budget lets Nuclear Reactor (+12 W, priority 15) power Accelerator (-2 W, priority 18) & Calciner (-1 W, priority 20)
+  const atomicPowerState = {
+    ...base,
+    resources: {
+      ...base.resources,
+      food: 1500,
+      minerals: 500,
+      oil: 200,
+      titanium: 200,
+      uranium: 50,
+    },
+    buildings: {
+      ...base.buildings,
+      gardenPlot: 8,
+      hut: 2,
+      library: 4,
+      mine: 2,
+      quarry: 3, // +1.05 minerals/s
+      oilWell: 2, // +0.16 oil/s
+      calciner: 2, // priority 20, -1 W each -> +0.03 titanium/s
+      accelerator: 1, // priority 18, -2 W, -0.02 titanium/s -> +0.015 uranium/s
+      reactor: 1, // priority 15, +12 W, -0.008 uranium/s (0.015 * 0.75 = 0.01125 >= 0.008)
+    },
+    jobs: {
+      ...base.jobs,
+      miner: 2, // +1.0 minerals/s
+    },
+    technologies: {
+      ...base.technologies,
+      agriculture: true,
+      mining: true,
+      metalWorking: true,
+      mathematics: true,
+      construction: true,
+      engineering: true,
+      writing: true,
+      currency: true,
+      philosophy: true,
+      theology: true,
+      civilService: true,
+      navigation: true,
+      cartography: true,
+      chemistry: true,
+      electricity: true,
+      metallurgy: true,
+      industrialization: true,
+      combustion: true,
+      astronomy: true,
+      acoustics: true,
+      physics: true,
+      nuclearFission: true,
+    },
+    upgrades: {
+      ...base.upgrades,
+      rotaryKilns: true,
+    },
+  };
+  const atomicToggleAuto = {
+    ...createDefaultAutoplay(false),
+    activeBuildings: {
+      calciner: true,
+      accelerator: true,
+      reactor: true,
+    },
+  };
+  const targets = computeAutoplayActiveBuildingTargets(atomicPowerState, atomicToggleAuto);
+  assert.equal(targets.calciner, 2);
+  assert.equal(targets.accelerator, 1);
+  assert.equal(targets.reactor, 1);
+
+  const afterAtomic = tick(atomicPowerState, [], atomicToggleAuto);
+  const atomicEnergy = getEnergyContext(afterAtomic.state);
+  assert.equal(atomicEnergy.supply, 12);
+  assert.equal(atomicEnergy.demand, 4);
+  assert.equal(atomicEnergy.net, 8);
+  assert.equal(atomicEnergy.brownout, false);
+
+  // Buying Factories under Reactor power works until net power budget is exhausted, then brownout guard blocks
+  const withFactories = {
+    ...afterAtomic.state,
+    buildings: { ...afterAtomic.state.buildings, factory: 4 }, // 4 * 2 W = 8 W -> net 0 W
+  };
+  assert.equal(wouldBuildingCauseBrownout(withFactories, 'factory', atomicToggleAuto), true);
+
+  // 2. Sky Survey preserves Science reserves for unlocked technologies/upgrades and launches only above threshold
+  const surveyState = {
+    ...base,
+    resources: {
+      ...base.resources,
+      food: 1000,
+      science: 14500, // Physics unlocked (14000 Science) -> threshold = 16000
+      blueprint: 30,
+      starchart: 40,
+      alloy: 20,
+    },
+    buildings: {
+      ...base.buildings,
+      library: 20,
+      observatory: 15, // science cap = 4000 + 15000 = 19000
+    },
+    technologies: {
+      ...base.technologies,
+      agriculture: true,
+      mining: true,
+      metalWorking: true,
+      mathematics: true,
+      construction: true,
+      engineering: true,
+      writing: true,
+      currency: true,
+      philosophy: true,
+      theology: true,
+      civilService: true,
+      navigation: true,
+      cartography: true,
+      chemistry: true,
+      electricity: true,
+      metallurgy: true,
+      industrialization: true,
+      astronomy: true,
+      acoustics: true,
+    },
+  };
+  const surveyThreshold = getAutoplayExpeditionThresholdCost(surveyState, 'skySurvey');
+  assert.equal(surveyThreshold.science, 16000);
+  assert.equal(getAutoplayExpeditionLaunchCount(surveyState, 'skySurvey'), 0);
+
+  const blockedSurvey = tick(surveyState, [], { expeditions: { skySurvey: true } });
+  assert.equal(blockedSurvey.events.filter((e) => e.type === 'EXPEDITION_LAUNCHED').length, 0);
+  assert.equal(blockedSurvey.state.resources.starchart, 40.15);
+
+  const surplusSurvey = {
+    ...surveyState,
+    resources: { ...surveyState.resources, science: 18500 },
+  };
+  assert.equal(getAutoplayExpeditionLaunchCount(surplusSurvey, 'skySurvey'), 2);
+  const launchedSurvey = tick(surplusSurvey, [], { expeditions: { skySurvey: true } });
+  const launchedEvents = launchedSurvey.events.filter((e) => e.type === 'EXPEDITION_LAUNCHED');
+  assert.equal(launchedEvents.length, 1);
+  assert.equal(launchedEvents[0].count, 2);
+  assert.equal(launchedSurvey.state.resources.starchart, 44.15);
+  assert.ok(launchedSurvey.state.resources.science < 14600);
 });

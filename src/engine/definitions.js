@@ -422,6 +422,28 @@ export const RESOURCES = deepFreeze({
     hiddenWhenEmpty: true,
     crafted: true,
   },
+  starchart: {
+    id: 'starchart',
+    name: 'Star Chart',
+    description: 'Recorded celestial bearings and orbital telemetry logged by Observatories and Sky Surveys.',
+    baseCap: null,
+    initialAmount: 0,
+    displayDecimals: 2,
+    requires: {
+      technologies: ['astronomy'],
+    },
+  },
+  uranium: {
+    id: 'uranium',
+    name: 'Uranium',
+    description: 'Refined fissile heavy metal synthesized in particle Accelerators to fuel Nuclear Reactors.',
+    baseCap: 50,
+    initialAmount: 0,
+    displayDecimals: 2,
+    requires: {
+      technologies: ['physics'],
+    },
+  },
 });
 
 export const BUILDINGS = deepFreeze({
@@ -1057,6 +1079,115 @@ export const BUILDINGS = deepFreeze({
       technologies: ['combustion'],
     },
   },
+  observatory: {
+    id: 'observatory',
+    name: 'Observatory',
+    description: 'A domed astronomical tower that maps stellar bearings into Star Charts and greatly expands scientific capacity.',
+    baseCost: {
+      scaffold: 30,
+      slab: 40,
+      iron: 250,
+      blueprint: 6,
+    },
+    costRatio: 1.18,
+    productionPerSecond: {
+      starchart: 0.05,
+    },
+    storageBonus: {
+      science: 1000,
+    },
+    productionMultiplier: {
+      science: 0.25,
+    },
+    requires: {
+      technologies: ['astronomy'],
+    },
+  },
+  vault: {
+    id: 'vault',
+    name: 'Vault',
+    description: 'A reinforced alloy-and-stone treasury vault expanding bulk capacity for Gold, Titanium, Oil, Uranium, and industrial reserves.',
+    baseCost: {
+      slab: 60,
+      steel: 35,
+      gold: 50,
+      blueprint: 6,
+    },
+    costRatio: 1.2,
+    storageBonus: {
+      wood: 600,
+      minerals: 800,
+      iron: 200,
+      coal: 150,
+      gold: 100,
+      titanium: 150,
+      oil: 250,
+      uranium: 50,
+    },
+    requires: {
+      technologies: ['acoustics'],
+    },
+  },
+  accelerator: {
+    id: 'accelerator',
+    name: 'Accelerator',
+    domain: 'industry',
+    description: 'A high-energy electromagnetic particle ring drawing grid power to synthesize Uranium from Titanium and expand scientific storage.',
+    baseCost: {
+      titanium: 60,
+      concrete: 25,
+      alloy: 15,
+      blueprint: 12,
+    },
+    costRatio: 1.2,
+    toggleable: true,
+    togglePriority: 18,
+    autoplayInputCapFraction: 0.65,
+    energyConsumption: 2,
+    consumptionPerSecond: {
+      titanium: 0.02,
+    },
+    productionPerSecond: {
+      uranium: 0.015,
+    },
+    storageBonus: {
+      science: 2500,
+      uranium: 25,
+    },
+    requires: {
+      technologies: ['physics'],
+      buildings: {
+        calciner: 1,
+      },
+    },
+  },
+  reactor: {
+    id: 'reactor',
+    name: 'Nuclear Reactor',
+    domain: 'industry',
+    description: 'A pressurized nuclear fission plant burning Uranium for high-output grid power, fissile containment, and settlement-wide production amplification.',
+    baseCost: {
+      titanium: 100,
+      concrete: 35,
+      alloy: 25,
+      blueprint: 15,
+    },
+    costRatio: 1.22,
+    toggleable: true,
+    togglePriority: 15,
+    autoplayInputCapFraction: 0.75,
+    consumptionPerSecond: {
+      uranium: 0.008,
+    },
+    energyProduction: 12,
+    globalProductionBonus: 0.1,
+    storageBonus: {
+      uranium: 50,
+    },
+    requires: {
+      technologies: ['nuclearFission'],
+    },
+  },
 });
 
 export const RECIPES = deepFreeze({
@@ -1412,6 +1543,20 @@ export const JOBS = deepFreeze({
       gold: 0.015,
     },
   },
+  engineer: {
+    id: 'engineer',
+    name: 'Engineer',
+    description: 'Precision machinist and systems specialist accelerating crafting yields while assembling gears, alloys, and applied research.',
+    requires: {
+      technologies: ['robotics'],
+    },
+    craftBonusPerWorker: 0.04,
+    productionPerSecond: {
+      science: 0.5,
+      gear: 0.01,
+      alloy: 0.004,
+    },
+  },
 });
 
 export const TECHNOLOGIES = deepFreeze({
@@ -1722,6 +1867,102 @@ export const TECHNOLOGIES = deepFreeze({
     },
     requires: {
       technologies: ['industrialization'],
+    },
+  },
+  astronomy: {
+    id: 'astronomy',
+    name: 'Astronomy',
+    description: 'Telescopic optics and celestial navigation charts that unlock Observatories, Star Charts, and Sky Surveys.',
+    effectLabel: 'Unlocks Star Chart, Observatory, Sky Survey',
+    cost: {
+      science: 7000,
+      blueprint: 10,
+      titanium: 35,
+    },
+    requires: {
+      technologies: ['electricity'],
+    },
+  },
+  acoustics: {
+    id: 'acoustics',
+    name: 'Acoustics',
+    description: 'Resonant civic architecture and harmonic masonry that amplify Culture and Faith while unlocking reinforced Vaults.',
+    effectLabel: '+15% Culture & Faith · Unlocks Vault',
+    cost: {
+      science: 8500,
+      culture: 1000,
+      blueprint: 10,
+      alloy: 6,
+    },
+    productionMultiplier: {
+      culture: 0.15,
+      faith: 0.15,
+    },
+    requires: {
+      technologies: ['electricity', 'theology'],
+    },
+  },
+  physics: {
+    id: 'physics',
+    name: 'Physics',
+    description: 'Electromagnetism, mechanics, and atomic theory that unlock Uranium synthesis, Accelerators, and Lunar Telemetry.',
+    effectLabel: 'Unlocks Uranium, Accelerator, Lunar Telemetry',
+    cost: {
+      science: 14000,
+      blueprint: 18,
+      starchart: 25,
+      alloy: 12,
+    },
+    requires: {
+      technologies: ['astronomy', 'acoustics', 'industrialization'],
+    },
+  },
+  nuclearFission: {
+    id: 'nuclearFission',
+    name: 'Nuclear Fission',
+    description: 'Controlled fissile chain reactions that unlock high-output Nuclear Reactors and Thorium Enrichment.',
+    effectLabel: 'Unlocks Nuclear Reactor, Thorium Enrichment',
+    cost: {
+      science: 20000,
+      blueprint: 24,
+      titanium: 100,
+      uranium: 25,
+    },
+    requires: {
+      technologies: ['physics', 'combustion'],
+    },
+  },
+  particlePhysics: {
+    id: 'particlePhysics',
+    name: 'Particle Physics',
+    description: 'High-energy beam collisions and synchrotron containment that expand scientific output and unlock Synchrotron Coils.',
+    effectLabel: '+20% Science · Unlocks Synchrotron Coils',
+    cost: {
+      science: 28000,
+      blueprint: 32,
+      starchart: 60,
+      uranium: 45,
+    },
+    productionMultiplier: {
+      science: 0.2,
+    },
+    requires: {
+      technologies: ['nuclearFission'],
+    },
+  },
+  robotics: {
+    id: 'robotics',
+    name: 'Robotics',
+    description: 'Precision actuators and automated assembly lines that unlock Engineers, Automated Assembly, and Reinforced Vaults.',
+    effectLabel: 'Unlocks Engineer, Automated Assembly, Reinforced Vaults',
+    cost: {
+      science: 24000,
+      blueprint: 28,
+      alloy: 20,
+      kerosene: 10,
+    },
+    requires: {
+      technologies: ['nuclearFission', 'combustion'],
     },
   },
 });
@@ -2436,6 +2677,135 @@ export const UPGRADES = deepFreeze({
       technologies: ['combustion'],
     },
   },
+  lunarTelemetry: {
+    id: 'lunarTelemetry',
+    name: 'Lunar Telemetry',
+    description: 'Precision vernier optics and timed transit tables that double Observatory Star Chart tracking and Sky Survey yields.',
+    effectLabel: 'Observatories +0.05 Star Chart/s · +100% Sky Survey yields',
+    cost: {
+      starchart: 35,
+      alloy: 10,
+      blueprint: 10,
+      science: 15000,
+    },
+    buildingProductionBonus: {
+      observatory: {
+        starchart: 0.05,
+      },
+    },
+    expeditionYieldMultiplier: {
+      skySurvey: 1.0,
+    },
+    requires: {
+      buildings: {
+        workshop: 1,
+        observatory: 1,
+      },
+      technologies: ['physics'],
+    },
+  },
+  thoriumEnrichment: {
+    id: 'thoriumEnrichment',
+    name: 'Thorium Enrichment',
+    description: 'Breeder fuel blankets and high-pressure coolant loops that expand Nuclear Reactor wattage and global output.',
+    effectLabel: 'Nuclear Reactors +4 W Power · +25% Nuclear Reactor production bonus',
+    cost: {
+      uranium: 30,
+      alloy: 15,
+      blueprint: 12,
+      science: 22000,
+    },
+    buildingEnergyBonus: {
+      reactor: 4,
+    },
+    buildingEffectMultiplier: {
+      reactor: 0.25,
+    },
+    requires: {
+      buildings: {
+        workshop: 1,
+        reactor: 1,
+      },
+      technologies: ['nuclearFission'],
+    },
+  },
+  automatedAssembly: {
+    id: 'automatedAssembly',
+    name: 'Automated Assembly',
+    description: 'Servo-guided tooling jigs and standardized subassemblies that boost Engineers and Factory throughput.',
+    effectLabel: '+50% Engineer output & craft bonus · +25% Factory effectiveness',
+    cost: {
+      alloy: 20,
+      gear: 40,
+      blueprint: 15,
+      science: 26000,
+    },
+    jobMultiplier: {
+      engineer: 0.5,
+    },
+    buildingEffectMultiplier: {
+      factory: 0.25,
+    },
+    requires: {
+      buildings: {
+        workshop: 1,
+        factory: 1,
+      },
+      technologies: ['robotics'],
+    },
+  },
+  synchrotronCoils: {
+    id: 'synchrotronCoils',
+    name: 'Synchrotron Coils',
+    description: 'Cryo-cooled focusing magnets that double Accelerator Uranium synthesis and expand Accelerator storage.',
+    effectLabel: 'Accelerators +0.015 Uranium/s · +50% Accelerator storage',
+    cost: {
+      uranium: 40,
+      starchart: 80,
+      alloy: 25,
+      science: 30000,
+    },
+    buildingProductionBonus: {
+      accelerator: {
+        uranium: 0.015,
+      },
+    },
+    buildingStorageBonus: {
+      accelerator: 0.5,
+    },
+    requires: {
+      buildings: {
+        workshop: 1,
+        accelerator: 1,
+      },
+      technologies: ['particlePhysics'],
+    },
+  },
+  reinforcedVaults: {
+    id: 'reinforcedVaults',
+    name: 'Reinforced Vaults',
+    description: 'Alloy-lined concrete bulkheads that expand Vault capacity alongside Barns, Warehouses, and Harbors.',
+    effectLabel: '+50% Vault storage · +25% Barn, Warehouse & Harbor storage',
+    cost: {
+      concrete: 35,
+      alloy: 20,
+      blueprint: 16,
+      science: 24000,
+    },
+    buildingStorageBonus: {
+      vault: 0.5,
+      barn: 0.25,
+      warehouse: 0.25,
+      harbor: 0.25,
+    },
+    requires: {
+      buildings: {
+        workshop: 1,
+        vault: 1,
+      },
+      technologies: ['robotics'],
+    },
+  },
 });
 
 export const DEVOTION_TIERS = deepFreeze([
@@ -2601,6 +2971,24 @@ export const EXPEDITIONS = deepFreeze({
       furs: 30,
       ivory: 10,
       whiteStags: 0.05,
+    },
+  },
+  skySurvey: {
+    id: 'skySurvey',
+    name: 'Sky Survey',
+    description: 'Coordinate Observatory optical arrays and research teams to chart deep-sky bearings into Star Charts.',
+    reserveSafe: true,
+    requires: {
+      technologies: ['astronomy'],
+      buildings: {
+        observatory: 1,
+      },
+    },
+    cost: {
+      science: 2000,
+    },
+    yields: {
+      starchart: 2,
     },
   },
 });
@@ -2861,6 +3249,18 @@ export const ERAS = deepFreeze([
       any: [
         { technologies: ['electricity'] },
         { technologies: ['industrialization'] },
+      ],
+    },
+  },
+  {
+    id: 'era7',
+    roman: 'VII',
+    name: 'Atomic Age',
+    label: 'Era VII · Atomic Age',
+    requires: {
+      any: [
+        { technologies: ['nuclearFission'] },
+        { technologies: ['robotics'] },
       ],
     },
   },

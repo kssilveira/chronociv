@@ -128,6 +128,8 @@ test('createInitialState starts with enough food to buy the first Garden Plot an
       concrete: 0,
       alloy: 0,
       kerosene: 0,
+      starchart: 0,
+      uranium: 0,
     },
     buildings: {
       gardenPlot: 0,
@@ -160,9 +162,30 @@ test('createInitialState starts with enough food to buy the first Garden Plot an
       magneto: 0,
       factory: 0,
       biolab: 0,
+      observatory: 0,
+      vault: 0,
+      accelerator: 0,
+      reactor: 0,
     },
-    activeBuildings: { smelter: 0, mint: 0, steamworks: 0, calciner: 0, magneto: 0 },
-    jobs: { woodcutter: 0, scholar: 0, farmer: 0, hunter: 0, miner: 0, priest: 0, geologist: 0 },
+    activeBuildings: {
+      smelter: 0,
+      mint: 0,
+      steamworks: 0,
+      calciner: 0,
+      magneto: 0,
+      accelerator: 0,
+      reactor: 0,
+    },
+    jobs: {
+      woodcutter: 0,
+      scholar: 0,
+      farmer: 0,
+      hunter: 0,
+      miner: 0,
+      priest: 0,
+      geologist: 0,
+      engineer: 0,
+    },
     technologies: {
       agriculture: false,
       archery: false,
@@ -187,6 +210,12 @@ test('createInitialState starts with enough food to buy the first Garden Plot an
       metallurgy: false,
       industrialization: false,
       combustion: false,
+      astronomy: false,
+      acoustics: false,
+      physics: false,
+      nuclearFission: false,
+      particlePhysics: false,
+      robotics: false,
     },
     upgrades: {
       foodEnrichment: false,
@@ -221,6 +250,11 @@ test('createInitialState starts with enough food to buy the first Garden Plot an
       bessemerProcess: false,
       concreteFoundations: false,
       pumpjack: false,
+      lunarTelemetry: false,
+      thoriumEnrichment: false,
+      automatedAssembly: false,
+      synchrotronCoils: false,
+      reinforcedVaults: false,
     },
     faith: {
       devotion: 0,
@@ -332,6 +366,8 @@ test('gardenPlot generates 0.8/sec across TICKS_PER_SECOND ticks and clamps at c
     concrete: 0,
     alloy: 0,
     kerosene: 0,
+    starchart: 0,
+    uranium: 0,
   });
   assert.deepEqual(getResourceCaps(state), {
     food: 1000,
@@ -366,6 +402,8 @@ test('gardenPlot generates 0.8/sec across TICKS_PER_SECOND ticks and clamps at c
     concrete: Infinity,
     alloy: Infinity,
     kerosene: Infinity,
+    starchart: Infinity,
+    uranium: 50,
   });
 
   state = tick(state).state;

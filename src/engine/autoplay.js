@@ -25,15 +25,20 @@ import {
   getBaseResourceRates,
   getBuildingCost,
   getBuildingEnergyProduction,
+  getBuildingMoraleBonus,
   getBuildingProductionPerSecond,
   getCraftMultiplier,
+  getDoctrineMoraleBonus,
   getEmbassyCost,
   getEnergyContext,
+  getFoodUpkeepReduction,
   getJobMultipliers,
+  getLuxuryUpkeepReduction,
   getMaxCraftCount,
   getMaxSustainableActiveBuildings,
   getMaxTradeCount,
   getMorale,
+  getMoralePenaltyReduction,
   getPolityTradeYields,
   getRecipeInputs,
   getRecipeOutputs,
@@ -824,7 +829,40 @@ export function getAutoplayRecipeCraftCount(state, recipeId, derived = null) {
 }
 
 /**
- * Compute how many times autoplay can launch `expeditionId` in one tick while output has room.
+ * Compute input thresholds required for autoplay to launch `expeditionId` without starving reserves
+ * when `reserveSafe === true`, or return `expedition.cost` otherwise.
+ */
+export function getAutoplayExpeditionThresholdCost(
+  state,
+  expeditionId,
+  caps = null,
+  reserves = null,
+  derived = null,
+) {
+  const expedition = EXPEDITIONS[expeditionId];
+  if (!expedition) return {};
+  if (expedition.reserveSafe !== true) {
+    return expedition.cost ?? {};
+  }
+  const resolvedCaps = caps ?? derived?.caps ?? getResourceCaps(state);
+  const resolvedReserves =
+    reserves ??
+    derived?.reserves ??
+    getAutoplayRecipeInputReserves(state, resolvedCaps, derived);
+  const thresholds = {};
+  for (const resourceId in expedition.cost) {
+    const unitCost = expedition.cost[resourceId];
+    const cap = resolvedCaps[resourceId] ?? Infinity;
+    const reserve = resolvedReserves[resourceId] ?? 0;
+    const raw = roundResource(unitCost + reserve);
+    thresholds[resourceId] = Number.isFinite(cap) ? Math.min(cap, raw) : raw;
+  }
+  return thresholds;
+}
+
+/**
+ * Compute how many times autoplay can launch `expeditionId` in one tick while output has room
+ * (and preserving consumer reserves for `reserveSafe` expeditions).
  */
 export function getAutoplayExpeditionLaunchCount(state, expeditionId, derived = null) {
   const expedition = EXPEDITIONS[expeditionId];
@@ -845,7 +883,45 @@ export function getAutoplayExpeditionLaunchCount(state, expeditionId, derived = 
   if (!Number.isFinite(maxAffordable) || maxAffordable <= 0) {
     return 0;
   }
-  return maxAffordable;
+  if (expedition.reserveSafe !== true) {
+    return maxAffordable;
+  }
+
+  const baseReserves =
+    derived?.baseReserves ??
+    derived?.reserves ??
+    getAutoplayRecipeInputReserves(state, caps, derived);
+  const unlockReserves = derived?.unlockReserves ?? getAutoplayUnlockReserves(state, caps);
+  const festivalThreshold = derived?.festivalThreshold ?? null;
+  const recipeReserves =
+    derived?.reserves ??
+    (derived?.autoplay
+      ? applyPendingFestivalReserve(state, derived.autoplay, caps, baseReserves, festivalThreshold)
+      : baseReserves);
+
+  const threshold = getAutoplayExpeditionThresholdCost(state, expeditionId, caps, recipeReserves, {
+    ...derived,
+    baseReserves,
+    unlockReserves,
+  });
+  if (!canAfford(state, threshold)) {
+    return 0;
+  }
+
+  let safeCount = maxAffordable;
+  for (const resourceId in expedition.cost) {
+    const unitCost = expedition.cost[resourceId];
+    if (unitCost <= 0) continue;
+    const cap = caps[resourceId] ?? Infinity;
+    const reserve = recipeReserves?.[resourceId] ?? 0;
+    const effectiveReserve = computeEffectiveReserve(cap, reserve, unitCost);
+    const current = state.resources?.[resourceId] ?? 0;
+    safeCount = Math.min(safeCount, Math.floor((current - effectiveReserve + EPSILON) / unitCost));
+    if (safeCount <= 0) {
+      return 0;
+    }
+  }
+  return Math.min(maxAffordable, Math.max(1, safeCount));
 }
 
 /**
@@ -1336,7 +1412,18 @@ export function wouldBuildingCauseBrownout(
   };
 
   if (building.housing > 0) {
-    const targetJobs = computeAutoplayJobTargets(afterState, autoplay);
+    const targetJobs = computeAutoplayJobTargets(afterState, autoplay, {
+      caps: derived?.caps,
+      buildingProd: derived?.buildingProd,
+      jobMultipliers: derived?.jobMultipliers,
+      seasonalFoodMultiplier: derived?.seasonalFoodMultiplier,
+      buildingMoraleBonus: derived?.buildingMoraleBonus,
+      doctrineMoraleBonus: derived?.doctrineMoraleBonus,
+      moralePenaltyReduction: derived?.moralePenaltyReduction,
+      foodUpkeepReduction: derived?.foodUpkeepReduction,
+      luxuryUpkeepReduction: derived?.luxuryUpkeepReduction,
+      festivalActive: derived?.festivalActive,
+    });
     if (targetJobs) {
       afterState.jobs = targetJobs;
     }
@@ -1408,14 +1495,6 @@ export function wouldBuildingMakeRateNegative(
     upgrades: { ...state.upgrades },
   };
 
-  const targetJobs =
-    !(building.housing > 0) && derived?.jobsBalanced === true
-      ? null
-      : computeAutoplayJobTargets(afterState, autoplay);
-  if (targetJobs) {
-    afterState.jobs = targetJobs;
-  }
-
   const energyImpact =
     (building.energyProduction ?? 0) !== 0 || (building.energyConsumption ?? 0) !== 0;
   const afterEnergy =
@@ -1435,9 +1514,9 @@ export function wouldBuildingMakeRateNegative(
     buildingProd: derived?.buildingProd,
     seasonalFoodMultiplier: derived?.seasonalFoodMultiplier,
     jobMultipliers: derived?.jobMultipliers,
+    buildingMoraleBonus: !(building.moraleBonus > 0) ? derived?.buildingMoraleBonus : undefined,
     doctrineMoraleBonus: derived?.doctrineMoraleBonus,
     festivalActive: derived?.festivalActive,
-    buildingMoraleBonus: !(building.moraleBonus > 0) ? derived?.buildingMoraleBonus : undefined,
     moralePenaltyReduction: !(building.moralePenaltyReduction > 0)
       ? derived?.moralePenaltyReduction
       : undefined,
@@ -1449,6 +1528,18 @@ export function wouldBuildingMakeRateNegative(
       : undefined,
     population: !(building.housing > 0) ? derived?.population : undefined,
   };
+
+  const targetJobs =
+    !(building.housing > 0) && derived?.jobsBalanced === true
+      ? null
+      : computeAutoplayJobTargets(afterState, autoplay, {
+          ...afterDerivedBase,
+          caps: derived?.caps,
+        });
+  if (targetJobs) {
+    afterState.jobs = targetJobs;
+  }
+
   const afterBaseRates = getBaseResourceRates(afterState, afterDerivedBase);
 
   const targetActive = computeAutoplayActiveBuildingTargets(afterState, autoplay, {
@@ -1492,7 +1583,7 @@ export function wouldBuildingMakeRateNegative(
  * in enabled, unlocked jobs equally, prioritizing extra Farmers if needed to
  * avoid a net food deficit. Returns null if no enabled jobs are unlocked.
  */
-export function computeAutoplayJobTargets(state, autoplay) {
+export function computeAutoplayJobTargets(state, autoplay, derived = null) {
   if (!autoplay?.jobs || typeof autoplay.jobs !== 'object') {
     return null;
   }
@@ -1545,25 +1636,48 @@ export function computeAutoplayJobTargets(state, autoplay) {
 
   if (farmerEnabled) {
     const draft = { ...state, jobs: targetJobs };
-    const baseFoodRate = getResourceRates(draft).food ?? 0;
+    const energy = derived?.energy ?? getEnergyContext(state);
+    const multipliers = derived?.multipliers ?? getResourceMultipliers(state, { energy });
+    const jobMultipliers = derived?.jobMultipliers ?? getJobMultipliers(state);
+    const seasonalFoodMultiplier =
+      derived?.seasonalFoodMultiplier ?? getSeasonalFoodContext(state).foodMultiplier;
+    const draftDerived = {
+      caps: derived?.caps ?? getResourceCaps(state),
+      energy,
+      multipliers,
+      buildingProd: derived?.buildingProd,
+      jobMultipliers,
+      seasonalFoodMultiplier,
+      foodUpkeepReduction: derived?.foodUpkeepReduction ?? getFoodUpkeepReduction(state),
+      luxuryUpkeepReduction: derived?.luxuryUpkeepReduction ?? getLuxuryUpkeepReduction(state),
+      buildingMoraleBonus: derived?.buildingMoraleBonus ?? getBuildingMoraleBonus(state),
+      doctrineMoraleBonus: derived?.doctrineMoraleBonus ?? getDoctrineMoraleBonus(state),
+      moralePenaltyReduction: derived?.moralePenaltyReduction ?? getMoralePenaltyReduction(state),
+      festivalActive: derived?.festivalActive ?? isFestivalActive(state),
+      population: totalPop,
+    };
+    const morale = getMorale(draft, draftDerived);
+    draftDerived.morale = morale;
+
+    const baseFoodRate = getResourceRates(draft, draftDerived).food ?? 0;
     if (baseFoodRate < -EPSILON) {
-      const farmerMult = getJobMultipliers(draft).farmer ?? 1;
+      const farmerMult = jobMultipliers.farmer ?? 1;
       const farmerOutput =
         (JOBS.farmer.productionPerSecond.food ?? 0) *
         farmerMult *
-        getMorale(draft) *
-        (getResourceMultipliers(draft).food ?? 1) *
-        getSeasonalFoodContext(draft).foodMultiplier;
+        morale *
+        (multipliers.food ?? 1) *
+        seasonalFoodMultiplier;
       if (farmerOutput > EPSILON) {
         minFarmers = Math.min(totalPool, Math.max(0, Math.ceil((-baseFoodRate - EPSILON) / farmerOutput)));
         targetJobs.farmer = minFarmers;
-        while (minFarmers < totalPool && (getResourceRates(draft).food ?? 0) < -EPSILON) {
+        while (minFarmers < totalPool && (getResourceRates(draft, draftDerived).food ?? 0) < -EPSILON) {
           minFarmers += 1;
           targetJobs.farmer = minFarmers;
         }
         while (minFarmers > 0) {
           targetJobs.farmer = minFarmers - 1;
-          if ((getResourceRates(draft).food ?? 0) >= -EPSILON) {
+          if ((getResourceRates(draft, draftDerived).food ?? 0) >= -EPSILON) {
             minFarmers -= 1;
           } else {
             targetJobs.farmer = minFarmers;
@@ -1599,8 +1713,8 @@ export function computeAutoplayJobTargets(state, autoplay) {
   return targetJobs;
 }
 
-export function needsAutoplayJobRebalance(state, autoplay) {
-  const targetJobs = computeAutoplayJobTargets(state, autoplay);
+export function needsAutoplayJobRebalance(state, autoplay, derived = null) {
+  const targetJobs = computeAutoplayJobTargets(state, autoplay, derived);
   if (!targetJobs) return false;
 
   for (let i = 0; i < JOB_IDS.length; i += 1) {
@@ -1612,8 +1726,8 @@ export function needsAutoplayJobRebalance(state, autoplay) {
   return false;
 }
 
-export function runAutoplayJobs(next, autoplay, events) {
-  const targetJobs = computeAutoplayJobTargets(next, autoplay);
+export function runAutoplayJobs(next, autoplay, events, derived = null) {
+  const targetJobs = computeAutoplayJobTargets(next, autoplay, derived);
   if (!targetJobs) {
     return false;
   }
@@ -1679,101 +1793,156 @@ export function computeAutoplayActiveBuildingTargets(state, autoplay, derived = 
   const multipliers = derived?.multipliers ?? getResourceMultipliers(state);
   const baseRatesSource = derived?.baseRates ?? getBaseResourceRates(state, { multipliers });
   const buildingProdCache = derived?.buildingProd ?? null;
-  const runningRates = { ...baseRatesSource };
-  const targets = {};
 
-  let runningEnergySupply = 0;
-  let runningEnergyDemand = 0;
+  let baseEnergySupply = 0;
+  let baseEnergyDemand = 0;
   for (let i = 0; i < ENERGY_BUILDINGS.length; i += 1) {
     const [eId, eDef] = ENERGY_BUILDINGS[i];
     if (eDef.toggleable === true) continue;
     const eOwned = Math.max(0, state.buildings?.[eId] ?? 0);
     if (eOwned <= 0) continue;
     if ((eDef.energyProduction ?? 0) > 0) {
-      runningEnergySupply += eOwned * getBuildingEnergyProduction(state, eId);
+      baseEnergySupply += eOwned * getBuildingEnergyProduction(state, eId);
     }
     if ((eDef.energyConsumption ?? 0) > 0) {
-      runningEnergyDemand += eOwned * (eDef.energyConsumption ?? 0);
+      baseEnergyDemand += eOwned * (eDef.energyConsumption ?? 0);
     }
   }
-  let runningEnergyNet = roundResource(runningEnergySupply - runningEnergyDemand);
 
+  let firstConsumerIdx = Infinity;
+  let lastLowerGenIdx = -1;
+  let potentialLowerGenPower = 0;
   for (let i = 0; i < TOGGLEABLE_BUILDING_IDS.length; i += 1) {
     const id = TOGGLEABLE_BUILDING_IDS[i];
     const def = BUILDINGS[id];
     const owned = Math.max(0, state.buildings?.[id] ?? 0);
-    const current = clamp(state.activeBuildings?.[id] ?? 0, 0, owned);
-    let nextActive = current;
+    if (owned <= 0 || autoplay.activeBuildings[id] !== true || !isBuildingUnlocked(state, id)) {
+      continue;
+    }
+    if ((def.energyConsumption ?? 0) > 0 && firstConsumerIdx === Infinity) {
+      firstConsumerIdx = i;
+    }
     const perUnitPower = getBuildingEnergyProduction(state, id);
+    if (perUnitPower > 0 && i > firstConsumerIdx) {
+      lastLowerGenIdx = i;
+      potentialLowerGenPower = roundResource(potentialLowerGenPower + owned * perUnitPower);
+    }
+  }
 
-    if (autoplay.activeBuildings[id] === true && isBuildingUnlocked(state, id)) {
+  const runToggleablePass = (extraPowerCredit) => {
+    const runningRates = { ...baseRatesSource };
+    const targets = {};
+    let runningEnergySupply = baseEnergySupply;
+    let runningEnergyDemand = baseEnergyDemand;
+    let runningEnergyNet = roundResource(runningEnergySupply - runningEnergyDemand);
+    let actualLowerGenSupply = 0;
+
+    for (let i = 0; i < TOGGLEABLE_BUILDING_IDS.length; i += 1) {
+      const id = TOGGLEABLE_BUILDING_IDS[i];
+      const def = BUILDINGS[id];
+      const owned = Math.max(0, state.buildings?.[id] ?? 0);
+      const current = clamp(state.activeBuildings?.[id] ?? 0, 0, owned);
+      let nextActive = current;
+      const perUnitPower = getBuildingEnergyProduction(state, id);
+
+      if (autoplay.activeBuildings[id] === true && isBuildingUnlocked(state, id)) {
+        if (
+          hasBuildingOutputRoom(state, id, {
+            caps,
+            baseRates: runningRates,
+            buildingProd: buildingProdCache,
+          })
+        ) {
+          const capFrac = def.autoplayInputCapFraction ?? 1;
+          let safeUnits = getMaxSustainableActiveBuildings(state, id, runningRates, capFrac);
+          if (perUnitPower > 0) {
+            if (runningEnergyNet < -EPSILON) {
+              const maxUnits = getMaxSustainableActiveBuildings(state, id, runningRates, 1);
+              const neededUnits = Math.ceil((-runningEnergyNet - EPSILON) / perUnitPower);
+              safeUnits = Math.min(maxUnits, Math.max(safeUnits, neededUnits));
+            }
+          } else if ((def.energyConsumption ?? 0) > 0) {
+            const effectiveEnergyBudget =
+              i < lastLowerGenIdx
+                ? roundResource(runningEnergyNet + extraPowerCredit)
+                : runningEnergyNet;
+            const maxByPower =
+              effectiveEnergyBudget < -EPSILON
+                ? 0
+                : Math.floor((effectiveEnergyBudget + EPSILON) / def.energyConsumption);
+            safeUnits = Math.min(safeUnits, maxByPower);
+          }
+          nextActive = safeUnits;
+        }
+      }
+
+      targets[id] = nextActive;
+      if (nextActive > 0) {
+        if (perUnitPower > 0) {
+          const addedPower = nextActive * perUnitPower;
+          runningEnergySupply = roundResource(runningEnergySupply + addedPower);
+          if (i > firstConsumerIdx) {
+            actualLowerGenSupply = roundResource(actualLowerGenSupply + addedPower);
+          }
+        }
+        if ((def.energyConsumption ?? 0) > 0) {
+          runningEnergyDemand = roundResource(
+            runningEnergyDemand + nextActive * def.energyConsumption,
+          );
+        }
+        runningEnergyNet = roundResource(runningEnergySupply - runningEnergyDemand);
+      }
+      const effectiveSupply =
+        i < lastLowerGenIdx
+          ? roundResource(runningEnergySupply + extraPowerCredit)
+          : runningEnergySupply;
+      const energyEfficiency =
+        runningEnergyDemand > 0 && effectiveSupply < runningEnergyDemand - EPSILON
+          ? roundResource(clamp(effectiveSupply / runningEnergyDemand, BROWNOUT_MIN_EFFICIENCY, 1))
+          : 1;
       if (
+        nextActive > 0 &&
         hasBuildingOutputRoom(state, id, {
           caps,
           baseRates: runningRates,
           buildingProd: buildingProdCache,
         })
       ) {
-        const capFrac = def.autoplayInputCapFraction ?? 1;
-        let safeUnits = getMaxSustainableActiveBuildings(state, id, runningRates, capFrac);
-        if (perUnitPower > 0) {
-          if (runningEnergyNet < -EPSILON) {
-            const maxUnits = getMaxSustainableActiveBuildings(state, id, runningRates, 1);
-            const neededUnits = Math.ceil((-runningEnergyNet - EPSILON) / perUnitPower);
-            safeUnits = Math.min(maxUnits, Math.max(safeUnits, neededUnits));
-          }
-        } else if ((def.energyConsumption ?? 0) > 0) {
-          const maxByPower =
-            runningEnergyNet < -EPSILON
-              ? 0
-              : Math.floor((runningEnergyNet + EPSILON) / def.energyConsumption);
-          safeUnits = Math.min(safeUnits, maxByPower);
+        const effectiveActive = isConverterStarving(state, def, nextActive, runningRates)
+          ? Math.min(nextActive, getMaxSustainableActiveBuildings(state, id, runningRates))
+          : nextActive;
+        if (effectiveActive > 0) {
+          applyConverterRates(
+            runningRates,
+            def,
+            effectiveActive,
+            multipliers,
+            buildingProdCache?.[id] ?? getBuildingProductionPerSecond(state, id),
+            energyEfficiency,
+          );
         }
-        nextActive = safeUnits;
       }
     }
 
-    targets[id] = nextActive;
-    if (nextActive > 0) {
-      if (perUnitPower > 0) {
-        runningEnergySupply = roundResource(runningEnergySupply + nextActive * perUnitPower);
-      }
-      if ((def.energyConsumption ?? 0) > 0) {
-        runningEnergyDemand = roundResource(
-          runningEnergyDemand + nextActive * def.energyConsumption,
-        );
-      }
-      runningEnergyNet = roundResource(runningEnergySupply - runningEnergyDemand);
-    }
-    const energyEfficiency =
-      runningEnergyDemand > 0 && runningEnergySupply < runningEnergyDemand - EPSILON
-        ? roundResource(clamp(runningEnergySupply / runningEnergyDemand, BROWNOUT_MIN_EFFICIENCY, 1))
-        : 1;
-    if (
-      nextActive > 0 &&
-      hasBuildingOutputRoom(state, id, {
-        caps,
-        baseRates: runningRates,
-        buildingProd: buildingProdCache,
-      })
-    ) {
-      const effectiveActive = isConverterStarving(state, def, nextActive, runningRates)
-        ? Math.min(nextActive, getMaxSustainableActiveBuildings(state, id, runningRates))
-        : nextActive;
-      if (effectiveActive > 0) {
-        applyConverterRates(
-          runningRates,
-          def,
-          effectiveActive,
-          multipliers,
-          buildingProdCache?.[id] ?? getBuildingProductionPerSecond(state, id),
-          energyEfficiency,
-        );
-      }
-    }
+    return { targets, actualLowerGenSupply, finalEnergyNet: runningEnergyNet };
+  };
+
+  if (potentialLowerGenPower <= EPSILON) {
+    return runToggleablePass(0).targets;
   }
 
-  return targets;
+  const pass1 = runToggleablePass(potentialLowerGenPower);
+  if (
+    pass1.actualLowerGenSupply < potentialLowerGenPower - EPSILON ||
+    pass1.finalEnergyNet < -EPSILON
+  ) {
+    const pass2 = runToggleablePass(pass1.actualLowerGenSupply);
+    if (pass2.actualLowerGenSupply < pass1.actualLowerGenSupply - EPSILON) {
+      return runToggleablePass(pass2.actualLowerGenSupply).targets;
+    }
+    return pass2.targets;
+  }
+  return pass1.targets;
 }
 
 export function needsAutoplayActiveBuildingRebalance(state, autoplay, derived = null) {
@@ -2045,7 +2214,7 @@ export function hasImmediateAutoplayAction(state, autoplay, derived = null) {
   if (
     derived?.hasAutoJobs !== false &&
     derived?.jobsBalanced !== true &&
-    needsAutoplayJobRebalance(state, autoplay)
+    needsAutoplayJobRebalance(state, autoplay, derived)
   ) {
     return true;
   }
@@ -2126,14 +2295,40 @@ export function hasImmediateAutoplayAction(state, autoplay, derived = null) {
     const expList = derived?.enabledAutoExpeditions ?? EXPEDITION_IDS;
     const prefilteredExps = derived?.enabledAutoExpeditions != null;
     const expCaps = derived?.caps ?? getResourceCaps(state);
+    let expDerived = null;
     for (let i = 0; i < expList.length; i += 1) {
       const expeditionId = expList[i];
       if (
-        autoplay.expeditions[expeditionId] === true &&
-        (!prefilteredExps || RESOURCE_GATED_EXPEDITION_SET.has(expeditionId)
-          ? isExpeditionUnlocked(state, expeditionId)
-          : true) &&
-        canAfford(state, EXPEDITIONS[expeditionId].cost) &&
+        autoplay.expeditions[expeditionId] !== true ||
+        ((!prefilteredExps || RESOURCE_GATED_EXPEDITION_SET.has(expeditionId)) &&
+          !isExpeditionUnlocked(state, expeditionId))
+      ) {
+        continue;
+      }
+      const def = EXPEDITIONS[expeditionId];
+      if (def?.reserveSafe === true) {
+        if (!expDerived) {
+          const baseReserves =
+            derived?.reserves ?? getAutoplayRecipeInputReserves(state, expCaps, derived);
+          const unlockReserves = derived?.unlockReserves ?? getAutoplayUnlockReserves(state, expCaps);
+          const festivalThreshold = derived?.festivalThreshold ?? null;
+          const recipeReserves =
+            derived?.recipeReserves ??
+            applyPendingFestivalReserve(state, autoplay, expCaps, baseReserves, festivalThreshold);
+          expDerived = {
+            caps: expCaps,
+            reserves: recipeReserves,
+            baseReserves,
+            unlockReserves,
+            festivalThreshold,
+            autoplay,
+          };
+        }
+        if (getAutoplayExpeditionLaunchCount(state, expeditionId, expDerived) > 0) {
+          return true;
+        }
+      } else if (
+        canAfford(state, def.cost) &&
         hasExpeditionOutputRoom(state, expeditionId, { caps: expCaps })
       ) {
         return true;

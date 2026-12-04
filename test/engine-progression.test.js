@@ -80,6 +80,7 @@ import {
   getTimeToEmptySeconds,
   getTimeToMaxBuilding,
   getTradeYieldMultiplier,
+  hasActiveToggleableConsumer,
   hasBuildingOutputRoom,
   hasExpeditionOutputRoom,
   hasRecipeOutputRoom,
@@ -363,6 +364,8 @@ test('Scholar requires 1 Library, produces Science boosted by Library multiplier
     concrete: 1,
     alloy: 1,
     kerosene: 1,
+    starchart: 1,
+    uranium: 1,
   });
 
   const rates = getResourceRates(twoLibraries);
@@ -441,6 +444,8 @@ test('Barn scales 50 * 1.75^n, expands Food (+2500) and Wood (+200) caps, and li
     concrete: Infinity,
     alloy: Infinity,
     kerosene: Infinity,
+    starchart: Infinity,
+    uranium: 50,
   });
   // Hut costs at n=6,7: 320, 640 -> wood cap 400 allows 7 huts
   assert.equal(getBuildingMaxCount(oneBarn, 'hut'), 7);
@@ -486,6 +491,8 @@ test('Barn scales 50 * 1.75^n, expands Food (+2500) and Wood (+200) caps, and li
     concrete: Infinity,
     alloy: Infinity,
     kerosene: Infinity,
+    starchart: Infinity,
+    uranium: 50,
   });
   // Hut costs at n=8,9: 1280, 2560 -> wood cap 1400 allows 9 huts
   assert.equal(getBuildingMaxCount(sixBarns, 'hut'), 9);
@@ -2395,4 +2402,188 @@ test('Wave 3 progression, Industrial Facilities, Geologist, upgrades, Era VI, an
   assert.equal(getEnergyContext(res.state).supply, 10);
   // Concrete Foundations +50% Oil Well storage: 150 base + 150 * 1.5 = 375 oil cap
   assert.equal(getResourceCaps(res.state).oil, 375);
+});
+
+test('Wave 4 Astronomy, Acoustics, Physics, Nuclear Fission, Particle Physics, Robotics, Engineer, and Era VII work accurately', () => {
+  let state = createInitialState();
+  state.buildings.gardenPlot = 12;
+  state.buildings.hut = 4; // 8 settlers
+  state.buildings.library = 25;
+  state.buildings.academy = 200; // 105000 science cap
+  state.buildings.barn = 15;
+  state.buildings.warehouse = 15;
+  state.buildings.harbor = 15;
+  state.buildings.workshop = 2; // 1.12 craft
+  state.buildings.tradepost = 2;
+  state.buildings.calciner = 1;
+  state.buildings.factory = 1;
+  state.buildings.steamworks = 2;
+  state.activeBuildings.steamworks = 2;
+  state.technologies = {
+    ...state.technologies,
+    agriculture: true,
+    archery: true,
+    animalHusbandry: true,
+    mining: true,
+    metalWorking: true,
+    mathematics: true,
+    construction: true,
+    engineering: true,
+    machinery: true,
+    writing: true,
+    currency: true,
+    philosophy: true,
+    theology: true,
+    civilService: true,
+    navigation: true,
+    cartography: true,
+    chemistry: true,
+    electricity: true,
+    metallurgy: true,
+    industrialization: true,
+    combustion: true,
+  };
+  state.resources = {
+    ...state.resources,
+    food: 3000,
+    wood: 2000,
+    minerals: 3000,
+    iron: 2000,
+    gold: 500,
+    coal: 800,
+    steel: 1000,
+    gear: 300,
+    slab: 2000,
+    scaffold: 500,
+    titanium: 1000,
+    blueprint: 500,
+    alloy: 400,
+    concrete: 500,
+    kerosene: 100,
+    culture: 5000,
+    science: 100000,
+    starchart: 200,
+    uranium: 150,
+  };
+
+  // 1. Astronomy & Acoustics -> Observatory, Star Chart, Sky Survey, Vault, +15% Culture & Faith
+  let res = tick(state, [
+    { type: 'RESEARCH_TECH', techId: 'astronomy' },
+    { type: 'RESEARCH_TECH', techId: 'acoustics' },
+  ]);
+  assert.equal(res.state.technologies.astronomy, true);
+  assert.equal(res.state.technologies.acoustics, true);
+  assert.equal(isBuildingUnlocked(res.state, 'observatory'), true);
+  assert.equal(isBuildingUnlocked(res.state, 'vault'), true);
+  assert.equal(isExpeditionUnlocked(res.state, 'skySurvey'), false);
+  assert.equal(getResourceMultipliers(res.state).culture, 1.19);
+  assert.equal(getResourceMultipliers(res.state).faith, 1.19);
+
+  res = tick(res.state, [
+    { type: 'BUY_BUILDING', buildingId: 'observatory' },
+    { type: 'BUY_BUILDING', buildingId: 'vault' },
+  ]);
+  assert.equal(res.state.buildings.observatory, 1);
+  assert.equal(res.state.buildings.vault, 1);
+  assert.equal(isExpeditionUnlocked(res.state, 'skySurvey'), true);
+  assert.equal(getResourceCaps(res.state).uranium, 100); // 50 base + 50 vault
+
+  res = tick(res.state, [
+    { type: 'LAUNCH_EXPEDITION', expeditionId: 'skySurvey' },
+  ]);
+  assert.equal(res.state.resources.starchart, 202.0208); // 200 + 2 (survey) + 2 ticks * (0.05 * 1.04 / 5)
+
+  // 2. Physics -> Accelerator; Nuclear Fission -> Era VII + Nuclear Reactor
+  res = tick(res.state, [
+    { type: 'RESEARCH_TECH', techId: 'physics' },
+    { type: 'BUY_BUILDING', buildingId: 'accelerator' },
+  ]);
+  assert.equal(res.state.technologies.physics, true);
+  assert.equal(res.state.buildings.accelerator, 1);
+
+  res = tick(res.state, [
+    { type: 'RESEARCH_TECH', techId: 'nuclearFission' },
+    { type: 'BUY_BUILDING', buildingId: 'reactor' },
+  ]);
+  assert.equal(res.state.technologies.nuclearFission, true);
+  assert.equal(res.state.buildings.reactor, 1);
+  assert.equal(getSettlementEra(res.state).id, 'era7');
+
+  // Uranium-cap continuity: Accelerator keeps output room while Nuclear Reactor is active
+  const atCapWithReactor = {
+    ...res.state,
+    resources: { ...res.state.resources, uranium: getResourceCaps(res.state).uranium },
+    activeBuildings: { ...res.state.activeBuildings, accelerator: 1, reactor: 1 },
+  };
+  assert.equal(hasActiveToggleableConsumer(atCapWithReactor, 'uranium', 'accelerator'), true);
+  assert.equal(hasBuildingOutputRoom(atCapWithReactor, 'accelerator'), true);
+
+  const atCapNoReactor = {
+    ...atCapWithReactor,
+    activeBuildings: { ...atCapWithReactor.activeBuildings, reactor: 0 },
+  };
+  assert.equal(hasActiveToggleableConsumer(atCapNoReactor, 'uranium', 'accelerator'), false);
+  assert.equal(hasBuildingOutputRoom(atCapNoReactor, 'accelerator'), false);
+
+  // 3. Particle Physics & Robotics -> Engineer (+4% craft each + assembly), all 5 Wave 4 upgrades
+  res = tick(
+    {
+      ...res.state,
+      resources: {
+        ...res.state.resources,
+        science: 100000,
+        uranium: 125,
+      },
+    },
+    [
+      { type: 'RESEARCH_TECH', techId: 'particlePhysics' },
+      { type: 'RESEARCH_TECH', techId: 'robotics' },
+      { type: 'ASSIGN_JOB', jobId: 'engineer', delta: 2 },
+    ]
+  );
+  assert.equal(res.state.technologies.particlePhysics, true);
+  assert.equal(res.state.technologies.robotics, true);
+  assert.equal(isJobUnlocked(res.state, 'engineer'), true);
+  assert.equal(res.state.jobs.engineer, 2);
+  // Craft mult before Automated Assembly: 1 + 2*0.06 (workshop) + 1*0.15 (factory) + 2*0.04 (engineer) = 1.35
+  assert.equal(getCraftMultiplier(res.state), 1.35);
+
+  res = tick(
+    {
+      ...res.state,
+      resources: {
+        ...res.state.resources,
+        science: 200000,
+        starchart: 200,
+        uranium: 150,
+        alloy: 200,
+        gear: 200,
+        concrete: 200,
+        blueprint: 200,
+      },
+    },
+    [
+      { type: 'BUY_UPGRADE', upgradeId: 'lunarTelemetry' },
+      { type: 'BUY_UPGRADE', upgradeId: 'thoriumEnrichment' },
+      { type: 'BUY_UPGRADE', upgradeId: 'automatedAssembly' },
+      { type: 'BUY_UPGRADE', upgradeId: 'synchrotronCoils' },
+      { type: 'BUY_UPGRADE', upgradeId: 'reinforcedVaults' },
+    ],
+  );
+  for (const upId of [
+    'lunarTelemetry',
+    'thoriumEnrichment',
+    'automatedAssembly',
+    'synchrotronCoils',
+    'reinforcedVaults',
+  ]) {
+    assert.equal(isUpgradePurchased(res.state, upId), true, `${upId} purchased`);
+  }
+  // Automated Assembly: Engineer mult = 1.5 -> 2*0.04*1.5 = 0.12; Factory eff = 1.25 -> 0.15*1.25 = 0.1875 -> 1 + 0.12 + 0.1875 + 0.12 = 1.4275
+  assert.equal(getCraftMultiplier(res.state), 1.4275);
+  assert.equal(getBuildingEnergyProduction(res.state, 'reactor'), 16); // 12 + 4
+  assert.deepEqual(getExpeditionYields(res.state, 'skySurvey'), { starchart: 4 });
+  // Reinforced Vaults (+50% vault) + Synchrotron Coils (+50% accelerator):
+  // 50 base + 50*1.5 (vault) + 25*1.5 (accelerator) + 50 (reactor) = 212.5 uranium cap
+  assert.equal(getResourceCaps(res.state).uranium, 212.5);
 });

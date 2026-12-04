@@ -43,15 +43,16 @@ import {
   BUILDING_CAPACITY_UPGRADES,
   BUILDING_CONSUMPTION_ENTRIES,
   BUILDING_COST_UPGRADES_BY_BUILDING,
-  BUILDING_EFFECT_UPGRADES,
-  BUILDING_ENERGY_UPGRADES,
+  BUILDING_EFFECT_UPGRADES_BY_BUILDING,
+  BUILDING_ENERGY_UPGRADES_BY_BUILDING,
   BUILDING_IDS,
   BUILDING_PRODUCTION_ENTRIES,
-  BUILDING_PROD_UPGRADES,
+  BUILDING_PROD_UPGRADES_BY_BUILDING,
   BUILDING_TRADE_YIELD_UPGRADES,
   CAP_BONUS_RESOURCE_ID_SET,
   CAP_BONUS_RESOURCES,
   CRAFT_BONUS_BUILDINGS,
+  CRAFT_BONUS_JOBS,
   DEVOTION_CONVERSION_UPGRADES,
   DOCTRINE_CRAFT_BONUS,
   DOCTRINE_FOOD_UPKEEP,
@@ -59,7 +60,7 @@ import {
   DOCTRINE_JOB_MULT,
   DOCTRINE_MORALE_BONUS,
   DOCTRINE_PROD_MULT,
-  DOCTRINE_STORAGE_BONUS,
+  DOCTRINE_STORAGE_BONUS_BY_BUILDING,
   ENERGY_BUILDINGS,
   EXPEDITION_YIELD_ENTRIES,
   EXPEDITION_YIELD_UPGRADES,
@@ -87,11 +88,15 @@ import {
   SHIP_HARBOR_STORAGE_UPGRADES,
   STATIC_PROD_BUILDINGS,
   STORAGE_BUILDINGS,
-  STORAGE_BONUS_UPGRADES,
+  STORAGE_BONUS_UPGRADES_BY_BUILDING,
   TECH_DISCOUNT_POLITIES,
+  TECH_PROD_MULT,
   TOGGLEABLE_BUILDING_IDS,
+  TOGGLEABLE_CONSUMERS_BY_RESOURCE,
   TRADE_YIELD_TECHS,
 } from './registries.js';
+
+const EMPTY_OBJECT = Object.freeze({});
 
 /**
  * Create a fresh, JSON-serializable initial GameState.
@@ -802,20 +807,22 @@ export function isBuildingAtCapacity(state, buildingId) {
  */
 export function getBuildingStorageMultiplier(state, buildingId) {
   let mult = 1;
-  for (let i = 0; i < STORAGE_BONUS_UPGRADES.length; i += 1) {
-    const [upgradeId, def] = STORAGE_BONUS_UPGRADES[i];
-    if (state.upgrades?.[upgradeId] !== true) continue;
-    const bonus = def.buildingStorageBonus?.[buildingId] ?? 0;
-    if (bonus !== 0) {
-      mult += bonus;
+  const storageUpgrades = STORAGE_BONUS_UPGRADES_BY_BUILDING[buildingId];
+  if (storageUpgrades) {
+    for (let i = 0; i < storageUpgrades.length; i += 1) {
+      const [upgradeId, bonus] = storageUpgrades[i];
+      if (state.upgrades?.[upgradeId] === true) {
+        mult += bonus;
+      }
     }
   }
-  for (let i = 0; i < DOCTRINE_STORAGE_BONUS.length; i += 1) {
-    const [doctrineId, def] = DOCTRINE_STORAGE_BONUS[i];
-    if (state.faith?.tenets?.[doctrineId] !== true) continue;
-    const bonus = def.buildingStorageBonus?.[buildingId] ?? 0;
-    if (bonus !== 0) {
-      mult += bonus;
+  const storageDoctrines = DOCTRINE_STORAGE_BONUS_BY_BUILDING[buildingId];
+  if (storageDoctrines) {
+    for (let i = 0; i < storageDoctrines.length; i += 1) {
+      const [doctrineId, bonus] = storageDoctrines[i];
+      if (state.faith?.tenets?.[doctrineId] === true) {
+        mult += bonus;
+      }
     }
   }
   if (buildingId === 'harbor') {
@@ -824,23 +831,23 @@ export function getBuildingStorageMultiplier(state, buildingId) {
       mult += ships * getShipHarborStorageBonus(state);
     }
   }
-  return roundResource(mult);
+  return mult === 1 ? 1 : roundResource(mult);
 }
 
 /**
  * Compute effect multiplier for `buildingId` from purchased upgrades.
  */
 export function getBuildingEffectMultiplier(state, buildingId) {
+  const entries = BUILDING_EFFECT_UPGRADES_BY_BUILDING[buildingId];
+  if (!entries) return 1;
   let mult = 1;
-  for (let i = 0; i < BUILDING_EFFECT_UPGRADES.length; i += 1) {
-    const [upgradeId, def] = BUILDING_EFFECT_UPGRADES[i];
-    if (state.upgrades?.[upgradeId] !== true) continue;
-    const bonus = def.buildingEffectMultiplier?.[buildingId] ?? 0;
-    if (bonus !== 0) {
+  for (let i = 0; i < entries.length; i += 1) {
+    const [upgradeId, bonus] = entries[i];
+    if (state.upgrades?.[upgradeId] === true) {
       mult += bonus;
     }
   }
-  return roundResource(mult);
+  return mult === 1 ? 1 : roundResource(mult);
 }
 
 /**
@@ -850,17 +857,31 @@ export function getBuildingProductionPerSecond(state, buildingId) {
   const building = BUILDINGS[buildingId];
   if (!building) return {};
 
+  const upgrades = BUILDING_PROD_UPGRADES_BY_BUILDING[buildingId];
+  if (!upgrades) {
+    return building.productionPerSecond ?? EMPTY_OBJECT;
+  }
+
+  let hasPurchased = false;
+  for (let i = 0; i < upgrades.length; i += 1) {
+    if (state?.upgrades?.[upgrades[i][0]] === true) {
+      hasPurchased = true;
+      break;
+    }
+  }
+  if (!hasPurchased) {
+    return building.productionPerSecond ?? EMPTY_OBJECT;
+  }
+
   const result = {};
   const prodEntries = BUILDING_PRODUCTION_ENTRIES[buildingId];
   for (let i = 0; i < prodEntries.length; i += 1) {
     result[prodEntries[i][0]] = prodEntries[i][1];
   }
 
-  for (let i = 0; i < BUILDING_PROD_UPGRADES.length; i += 1) {
-    const [upgradeId, def] = BUILDING_PROD_UPGRADES[i];
+  for (let i = 0; i < upgrades.length; i += 1) {
+    const [upgradeId, extra] = upgrades[i];
     if (state.upgrades?.[upgradeId] !== true) continue;
-    const extra = def.buildingProductionBonus?.[buildingId];
-    if (!extra) continue;
     for (const resourceId in extra) {
       result[resourceId] = roundResource((result[resourceId] ?? 0) + extra[resourceId]);
     }
@@ -875,11 +896,14 @@ export function getBuildingProductionPerSecond(state, buildingId) {
 export function getBuildingEnergyProduction(state, buildingId) {
   const building = BUILDINGS[buildingId];
   if (!building) return 0;
-  let total = building.energyProduction ?? 0;
-  for (let i = 0; i < BUILDING_ENERGY_UPGRADES.length; i += 1) {
-    const [upgradeId, def] = BUILDING_ENERGY_UPGRADES[i];
+  const base = building.energyProduction ?? 0;
+  const upgrades = BUILDING_ENERGY_UPGRADES_BY_BUILDING[buildingId];
+  if (!upgrades) return base;
+  let total = base;
+  for (let i = 0; i < upgrades.length; i += 1) {
+    const [upgradeId, bonus] = upgrades[i];
     if (state?.upgrades?.[upgradeId] === true) {
-      total += def.buildingEnergyBonus?.[buildingId] ?? 0;
+      total += bonus;
     }
   }
   return roundResource(total);
@@ -952,17 +976,26 @@ export function getGlobalBuildingProductionBonus(state) {
 }
 
 /**
- * Compute additive craft output multiplier from Workshops, Factories, and adopted doctrines.
+ * Compute additive craft output multiplier from Workshops, Factories, Engineers, and adopted doctrines.
  */
 export function getCraftMultiplier(state, derived = null) {
   const energy = derived?.energy ?? getEnergyContext(state);
+  const jobMultipliers = derived?.jobMultipliers ?? getJobMultipliers(state);
   let mult = 1;
   for (let i = 0; i < CRAFT_BONUS_BUILDINGS.length; i += 1) {
     const [buildingId, def] = CRAFT_BONUS_BUILDINGS[i];
     const count = state.buildings?.[buildingId] ?? 0;
     if (count > 0) {
       const eff = (def.energyConsumption ?? 0) > 0 ? energy.efficiency : 1;
-      mult += count * def.craftBonus * eff;
+      const effectMult = getBuildingEffectMultiplier(state, buildingId);
+      mult += count * def.craftBonus * effectMult * eff;
+    }
+  }
+  for (let i = 0; i < CRAFT_BONUS_JOBS.length; i += 1) {
+    const [jobId, def] = CRAFT_BONUS_JOBS[i];
+    const count = state.jobs?.[jobId] ?? 0;
+    if (count > 0) {
+      mult += count * def.craftBonusPerWorker * (jobMultipliers[jobId] ?? 1);
     }
   }
   for (let i = 0; i < DOCTRINE_CRAFT_BONUS.length; i += 1) {
@@ -1286,6 +1319,17 @@ export function getResourceMultipliers(state, derived = null) {
     }
   }
 
+  for (let i = 0; i < TECH_PROD_MULT.length; i += 1) {
+    const [techId, def] = TECH_PROD_MULT[i];
+    if (state.technologies?.[techId] !== true) continue;
+    for (const resourceId in def.productionMultiplier) {
+      const bonus = def.productionMultiplier[resourceId];
+      if (bonus !== 0) {
+        multipliers[resourceId] = roundResource((multipliers[resourceId] ?? baseMult) + bonus);
+      }
+    }
+  }
+
   return multipliers;
 }
 
@@ -1343,7 +1387,24 @@ export function isToggleableBuilding(buildingId) {
 }
 
 /**
- * Check whether `buildingId` has room under resource caps (or negative base rate)
+ * Return true if any active toggleable building (excluding `excludeBuildingId`) consumes `resourceId`.
+ */
+export function hasActiveToggleableConsumer(state, resourceId, excludeBuildingId = null) {
+  const consumers = TOGGLEABLE_CONSUMERS_BY_RESOURCE[resourceId];
+  if (!consumers) return false;
+  for (let i = 0; i < consumers.length; i += 1) {
+    const id = consumers[i];
+    if (id === excludeBuildingId) continue;
+    const owned = Math.max(0, state?.buildings?.[id] ?? 0);
+    if (owned > 0 && clamp(state?.activeBuildings?.[id] ?? 0, 0, owned) > 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Check whether `buildingId` has room under resource caps (or negative base rate / active consumer)
  * for at least one of its positive outputs.
  */
 export function hasBuildingOutputRoom(state, buildingId, derived = null) {
@@ -1370,6 +1431,9 @@ export function hasBuildingOutputRoom(state, buildingId, derived = null) {
       return true;
     }
     if (baseRates && (baseRates[resourceId] ?? 0) < -EPSILON) {
+      return true;
+    }
+    if (hasActiveToggleableConsumer(state, resourceId, buildingId)) {
       return true;
     }
   }

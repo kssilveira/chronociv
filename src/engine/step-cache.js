@@ -7,7 +7,7 @@ import {
   getAutoplayUnlockReserves,
   isCraftedRecipeInConsumerDemand,
 } from './autoplay.js';
-import { BUILDINGS, TICKS_PER_SEASON } from './definitions.js';
+import { EXPEDITIONS, BUILDINGS, TICKS_PER_SEASON } from './definitions.js';
 import {
   applyConverterRates,
   getActiveLuxuryMask,
@@ -33,6 +33,7 @@ import {
   getResourceCaps,
   getResourceMultipliers,
   getSeasonalFoodContext,
+  hasActiveToggleableConsumer,
   hasBuildingOutputRoom,
   isBuildingAtCapacity,
   isBuildingUnlocked,
@@ -148,7 +149,15 @@ export function createStepCache(autoplay) {
       typeof autoplay.trades === 'object' &&
       POLITY_IDS.some((id) => autoplay.trades[id] === true),
   );
+  const hasEnabledReserveSafeExpeditions = Boolean(
+    autoplay?.expeditions &&
+      typeof autoplay.expeditions === 'object' &&
+      EXPEDITION_IDS.some(
+        (id) => EXPEDITIONS[id].reserveSafe === true && autoplay.expeditions[id] === true,
+      ),
+  );
   const hasTradeOrRecipe = hasEnabledRecipes || hasEnabledTrades;
+  const hasReserveConsumer = hasTradeOrRecipe || hasEnabledReserveSafeExpeditions;
   const hasAutoFestivalConfig = autoplay?.civic?.holdFestival === true;
 
   let structureDirty = true;
@@ -233,6 +242,7 @@ export function createStepCache(autoplay) {
       if (!prod) continue;
       for (const resId in prod) {
         if (prod[resId] <= 0 || seen.has(resId)) continue;
+        if (hasActiveToggleableConsumer(state, resId, bId)) continue;
         const cap = caps?.[resId];
         if (Number.isFinite(cap)) {
           seen.add(resId);
@@ -486,11 +496,13 @@ export function createStepCache(autoplay) {
       capBonusMaxed = computeCapBonusMaxed(state);
       energy = getEnergyContext(state);
       multipliers = getResourceMultipliers(state, { energy });
-      craftMultiplier = hasEnabledRecipes ? getCraftMultiplier(state, { energy }) : 1;
       population = getPopulation(state);
       if (jobMultipliers === null || upgradesChanged || tenetsChanged) {
         jobMultipliers = getJobMultipliers(state);
       }
+      craftMultiplier = hasEnabledRecipes
+        ? getCraftMultiplier(state, { energy, jobMultipliers })
+        : 1;
       buildingMoraleBonus = getBuildingMoraleBonus(state);
       doctrineMoraleBonus = getDoctrineMoraleBonus(state);
       moralePenaltyReduction = getMoralePenaltyReduction(state);
@@ -558,13 +570,13 @@ export function createStepCache(autoplay) {
 
       resourceGatedUnlockMask = computeResourceGatedUnlockMask(state);
 
-      if (hasTradeOrRecipe || (hasAutoFestivalConfig && isFestivalUnlocked(state))) {
+      if (hasReserveConsumer || (hasAutoFestivalConfig && isFestivalUnlocked(state))) {
         unlockReserves = getAutoplayUnlockReserves(state, caps);
       } else {
         unlockReserves = null;
       }
 
-      if (hasTradeOrRecipe) {
+      if (hasReserveConsumer) {
         reserves = getAutoplayRecipeInputReserves(state, caps, { buildingCosts, embassyCosts });
       } else {
         reserves = null;
@@ -578,7 +590,7 @@ export function createStepCache(autoplay) {
         festivalThreshold = null;
       }
 
-      if (hasTradeOrRecipe) {
+      if (hasReserveConsumer) {
         recipeReserves = applyPendingFestivalReserve(
           state,
           autoplay,
@@ -654,13 +666,13 @@ export function createStepCache(autoplay) {
       brownoutBlocked = {};
       prevStepRates = null;
       structureDirty = false;
-    } else if (hasTradeOrRecipe || hasAutoFestival) {
+    } else if (hasReserveConsumer || hasAutoFestival) {
       const nextMask = computeResourceGatedUnlockMask(state);
       const nextDemandMask = hasEnabledRecipes ? computeCraftedDemandMask(state, reserves) : 0;
       if (nextMask !== resourceGatedUnlockMask) {
         resourceGatedUnlockMask = nextMask;
         unlockReserves = getAutoplayUnlockReserves(state, caps);
-        if (hasTradeOrRecipe) {
+        if (hasReserveConsumer) {
           reserves = getAutoplayRecipeInputReserves(state, caps, { buildingCosts, embassyCosts });
         }
         if (hasAutoFestivalConfig && isFestivalUnlocked(state)) {
@@ -668,7 +680,7 @@ export function createStepCache(autoplay) {
             buildingCosts,
           });
         }
-        if (hasTradeOrRecipe) {
+        if (hasReserveConsumer) {
           recipeReserves = applyPendingFestivalReserve(
             state,
             autoplay,
@@ -846,7 +858,7 @@ export function createStepCache(autoplay) {
     cachedStepRates = null;
     toggleableCanStarve = true;
     activeBuildingsBalanced = false;
-    if (hasTradeOrRecipe || (hasAutoFestivalConfig && isFestivalUnlocked(state))) {
+    if (hasReserveConsumer || (hasAutoFestivalConfig && isFestivalUnlocked(state))) {
       unlockReserves = getAutoplayUnlockReserves(state, caps);
     }
     if (hasAutoFestivalConfig && isFestivalUnlocked(state)) {
@@ -854,7 +866,7 @@ export function createStepCache(autoplay) {
         buildingCosts,
       });
     }
-    if (hasTradeOrRecipe) {
+    if (hasReserveConsumer) {
       reserves = getAutoplayRecipeInputReserves(state, caps, { buildingCosts, embassyCosts });
       recipeReserves = applyPendingFestivalReserve(
         state,

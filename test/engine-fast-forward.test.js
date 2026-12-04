@@ -311,7 +311,7 @@ test('fastForward simulates 365 days at 100x speed with all autoplay enabled qui
   assert.ok(ff.state.buildings.sanctuaryGrove >= 1);
   assert.ok(ff.state.buildings.monument >= 1);
   assert.ok(ff.state.resources.antiquities > 0);
-  assert.equal(getSettlementEra(ff.state).id, 'era6');
+  assert.equal(getSettlementEra(ff.state).id, 'era7');
   assert.equal(getDevotionTier(ff.state).tier, 10);
   assert.ok(Object.keys(TECHNOLOGIES).every((id) => ff.state.technologies[id] === true));
   assert.ok(Object.keys(UPGRADES).every((id) => ff.state.upgrades[id] === true));
@@ -327,7 +327,12 @@ test('fastForward simulates 365 days at 100x speed with all autoplay enabled qui
   assert.ok(ff.state.buildings.magneto >= 1);
   assert.ok(ff.state.buildings.factory >= 1);
   assert.ok(ff.state.buildings.biolab >= 1);
+  assert.ok(ff.state.buildings.observatory >= 1);
+  assert.ok(ff.state.buildings.vault >= 1);
+  assert.ok(ff.state.buildings.accelerator >= 1);
+  assert.ok(ff.state.buildings.reactor >= 1);
   assert.equal(isJobUnlocked(ff.state, 'geologist'), true);
+  assert.equal(isJobUnlocked(ff.state, 'engineer'), true);
   assert.equal(getEnergyContext(ff.state).brownout, false);
   assert.ok(ff.state.resources.titanium > 0);
   assert.ok(ff.state.resources.blueprint > 0);
@@ -337,6 +342,9 @@ test('fastForward simulates 365 days at 100x speed with all autoplay enabled qui
   assert.ok(ff.state.resources.alloy > 0);
   assert.ok(ff.state.resources.concrete > 0);
   assert.ok(ff.state.resources.kerosene > 0);
+  assert.ok(ff.state.resources.starchart > 0);
+  assert.ok(ff.state.resources.uranium > 0);
+  assert.ok((ff.summary.expeditions.skySurvey ?? 0) > 0);
   for (const polityId of Object.keys(POLITIES)) {
     assert.equal(ff.state.diplomacy.polities[polityId].discovered, true, `${polityId} discovered`);
     assert.ok(ff.state.diplomacy.polities[polityId].embassies >= 1, `${polityId} embassies >= 1`);
@@ -362,7 +370,7 @@ test('morale decay triggers farmer rebalance in both tick() and fastForward()', 
     ...createInitialState(),
     resources: { ...createInitialState().resources, food: 200, furs: 0.4, ivory: 0.2 },
     buildings: { ...createInitialState().buildings, gardenPlot: 2, hut: 5, library: 1, barn: 0 },
-    jobs: { woodcutter: 4, scholar: 3, farmer: 3, hunter: 0, miner: 0, priest: 0, geologist: 0 },
+    jobs: { woodcutter: 4, scholar: 3, farmer: 3, hunter: 0, miner: 0, priest: 0, geologist: 0, engineer: 0 },
     technologies: { ...createInitialState().technologies, agriculture: true },
   };
   const autoplay = {
@@ -377,6 +385,7 @@ test('morale decay triggers farmer rebalance in both tick() and fastForward()', 
     miner: 0,
     priest: 0,
     geologist: 0,
+    engineer: 0,
   });
 
   let ref = start;
@@ -393,6 +402,7 @@ test('morale decay triggers farmer rebalance in both tick() and fastForward()', 
     miner: 0,
     priest: 0,
     geologist: 0,
+    engineer: 0,
   });
 
   const ff = fastForward(start, totalTicks, autoplay);
@@ -1370,6 +1380,144 @@ test('fastForward matches stepTicks across Wave 3 Mint, Steamworks, Magneto, Cal
       ref.state.resources[r] ?? 0,
       `wave3 ${r}`,
       { absTol: 1, relTol: 0.02 },
+    );
+  }
+});
+
+test('fastForward matches stepTicks across Wave 4 Observatory, Vault, Accelerator, Nuclear Reactor, Engineer, and Sky Survey', () => {
+  const base = createInitialState();
+  const start = {
+    ...base,
+    resources: {
+      ...base.resources,
+      food: 2500,
+      wood: 1000,
+      minerals: 2500,
+      iron: 500,
+      gold: 150,
+      coal: 300,
+      oil: 300,
+      steel: 400,
+      slab: 800,
+      titanium: 400,
+      blueprint: 100,
+      alloy: 100,
+      concrete: 100,
+      kerosene: 50,
+      science: 10000,
+      starchart: 20,
+      uranium: 120,
+    },
+    buildings: {
+      ...base.buildings,
+      gardenPlot: 14,
+      hut: 6, // 12 settlers
+      library: 10,
+      academy: 10,
+      barn: 8,
+      warehouse: 4,
+      harbor: 4,
+      workshop: 2,
+      mine: 4,
+      quarry: 3,
+      oilWell: 3,
+      calciner: 2,
+      observatory: 4,
+      vault: 1,
+      accelerator: 2,
+      reactor: 1,
+      factory: 2,
+    },
+    activeBuildings: {
+      ...base.activeBuildings,
+      calciner: 2,
+      accelerator: 2,
+      reactor: 1,
+    },
+    jobs: {
+      ...base.jobs,
+      woodcutter: 1,
+      scholar: 4,
+      farmer: 2,
+      miner: 3,
+      engineer: 2,
+    },
+    technologies: {
+      ...base.technologies,
+      agriculture: true,
+      archery: true,
+      mining: true,
+      metalWorking: true,
+      mathematics: true,
+      construction: true,
+      engineering: true,
+      machinery: true,
+      writing: true,
+      currency: true,
+      philosophy: true,
+      theology: true,
+      civilService: true,
+      navigation: true,
+      cartography: true,
+      chemistry: true,
+      electricity: true,
+      metallurgy: true,
+      industrialization: true,
+      combustion: true,
+      astronomy: true,
+      acoustics: true,
+      physics: true,
+      nuclearFission: true,
+      particlePhysics: true,
+      robotics: true,
+    },
+    upgrades: {
+      ...base.upgrades,
+      goldOre: true,
+      deepMining: true,
+      coalFurnace: true,
+      rotaryKilns: true,
+      lunarTelemetry: true,
+      thoriumEnrichment: true,
+      automatedAssembly: true,
+      synchrotronCoils: true,
+      reinforcedVaults: true,
+    },
+  };
+
+  const autoplay = {
+    ...createDefaultAutoplay(false),
+    buildings: { reactor: true },
+    jobs: { woodcutter: true, scholar: true, farmer: true, miner: true, engineer: true },
+    activeBuildings: { calciner: true, accelerator: true, reactor: true },
+    expeditions: { skySurvey: true },
+  };
+
+  const totalTicks = 4_000;
+  const ref = stepTicks(start, totalTicks, [], autoplay, { includeTick: true });
+  const refSurveys = ref.events.reduce(
+    (sum, ev) => (ev.type === 'EXPEDITION_LAUNCHED' && ev.expeditionId === 'skySurvey' ? sum + (ev.count ?? 1) : sum),
+    0,
+  );
+  const ff = fastForward(start, totalTicks, autoplay);
+
+  assert.equal(ff.state.tick, ref.state.tick);
+  assert.deepEqual(ff.state.buildings, ref.state.buildings);
+  assert.deepEqual(ff.state.activeBuildings, ref.state.activeBuildings);
+  assert.deepEqual(ff.state.jobs, ref.state.jobs);
+  assert.deepEqual(getEnergyContext(ff.state), getEnergyContext(ref.state));
+  assert.equal(getEnergyContext(ff.state).brownout, false);
+  assert.ok((ff.summary.expeditions.skySurvey ?? 0) > 0);
+  assert.ok(
+    Math.abs((ff.summary.expeditions.skySurvey ?? 0) - refSurveys) <= 1,
+    `skySurvey ff=${ff.summary.expeditions.skySurvey} vs ref=${refSurveys}`,
+  );
+  for (const r of ['science', 'starchart', 'titanium', 'uranium', 'gear', 'alloy']) {
+    assertCloseResource(
+      ff.state.resources[r] ?? 0,
+      ref.state.resources[r] ?? 0,
+      `wave4 ${r}`,
+      { absTol: 20, relTol: 0.03 },
     );
   }
 });

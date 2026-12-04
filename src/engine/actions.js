@@ -827,7 +827,8 @@ export function runTick(
     (structureChanged ||
       (initialDerived?.hasAutoJobs !== false && initialDerived?.jobsBalanced !== true))
   ) {
-    if (runAutoplayJobs(next, autoplay, events)) {
+    const jobDerived = !structureChanged && !ratesDirty ? initialDerived : null;
+    if (runAutoplayJobs(next, autoplay, events, jobDerived)) {
       ratesDirty = true;
     }
   }
@@ -875,8 +876,32 @@ export function runTick(
       : autoplay?.recipes && typeof autoplay.recipes === 'object'
         ? AUTOPLAY_RECIPE_IDS
         : [];
+  const hasAutoExpConfig = Boolean(
+    autoplay?.expeditions &&
+      typeof autoplay.expeditions === 'object' &&
+      EXPEDITION_IDS.some((id) => autoplay.expeditions[id] === true),
+  );
+  const expList =
+    !structureChanged && initialDerived?.enabledAutoExpeditions != null
+      ? initialDerived.enabledAutoExpeditions
+      : hasAutoExpConfig
+        ? EXPEDITION_IDS
+        : [];
+  let hasReserveSafeAutoExpedition = false;
+  for (let i = 0; i < expList.length; i += 1) {
+    const expId = expList[i];
+    if (autoplay?.expeditions?.[expId] === true && EXPEDITIONS[expId]?.reserveSafe === true) {
+      hasReserveSafeAutoExpedition = true;
+      break;
+    }
+  }
 
-  if (tradeList.length > 0 || recipeList.length > 0) {
+  let flowBaseReserves = null;
+  let flowUnlockReserves = null;
+  let flowFestivalThreshold = null;
+  let flowRecipeReserves = null;
+
+  if (tradeList.length > 0 || recipeList.length > 0 || hasReserveSafeAutoExpedition) {
     const flowCaps = getCurrentCaps();
     const baseReserves =
       !structureChanged && initialDerived?.reserves
@@ -894,6 +919,10 @@ export function runTick(
       !structureChanged && initialDerived?.recipeReserves
         ? initialDerived.recipeReserves
         : applyPendingFestivalReserve(next, autoplay, flowCaps, baseReserves, festivalThreshold);
+    flowBaseReserves = baseReserves;
+    flowUnlockReserves = unlockReserves;
+    flowFestivalThreshold = festivalThreshold;
+    flowRecipeReserves = recipeReserves;
 
     let activeTradeYields =
       !structureChanged && !capsDirty ? (initialDerived?.polityTradeYields ?? null) : null;
@@ -977,28 +1006,35 @@ export function runTick(
     }
   }
 
-  if (autoplay?.expeditions && typeof autoplay.expeditions === 'object') {
+  if (expList.length > 0) {
     const usePrefiltered = !structureChanged && initialDerived?.enabledAutoExpeditions != null;
-    const expList = usePrefiltered ? initialDerived.enabledAutoExpeditions : EXPEDITION_IDS;
-    if (expList.length > 0) {
-      const expCaps = getCurrentCaps();
-      for (let i = 0; i < expList.length; i += 1) {
-        const expeditionId = expList[i];
-        if (
-          autoplay.expeditions[expeditionId] !== true ||
-          (usePrefiltered &&
-            RESOURCE_GATED_EXPEDITION_SET.has(expeditionId) &&
-            !isExpeditionUnlocked(next, expeditionId))
-        ) {
-          continue;
+    const expCaps = getCurrentCaps();
+    const expDerived = hasReserveSafeAutoExpedition
+      ? {
+          caps: expCaps,
+          reserves: flowRecipeReserves,
+          baseReserves: flowBaseReserves,
+          unlockReserves: flowUnlockReserves,
+          festivalThreshold: flowFestivalThreshold,
+          autoplay,
         }
-        const launchCount = getAutoplayExpeditionLaunchCount(next, expeditionId, { caps: expCaps });
-        if (
-          launchCount > 0 &&
-          tryLaunchExpedition(next, expeditionId, 'autoplay', events, { caps: expCaps }, launchCount)
-        ) {
-          resourcesChanged = true;
-        }
+      : { caps: expCaps };
+    for (let i = 0; i < expList.length; i += 1) {
+      const expeditionId = expList[i];
+      if (
+        autoplay.expeditions[expeditionId] !== true ||
+        (usePrefiltered &&
+          RESOURCE_GATED_EXPEDITION_SET.has(expeditionId) &&
+          !isExpeditionUnlocked(next, expeditionId))
+      ) {
+        continue;
+      }
+      const launchCount = getAutoplayExpeditionLaunchCount(next, expeditionId, expDerived);
+      if (
+        launchCount > 0 &&
+        tryLaunchExpedition(next, expeditionId, 'autoplay', events, { caps: expCaps }, launchCount)
+      ) {
+        resourcesChanged = true;
       }
     }
   }

@@ -73,6 +73,8 @@ function makeResources(overrides = {}) {
     concrete: 0,
     alloy: 0,
     kerosene: 0,
+    starchart: 0,
+    uranium: 0,
     ...overrides,
   };
 }
@@ -109,6 +111,10 @@ function makeBuildings(overrides = {}) {
     magneto: 0,
     factory: 0,
     biolab: 0,
+    observatory: 0,
+    vault: 0,
+    accelerator: 0,
+    reactor: 0,
     ...overrides,
   };
 }
@@ -120,6 +126,8 @@ function makeActiveBuildings(overrides = {}) {
     steamworks: 0,
     calciner: 0,
     magneto: 0,
+    accelerator: 0,
+    reactor: 0,
     ...overrides,
   };
 }
@@ -133,6 +141,7 @@ function makeJobs(overrides = {}) {
     miner: 0,
     priest: 0,
     geologist: 0,
+    engineer: 0,
     ...overrides,
   };
 }
@@ -162,6 +171,12 @@ function makeTechnologies(overrides = {}) {
     metallurgy: false,
     industrialization: false,
     combustion: false,
+    astronomy: false,
+    acoustics: false,
+    physics: false,
+    nuclearFission: false,
+    particlePhysics: false,
+    robotics: false,
     ...overrides,
   };
 }
@@ -200,6 +215,11 @@ function makeUpgrades(overrides = {}) {
     bessemerProcess: false,
     concreteFoundations: false,
     pumpjack: false,
+    lunarTelemetry: false,
+    thoriumEnrichment: false,
+    automatedAssembly: false,
+    synchrotronCoils: false,
+    reinforcedVaults: false,
     ...overrides,
   };
 }
@@ -271,6 +291,10 @@ function makeAutoplayConfig(overrides = {}) {
       magneto: false,
       factory: false,
       biolab: false,
+      observatory: false,
+      vault: false,
+      accelerator: false,
+      reactor: false,
       ...overrides.buildings,
     },
     activeBuildings: {
@@ -279,6 +303,8 @@ function makeAutoplayConfig(overrides = {}) {
       steamworks: false,
       calciner: false,
       magneto: false,
+      accelerator: false,
+      reactor: false,
       ...overrides.activeBuildings,
     },
     recipes: {
@@ -307,6 +333,7 @@ function makeAutoplayConfig(overrides = {}) {
       miner: false,
       priest: false,
       geologist: false,
+      engineer: false,
       ...overrides.jobs,
     },
     technologies: {
@@ -319,6 +346,7 @@ function makeAutoplayConfig(overrides = {}) {
     },
     expeditions: {
       sendHunters: false,
+      skySurvey: false,
       ...overrides.expeditions,
     },
     doctrines: {
@@ -1394,6 +1422,8 @@ test('sanitizeState migrates pre-metalWorking saves, strips locked smelter/activ
     steamworks: 0,
     calciner: 0,
     magneto: 0,
+    accelerator: 0,
+    reactor: 0,
   });
   assert.equal(migrated.technologies.metalWorking, false);
 
@@ -1412,6 +1442,8 @@ test('sanitizeState migrates pre-metalWorking saves, strips locked smelter/activ
     steamworks: 0,
     calciner: 0,
     magneto: 0,
+    accelerator: 0,
+    reactor: 0,
   });
   assert.equal(lockedSmelterReset.resources.iron, 50);
 
@@ -1430,6 +1462,8 @@ test('sanitizeState migrates pre-metalWorking saves, strips locked smelter/activ
     steamworks: 0,
     calciner: 0,
     magneto: 0,
+    accelerator: 0,
+    reactor: 0,
   });
   assert.equal(clampedActive.resources.iron, 100);
 });
@@ -1575,6 +1609,7 @@ test('sanitizeState migrates pre-construction saves, strips locked log houses an
     miner: 0,
     priest: 0,
     geologist: 0,
+    engineer: 0,
   });
 
   // Locked logHouse and lumberMill reset to 0 when construction is false and do not grant housing or stamina cap
@@ -1605,6 +1640,7 @@ test('sanitizeState migrates pre-construction saves, strips locked log houses an
     miner: 1,
     priest: 0,
     geologist: 0,
+    engineer: 0,
   });
 });
 
@@ -2055,4 +2091,99 @@ test('Wave 3 storage migration initializes oil, industrial goods, geologist, str
   assert.equal(auto.recipes.craftAlloy, true);
   assert.equal(auto.recipes.craftKerosene, false);
   assert.equal(auto.jobs.geologist, true);
+});
+
+test('Wave 4 storage migration initializes starchart, uranium, engineer, strips locked Wave 4 items, and clamps uranium & activeBuildings', () => {
+  const preWave4Save = {
+    version: 1,
+    tick: 2400,
+    resources: { food: 400, starchart: 12.5, uranium: 120 },
+    buildings: {
+      gardenPlot: 6,
+      hut: 2,
+      workshop: 1,
+      oilWell: 1,
+      calciner: 1,
+      observatory: 2,
+      vault: 1,
+      accelerator: 2,
+      reactor: 2,
+    },
+    activeBuildings: {
+      accelerator: 5, // clamped to 2 when unlocked, 0 when locked
+      reactor: 4,
+    },
+    jobs: {
+      woodcutter: 0,
+      engineer: 2,
+    },
+    technologies: {
+      agriculture: true,
+      chemistry: true,
+      electricity: true,
+      metallurgy: true,
+      theology: true,
+      industrialization: true,
+      combustion: true,
+      astronomy: false,
+      acoustics: false,
+      physics: false,
+      nuclearFission: false,
+      robotics: false,
+    },
+    upgrades: {
+      lunarTelemetry: true,
+      thoriumEnrichment: true,
+    },
+  };
+
+  const lockedMigrated = sanitizeState(preWave4Save);
+  assert.equal(lockedMigrated.buildings.observatory, 0);
+  assert.equal(lockedMigrated.buildings.vault, 0);
+  assert.equal(lockedMigrated.buildings.accelerator, 0);
+  assert.equal(lockedMigrated.buildings.reactor, 0);
+  assert.equal(lockedMigrated.activeBuildings.accelerator, 0);
+  assert.equal(lockedMigrated.activeBuildings.reactor, 0);
+  assert.equal(lockedMigrated.jobs.engineer, 0);
+  assert.equal(lockedMigrated.upgrades.lunarTelemetry, false);
+  assert.equal(lockedMigrated.upgrades.thoriumEnrichment, false);
+  assert.equal(lockedMigrated.resources.starchart, 12.5);
+  assert.equal(lockedMigrated.resources.uranium, 50); // clamped to base cap 50
+
+  const unlockedWave4 = sanitizeState({
+    ...preWave4Save,
+    technologies: {
+      ...preWave4Save.technologies,
+      astronomy: true,
+      acoustics: true,
+      physics: true,
+      nuclearFission: true,
+      robotics: true,
+    },
+  });
+  assert.equal(unlockedWave4.buildings.observatory, 2);
+  assert.equal(unlockedWave4.buildings.vault, 1);
+  assert.equal(unlockedWave4.buildings.accelerator, 2);
+  assert.equal(unlockedWave4.buildings.reactor, 2);
+  assert.equal(unlockedWave4.activeBuildings.accelerator, 2);
+  assert.equal(unlockedWave4.activeBuildings.reactor, 2);
+  assert.equal(unlockedWave4.jobs.engineer, 2);
+  assert.equal(unlockedWave4.upgrades.lunarTelemetry, true);
+  assert.equal(unlockedWave4.upgrades.thoriumEnrichment, true);
+  // Uranium cap = 50 base + 50 (1 vault) + 50 (2 accelerators) + 100 (2 reactors) = 250 -> 120 preserved
+  assert.equal(unlockedWave4.resources.uranium, 120);
+
+  const auto = sanitizeAutoplayConfig({
+    buildings: { observatory: true, reactor: true },
+    activeBuildings: { accelerator: true, reactor: true },
+    jobs: { engineer: true },
+    expeditions: { skySurvey: true },
+  });
+  assert.equal(auto.buildings.observatory, true);
+  assert.equal(auto.buildings.reactor, true);
+  assert.equal(auto.buildings.vault, false);
+  assert.equal(auto.activeBuildings.accelerator, true);
+  assert.equal(auto.activeBuildings.reactor, true);
+  assert.equal(auto.jobs.engineer, true);
+  assert.equal(auto.expeditions.skySurvey, true);
 });

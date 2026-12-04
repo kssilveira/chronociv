@@ -928,6 +928,12 @@ test('timeline tabs render compact 2-item summaries, full hover tooltips, and no
   allTechsLuxuryDecayState.technologies.metallurgy = true;
   allTechsLuxuryDecayState.technologies.industrialization = true;
   allTechsLuxuryDecayState.technologies.combustion = true;
+  allTechsLuxuryDecayState.technologies.astronomy = true;
+  allTechsLuxuryDecayState.technologies.acoustics = true;
+  allTechsLuxuryDecayState.technologies.physics = true;
+  allTechsLuxuryDecayState.technologies.nuclearFission = true;
+  allTechsLuxuryDecayState.technologies.particlePhysics = true;
+  allTechsLuxuryDecayState.technologies.robotics = true;
   allTechsLuxuryDecayState.resources.food = 600;
   allTechsLuxuryDecayState.resources.wood = 80;
   allTechsLuxuryDecayState.resources.furs = 25; // decays at -0.08/s, luxury only!
@@ -960,33 +966,33 @@ test('timeline tabs render compact 2-item summaries, full hover tooltips, and no
   assert.equal(t2.metaEl.textContent, '250 Food · 5 Wood');
   assert.equal(t3.metaEl.textContent, '2 Pop · 18 Wood');
   assert.equal(t4.metaEl.textContent, '2 Pop · 1.5K Sci');
-  assert.equal(t5.metaEl.textContent, '4 Pop · 1/23 Techs');
-  assert.equal(t6.metaEl.textContent, '4 Pop · 23/23 Techs');
+  assert.equal(t5.metaEl.textContent, '4 Pop · 1/29 Techs');
+  assert.equal(t6.metaEl.textContent, '4 Pop · 29/29 Techs');
 
   // Tooltip datasets live on selectBtn (never tab root)
   assert.equal(t1.tab.dataset.tooltip, undefined);
   assert.equal(t1.selectBtn.dataset.tooltip, 'Food: 12');
   assert.equal(t1.selectBtn.dataset.tooltipEffect, '0 Garden Plots');
-  assert.equal(t1.selectBtn.dataset.tooltipStatus, 'Techs: 0/23');
+  assert.equal(t1.selectBtn.dataset.tooltipStatus, 'Techs: 0/29');
   assert.equal(t1.selectBtn.dataset.tooltipStatusTone, 'muted');
   assert.equal(t1.selectBtn.dataset.tooltipMax, '');
 
-  assert.equal(t4.selectBtn.dataset.tooltipStatus, 'Techs: 0/23');
+  assert.equal(t4.selectBtn.dataset.tooltipStatus, 'Techs: 0/29');
   assert.match(t4.selectBtn.dataset.tooltip, /Science: 1\.5K \(\+0\.72\/s\)/);
   assert.equal(t4.selectBtn.dataset.tooltipEffect, '2 Settlers (1 idle) · Morale 100%');
 
   // Non-luxury Food deficit triggers badge, .is-deficit, and tooltipMax alert
   assert.equal(t5.deficitBadge.hidden, false);
   assert.equal(t5.tab.classList.contains('is-deficit'), true);
-  assert.equal(t5.selectBtn.dataset.tooltipStatus, 'Techs: 1/23');
+  assert.equal(t5.selectBtn.dataset.tooltipStatus, 'Techs: 1/29');
   assert.equal(t5.selectBtn.dataset.tooltipStatusTone, 'active');
   assert.equal(t5.selectBtn.dataset.tooltipMax, 'Deficit: Food (-2.4/s)');
   assert.equal(t5.selectBtn.dataset.tooltipMaxTone, 'deficit');
 
-  // Luxury-only decay (Furs) does NOT trigger deficit badge or .is-deficit, and 23/23 techs has ready tone
+  // Luxury-only decay (Furs) does NOT trigger deficit badge or .is-deficit, and 29/29 techs has ready tone
   assert.equal(t6.deficitBadge.hidden, true);
   assert.equal(t6.tab.classList.contains('is-deficit'), false);
-  assert.equal(t6.selectBtn.dataset.tooltipStatus, 'Techs: 23/23');
+  assert.equal(t6.selectBtn.dataset.tooltipStatus, 'Techs: 29/29');
   assert.equal(t6.selectBtn.dataset.tooltipStatusTone, 'ready');
   assert.equal(t6.selectBtn.dataset.tooltipEffect, '4 Settlers (4 idle) · Morale 110%');
   assert.equal(t6.selectBtn.dataset.tooltipMax, '');
@@ -1305,6 +1311,12 @@ test('Hide locked/max timeline toggle replaces Hide researched, filters per time
   maxedState.technologies.metallurgy = true;
   maxedState.technologies.industrialization = true;
   maxedState.technologies.combustion = true;
+  maxedState.technologies.astronomy = true;
+  maxedState.technologies.acoustics = true;
+  maxedState.technologies.physics = true;
+  maxedState.technologies.nuclearFission = true;
+  maxedState.technologies.particlePhysics = true;
+  maxedState.technologies.robotics = true;
   maxedState.buildings.barn = 6; // maxed at 1400 wood cap (7th costs 1437)
   maxedState.buildings.workshop = 20; // maxed at 1400 wood cap (21st costs 1637)
   maxedState.buildings.gardenPlot = 52; // maxed at 16000 food cap (53rd costs 17245)
@@ -1507,6 +1519,8 @@ test('Hide locked/max timeline toggle replaces Hide researched, filters per time
   maxedState.technologies.metalWorking = false;
   maxedState.technologies.animalHusbandry = false;
   maxedState.technologies.construction = false;
+  maxedState.technologies.astronomy = false;
+  maxedState.technologies.acoustics = false;
   ui.update({ version: 1, activeTimelineId: 't3', nextNumber: 4, timelines });
   assert.equal(smelterCard.hidden, true);
   assert.equal(stagPastureCard.hidden, true);
@@ -4026,4 +4040,102 @@ test('Wave 3 Industrial Facilities, Power Grid summary, clock power pill, browno
   assert.equal(powerPill.textContent, '⚡ +2 W');
   assert.equal(factoryCard.classList.contains('is-brownout'), false);
   assert.match(steamworksCard.dataset.tooltipEffect, /Active \(2\/2\):.*\+4 W Power/);
+});
+
+test('Wave 4 Era VII, Observatory, Vault, Accelerator, Nuclear Reactor, Engineer, Sky Survey, and Power Grid tooltip render cleanly', async (t) => {
+  const prevDocument = globalThis.document;
+  const prevWindow = globalThis.window;
+  const { root, documentStub, windowStub } = createDomStub();
+
+  globalThis.document = documentStub;
+  globalThis.window = windowStub;
+  t.after(() => {
+    globalThis.document = prevDocument;
+    globalThis.window = prevWindow;
+  });
+
+  const state = createInitialState();
+  const autoplay = createDefaultAutoplay();
+  const ui = mountUI(root, {});
+
+  const renderNow = () =>
+    ui.update({
+      version: 1,
+      activeTimelineId: 'timeline-1',
+      nextNumber: 2,
+      timelines: [{ id: 'timeline-1', name: 'Timeline 1', state, autoplay, speed: 1 }],
+    });
+
+  state.technologies.agriculture = true;
+  state.technologies.mining = true;
+  state.technologies.metalWorking = true;
+  state.technologies.mathematics = true;
+  state.technologies.construction = true;
+  state.technologies.engineering = true;
+  state.technologies.machinery = true;
+  state.technologies.writing = true;
+  state.technologies.currency = true;
+  state.technologies.philosophy = true;
+  state.technologies.theology = true;
+  state.technologies.civilService = true;
+  state.technologies.navigation = true;
+  state.technologies.cartography = true;
+  state.technologies.chemistry = true;
+  state.technologies.electricity = true;
+  state.technologies.metallurgy = true;
+  state.technologies.industrialization = true;
+  state.technologies.combustion = true;
+  state.technologies.astronomy = true;
+  state.technologies.acoustics = true;
+  state.technologies.physics = true;
+  state.technologies.nuclearFission = true;
+  state.technologies.particlePhysics = true;
+  state.technologies.robotics = true;
+  state.buildings.hut = 3; // 6 settlers
+  state.buildings.workshop = 1;
+  state.buildings.calciner = 1;
+  state.buildings.observatory = 1;
+  state.buildings.vault = 1;
+  state.buildings.accelerator = 1;
+  state.buildings.reactor = 1;
+  state.activeBuildings.accelerator = 1;
+  state.activeBuildings.reactor = 1;
+  state.jobs.engineer = 2;
+  state.resources.uranium = 30;
+  state.resources.starchart = 15;
+
+  renderNow();
+
+  const eraBadge = findOne(root, (el) => el.classList?.contains('era-badge'));
+  assert.equal(eraBadge.textContent, 'Era VII · Atomic Age');
+
+  const powerSummary = findOne(root, (el) => el.classList?.contains('power-grid-summary'));
+  assert.match(powerSummary.dataset.tooltip, /Nuclear Reactors/);
+  assert.match(powerSummary.dataset.tooltip, /Accelerators/);
+
+  const powerPill = findOne(root, (el) => el.classList?.contains('power-grid-pill'));
+  assert.equal(powerPill.hidden, false);
+  assert.equal(powerPill.textContent, '⚡ +10 W');
+
+  const engineerCard = findAll(root, (el) => el.classList?.contains('job-card')).find(
+    (card) => findOne(card, (el) => el.classList?.contains('btn-title') && el.textContent === 'Engineer'),
+  );
+  assert.ok(engineerCard);
+  assert.match(engineerCard.dataset.tooltipEffect, /\+4% Craft output each/);
+  assert.match(engineerCard.dataset.tooltipEffect, /Total:.*\+8% Craft output/);
+
+  const skySurveyCard = findAll(root, (el) => el.classList?.contains('expedition-card')).find(
+    (card) => findOne(card, (el) => el.classList?.contains('btn-title') && el.textContent === 'Sky Survey'),
+  );
+  assert.ok(skySurveyCard);
+  assert.equal(skySurveyCard.classList.contains('is-locked'), false);
+
+  const observatoryCard = findAll(root, (el) => el.classList?.contains('building-card')).find(
+    (card) => findOne(card, (el) => el.classList?.contains('btn-title') && el.textContent === 'Observatory'),
+  );
+  const reactorCard = findAll(root, (el) => el.classList?.contains('building-card')).find(
+    (card) => findOne(card, (el) => el.classList?.contains('btn-title') && el.textContent === 'Nuclear Reactor'),
+  );
+  assert.ok(observatoryCard && reactorCard);
+  assert.match(reactorCard.dataset.tooltipEffect, /\+12 W Power/);
 });
