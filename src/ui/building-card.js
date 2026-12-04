@@ -285,6 +285,10 @@ export function updateBuildingCard(
     }
   }
 
+  const isBrownout =
+    (card.def.energyConsumption ?? 0) > 0 && owned > 0 && frameDerived?.energy?.brownout === true;
+  card.card.classList.toggle('is-brownout', isBrownout);
+
   card.autoCheckbox.checked = autoEnabled;
   card.autoToggle.classList.toggle('is-auto', autoEnabled);
   if (card.autoActiveCheckbox) {

@@ -2,6 +2,7 @@ import { DAYS_PER_YEAR, RESOURCES, TECHNOLOGIES } from '../engine/definitions.js
 import {
   getAutoplaySummary,
   getCraftMultiplier,
+  getEnergyContext,
   getFestivalContext,
   getGameClock,
   getIdleSettlers,
@@ -37,6 +38,7 @@ import {
   formatRate,
   integerFormatter,
   isResourceVisible,
+  preciseAmountFormatter,
   setTooltipMaxStatus,
   setTooltipStatus,
 } from './dom.js';
@@ -70,7 +72,7 @@ const QUICK_NAV_ITEMS = [
     id: 'industry',
     label: 'Industry & Craft',
     targetId: 'section-industry',
-    collapsibleIds: ['crafting', 'upgrades'],
+    collapsibleIds: ['facilities', 'crafting', 'upgrades'],
     isDomain: true,
     lockedByDefault: false,
   },
@@ -614,6 +616,8 @@ export function mountUI(
   seasonWeatherPill.hidden = true;
   const festivalPill = el('span', 'festival-pill');
   festivalPill.hidden = true;
+  const powerGridPill = el('span', 'power-grid-pill');
+  powerGridPill.hidden = true;
   const timelineClockSep = el('span', 'timeline-clock-sep', '·');
   timelineClockSep.setAttribute('aria-hidden', 'true');
   const timelineClockElapsed = el('span', 'timeline-clock-elapsed', '0s');
@@ -621,6 +625,7 @@ export function mountUI(
     timelineClockDate,
     seasonWeatherPill,
     festivalPill,
+    powerGridPill,
     timelineClockSep,
     timelineClockElapsed,
   );
@@ -753,6 +758,10 @@ export function mountUI(
     initialCraftQuantity,
     createCollapsibleHeader,
     registerCollapsibleSection,
+    onBuyBuilding,
+    onToggleAutoBuy,
+    onSetBuildingActive,
+    onToggleAutoActiveBuilding,
     onCraftRecipe,
     onToggleAutoRecipe,
     onChangeCraftQuantity,
@@ -1032,12 +1041,14 @@ export function mountUI(
       tab.autoBadge.hidden = !hasAuto;
 
       const timelineCaps = getResourceCaps(timeline.state);
+      const timelineEnergy = getEnergyContext(timeline.state);
       const timelineMorale = getMorale(timeline.state);
-      const timelineMultipliers = getResourceMultipliers(timeline.state);
+      const timelineMultipliers = getResourceMultipliers(timeline.state, { energy: timelineEnergy });
       const population = getPopulation(timeline.state);
       const idleSettlers = getIdleSettlers(timeline.state);
       const timelineRates = getResourceRates(timeline.state, {
         caps: timelineCaps,
+        energy: timelineEnergy,
         morale: timelineMorale,
         multipliers: timelineMultipliers,
         population,
@@ -1046,6 +1057,7 @@ export function mountUI(
         caps: timelineCaps,
         rates: timelineRates,
         multipliers: timelineMultipliers,
+        energy: timelineEnergy,
         morale: timelineMorale,
         population,
         idleSettlers,
@@ -1144,7 +1156,16 @@ export function mountUI(
         const deficitList = deficitResources
           .map((def) => `${def.name} (${formatRate(timelineRates[def.id] ?? 0)})`)
           .join(', ');
-        setTooltipMaxStatus(tab.selectBtn, `Deficit: ${deficitList}`, 'deficit');
+        const brownoutSuffix = timelineEnergy.brownout
+          ? ` · Power Brownout (${integerFormatter.format(Math.round(timelineEnergy.efficiency * 100))}%)`
+          : '';
+        setTooltipMaxStatus(tab.selectBtn, `Deficit: ${deficitList}${brownoutSuffix}`, 'deficit');
+      } else if (timelineEnergy.brownout) {
+        setTooltipMaxStatus(
+          tab.selectBtn,
+          `Power Brownout (${integerFormatter.format(Math.round(timelineEnergy.efficiency * 100))}% eff.)`,
+          'capped',
+        );
       } else {
         setTooltipMaxStatus(tab.selectBtn, '', '');
       }
@@ -1283,14 +1304,31 @@ export function mountUI(
 
     const activeDerived = derivedByTimelineId.get(activeTimeline.id);
     const caps = activeDerived?.caps ?? getResourceCaps(state);
-    const multipliers = activeDerived?.multipliers ?? getResourceMultipliers(state);
+    const energy = activeDerived?.energy ?? getEnergyContext(state);
+    const multipliers = activeDerived?.multipliers ?? getResourceMultipliers(state, { energy });
     const morale = activeDerived?.morale ?? getMorale(state);
     const population = activeDerived?.population ?? getPopulation(state);
     const idleSettlers = activeDerived?.idleSettlers ?? getIdleSettlers(state);
     const rates =
-      activeDerived?.rates ?? getResourceRates(state, { morale, multipliers, population });
-    const frameDerived = { caps, rates, multipliers };
-    const craftMultiplier = getCraftMultiplier(state);
+      activeDerived?.rates ?? getResourceRates(state, { caps, energy, morale, multipliers, population });
+    const frameDerived = { caps, rates, multipliers, energy };
+    const craftMultiplier = getCraftMultiplier(state, { energy });
+
+    if (energy.unlocked && (energy.supply > 0 || energy.demand > 0)) {
+      const netSign = energy.net >= 0 ? '+' : '−';
+      const effSuffix = energy.brownout
+        ? ` (${integerFormatter.format(Math.round(energy.efficiency * 100))}%)`
+        : '';
+      const powerText = `⚡ ${netSign}${preciseAmountFormatter.format(Math.abs(energy.net))} W${effSuffix}`;
+      if (powerGridPill.textContent !== powerText) {
+        powerGridPill.textContent = powerText;
+      }
+      powerGridPill.hidden = false;
+      powerGridPill.classList.toggle('is-brownout', energy.brownout);
+    } else {
+      powerGridPill.hidden = true;
+      powerGridPill.classList.remove('is-brownout');
+    }
 
     resourcesSidebar.update({ state, speed, caps, rates, frameDerived });
     settlementView.update({
@@ -1306,7 +1344,16 @@ export function mountUI(
       frameDerived,
       filterEnabled,
     });
-    industryView.update({ state, autoplay, speed, caps, craftMultiplier, frameDerived });
+    industryView.update({
+      state,
+      autoplay,
+      speed,
+      caps,
+      rates,
+      craftMultiplier,
+      frameDerived,
+      filterEnabled,
+    });
     researchView.update({ state, autoplay, speed, frameDerived });
     tradeView.update({ state, autoplay, speed, caps, rates, frameDerived, filterEnabled });
     faithView.update({ state, autoplay, speed, caps, rates, frameDerived, filterEnabled });

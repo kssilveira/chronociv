@@ -217,6 +217,13 @@ test('definitions cross-references in costs, yields, modifiers, and requires are
         assert.ok(BUILDINGS[buildingId], `UPGRADES.${id}.buildingCapacityBonus: unknown building "${buildingId}"`);
       }
     }
+    if (def.buildingEnergyBonus) {
+      for (const [buildingId, watts] of Object.entries(def.buildingEnergyBonus)) {
+        assert.ok(BUILDINGS[buildingId], `UPGRADES.${id}.buildingEnergyBonus: unknown building "${buildingId}"`);
+        assert.equal(typeof watts, 'number');
+        assert.ok(Number.isFinite(watts) && watts > 0, `UPGRADES.${id}.buildingEnergyBonus.${buildingId} must be positive`);
+      }
+    }
   }
 
   for (const [id, def] of Object.entries(EXPEDITIONS)) {

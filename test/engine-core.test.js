@@ -124,6 +124,10 @@ test('createInitialState starts with enough food to buy the first Garden Plot an
       blueprint: 0,
       spices: 0,
       silk: 0,
+      oil: 0,
+      concrete: 0,
+      alloy: 0,
+      kerosene: 0,
     },
     buildings: {
       gardenPlot: 0,
@@ -148,9 +152,17 @@ test('createInitialState starts with enough food to buy the first Garden Plot an
       monument: 0,
       harbor: 0,
       tradeShip: 0,
+      quarry: 0,
+      mint: 0,
+      oilWell: 0,
+      steamworks: 0,
+      calciner: 0,
+      magneto: 0,
+      factory: 0,
+      biolab: 0,
     },
-    activeBuildings: { smelter: 0 },
-    jobs: { woodcutter: 0, scholar: 0, farmer: 0, hunter: 0, miner: 0, priest: 0 },
+    activeBuildings: { smelter: 0, mint: 0, steamworks: 0, calciner: 0, magneto: 0 },
+    jobs: { woodcutter: 0, scholar: 0, farmer: 0, hunter: 0, miner: 0, priest: 0, geologist: 0 },
     technologies: {
       agriculture: false,
       archery: false,
@@ -170,6 +182,11 @@ test('createInitialState starts with enough food to buy the first Garden Plot an
       civilService: false,
       navigation: false,
       cartography: false,
+      chemistry: false,
+      electricity: false,
+      metallurgy: false,
+      industrialization: false,
+      combustion: false,
     },
     upgrades: {
       foodEnrichment: false,
@@ -199,6 +216,11 @@ test('createInitialState starts with enough food to buy the first Garden Plot an
       cargoHolds: false,
       titaniumTools: false,
       alloyedAxes: false,
+      pneumaticDrills: false,
+      rotaryKilns: false,
+      bessemerProcess: false,
+      concreteFoundations: false,
+      pumpjack: false,
     },
     faith: {
       devotion: 0,
@@ -306,6 +328,10 @@ test('gardenPlot generates 0.8/sec across TICKS_PER_SECOND ticks and clamps at c
     blueprint: 0,
     spices: 0,
     silk: 0,
+    oil: 0,
+    concrete: 0,
+    alloy: 0,
+    kerosene: 0,
   });
   assert.deepEqual(getResourceCaps(state), {
     food: 1000,
@@ -336,6 +362,10 @@ test('gardenPlot generates 0.8/sec across TICKS_PER_SECOND ticks and clamps at c
     blueprint: Infinity,
     spices: Infinity,
     silk: Infinity,
+    oil: 150,
+    concrete: Infinity,
+    alloy: Infinity,
+    kerosene: Infinity,
   });
 
   state = tick(state).state;

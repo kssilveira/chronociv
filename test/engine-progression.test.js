@@ -42,6 +42,7 @@ import {
   getAssignedWorkers,
   getBuildingCapacityLimit,
   getBuildingCost,
+  getBuildingEnergyProduction,
   getBuildingMaxCount,
   getBuildingMaxProgress,
   getBuildingMoraleBonus,
@@ -49,6 +50,7 @@ import {
   getCostProgress,
   getCraftMultiplier,
   getEmbassyCost,
+  getEnergyContext,
   getExpeditionYields,
   getFoodUpkeepReduction,
   getGameClock,
@@ -357,6 +359,10 @@ test('Scholar requires 1 Library, produces Science boosted by Library multiplier
     blueprint: 1,
     spices: 1,
     silk: 1,
+    oil: 1,
+    concrete: 1,
+    alloy: 1,
+    kerosene: 1,
   });
 
   const rates = getResourceRates(twoLibraries);
@@ -431,6 +437,10 @@ test('Barn scales 50 * 1.75^n, expands Food (+2500) and Wood (+200) caps, and li
     blueprint: Infinity,
     spices: Infinity,
     silk: Infinity,
+    oil: 150,
+    concrete: Infinity,
+    alloy: Infinity,
+    kerosene: Infinity,
   });
   // Hut costs at n=6,7: 320, 640 -> wood cap 400 allows 7 huts
   assert.equal(getBuildingMaxCount(oneBarn, 'hut'), 7);
@@ -472,6 +482,10 @@ test('Barn scales 50 * 1.75^n, expands Food (+2500) and Wood (+200) caps, and li
     blueprint: Infinity,
     spices: Infinity,
     silk: Infinity,
+    oil: 150,
+    concrete: Infinity,
+    alloy: Infinity,
+    kerosene: Infinity,
   });
   // Hut costs at n=8,9: 1280, 2560 -> wood cap 1400 allows 9 huts
   assert.equal(getBuildingMaxCount(sixBarns, 'hut'), 9);
@@ -1417,6 +1431,11 @@ test('Workshop crafting recipes unlock properly and support bulk crafting capped
       writing: true,
       philosophy: true,
       navigation: true,
+      cartography: true,
+      chemistry: true,
+      metallurgy: true,
+      industrialization: true,
+      combustion: true,
     },
     upgrades: {
       ...base.upgrades,
@@ -2178,4 +2197,202 @@ test('Wave 2 Diplomacy, Polities, Harbors, Trade Ships, Cartography, Blueprints,
     },
   };
   assert.equal(getTechCostDiscount(cappedDiscountState), TECH_COST_DISCOUNT_SOFT_CAP);
+});
+
+test('Wave 3 progression, Industrial Facilities, Geologist, upgrades, Era VI, and Power Grid brownout/recovery work accurately', () => {
+  let state = createInitialState();
+  state.buildings.gardenPlot = 10;
+  state.buildings.hut = 3; // 6 settlers
+  state.buildings.library = 10;
+  state.buildings.academy = 100;
+  state.buildings.barn = 10;
+  state.buildings.warehouse = 15;
+  state.buildings.harbor = 15;
+  state.buildings.workshop = 2; // 1.12 craft
+  state.buildings.tradepost = 2;
+  state.technologies = {
+    ...state.technologies,
+    agriculture: true,
+    archery: true,
+    animalHusbandry: true,
+    mining: true,
+    metalWorking: true,
+    mathematics: true,
+    construction: true,
+    engineering: true,
+    machinery: true,
+    writing: true,
+    currency: true,
+    philosophy: true,
+    civilService: true,
+    navigation: true,
+    cartography: true,
+  };
+  state.upgrades = {
+    ...state.upgrades,
+    goldOre: true,
+    deepMining: true,
+    coalFurnace: true,
+  };
+  state.resources = {
+    ...state.resources,
+    food: 2000,
+    wood: 1000,
+    minerals: 2500,
+    iron: 600,
+    gold: 150,
+    coal: 600,
+    steel: 1200,
+    gear: 300,
+    slab: 1500,
+    plate: 150,
+    scaffold: 100,
+    titanium: 600,
+    blueprint: 300,
+    science: 45000,
+    stamina: 200,
+    oil: 100,
+  };
+
+  // Research Chemistry -> unlocks Oil, Geologist, Quarry, Mint, Oil Well
+  let res = tick(state, [{ type: 'RESEARCH_TECH', techId: 'chemistry' }]);
+  assert.equal(res.state.technologies.chemistry, true);
+  assert.equal(isJobUnlocked(res.state, 'geologist'), true);
+  assert.equal(isBuildingUnlocked(res.state, 'quarry'), true);
+  assert.equal(isBuildingUnlocked(res.state, 'mint'), true);
+  assert.equal(isBuildingUnlocked(res.state, 'oilWell'), true);
+
+  // Build Quarry, Oil Well, Mint, assign Geologist, toggle Mint on
+  res = tick(res.state, [
+    { type: 'BUY_BUILDING', buildingId: 'quarry' },
+    { type: 'BUY_BUILDING', buildingId: 'oilWell' },
+    { type: 'BUY_BUILDING', buildingId: 'mint' },
+    { type: 'ASSIGN_JOB', jobId: 'geologist', delta: 1 },
+    { type: 'SET_BUILDING_ACTIVE', buildingId: 'mint', delta: 1 },
+  ]);
+  assert.equal(res.state.buildings.quarry, 1);
+  assert.equal(res.state.buildings.oilWell, 1);
+  assert.equal(res.state.buildings.mint, 1);
+  assert.equal(res.state.activeBuildings.mint, 1);
+  assert.equal(res.state.jobs.geologist, 1);
+  assert.equal(getResourceCaps(res.state).oil, 300); // 150 base + 150 oilWell
+
+  // Research Electricity & Metallurgy -> Era VI, Steamworks, Calciner, Magneto, Alloy
+  res = tick(res.state, [
+    { type: 'RESEARCH_TECH', techId: 'electricity' },
+    { type: 'RESEARCH_TECH', techId: 'metallurgy' },
+  ]);
+  assert.equal(getSettlementEra(res.state).id, 'era6');
+  assert.equal(isBuildingUnlocked(res.state, 'steamworks'), true);
+  assert.equal(isBuildingUnlocked(res.state, 'calciner'), true);
+  assert.equal(isBuildingUnlocked(res.state, 'magneto'), true);
+  assert.equal(isRecipeUnlocked(res.state, 'craftAlloy'), true);
+
+  // Craft Alloy, build Steamworks, Calciner, Magneto
+  res = tick(res.state, [
+    { type: 'CRAFT_RECIPE', recipeId: 'craftAlloy', count: 35 },
+    { type: 'BUY_BUILDING', buildingId: 'steamworks' },
+    { type: 'BUY_BUILDING', buildingId: 'calciner' },
+    { type: 'BUY_BUILDING', buildingId: 'magneto' },
+  ]);
+  assert.ok(res.state.resources.alloy >= 20);
+  assert.equal(res.state.buildings.steamworks, 1);
+  assert.equal(res.state.buildings.calciner, 1);
+  assert.equal(res.state.buildings.magneto, 1);
+
+  // Research Industrialization & Combustion -> Concrete, Factory, Kerosene, Biolab
+  res = tick(
+    { ...res.state, resources: { ...res.state.resources, oil: 300 } },
+    [
+      { type: 'RESEARCH_TECH', techId: 'industrialization' },
+      { type: 'CRAFT_RECIPE', recipeId: 'craftConcrete', count: 50 },
+    ],
+  );
+  res = tick(
+    { ...res.state, resources: { ...res.state.resources, oil: 300 } },
+    [
+      { type: 'RESEARCH_TECH', techId: 'combustion' },
+      { type: 'BUY_BUILDING', buildingId: 'factory' },
+      { type: 'BUY_BUILDING', buildingId: 'biolab' },
+    ],
+  );
+  assert.equal(res.state.technologies.industrialization, true);
+  assert.equal(res.state.technologies.combustion, true);
+  assert.equal(res.state.buildings.factory, 1);
+  assert.equal(res.state.buildings.biolab, 1);
+
+  // Craft kerosene for Pumpjack across bounded 300-cap batches (preserving 0W/partial/healthy brownout tests below)
+  for (let i = 0; i < 3; i += 1) {
+    res = tick(
+      { ...res.state, resources: { ...res.state.resources, oil: 300 } },
+      [{ type: 'CRAFT_RECIPE', recipeId: 'craftKerosene', count: 2 }],
+    );
+  }
+
+  // Check Brownout: Steamworks=0, Magneto=0, Factory (-2W) + Biolab (-1W) = 3W demand, 0W supply -> min efficiency 0.25
+  const brownoutEnergy = getEnergyContext(res.state);
+  assert.equal(brownoutEnergy.supply, 0);
+  assert.equal(brownoutEnergy.demand, 3);
+  assert.equal(brownoutEnergy.brownout, true);
+  assert.equal(brownoutEnergy.efficiency, 0.25);
+
+  // Factory craftBonus (0.15) scaled by 0.25 -> 0.0375; 2 workshops (0.12) unaffected -> 1 + 0.12 + 0.0375 = 1.1575
+  assert.equal(getCraftMultiplier(res.state), 1.1575);
+  // Biolab food multiplier (0.1) scaled by 0.25 -> 1.025
+  assert.equal(getResourceMultipliers(res.state).food, 1.025);
+  // Biolab oil/s (0.04) scaled by 0.25 -> 0.01; Oil Well (0.08) unaffected -> (0.08 + 0.01) * 1 = 0.09
+  assert.equal(getResourceRates(res.state).oil, 0.09);
+
+  // Turn on 1 Steamworks (+2W): supply=2, demand=3 -> efficiency = roundResource(2/3) = 0.666667
+  res = tick(res.state, [{ type: 'SET_BUILDING_ACTIVE', buildingId: 'steamworks', delta: 1 }]);
+  const partialEnergy = getEnergyContext(res.state);
+  assert.equal(partialEnergy.supply, 2);
+  assert.equal(partialEnergy.demand, 3);
+  assert.equal(partialEnergy.brownout, true);
+  assert.equal(partialEnergy.efficiency, 0.666667);
+
+  // Turn on 1 Magneto (+5W) + Calciner (-1W): supply=7, demand=4 -> net=+3W, efficiency=1, global prod=+7%
+  res = tick(res.state, [
+    { type: 'SET_BUILDING_ACTIVE', buildingId: 'magneto', delta: 1 },
+    { type: 'SET_BUILDING_ACTIVE', buildingId: 'calciner', delta: 1 },
+  ]);
+  const healthyEnergy = getEnergyContext(res.state);
+  assert.equal(healthyEnergy.supply, 7);
+  assert.equal(healthyEnergy.demand, 4);
+  assert.equal(healthyEnergy.brownout, false);
+  assert.equal(healthyEnergy.efficiency, 1);
+  // Global production bonus: +2% (steamworks) + +5% (magneto) = +7% -> food mult = 1 + 0.07 + 0.1 = 1.17
+  assert.equal(getResourceMultipliers(res.state).food, 1.17);
+  // Factory craftBonus now full: 1 + 0.12 + 0.15 = 1.27
+  assert.equal(getCraftMultiplier(res.state), 1.27);
+
+  // Buy all 5 Wave 3 upgrades and verify effects
+  res = tick(
+    {
+      ...res.state,
+      resources: {
+        ...res.state.resources,
+        science: 45000,
+        alloy: 50,
+        titanium: 300,
+        oil: 300,
+      },
+    },
+    [
+      { type: 'BUY_UPGRADE', upgradeId: 'pneumaticDrills' },
+      { type: 'BUY_UPGRADE', upgradeId: 'rotaryKilns' },
+      { type: 'BUY_UPGRADE', upgradeId: 'bessemerProcess' },
+      { type: 'BUY_UPGRADE', upgradeId: 'concreteFoundations' },
+      { type: 'BUY_UPGRADE', upgradeId: 'pumpjack' },
+    ],
+  );
+  for (const upId of ['pneumaticDrills', 'rotaryKilns', 'bessemerProcess', 'concreteFoundations', 'pumpjack']) {
+    assert.equal(isUpgradePurchased(res.state, upId), true, `${upId} purchased`);
+  }
+  assert.equal(getJobMultipliers(res.state).geologist, 1.5);
+  assert.equal(getBuildingEnergyProduction(res.state, 'steamworks'), 3); // 2 + 1 bessemerProcess
+  assert.equal(getBuildingEnergyProduction(res.state, 'magneto'), 7); // 5 + 2 pumpjack
+  assert.equal(getEnergyContext(res.state).supply, 10);
+  // Concrete Foundations +50% Oil Well storage: 150 base + 150 * 1.5 = 375 oil cap
+  assert.equal(getResourceCaps(res.state).oil, 375);
 });

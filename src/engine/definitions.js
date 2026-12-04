@@ -19,6 +19,7 @@ export const MORALE_PENALTY_REDUCTION_SOFT_CAP = 0.75;
 export const LUXURY_UPKEEP_REDUCTION_SOFT_CAP = 0.75;
 export const COMPENDIUM_SCIENCE_CAP_PER_UNIT = 10;
 export const COMPENDIUM_SCIENCE_CAP_MAX_RATIO = 1;
+export const BROWNOUT_MIN_EFFICIENCY = 0.25;
 
 function deepFreeze(obj) {
   for (const value of Object.values(obj)) {
@@ -380,6 +381,47 @@ export const RESOURCES = deepFreeze({
     upkeepPerSettlerPerSecond: 0.006,
     hiddenWhenEmpty: true,
   },
+  oil: {
+    id: 'oil',
+    name: 'Oil',
+    description: 'Crude mineral oil pumped from subterranean reservoirs for refining, engines, and industrial calciners.',
+    baseCap: 150,
+    initialAmount: 0,
+    displayDecimals: 2,
+    requires: {
+      technologies: ['chemistry'],
+    },
+  },
+  concrete: {
+    id: 'concrete',
+    name: 'Concrete',
+    description: 'Reinforced stone-and-steel aggregate poured for heavy industrial foundations and factories.',
+    baseCap: null,
+    initialAmount: 0,
+    displayDecimals: 2,
+    hiddenWhenEmpty: true,
+    crafted: true,
+  },
+  alloy: {
+    id: 'alloy',
+    name: 'Alloy',
+    description: 'High-strength titanium-steel alloy forged for precision machinery, magnetos, and pressurized vessels.',
+    baseCap: null,
+    initialAmount: 0,
+    displayDecimals: 2,
+    hiddenWhenEmpty: true,
+    crafted: true,
+  },
+  kerosene: {
+    id: 'kerosene',
+    name: 'Kerosene',
+    description: 'Distilled high-energy hydrocarbon fuel refined from crude oil for combustion drives and deep pumps.',
+    baseCap: null,
+    initialAmount: 0,
+    displayDecimals: 2,
+    hiddenWhenEmpty: true,
+    crafted: true,
+  },
 });
 
 export const BUILDINGS = deepFreeze({
@@ -521,6 +563,7 @@ export const BUILDINGS = deepFreeze({
     },
     costRatio: 1.15,
     toggleable: true,
+    togglePriority: 40,
     consumptionPerSecond: {
       wood: 0.1,
       minerals: 0.2,
@@ -812,6 +855,208 @@ export const BUILDINGS = deepFreeze({
       },
     },
   },
+  quarry: {
+    id: 'quarry',
+    name: 'Quarry',
+    domain: 'industry',
+    description: 'Deep-cut open stoneworks that excavate minerals and coal seams while expanding bulk mineral storage.',
+    baseCost: {
+      slab: 40,
+      scaffold: 15,
+      steel: 15,
+    },
+    costRatio: 1.15,
+    productionPerSecond: {
+      minerals: 0.35,
+      coal: 0.06,
+    },
+    productionMultiplier: {
+      minerals: 0.15,
+    },
+    storageBonus: {
+      minerals: 300,
+      coal: 80,
+    },
+    requires: {
+      technologies: ['chemistry'],
+    },
+  },
+  mint: {
+    id: 'mint',
+    name: 'Mint',
+    domain: 'industry',
+    description: 'A regulated civic mint and exchange workshop that stabilizes luxury Furs and Ivory supplies using Gold and Stamina.',
+    baseCost: {
+      minerals: 1200,
+      plate: 40,
+      gold: 25,
+    },
+    costRatio: 1.18,
+    toggleable: true,
+    togglePriority: 10,
+    autoplayInputCapFraction: 0.5,
+    consumptionPerSecond: {
+      gold: 0.004,
+      stamina: 0.3,
+    },
+    productionPerSecond: {
+      furs: 0.35,
+      ivory: 0.12,
+    },
+    requires: {
+      technologies: ['chemistry'],
+      buildings: {
+        tradepost: 1,
+      },
+    },
+  },
+  oilWell: {
+    id: 'oilWell',
+    name: 'Oil Well',
+    domain: 'industry',
+    description: 'A timber-and-steel drilling derrick that pumps crude Oil and expands reservoir storage.',
+    baseCost: {
+      steel: 25,
+      gear: 8,
+      scaffold: 10,
+    },
+    costRatio: 1.15,
+    productionPerSecond: {
+      oil: 0.08,
+    },
+    storageBonus: {
+      oil: 150,
+    },
+    requires: {
+      technologies: ['chemistry'],
+    },
+  },
+  steamworks: {
+    id: 'steamworks',
+    name: 'Steamworks',
+    domain: 'industry',
+    description: 'Coal-fired steam boilers and line-shafts that supply grid power and lift settlement-wide production.',
+    baseCost: {
+      steel: 35,
+      gear: 12,
+      blueprint: 3,
+    },
+    costRatio: 1.2,
+    toggleable: true,
+    togglePriority: 30,
+    autoplayInputCapFraction: 0.75,
+    consumptionPerSecond: {
+      coal: 0.08,
+    },
+    energyProduction: 2,
+    globalProductionBonus: 0.02,
+    requires: {
+      technologies: ['electricity'],
+    },
+  },
+  calciner: {
+    id: 'calciner',
+    name: 'Calciner',
+    domain: 'industry',
+    description: 'An oil-fired rotary furnace on the power grid that continuously refines Minerals into Iron and Titanium.',
+    baseCost: {
+      steel: 45,
+      titanium: 15,
+      blueprint: 5,
+      oil: 50,
+    },
+    costRatio: 1.18,
+    toggleable: true,
+    togglePriority: 20,
+    autoplayInputCapFraction: 0.6,
+    energyConsumption: 1,
+    consumptionPerSecond: {
+      minerals: 0.8,
+      oil: 0.04,
+    },
+    productionPerSecond: {
+      iron: 0.15,
+      titanium: 0.015,
+    },
+    requires: {
+      technologies: ['metallurgy'],
+      buildings: {
+        oilWell: 1,
+      },
+    },
+  },
+  magneto: {
+    id: 'magneto',
+    name: 'Magneto',
+    domain: 'industry',
+    description: 'An oil-driven electromagnetic dynamo generating high grid power and amplifying settlement production.',
+    baseCost: {
+      alloy: 10,
+      gear: 20,
+      blueprint: 8,
+    },
+    costRatio: 1.2,
+    toggleable: true,
+    togglePriority: 25,
+    autoplayInputCapFraction: 0.65,
+    consumptionPerSecond: {
+      oil: 0.05,
+    },
+    energyProduction: 5,
+    globalProductionBonus: 0.05,
+    requires: {
+      technologies: ['electricity', 'metallurgy'],
+      buildings: {
+        oilWell: 1,
+      },
+    },
+  },
+  factory: {
+    id: 'factory',
+    name: 'Factory',
+    domain: 'industry',
+    description: 'A mechanized, grid-powered manufacturing plant that greatly boosts crafting output and applied research.',
+    baseCost: {
+      concrete: 20,
+      alloy: 12,
+      blueprint: 10,
+    },
+    costRatio: 1.2,
+    energyConsumption: 2,
+    craftBonus: 0.15,
+    productionMultiplier: {
+      science: 0.05,
+    },
+    requires: {
+      technologies: ['industrialization'],
+    },
+  },
+  biolab: {
+    id: 'biolab',
+    name: 'Biolab',
+    domain: 'industry',
+    description: 'A powered agricultural and chemical laboratory synthesizing biofuels, boosting crop yields, and expanding science storage.',
+    baseCost: {
+      concrete: 15,
+      slab: 50,
+      blueprint: 8,
+      science: 3000,
+    },
+    costRatio: 1.18,
+    energyConsumption: 1,
+    productionPerSecond: {
+      oil: 0.04,
+    },
+    productionMultiplier: {
+      food: 0.1,
+    },
+    storageBonus: {
+      science: 300,
+    },
+    requires: {
+      technologies: ['combustion'],
+    },
+  },
 });
 
 export const RECIPES = deepFreeze({
@@ -1025,6 +1270,61 @@ export const RECIPES = deepFreeze({
       blueprint: 1,
     },
   },
+  craftAlloy: {
+    id: 'craftAlloy',
+    name: 'Alloy',
+    description: 'Smelt steel with titanium into resilient, lightweight industrial alloy.',
+    autoplayPriority: 1,
+    demandDriven: true,
+    requires: {
+      buildings: {
+        workshop: 1,
+      },
+      technologies: ['metallurgy'],
+    },
+    inputs: {
+      steel: 15,
+      titanium: 10,
+    },
+    outputs: {
+      alloy: 1,
+    },
+  },
+  craftConcrete: {
+    id: 'craftConcrete',
+    name: 'Concrete',
+    description: 'Mix dressed stone slabs with steel reinforcement into cast industrial concrete.',
+    requires: {
+      buildings: {
+        workshop: 1,
+      },
+      technologies: ['industrialization'],
+    },
+    inputs: {
+      slab: 20,
+      steel: 5,
+    },
+    outputs: {
+      concrete: 1,
+    },
+  },
+  craftKerosene: {
+    id: 'craftKerosene',
+    name: 'Kerosene',
+    description: 'Fractionally distill crude oil into high-energy kerosene fuel.',
+    requires: {
+      buildings: {
+        workshop: 1,
+      },
+      technologies: ['combustion'],
+    },
+    inputs: {
+      oil: 150,
+    },
+    outputs: {
+      kerosene: 1,
+    },
+  },
 });
 
 export const JOBS = deepFreeze({
@@ -1098,6 +1398,18 @@ export const JOBS = deepFreeze({
     },
     productionPerSecond: {
       faith: 0.15,
+    },
+  },
+  geologist: {
+    id: 'geologist',
+    name: 'Geologist',
+    description: 'Surveys deep strata to extract rich coal seams and trace gold.',
+    requires: {
+      technologies: ['chemistry'],
+    },
+    productionPerSecond: {
+      coal: 0.15,
+      gold: 0.015,
     },
   },
 });
@@ -1336,6 +1648,80 @@ export const TECHNOLOGIES = deepFreeze({
     tradeYieldBonus: 0.2,
     requires: {
       technologies: ['navigation', 'civilService'],
+    },
+  },
+  chemistry: {
+    id: 'chemistry',
+    name: 'Chemistry',
+    description: 'Quantitative assaying, distillation, and geological prospecting that unlock Oil, Geologists, Quarries, Mints, and Oil Wells.',
+    effectLabel: 'Unlocks Oil, Geologist, Quarry, Mint, Oil Well',
+    cost: {
+      science: 5000,
+      blueprint: 5,
+      coal: 60,
+    },
+    requires: {
+      technologies: ['cartography', 'machinery'],
+    },
+  },
+  electricity: {
+    id: 'electricity',
+    name: 'Electricity',
+    description: 'Controlled current, copper windings, and steam generation that establish the settlement Power Grid and unlock Steamworks.',
+    effectLabel: 'Unlocks Power Grid, Steamworks',
+    cost: {
+      science: 6500,
+      blueprint: 8,
+      steel: 30,
+      gear: 10,
+    },
+    requires: {
+      technologies: ['chemistry'],
+    },
+  },
+  metallurgy: {
+    id: 'metallurgy',
+    name: 'Metallurgy',
+    description: 'High-temperature smelting, alloy chemistry, and rotary furnaces that unlock Calciners, Alloy crafting, Magnetos, and heavy metallurgical upgrades.',
+    effectLabel: 'Unlocks Calciner, Alloy, Magneto, Rotary Kilns, Bessemer Process, Pneumatic Drills',
+    cost: {
+      science: 7500,
+      blueprint: 10,
+      titanium: 30,
+      coal: 80,
+    },
+    requires: {
+      technologies: ['chemistry'],
+    },
+  },
+  industrialization: {
+    id: 'industrialization',
+    name: 'Industrialization',
+    description: 'Standardized machine tooling, reinforced concrete, and grid-powered assembly lines that unlock Concrete, Factories, and Concrete Foundations.',
+    effectLabel: 'Unlocks Concrete, Factory, Concrete Foundations',
+    cost: {
+      science: 9000,
+      blueprint: 12,
+      alloy: 5,
+      oil: 100,
+    },
+    requires: {
+      technologies: ['electricity', 'metallurgy'],
+    },
+  },
+  combustion: {
+    id: 'combustion',
+    name: 'Combustion',
+    description: 'Refined hydrocarbon fuels and internal-combustion engines that unlock Kerosene, Biolabs, and Pumpjacks.',
+    effectLabel: 'Unlocks Kerosene, Biolab, Pumpjack',
+    cost: {
+      science: 11000,
+      blueprint: 15,
+      concrete: 8,
+      oil: 200,
+    },
+    requires: {
+      technologies: ['industrialization'],
     },
   },
 });
@@ -1922,6 +2308,134 @@ export const UPGRADES = deepFreeze({
       upgrades: ['steelAxe'],
     },
   },
+  pneumaticDrills: {
+    id: 'pneumaticDrills',
+    name: 'Pneumatic Drills',
+    description: 'Compressed-air rock drills that accelerate deep excavation for Geologists, Miners, and Quarries.',
+    effectLabel: '+50% Geologist & +40% Miner output · Quarries +0.04 Coal/s',
+    cost: {
+      alloy: 6,
+      gear: 15,
+      blueprint: 6,
+      science: 6000,
+    },
+    jobMultiplier: {
+      geologist: 0.5,
+      miner: 0.4,
+    },
+    buildingProductionBonus: {
+      quarry: {
+        coal: 0.04,
+      },
+    },
+    requires: {
+      buildings: {
+        workshop: 1,
+        quarry: 1,
+      },
+      technologies: ['metallurgy'],
+    },
+  },
+  rotaryKilns: {
+    id: 'rotaryKilns',
+    name: 'Rotary Kilns',
+    description: 'Alloy-lined combustion chambers that increase Iron and Titanium recovery inside active Calciners.',
+    effectLabel: 'Calciners +0.10 Iron/s & +0.015 Titanium/s',
+    cost: {
+      alloy: 8,
+      titanium: 40,
+      oil: 150,
+      science: 7000,
+    },
+    buildingProductionBonus: {
+      calciner: {
+        iron: 0.1,
+        titanium: 0.015,
+      },
+    },
+    requires: {
+      buildings: {
+        workshop: 1,
+        calciner: 1,
+      },
+      technologies: ['metallurgy'],
+    },
+  },
+  bessemerProcess: {
+    id: 'bessemerProcess',
+    name: 'Bessemer Process',
+    description: 'Pressurized air-blast converters that lower Steel crafting inputs and boost Steamworks power output.',
+    effectLabel: 'Steel costs 25% less · Steamworks +1 W Power',
+    cost: {
+      alloy: 10,
+      steel: 50,
+      blueprint: 8,
+      science: 8000,
+    },
+    recipeInputMultiplier: {
+      craftSteel: 0.75,
+    },
+    buildingEnergyBonus: {
+      steamworks: 1,
+    },
+    requires: {
+      buildings: {
+        workshop: 1,
+      },
+      technologies: ['metallurgy', 'electricity'],
+    },
+  },
+  concreteFoundations: {
+    id: 'concreteFoundations',
+    name: 'Concrete Foundations',
+    description: 'Steel-reinforced concrete footings that expand bulk capacity across Barns, Warehouses, Harbors, and Oil Wells.',
+    effectLabel: '+50% Barn, Warehouse, Harbor & Oil Well storage',
+    cost: {
+      concrete: 10,
+      slab: 60,
+      blueprint: 8,
+      science: 8500,
+    },
+    buildingStorageBonus: {
+      barn: 0.5,
+      warehouse: 0.5,
+      harbor: 0.5,
+      oilWell: 0.5,
+    },
+    requires: {
+      buildings: {
+        workshop: 1,
+      },
+      technologies: ['industrialization'],
+    },
+  },
+  pumpjack: {
+    id: 'pumpjack',
+    name: 'Pumpjack',
+    description: 'Reciprocating kerosene-powered beam pumps that double Oil Well extraction and boost Magneto output.',
+    effectLabel: 'Oil Wells +0.08 Oil/s · Magnetos +2 W Power',
+    cost: {
+      kerosene: 5,
+      alloy: 12,
+      gear: 20,
+      science: 10000,
+    },
+    buildingProductionBonus: {
+      oilWell: {
+        oil: 0.08,
+      },
+    },
+    buildingEnergyBonus: {
+      magneto: 2,
+    },
+    requires: {
+      buildings: {
+        workshop: 1,
+        oilWell: 1,
+      },
+      technologies: ['combustion'],
+    },
+  },
 });
 
 export const DEVOTION_TIERS = deepFreeze([
@@ -2335,6 +2849,18 @@ export const ERAS = deepFreeze([
       any: [
         { technologies: ['theology'] },
         { technologies: ['navigation'] },
+      ],
+    },
+  },
+  {
+    id: 'era6',
+    roman: 'VI',
+    name: 'Industrial Power',
+    label: 'Era VI · Industrial Power',
+    requires: {
+      any: [
+        { technologies: ['electricity'] },
+        { technologies: ['industrialization'] },
       ],
     },
   },

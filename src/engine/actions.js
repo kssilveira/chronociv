@@ -28,6 +28,7 @@ import {
   resolveStarvingBuildings,
   runAutoplayActiveBuildings,
   runAutoplayJobs,
+  wouldBuildingCauseBrownout,
   wouldBuildingMakeRateNegative,
 } from './autoplay.js';
 import {
@@ -49,6 +50,7 @@ import {
   getDevotionConversionMultiplier,
   getDevotionTier,
   getEmbassyCost,
+  getEnergyContext,
   getExpeditionYields,
   getIdleSettlers,
   getMaxCraftCount,
@@ -740,6 +742,7 @@ export function runTick(
       if (
         affordable &&
         !wouldBuildingMakeRateNegative(next, buildingId, autoplay, buildingDerived) &&
+        !wouldBuildingCauseBrownout(next, buildingId, autoplay, buildingDerived) &&
         tryBuyBuilding(next, buildingId, 'autoplay', events)
       ) {
         structureChanged = true;
@@ -759,7 +762,8 @@ export function runTick(
             const extraCost = getBuildingCost(extraId, extraOwned, next);
             if (
               canAfford(next, extraCost) &&
-              !wouldBuildingMakeRateNegative(next, extraId, autoplay, null)
+              !wouldBuildingMakeRateNegative(next, extraId, autoplay, null) &&
+              !wouldBuildingCauseBrownout(next, extraId, autoplay, null)
             ) {
               tryBuyBuilding(next, extraId, 'autoplay', events);
             }
@@ -1010,12 +1014,14 @@ export function runTick(
   }
 
   const caps = getCurrentCaps();
-  const multipliers = reusableMultipliers ?? getResourceMultipliers(next);
+  let energy =
+    !structureChanged && initialDerived?.energy ? initialDerived.energy : getEnergyContext(next);
+  let multipliers = reusableMultipliers ?? getResourceMultipliers(next, { energy });
   const luxuryChanged =
     initialLuxuryMask !== null && getActiveLuxuryMask(next) !== initialLuxuryMask;
   const baseRatesValid =
     !structureChanged && !ratesDirty && !luxuryChanged && initialDerived?.baseRates != null;
-  const endBaseRates = baseRatesValid ? initialDerived.baseRates : null;
+  let endBaseRates = baseRatesValid ? initialDerived.baseRates : null;
 
   const buildingProdCache =
     !structureChanged && initialDerived?.buildingProd ? initialDerived.buildingProd : null;
@@ -1024,10 +1030,16 @@ export function runTick(
       ? false
       : resolveStarvingBuildings(next, events, {
           caps,
+          energy,
           multipliers,
           baseRates: endBaseRates,
           buildingProd: buildingProdCache,
         });
+  if (starved) {
+    energy = getEnergyContext(next);
+    multipliers = getResourceMultipliers(next, { energy });
+    endBaseRates = null;
+  }
 
   let canReuseToggleableRates = false;
   if (baseRatesValid && !starved && initialDerived?.rates != null) {
@@ -1041,6 +1053,14 @@ export function runTick(
         const active = clamp(next.activeBuildings?.[bId] ?? 0, 0, owned);
         if (active <= 0) continue;
         const prod = buildingProdCache?.[bId] ?? getBuildingProductionPerSecond(next, bId);
+        let hasPositiveOutput = false;
+        for (const resId in prod) {
+          if (prod[resId] > 0) {
+            hasPositiveOutput = true;
+            break;
+          }
+        }
+        if (!hasPositiveOutput) continue;
         let wasContributing = false;
         for (const resId in prod) {
           if (prod[resId] > 0 && (initialDerived.rates[resId] ?? 0) !== (endBaseRates[resId] ?? 0)) {
@@ -1065,6 +1085,7 @@ export function runTick(
     ? initialDerived.rates
     : getResourceRates(next, {
         caps,
+        energy,
         multipliers,
         baseRates: endBaseRates,
         buildingProd: buildingProdCache,

@@ -45,7 +45,19 @@ export const BUILDING_ENTRIES = Object.freeze(Object.entries(BUILDINGS));
 export const TOGGLEABLE_BUILDINGS = Object.freeze(
   Object.fromEntries(BUILDING_ENTRIES.filter(([, def]) => def.toggleable === true)),
 );
-export const TOGGLEABLE_BUILDING_IDS = Object.freeze(Object.keys(TOGGLEABLE_BUILDINGS));
+export const TOGGLEABLE_BUILDING_IDS = Object.freeze(
+  Object.keys(TOGGLEABLE_BUILDINGS).sort(
+    (a, b) => (BUILDINGS[b].togglePriority ?? 0) - (BUILDINGS[a].togglePriority ?? 0),
+  ),
+);
+export const ENERGY_BUILDINGS = Object.freeze(
+  BUILDING_ENTRIES.filter(
+    ([, def]) => (def.energyProduction ?? 0) > 0 || (def.energyConsumption ?? 0) > 0,
+  ),
+);
+export const GLOBAL_PROD_BUILDINGS = Object.freeze(
+  BUILDING_ENTRIES.filter(([, def]) => (def.globalProductionBonus ?? 0) > 0),
+);
 
 export const HOUSING_BUILDINGS = Object.freeze(
   BUILDING_ENTRIES.filter(([, def]) => (def.housing ?? 0) > 0),
@@ -115,6 +127,7 @@ export const RECIPE_OUTPUT_ENTRIES = Object.freeze(
 );
 export const CRAFTED_INPUT_RECIPE_IDS = Object.freeze(
   RECIPE_IDS.filter((id) => {
+    if (RECIPES[id].demandDriven === true) return true;
     const inputs = Object.keys(RECIPES[id].inputs ?? {});
     return inputs.length > 0 && inputs.every((r) => RESOURCES[r]?.crafted === true);
   }),
@@ -150,6 +163,9 @@ export const BUILDING_EFFECT_UPGRADES = Object.freeze(
 );
 export const BUILDING_PROD_UPGRADES = Object.freeze(
   UPGRADE_ENTRIES.filter(([, def]) => def.buildingProductionBonus),
+);
+export const BUILDING_ENERGY_UPGRADES = Object.freeze(
+  UPGRADE_ENTRIES.filter(([, def]) => def.buildingEnergyBonus),
 );
 export const BUILDING_COST_UPGRADES = Object.freeze(
   UPGRADE_ENTRIES.filter(([, def]) => def.buildingCostMultiplier),
@@ -277,7 +293,10 @@ export const RATE_AFFECTING_BUILDING_SET = new Set(
       (def.foodUpkeepReduction ?? 0) > 0 ||
       (def.luxuryUpkeepReduction ?? 0) > 0 ||
       (def.moraleBonus ?? 0) > 0 ||
-      (def.moralePenaltyReduction ?? 0) > 0,
+      (def.moralePenaltyReduction ?? 0) > 0 ||
+      (def.energyProduction ?? 0) > 0 ||
+      (def.energyConsumption ?? 0) > 0 ||
+      (def.globalProductionBonus ?? 0) > 0,
   ).map(([id]) => id),
 );
 
@@ -295,7 +314,12 @@ export const RESOURCE_GATED_EXPEDITION_SET = new Set(
 );
 
 export const SETTLEMENT_BUILDING_IDS = Object.freeze(
-  BUILDING_ENTRIES.filter(([, def]) => def.domain !== 'faith' && def.domain !== 'trade').map(([id]) => id),
+  BUILDING_ENTRIES.filter(
+    ([, def]) => def.domain !== 'faith' && def.domain !== 'trade' && def.domain !== 'industry',
+  ).map(([id]) => id),
+);
+export const INDUSTRY_BUILDING_IDS = Object.freeze(
+  BUILDING_ENTRIES.filter(([, def]) => def.domain === 'industry').map(([id]) => id),
 );
 export const FAITH_BUILDING_IDS = Object.freeze(
   BUILDING_ENTRIES.filter(([, def]) => def.domain === 'faith').map(([id]) => id),
@@ -349,6 +373,30 @@ export const HIGHER_PRIORITY_SHARED_INPUT_TRADES = Object.freeze(
       }
     }
     return byPolity;
+  })(),
+);
+
+export const SHARED_INPUT_POLITIES_BY_RECIPE = Object.freeze(
+  (() => {
+    const byRecipe = {};
+    for (let i = 0; i < RECIPE_IDS.length; i += 1) {
+      const recipeId = RECIPE_IDS[i];
+      const inputs = RECIPES[recipeId].inputs ?? {};
+      const inputKeys = Object.keys(inputs).filter((r) => (inputs[r] ?? 0) > 0);
+      if (inputKeys.length === 0) continue;
+      const shared = [];
+      for (let j = 0; j < AUTOPLAY_POLITY_IDS.length; j += 1) {
+        const polityId = AUTOPLAY_POLITY_IDS[j];
+        const tradeCost = POLITIES[polityId].tradeCost ?? {};
+        if (inputKeys.some((r) => (tradeCost[r] ?? 0) > 0)) {
+          shared.push(polityId);
+        }
+      }
+      if (shared.length > 0) {
+        byRecipe[recipeId] = shared;
+      }
+    }
+    return byRecipe;
   })(),
 );
 

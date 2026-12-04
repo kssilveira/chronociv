@@ -18,6 +18,7 @@ import {
   getDevotionTier,
   getDoctrineMoraleBonus,
   getEmbassyCost,
+  getEnergyContext,
   getFoodUpkeepReduction,
   getJobMultipliers,
   getLuxuryUpkeepReduction,
@@ -149,6 +150,7 @@ export function createStepCache(autoplay) {
   let structureDirty = true;
   let caps = null;
   let capBonusMaxed = false;
+  let energy = null;
   let multipliers = null;
   let craftMultiplier = 1;
   let population = 0;
@@ -202,6 +204,7 @@ export function createStepCache(autoplay) {
   let baseRates = null;
   let jobsBalanced = false;
   let negativeRateBlocked = {};
+  let brownoutBlocked = {};
   let prevStepRates = null;
 
   function rebuildAutoplayLists(state) {
@@ -366,8 +369,9 @@ export function createStepCache(autoplay) {
     if (structureDirty) {
       caps = getResourceCaps(state);
       capBonusMaxed = computeCapBonusMaxed(state);
-      multipliers = getResourceMultipliers(state);
-      craftMultiplier = hasEnabledRecipes ? getCraftMultiplier(state) : 1;
+      energy = getEnergyContext(state);
+      multipliers = getResourceMultipliers(state, { energy });
+      craftMultiplier = hasEnabledRecipes ? getCraftMultiplier(state, { energy }) : 1;
       population = getPopulation(state);
       jobMultipliers = getJobMultipliers(state);
       buildingMoraleBonus = getBuildingMoraleBonus(state);
@@ -502,6 +506,7 @@ export function createStepCache(autoplay) {
       seasonKey = null;
       jobsBalanced = false;
       negativeRateBlocked = {};
+      brownoutBlocked = {};
       prevStepRates = null;
       structureDirty = false;
     } else if (hasTradeOrRecipe || hasAutoFestival) {
@@ -566,6 +571,7 @@ export function createStepCache(autoplay) {
       seasonalFoodMultiplier =
         loopSeasonKey >= 0 ? getSeasonalFoodContext(state).foodMultiplier : 1;
       baseRates = getBaseResourceRates(state, {
+        energy,
         multipliers,
         buildingProd,
         seasonalFoodMultiplier,
@@ -580,12 +586,14 @@ export function createStepCache(autoplay) {
       });
       jobsBalanced = false;
       negativeRateBlocked = {};
+      brownoutBlocked = {};
       prevStepRates = null;
     }
 
     const stepRates = anyActiveToggleable
       ? getResourceRates(state, {
           caps,
+          energy,
           multipliers,
           baseRates,
           buildingProd,
@@ -602,12 +610,14 @@ export function createStepCache(autoplay) {
       : baseRates;
     if (prevStepRates !== null && !ratesMatch(prevStepRates, stepRates)) {
       negativeRateBlocked = {};
+      brownoutBlocked = {};
     }
     prevStepRates = stepRates;
 
     return {
       caps,
       capBonusMaxed,
+      energy,
       multipliers,
       baseRates,
       rates: stepRates,
@@ -642,6 +652,7 @@ export function createStepCache(autoplay) {
       recipeThresholdEntries,
       jobsBalanced,
       negativeRateBlocked,
+      brownoutBlocked,
       anyActiveToggleable,
       pendingAutoTechs,
       pendingAutoUpgrades,

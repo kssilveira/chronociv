@@ -34,6 +34,7 @@ import {
   isCraftedRecipeInConsumerDemand,
   isInputReservedForHigherPriorityRecipe,
   isInputReservedForHigherPriorityTrade,
+  wouldBuildingCauseBrownout,
   wouldBuildingMakeRateNegative,
 } from './autoplay.js';
 import {
@@ -48,6 +49,7 @@ import {
   getDevotionTier,
   getDoctrineMoraleBonus,
   getEmbassyCost,
+  getEnergyContext,
   getExpeditionYields,
   getFestivalContext,
   getFoodUpkeepReduction,
@@ -521,7 +523,11 @@ function getTicksUntilNextEvent(state, autoplay, derived) {
       const cost =
         derived?.buildingCosts?.[id] ?? getBuildingCost(id, state.buildings?.[id] ?? 0, state);
       const t = getTicksUntilCostUnderRateMap(state, cost, caps, rates);
-      if (t < minTicks && !wouldBuildingMakeRateNegative(state, id, autoplay, derived)) {
+      if (
+        t < minTicks &&
+        !wouldBuildingMakeRateNegative(state, id, autoplay, derived) &&
+        !wouldBuildingCauseBrownout(state, id, autoplay, derived)
+      ) {
         consider(t, 'structural');
       }
     }
@@ -846,7 +852,8 @@ function computeMacroFlowContext(
   }
 
   const caps = derived?.caps ?? getResourceCaps(state);
-  const multipliers = derived?.multipliers ?? getResourceMultipliers(state);
+  const energy = derived?.energy ?? getEnergyContext(state);
+  const multipliers = derived?.multipliers ?? getResourceMultipliers(state, { energy });
   const population = derived?.population ?? getPopulation(state);
   const buildingProd = derived?.buildingProd ?? null;
   const jobMultipliers = derived?.jobMultipliers ?? getJobMultipliers(state);
@@ -893,6 +900,7 @@ function computeMacroFlowContext(
 
   const structDerived = {
     caps,
+    energy,
     multipliers,
     population,
     buildingProd,
@@ -920,8 +928,27 @@ function computeMacroFlowContext(
     }
   };
 
+  const baseCurrentRates =
+    !festChanged && derived?.rates
+      ? derived.rates
+      : getResourceRates(macroState, structDerived);
+
+  const luxuryGrossProdByLux = {};
+  for (let i = 0; i < LUXURY_RESOURCES.length; i += 1) {
+    const id = LUXURY_RESOURCES[i].id;
+    const wasActive = (curLuxuryMask & (1 << i)) !== 0;
+    const upkeep = wasActive ? (luxuryUpkeepByLux[id] ?? 0) : 0;
+    luxuryGrossProdByLux[id] = Math.max(0, roundResource((baseCurrentRates[id] ?? 0) + upkeep));
+  }
+
   const computeDutiesFromRates = (flowRates) => {
     const luxSupply = {};
+    for (let i = 0; i < LUXURY_RESOURCES.length; i += 1) {
+      const id = LUXURY_RESOURCES[i].id;
+      if ((luxuryGrossProdByLux[id] ?? 0) > EPSILON) {
+        luxSupply[id] = luxuryGrossProdByLux[id];
+      }
+    }
     for (let i = 0; i < enabledExpeditions.length; i += 1) {
       const expId = enabledExpeditions[i];
       const def = EXPEDITIONS[expId];
@@ -997,10 +1024,6 @@ function computeMacroFlowContext(
     return nextDuties;
   };
 
-  const baseCurrentRates = !festChanged && derived?.rates
-    ? derived.rates
-    : getResourceRates(macroState, structDerived);
-
   let dutyByLux = computeDutiesFromRates(baseCurrentRates);
   let dutiesMatchCurrent = true;
   for (let i = 0; i < LUXURY_RESOURCES.length; i += 1) {
@@ -1034,7 +1057,10 @@ function computeMacroFlowContext(
       const effMorale = Math.max(MIN_MORALE, roundResource(baseMoraleNoLux + luxMoraleBonus));
       const out = getResourceRates(macroState, { ...structDerived, morale: effMorale });
       for (let i = 0; i < LUXURY_RESOURCES.length; i += 1) {
-        out[LUXURY_RESOURCES[i].id] = 0;
+        const id = LUXURY_RESOURCES[i].id;
+        out[id] = roundResource(
+          (luxuryGrossProdByLux[id] ?? 0) - (duties[id] ?? 0) * (luxuryUpkeepByLux[id] ?? 0),
+        );
       }
       adjustMeanSeasonalFood(out);
       return out;
@@ -1061,7 +1087,8 @@ function computeMacroFlowContext(
   // Flow rates for resource pool propagation (without luxury upkeep; luxury upkeep is settled after yields)
   const macroLinearRates = { ...rawFlowRates };
   for (let i = 0; i < LUXURY_RESOURCES.length; i += 1) {
-    macroLinearRates[LUXURY_RESOURCES[i].id] = 0;
+    const id = LUXURY_RESOURCES[i].id;
+    macroLinearRates[id] = luxuryGrossProdByLux[id] ?? 0;
   }
 
   // Propagate effective rates across enabled repeatable actions in topological order
@@ -1458,7 +1485,12 @@ function getMacroStepLimitTicks(state, autoplay, derived, macroFlow, maxTicks) {
       if (autoplay.buildings[id] !== true || isBuildingAtCapacity(state, id) || !isBuildingUnlocked(state, id)) {
         continue;
       }
-      if (wouldBuildingMakeRateNegative(state, id, autoplay, derived)) continue;
+      if (
+        wouldBuildingMakeRateNegative(state, id, autoplay, derived) ||
+        wouldBuildingCauseBrownout(state, id, autoplay, derived)
+      ) {
+        continue;
+      }
       const cost =
         derived?.buildingCosts?.[id] ?? getBuildingCost(id, state.buildings?.[id] ?? 0, state);
       capTicks(
@@ -1704,71 +1736,115 @@ function applyMacroStep(state, dt, macroFlow, summary, autoplay, derived) {
   }
 
   // Phase 5: Remaining Trades & Recipes in topological order
+  // Satisfy craftPlate consumer demand before craftSteel drains iron when steel unlock reserves are met
+  if (
+    autoplay?.recipes?.craftPlate === true &&
+    isRecipeUnlocked(state, 'craftPlate') &&
+    (macroFlow.baseReserves?.plate ?? 0) > (pool.plate ?? 0) + EPSILON &&
+    (pool.steel ?? 0) >= Math.max(20, macroFlow.unlockReserves?.steel ?? 0) + EPSILON
+  ) {
+    const plateInputs = derived?.recipeInputs?.craftPlate ?? getRecipeInputs(state, 'craftPlate');
+    const plateOutputs =
+      derived?.recipeOutputs?.craftPlate ?? getRecipeOutputs(state, 'craftPlate', { craftMultiplier });
+    const unitPlateOut = plateOutputs.plate ?? 1;
+    const neededPlates = Math.ceil(
+      ((macroFlow.baseReserves.plate ?? 0) - (pool.plate ?? 0) - EPSILON) / unitPlateOut,
+    );
+    let maxSafePlate = neededPlates;
+    for (const rIn in plateInputs) {
+      const unitCost = plateInputs[rIn];
+      if (unitCost <= 0) continue;
+      const cap = caps[rIn] ?? Infinity;
+      const reserve = recipeReserves?.[rIn] ?? 0;
+      const effReserve = computeEffectiveReserve(cap, reserve, unitCost);
+      maxSafePlate = Math.min(
+        maxSafePlate,
+        Math.floor((pool[rIn] - effReserve + EPSILON) / unitCost),
+      );
+    }
+    if (maxSafePlate > 0 && Number.isFinite(maxSafePlate)) {
+      for (const rIn in plateInputs) {
+        pool[rIn] = Math.max(0, pool[rIn] - maxSafePlate * plateInputs[rIn]);
+      }
+      for (const rOut in plateOutputs) {
+        pool[rOut] += maxSafePlate * plateOutputs[rOut];
+      }
+      summary.recipes.craftPlate = (summary.recipes.craftPlate ?? 0) + maxSafePlate;
+    }
+  }
+
+  const applyMacroTrade = (polityId) => {
+    if (autoplay?.trades?.[polityId] !== true || !isPolityDiscovered(state, polityId)) return;
+    const def = POLITIES[polityId];
+    const yields =
+      derived?.polityTradeYields?.[polityId] ?? getPolityTradeYields(state, polityId);
+
+    let maxForTradeReserves = Infinity;
+    for (const rIn in def.tradeCost) {
+      const unitCost = def.tradeCost[rIn];
+      if (unitCost <= 0) continue;
+      const cap = caps[rIn] ?? Infinity;
+      const extraSafety = rIn === 'food' ? FESTIVAL_FOOD_SAFETY_RESERVE : 0;
+      const reserve = (recipeReserves?.[rIn] ?? 0) + extraSafety;
+      const effReserve = computeEffectiveReserve(cap, reserve, unitCost);
+      maxForTradeReserves = Math.min(
+        maxForTradeReserves,
+        Math.floor((pool[rIn] - effReserve + EPSILON) / unitCost),
+      );
+    }
+    let k = Number.isFinite(maxForTradeReserves) ? Math.max(0, maxForTradeReserves) : 0;
+    if (k <= 0) return;
+
+    let maxNeed = 0;
+    for (const rOut in yields) {
+      const unitOut = yields[rOut] ?? 0;
+      if (unitOut <= 0) continue;
+      const cap = caps[rOut] ?? Infinity;
+      if (Number.isFinite(cap)) {
+        if (pool[rOut] < cap - EPSILON) {
+          maxNeed = Math.max(maxNeed, Math.ceil((cap - pool[rOut] - EPSILON) / unitOut));
+        }
+      } else if (RESOURCES[rOut]?.luxury === true) {
+        const target = TRADE_LUXURY_AUTO_TARGET + (luxuryUpkeepByLux[rOut] ?? 0) * dtSec;
+        if (pool[rOut] < target - EPSILON) {
+          maxNeed = Math.max(maxNeed, Math.ceil((target - pool[rOut] - EPSILON) / unitOut));
+        }
+      } else if ((macroFlow.baseReserves?.[rOut] ?? 0) > pool[rOut] + EPSILON) {
+        maxNeed = Math.max(
+          maxNeed,
+          Math.ceil(((macroFlow.baseReserves?.[rOut] ?? 0) - pool[rOut] - EPSILON) / unitOut),
+        );
+      }
+    }
+    k = Math.min(k, maxNeed);
+    if (k > 0) {
+      for (const rIn in def.tradeCost) {
+        pool[rIn] = Math.max(0, pool[rIn] - k * def.tradeCost[rIn]);
+      }
+      for (const rOut in yields) {
+        pool[rOut] += k * yields[rOut];
+      }
+      if (!state.diplomacy) state.diplomacy = { polities: {} };
+      if (!state.diplomacy.polities) state.diplomacy.polities = {};
+      if (!state.diplomacy.polities[polityId]) {
+        state.diplomacy.polities[polityId] = { discovered: true, embassies: 0, trades: 0 };
+      }
+      state.diplomacy.polities[polityId].trades =
+        (state.diplomacy.polities[polityId].trades ?? 0) + k;
+      summary.trades[polityId] = (summary.trades[polityId] ?? 0) + k;
+    }
+  };
+
+  for (let i = 0; i < AUTOPLAY_POLITY_IDS.length; i += 1) {
+    applyMacroTrade(AUTOPLAY_POLITY_IDS[i]);
+  }
+
   for (let i = 0; i < actionOrder.length; i += 1) {
     const key = actionOrder[i];
     if (key.startsWith('E:') || key === 'R:craftParchment') continue;
 
     if (key.startsWith('T:')) {
-      const polityId = key.slice(2);
-      if (autoplay?.trades?.[polityId] !== true || !isPolityDiscovered(state, polityId)) continue;
-      const def = POLITIES[polityId];
-      const yields =
-        derived?.polityTradeYields?.[polityId] ?? getPolityTradeYields(state, polityId);
-
-      let maxForTradeReserves = Infinity;
-      for (const rIn in def.tradeCost) {
-        const unitCost = def.tradeCost[rIn];
-        if (unitCost <= 0) continue;
-        const cap = caps[rIn] ?? Infinity;
-        const extraSafety = rIn === 'food' ? FESTIVAL_FOOD_SAFETY_RESERVE : 0;
-        const reserve = (recipeReserves?.[rIn] ?? 0) + extraSafety;
-        const effReserve = computeEffectiveReserve(cap, reserve, unitCost);
-        maxForTradeReserves = Math.min(
-          maxForTradeReserves,
-          Math.floor((pool[rIn] - effReserve + EPSILON) / unitCost),
-        );
-      }
-      let k = Number.isFinite(maxForTradeReserves) ? Math.max(0, maxForTradeReserves) : 0;
-      if (k <= 0) continue;
-
-      let maxNeed = 0;
-      for (const rOut in yields) {
-        const unitOut = yields[rOut] ?? 0;
-        if (unitOut <= 0) continue;
-        const cap = caps[rOut] ?? Infinity;
-        if (Number.isFinite(cap)) {
-          if (pool[rOut] < cap - EPSILON) {
-            maxNeed = Math.max(maxNeed, Math.ceil((cap - pool[rOut] - EPSILON) / unitOut));
-          }
-        } else if (RESOURCES[rOut]?.luxury === true) {
-          const target = TRADE_LUXURY_AUTO_TARGET + (luxuryUpkeepByLux[rOut] ?? 0) * dtSec;
-          if (pool[rOut] < target - EPSILON) {
-            maxNeed = Math.max(maxNeed, Math.ceil((target - pool[rOut] - EPSILON) / unitOut));
-          }
-        } else if ((macroFlow.baseReserves?.[rOut] ?? 0) > pool[rOut] + EPSILON) {
-          maxNeed = Math.max(
-            maxNeed,
-            Math.ceil(((macroFlow.baseReserves?.[rOut] ?? 0) - pool[rOut] - EPSILON) / unitOut),
-          );
-        }
-      }
-      k = Math.min(k, maxNeed);
-      if (k > 0) {
-        for (const rIn in def.tradeCost) {
-          pool[rIn] = Math.max(0, pool[rIn] - k * def.tradeCost[rIn]);
-        }
-        for (const rOut in yields) {
-          pool[rOut] += k * yields[rOut];
-        }
-        if (!state.diplomacy) state.diplomacy = { polities: {} };
-        if (!state.diplomacy.polities) state.diplomacy.polities = {};
-        if (!state.diplomacy.polities[polityId]) {
-          state.diplomacy.polities[polityId] = { discovered: true, embassies: 0, trades: 0 };
-        }
-        state.diplomacy.polities[polityId].trades =
-          (state.diplomacy.polities[polityId].trades ?? 0) + k;
-        summary.trades[polityId] = (summary.trades[polityId] ?? 0) + k;
-      }
+      applyMacroTrade(key.slice(2));
       continue;
     }
 

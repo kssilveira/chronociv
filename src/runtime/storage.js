@@ -46,6 +46,7 @@ export const COLLAPSIBLE_SECTION_IDS = Object.freeze([
   'timelineControls',
   'resourcesPanel',
   'resources',
+  'facilities',
   'crafting',
   'research',
   'upgrades',

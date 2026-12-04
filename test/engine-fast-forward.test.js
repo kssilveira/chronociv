@@ -47,6 +47,7 @@ import {
   getCostProgress,
   getCraftMultiplier,
   getDevotionTier,
+  getEnergyContext,
   getExpeditionYields,
   getFoodUpkeepReduction,
   getGameClock,
@@ -310,7 +311,7 @@ test('fastForward simulates 365 days at 100x speed with all autoplay enabled qui
   assert.ok(ff.state.buildings.sanctuaryGrove >= 1);
   assert.ok(ff.state.buildings.monument >= 1);
   assert.ok(ff.state.resources.antiquities > 0);
-  assert.equal(getSettlementEra(ff.state).id, 'era5');
+  assert.equal(getSettlementEra(ff.state).id, 'era6');
   assert.equal(getDevotionTier(ff.state).tier, 10);
   assert.ok(Object.keys(TECHNOLOGIES).every((id) => ff.state.technologies[id] === true));
   assert.ok(Object.keys(UPGRADES).every((id) => ff.state.upgrades[id] === true));
@@ -318,10 +319,24 @@ test('fastForward simulates 365 days at 100x speed with all autoplay enabled qui
   assert.ok(Object.keys(BUILDINGS).every((id) => (ff.state.buildings[id] ?? 0) >= 1));
   assert.ok(ff.state.buildings.harbor >= 1);
   assert.ok(ff.state.buildings.tradeShip >= 1);
+  assert.ok(ff.state.buildings.quarry >= 1);
+  assert.ok(ff.state.buildings.mint >= 1);
+  assert.ok(ff.state.buildings.oilWell >= 1);
+  assert.ok(ff.state.buildings.steamworks >= 1);
+  assert.ok(ff.state.buildings.calciner >= 1);
+  assert.ok(ff.state.buildings.magneto >= 1);
+  assert.ok(ff.state.buildings.factory >= 1);
+  assert.ok(ff.state.buildings.biolab >= 1);
+  assert.equal(isJobUnlocked(ff.state, 'geologist'), true);
+  assert.equal(getEnergyContext(ff.state).brownout, false);
   assert.ok(ff.state.resources.titanium > 0);
   assert.ok(ff.state.resources.blueprint > 0);
   assert.ok(ff.state.resources.spices > 0);
   assert.ok(ff.state.resources.silk > 0);
+  assert.ok(ff.state.resources.oil > 0);
+  assert.ok(ff.state.resources.alloy > 0);
+  assert.ok(ff.state.resources.concrete > 0);
+  assert.ok(ff.state.resources.kerosene > 0);
   for (const polityId of Object.keys(POLITIES)) {
     assert.equal(ff.state.diplomacy.polities[polityId].discovered, true, `${polityId} discovered`);
     assert.ok(ff.state.diplomacy.polities[polityId].embassies >= 1, `${polityId} embassies >= 1`);
@@ -347,7 +362,7 @@ test('morale decay triggers farmer rebalance in both tick() and fastForward()', 
     ...createInitialState(),
     resources: { ...createInitialState().resources, food: 200, furs: 0.4, ivory: 0.2 },
     buildings: { ...createInitialState().buildings, gardenPlot: 2, hut: 5, library: 1, barn: 0 },
-    jobs: { woodcutter: 4, scholar: 3, farmer: 3, hunter: 0, miner: 0, priest: 0 },
+    jobs: { woodcutter: 4, scholar: 3, farmer: 3, hunter: 0, miner: 0, priest: 0, geologist: 0 },
     technologies: { ...createInitialState().technologies, agriculture: true },
   };
   const autoplay = {
@@ -361,6 +376,7 @@ test('morale decay triggers farmer rebalance in both tick() and fastForward()', 
     hunter: 0,
     miner: 0,
     priest: 0,
+    geologist: 0,
   });
 
   let ref = start;
@@ -376,6 +392,7 @@ test('morale decay triggers farmer rebalance in both tick() and fastForward()', 
     hunter: 0,
     miner: 0,
     priest: 0,
+    geologist: 0,
   });
 
   const ff = fastForward(start, totalTicks, autoplay);
@@ -1234,6 +1251,125 @@ test('fastForward matches stepTicks across Wave 2 envoy discovery, embassies, mu
       ref.state.resources[r] ?? 0,
       `wave2 ${r}`,
       { absTol: 15, relTol: 0.15 },
+    );
+  }
+});
+
+test('fastForward matches stepTicks across Wave 3 Mint, Steamworks, Magneto, Calciner, Geologist, Power Grid, and industrial crafting', () => {
+  const base = createInitialState();
+  const start = {
+    ...base,
+    resources: {
+      ...base.resources,
+      food: 2000,
+      wood: 800,
+      minerals: 1800,
+      iron: 300,
+      gold: 80,
+      coal: 200,
+      oil: 120,
+      steel: 500,
+      slab: 1200,
+      titanium: 150,
+      blueprint: 50,
+      science: 4000,
+      stamina: 150,
+      furs: 10,
+      ivory: 5,
+    },
+    buildings: {
+      ...base.buildings,
+      gardenPlot: 12,
+      hut: 5, // 10 settlers
+      library: 8,
+      academy: 6,
+      barn: 8,
+      warehouse: 4,
+      harbor: 2,
+      workshop: 2,
+      tradepost: 4,
+      mine: 4,
+      quarry: 2,
+      oilWell: 2,
+      smelter: 2,
+      steamworks: 1,
+      magneto: 1,
+      calciner: 1,
+      mint: 1,
+      factory: 1,
+      biolab: 0,
+    },
+    activeBuildings: {
+      smelter: 2,
+      steamworks: 1,
+      magneto: 1,
+      calciner: 1,
+      mint: 1,
+    },
+    jobs: {
+      ...base.jobs,
+      woodcutter: 2,
+      scholar: 1,
+      farmer: 2,
+      hunter: 2,
+      miner: 2,
+      geologist: 1,
+    },
+    technologies: {
+      ...base.technologies,
+      agriculture: true,
+      archery: true,
+      mining: true,
+      metalWorking: true,
+      mathematics: true,
+      construction: true,
+      engineering: true,
+      machinery: true,
+      writing: true,
+      currency: true,
+      philosophy: true,
+      civilService: true,
+      navigation: true,
+      cartography: true,
+      chemistry: true,
+      electricity: true,
+      metallurgy: true,
+      industrialization: true,
+      combustion: true,
+    },
+    upgrades: {
+      ...base.upgrades,
+      goldOre: true,
+      deepMining: true,
+      coalFurnace: true,
+    },
+  };
+
+  const autoplay = {
+    ...createDefaultAutoplay(false),
+    buildings: { biolab: true },
+    jobs: { woodcutter: true, scholar: true, farmer: true, hunter: true, miner: true, geologist: true },
+    activeBuildings: { smelter: true, steamworks: true, magneto: true, calciner: true, mint: true },
+    recipes: { craftSteel: true, craftAlloy: true, craftConcrete: true, craftKerosene: true },
+  };
+
+  const totalTicks = 4_000;
+  const ref = stepTicks(start, totalTicks, [], autoplay);
+  const ff = fastForward(start, totalTicks, autoplay);
+
+  assert.equal(ff.state.tick, ref.state.tick);
+  assert.deepEqual(ff.state.buildings, ref.state.buildings);
+  assert.deepEqual(ff.state.activeBuildings, ref.state.activeBuildings);
+  assert.deepEqual(ff.state.jobs, ref.state.jobs);
+  assert.deepEqual(getEnergyContext(ff.state), getEnergyContext(ref.state));
+  assert.ok(ff.state.buildings.biolab >= 1);
+  assert.equal(getEnergyContext(ff.state).brownout, false);
+  for (const r of ['food', 'minerals', 'iron', 'coal', 'oil', 'titanium', 'furs', 'ivory', 'alloy', 'concrete', 'kerosene']) {
+    assertCloseResource(
+      ff.state.resources[r] ?? 0,
+      ref.state.resources[r] ?? 0,
+      `wave3 ${r}`,
+      { absTol: 1, relTol: 0.02 },
     );
   }
 });

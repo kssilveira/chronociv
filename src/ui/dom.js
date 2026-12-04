@@ -7,8 +7,10 @@ import {
 } from '../engine/definitions.js';
 import {
   getBuildingEffectMultiplier,
+  getBuildingEnergyProduction,
   getBuildingProductionPerSecond,
   getBuildingStorageMultiplier,
+  getEnergyContext,
   getHarborShipCapacityPerUnit,
   getSettlerFoodUpkeepPerSecond,
   getShipHarborStorageBonus,
@@ -227,6 +229,25 @@ export function formatBuildingEffect(def, state = null, rates = null, caps = nul
   if (def.moraleBonus) {
     parts.push(`+${preciseAmountFormatter.format(def.moraleBonus * 100)}% Morale`);
   }
+  const energyProd = state ? getBuildingEnergyProduction(state, def.id) : (def.energyProduction ?? 0);
+  if (energyProd > 0) {
+    parts.push(`+${preciseAmountFormatter.format(energyProd)} W Power`);
+  }
+  if ((def.energyConsumption ?? 0) > 0) {
+    parts.push(`-${preciseAmountFormatter.format(def.energyConsumption)} W Power`);
+  }
+  if ((def.globalProductionBonus ?? 0) > 0) {
+    const effectMult = state ? getBuildingEffectMultiplier(state, def.id) : 1;
+    parts.push(
+      `+${preciseAmountFormatter.format(def.globalProductionBonus * effectMult * 100)}% Global production`,
+    );
+  }
+  if (state && (def.energyConsumption ?? 0) > 0 && (state.buildings?.[def.id] ?? 0) > 0) {
+    const energy = getEnergyContext(state);
+    if (energy.brownout) {
+      parts.push(`Brownout (${integerFormatter.format(Math.round(energy.efficiency * 100))}% eff.)`);
+    }
+  }
   if (def.shipCapacity) {
     const shipCap = state ? getHarborShipCapacityPerUnit(state) : def.shipCapacity;
     parts.push(`+${integerFormatter.format(shipCap)} Ship capacity`);
@@ -276,8 +297,28 @@ export function formatBuildingEffect(def, state = null, rates = null, caps = nul
         const consStr = formatRateMap(activeCons);
         const prodStr = formatRateMap(activeProd);
         const totalStr = consStr && prodStr ? `${consStr} → ${prodStr}` : consStr || prodStr;
+        const activeExtras = [];
         if (totalStr) {
-          parts.push(`Active (${integerFormatter.format(active)}/${integerFormatter.format(owned)}): ${totalStr}`);
+          activeExtras.push(totalStr);
+        }
+        if (energyProd > 0) {
+          activeExtras.push(`+${preciseAmountFormatter.format(active * energyProd)} W Power`);
+        }
+        if ((def.energyConsumption ?? 0) > 0) {
+          activeExtras.push(
+            `-${preciseAmountFormatter.format(active * def.energyConsumption)} W Power`,
+          );
+        }
+        if ((def.globalProductionBonus ?? 0) > 0) {
+          const effectMult = getBuildingEffectMultiplier(state, def.id);
+          activeExtras.push(
+            `+${preciseAmountFormatter.format(active * def.globalProductionBonus * effectMult * 100)}% Global production`,
+          );
+        }
+        if (activeExtras.length > 0) {
+          parts.push(
+            `Active (${integerFormatter.format(active)}/${integerFormatter.format(owned)}): ${activeExtras.join(' · ')}`,
+          );
         }
       }
     }

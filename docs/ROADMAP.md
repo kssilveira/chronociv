@@ -1,6 +1,6 @@
 # ChronoCiv Expansion Roadmap (`Era IV+` → Endgame)
 
-> **Status:** Living master roadmap for expanding `chronociv` beyond v0.1 (`Era I–IV`). **Waves 1–2 (`Era IV–V`) are completed**; Waves 3–7 remain upcoming.
+> **Status:** Living master roadmap for expanding `chronociv` beyond v0.1 (`Era I–IV`). **Waves 1–3 (`Era IV–VI`) are completed**; Waves 4–7 remain upcoming.
 > **Workflow:**
 > 1. This document defines the **clean-room rules**, **upfront architectural prerequisites**, and **ordered playable waves**.
 > 2. Immediately before implementing each wave, write a focused **per-wave design spec** (exact formulas, registry entries, balance targets, UI layout, and autoplay rules) informed by how the previous wave actually plays.
@@ -196,23 +196,20 @@ Every system below changes core engine, runtime, or UI assumptions. Designing th
 
 ---
 
-### Wave 3 — Geology, Industrialization & Power Grid (`Era V–VI`)
-*Introduces fossil fuels, heavy materials, machine automation, and the electrical power grid.*
+### Wave 3 — Geology, Industrialization & Power Grid (`Era V–VI`) — **Completed**
+*Introduces fossil fuels, heavy materials, machine automation, and the electrical power grid. Spec: [`docs/waves/wave-3-geology-industrialization-power.md`](./waves/wave-3-geology-industrialization-power.md).*
 
-- **Architecture Prerequisites:** **A6** (Energy Supply/Demand Flow System + Brownout-Safe Autoplay).
+- **Architecture Prerequisites:** **A6** (Energy Supply/Demand Flow System + Brownout-Safe Autoplay — implemented in `derived.js`, `step-cache.js`, `autoplay.js`, and `fast-forward.js`).
 - **Features:**
-  - **Era V–VI Resources:** `oil`, `concrete`, `alloy`, `kerosene` (refined fuel for late industry & rockets).
-  - **Buildings & Toggleable Converters:**
-    - `Quarry` (minerals + coal output), `Mint` (toggleable `gold`/`stamina` → `furs`/`ivory` luxury stabilizer).
-    - `Oil Well` / `Pumpjack` (`oil` extraction), `Calciner` (toggleable automated `minerals + oil` → `iron + titanium` smelting).
-    - `Steamworks` (toggleable coal-fired automation & power generator), `Magneto` (toggleable `oil`-fired global production multiplier + power), `Factory` (power-consuming craft multiplier & engineering hub), `Biolab` (power-consuming food/oil synergy).
-  - **Job:** `Geologist` (excavates `coal` and traces of `gold`, boosting mining depth).
-  - **Technologies & Upgrades:** `Chemistry`, `Electricity`, `Industrialization`, `Metallurgy`, `Combustion`, `Concrete Foundations`, `Rotary Kilns`, `Bessemer Process`, `Pneumatic Drills`.
-  - **Power Grid:** Positive power surplus keeps full efficiency; negative net power applies a smooth, deterministic brownout penalty to power-dependent buildings.
+  - **Era V–VI Resources (4):** `oil` (initially capped at `150` base + `+150` per `Oil Well`, boosted `+50%` by `Concrete Foundations`), `concrete`, `alloy` (`demandDriven: true`), and `kerosene`.
+  - **Buildings & Toggleable Converters (8, `domain: 'industry'`):** `Quarry`, `Mint` (toggleable `gold`/`stamina` → `furs`/`ivory`), `Oil Well`, `Steamworks` (toggleable `coal` → `+2W` + global prod), `Calciner` (toggleable `minerals + oil -1W` → `iron + titanium`), `Magneto` (toggleable `oil` → `+5W` + global prod), `Factory` (`-2W` grid-powered craft bonus & science mult), and `Biolab` (`-1W` biofuel + food/science synergy).
+  - **Job (1):** `Geologist` (unlocked by `Chemistry`, produces `coal` and traces of `gold`, boosted `+50%` by `Pneumatic Drills`).
+  - **Technologies (5) & Upgrades (5):** `Chemistry`, `Electricity`, `Metallurgy`, `Industrialization`, `Combustion`; `Pneumatic Drills`, `Rotary Kilns`, `Bessemer Process`, `Concrete Foundations`, `Pumpjack`.
+  - **Power Grid & UI:** `getEnergyContext` computes net power and brownout efficiency (`BROWNOUT_MIN_EFFICIENCY = 0.25`); `Industry & Craft` includes a collapsible `Industrial Facilities` (`'facilities'`) section with Power Grid summary bar and `.power-grid-pill` in timeline headers.
 - **Autoplay & Fast-Forward:**
-  - `step-cache.js` caches energy supply/demand structurally.
-  - Autoplay never activates/buys power-consuming facilities into a brownout unless surplus power exists, and balances `Coal`/`Oil` converters cleanly via `computeAutoplayActiveBuildingTargets`.
-- **Exit Criteria:** `Mint` luxury stabilization, `Steamworks`/`Magneto` toggle scaling, and power grid brownout behavior pass bit-for-bit `fastForward()` parity and performance budgets.
+  - `step-cache.js` caches structural `energy` and `brownoutBlocked`; `autoplay.js` enforces `wouldBuildingCauseBrownout`, toggleable `togglePriority` ordering, `autoplayInputCapFraction` fuel margins, and unbuilt-consumer energy headroom.
+  - `fast-forward.js` integrates smooth Mint luxury flow propagation and demand-capped pre-`craftSteel` `craftPlate` satisfaction.
+- **Exit Criteria:** **Verified** — `Mint` luxury stabilization, `Steamworks`/`Magneto`/`Calciner` toggle scaling, Power Grid brownout/recovery, `fastForward()` parity, and 0-reset `Auto all` full-game reachability (`Era I–VI`, all 30 buildings, 23 techs, 32 upgrades) pass `node --test` well under the `< 5000ms` 365-day `100×` benchmark.
 
 ---
 

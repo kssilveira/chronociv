@@ -80,6 +80,7 @@ import {
   isUpgradePurchased,
   isUpgradeUnlocked,
   tick,
+  wouldBuildingCauseBrownout,
   wouldBuildingMakeRateNegative,
 } from '../src/engine/simulation.js';
 
@@ -109,8 +110,16 @@ test('createDefaultAutoplay defaults all buildings, activeBuildings, recipes, jo
       monument: false,
       harbor: false,
       tradeShip: false,
+      quarry: false,
+      mint: false,
+      oilWell: false,
+      steamworks: false,
+      calciner: false,
+      magneto: false,
+      factory: false,
+      biolab: false,
     },
-    activeBuildings: { smelter: false },
+    activeBuildings: { smelter: false, mint: false, steamworks: false, calciner: false, magneto: false },
     recipes: {
       refineFood: false,
       craftBeam: false,
@@ -124,6 +133,9 @@ test('createDefaultAutoplay defaults all buildings, activeBuildings, recipes, jo
       craftCompendium: false,
       craftMegalith: false,
       craftBlueprint: false,
+      craftAlloy: false,
+      craftConcrete: false,
+      craftKerosene: false,
     },
     jobs: {
       woodcutter: false,
@@ -132,6 +144,7 @@ test('createDefaultAutoplay defaults all buildings, activeBuildings, recipes, jo
       hunter: false,
       miner: false,
       priest: false,
+      geologist: false,
     },
     technologies: {
       agriculture: false,
@@ -152,6 +165,11 @@ test('createDefaultAutoplay defaults all buildings, activeBuildings, recipes, jo
       civilService: false,
       navigation: false,
       cartography: false,
+      chemistry: false,
+      electricity: false,
+      metallurgy: false,
+      industrialization: false,
+      combustion: false,
     },
     upgrades: {
       foodEnrichment: false,
@@ -181,6 +199,11 @@ test('createDefaultAutoplay defaults all buildings, activeBuildings, recipes, jo
       cargoHolds: false,
       titaniumTools: false,
       alloyedAxes: false,
+      pneumaticDrills: false,
+      rotaryKilns: false,
+      bessemerProcess: false,
+      concreteFoundations: false,
+      pumpjack: false,
     },
     expeditions: { sendHunters: false },
     doctrines: {
@@ -481,6 +504,7 @@ test('job autoplay assigns Farmers first to cover food deficit, round-robins rem
     hunter: 0,
     miner: 0,
     priest: 0,
+    geologist: 0,
   });
   assert.ok(getResourceRates(balanced.state).food >= 0);
 
@@ -499,6 +523,7 @@ test('job autoplay assigns Farmers first to cover food deficit, round-robins rem
     hunter: 0,
     miner: 0,
     priest: 0,
+    geologist: 0,
   });
 
   // Auto-buy Hut succeeds when Auto-assign Farmer is enabled & unlocked because the 2 new settlers cover food upkeep
@@ -725,6 +750,7 @@ test('autoplay rebalances enabled jobs when zero idle settlers exist and is idem
     hunter: 0,
     miner: 0,
     priest: 0,
+    geologist: 0,
   });
 
   const first = tick(state, [], autoplay);
@@ -931,7 +957,13 @@ test('autoplay.activeBuildings scales Smelters to sustainable rate and does not 
     activeBuildings: { smelter: true },
   };
 
-  assert.deepEqual(computeAutoplayActiveBuildingTargets(state, autoplay), { smelter: 3 });
+  assert.deepEqual(computeAutoplayActiveBuildingTargets(state, autoplay), {
+    smelter: 3,
+    steamworks: 0,
+    magneto: 0,
+    calciner: 0,
+    mint: 0,
+  });
   const r1 = tick(state, [], autoplay);
   assert.equal(r1.state.activeBuildings.smelter, 3);
   assert.deepEqual(r1.events, [
@@ -968,7 +1000,13 @@ test('autoplay.activeBuildings scales Smelters to sustainable rate and does not 
     ...r1.state,
     resources: { ...r1.state.resources, iron: 50 },
   };
-  assert.deepEqual(computeAutoplayActiveBuildingTargets(fullIron, autoplay), { smelter: 3 });
+  assert.deepEqual(computeAutoplayActiveBuildingTargets(fullIron, autoplay), {
+    smelter: 3,
+    steamworks: 0,
+    magneto: 0,
+    calciner: 0,
+    mint: 0,
+  });
   const rFull = tick(fullIron, [], autoplay);
   assert.equal(rFull.state.activeBuildings.smelter, 3);
   assert.deepEqual(rFull.events, []);
@@ -1564,4 +1602,137 @@ test('Wave 2 autoplay discovers polities, builds embassies, trades demand-safely
   });
   assert.equal(afterEnvoy.state.diplomacy.polities.riverlandAgrarians.discovered, true);
   assert.equal(afterEnvoy.state.diplomacy.polities.riverlandAgrarians.embassies, 1);
+});
+
+test('Wave 3 autoplay enforces brownout safety, toggleable priority order, fuel margins, and Calciner power budget', () => {
+  const base = createInitialState();
+
+  // 1. wouldBuildingCauseBrownout blocks buying Factory into power deficit, and allows it once Steamworks covers demand
+  const prePower = {
+    ...base,
+    resources: {
+      ...base.resources,
+      food: 1000,
+      concrete: 30,
+      alloy: 20,
+      blueprint: 20,
+      coal: 50,
+    },
+    buildings: {
+      ...base.buildings,
+      gardenPlot: 4,
+      hut: 2,
+      quarry: 2, // +0.12 coal/s
+      steamworks: 0,
+      factory: 0,
+    },
+    technologies: {
+      ...base.technologies,
+      chemistry: true,
+      electricity: true,
+      metallurgy: true,
+      industrialization: true,
+    },
+  };
+  const factoryAuto = {
+    ...createDefaultAutoplay(false),
+    buildings: { factory: true },
+    activeBuildings: { steamworks: true },
+  };
+  assert.equal(wouldBuildingCauseBrownout(prePower, 'factory', factoryAuto), true);
+  const blockedFactory = tick(prePower, [], factoryAuto);
+  assert.equal(blockedFactory.state.buildings.factory, 0);
+
+  // With 1 Steamworks (+2 W) and sufficient coal (+0.12/s >= 0.08/s), Factory (-2 W) becomes safe!
+  const withSteamworks = {
+    ...prePower,
+    buildings: { ...prePower.buildings, steamworks: 1 },
+  };
+  assert.equal(wouldBuildingCauseBrownout(withSteamworks, 'factory', factoryAuto), false);
+  const boughtFactory = tick(withSteamworks, [], factoryAuto);
+  assert.equal(boughtFactory.state.buildings.factory, 1);
+  assert.equal(boughtFactory.state.activeBuildings.steamworks, 1);
+
+  // Buying a 2nd Factory would exceed 2 W supply -> blocked
+  assert.equal(wouldBuildingCauseBrownout(boughtFactory.state, 'factory', factoryAuto), true);
+
+  // 2. computeAutoplayActiveBuildingTargets respects priority (smelter -> steamworks -> magneto -> calciner -> mint),
+  //    fuel reserve fractions, and Calciner power budget
+  const toggleState = {
+    ...base,
+    resources: {
+      ...base.resources,
+      food: 1500,
+      wood: 200,
+      minerals: 500,
+      coal: 100,
+      oil: 100,
+      gold: 50,
+      stamina: 100,
+    },
+    buildings: {
+      ...base.buildings,
+      gardenPlot: 10,
+      hut: 3, // 6 settlers
+      tradepost: 1,
+      quarry: 3, // +0.18 coal/s -> 0.18*0.75=0.135 -> 1 steamworks (0.08/s)
+      oilWell: 2, // +0.16 oil/s -> 0.16*0.65=0.104 -> 2 magnetos (0.10/s)
+      smelter: 2,
+      steamworks: 2,
+      magneto: 2,
+      calciner: 4, // needs minerals + oil + 1 W each
+      mint: 3, // needs gold + stamina
+    },
+    jobs: {
+      ...base.jobs,
+      woodcutter: 2, // +0.4 wood/s -> 2 smelters
+      miner: 2, // +1.0 minerals/s
+      hunter: 2, // +1.0 stamina/s -> 0.5 capFrac -> 1 mint (0.3/s)
+    },
+    technologies: {
+      ...base.technologies,
+      agriculture: true,
+      archery: true,
+      mining: true,
+      metalWorking: true,
+      currency: true,
+      chemistry: true,
+      electricity: true,
+      metallurgy: true,
+    },
+    upgrades: {
+      ...base.upgrades,
+      goldOre: true, // 2 smelters * 0.005 = 0.01 gold/s -> 0.5 capFrac -> 1 mint (0.004/s)
+    },
+  };
+  const toggleAuto = {
+    ...createDefaultAutoplay(false),
+    activeBuildings: {
+      smelter: true,
+      steamworks: true,
+      magneto: true,
+      calciner: true,
+      mint: true,
+    },
+  };
+  const targets = computeAutoplayActiveBuildingTargets(toggleState, toggleAuto);
+  assert.equal(targets.smelter, 2);
+  assert.equal(targets.steamworks, 1);
+  assert.equal(targets.magneto, 2);
+  // Calciner: remaining oil after 2 magnetos (0.10) is 0.06/s -> 0.6 frac = 0.036 -> 0, wait: 0.06 * 0.6 = 0.036 < 0.04, so 0; with 3 oilWells (+0.24 oil/s), remaining 0.14 * 0.6 = 0.084 -> 2 calciners
+  const moreOilState = {
+    ...toggleState,
+    buildings: { ...toggleState.buildings, oilWell: 3 },
+  };
+  const moreOilTargets = computeAutoplayActiveBuildingTargets(moreOilState, toggleAuto);
+  assert.equal(moreOilTargets.magneto, 2);
+  assert.equal(moreOilTargets.calciner, 1);
+  assert.equal(moreOilTargets.mint, 1);
+
+  const afterToggle = tick(moreOilState, [], toggleAuto);
+  const endRates = getResourceRates(afterToggle.state);
+  assert.ok(endRates.coal > 0, `coal rate should stay positive, got ${endRates.coal}`);
+  assert.ok(endRates.oil > 0, `oil rate should stay positive, got ${endRates.oil}`);
+  assert.ok(endRates.gold > 0, `gold rate should stay positive, got ${endRates.gold}`);
+  assert.ok(endRates.stamina > 0, `stamina rate should stay positive, got ${endRates.stamina}`);
 });

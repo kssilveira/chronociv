@@ -1,5 +1,6 @@
 import {
   BASE_MORALE,
+  BROWNOUT_MIN_EFFICIENCY,
   BUILDINGS,
   COMPENDIUM_SCIENCE_CAP_MAX_RATIO,
   COMPENDIUM_SCIENCE_CAP_PER_UNIT,
@@ -43,6 +44,7 @@ import {
   BUILDING_CONSUMPTION_ENTRIES,
   BUILDING_COST_UPGRADES_BY_BUILDING,
   BUILDING_EFFECT_UPGRADES,
+  BUILDING_ENERGY_UPGRADES,
   BUILDING_IDS,
   BUILDING_PRODUCTION_ENTRIES,
   BUILDING_PROD_UPGRADES,
@@ -58,9 +60,11 @@ import {
   DOCTRINE_MORALE_BONUS,
   DOCTRINE_PROD_MULT,
   DOCTRINE_STORAGE_BONUS,
+  ENERGY_BUILDINGS,
   EXPEDITION_YIELD_ENTRIES,
   EXPEDITION_YIELD_UPGRADES,
   FOOD_UPKEEP_BUILDINGS,
+  GLOBAL_PROD_BUILDINGS,
   HOUSING_BUILDINGS,
   JOB_ENTRIES,
   JOB_IDS,
@@ -866,15 +870,99 @@ export function getBuildingProductionPerSecond(state, buildingId) {
 }
 
 /**
- * Compute additive craft output multiplier from Workshops and adopted doctrines.
+ * Compute per-unit Power output (Watts) for `buildingId`, including purchased upgrades.
  */
-export function getCraftMultiplier(state) {
+export function getBuildingEnergyProduction(state, buildingId) {
+  const building = BUILDINGS[buildingId];
+  if (!building) return 0;
+  let total = building.energyProduction ?? 0;
+  for (let i = 0; i < BUILDING_ENERGY_UPGRADES.length; i += 1) {
+    const [upgradeId, def] = BUILDING_ENERGY_UPGRADES[i];
+    if (state?.upgrades?.[upgradeId] === true) {
+      total += def.buildingEnergyBonus?.[buildingId] ?? 0;
+    }
+  }
+  return roundResource(total);
+}
+
+/**
+ * Compute per-unit Power consumption (Watts) for `buildingId`.
+ */
+export function getBuildingEnergyConsumption(state, buildingId) {
+  return BUILDINGS[buildingId]?.energyConsumption ?? 0;
+}
+
+/**
+ * Derive Power Grid supply, demand, net surplus/deficit, brownout state, and efficiency.
+ */
+export function getEnergyContext(state) {
+  let supply = 0;
+  let demand = 0;
+  for (let i = 0; i < ENERGY_BUILDINGS.length; i += 1) {
+    const [buildingId, def] = ENERGY_BUILDINGS[i];
+    const owned = Math.max(0, state?.buildings?.[buildingId] ?? 0);
+    if (owned <= 0) continue;
+    const units =
+      def.toggleable === true ? clamp(state?.activeBuildings?.[buildingId] ?? 0, 0, owned) : owned;
+    if (units <= 0) continue;
+    if ((def.energyProduction ?? 0) > 0) {
+      supply = roundResource(supply + units * getBuildingEnergyProduction(state, buildingId));
+    }
+    if ((def.energyConsumption ?? 0) > 0) {
+      demand = roundResource(demand + units * (def.energyConsumption ?? 0));
+    }
+  }
+  const net = roundResource(supply - demand);
+  const brownout = demand > 0 && supply < demand - EPSILON;
+  const ratio = demand <= 0 ? 1 : roundResource(supply / demand);
+  const efficiency = brownout
+    ? roundResource(clamp(supply / demand, BROWNOUT_MIN_EFFICIENCY, 1))
+    : 1;
+  const unlocked =
+    state?.technologies?.electricity === true ||
+    state?.technologies?.metallurgy === true ||
+    supply > 0 ||
+    demand > 0;
+  return {
+    supply,
+    demand,
+    net,
+    brownout,
+    ratio,
+    efficiency,
+    unlocked,
+  };
+}
+
+/**
+ * Compute global production bonus from active power/industrial buildings such as Steamworks and Magnetos.
+ */
+export function getGlobalBuildingProductionBonus(state) {
+  let bonus = 0;
+  for (let i = 0; i < GLOBAL_PROD_BUILDINGS.length; i += 1) {
+    const [buildingId, def] = GLOBAL_PROD_BUILDINGS[i];
+    const owned = Math.max(0, state?.buildings?.[buildingId] ?? 0);
+    if (owned <= 0) continue;
+    const units =
+      def.toggleable === true ? clamp(state?.activeBuildings?.[buildingId] ?? 0, 0, owned) : owned;
+    if (units <= 0) continue;
+    bonus += units * (def.globalProductionBonus ?? 0) * getBuildingEffectMultiplier(state, buildingId);
+  }
+  return roundResource(bonus);
+}
+
+/**
+ * Compute additive craft output multiplier from Workshops, Factories, and adopted doctrines.
+ */
+export function getCraftMultiplier(state, derived = null) {
+  const energy = derived?.energy ?? getEnergyContext(state);
   let mult = 1;
   for (let i = 0; i < CRAFT_BONUS_BUILDINGS.length; i += 1) {
     const [buildingId, def] = CRAFT_BONUS_BUILDINGS[i];
     const count = state.buildings?.[buildingId] ?? 0;
     if (count > 0) {
-      mult += count * def.craftBonus;
+      const eff = (def.energyConsumption ?? 0) > 0 ? energy.efficiency : 1;
+      mult += count * def.craftBonus * eff;
     }
   }
   for (let i = 0; i < DOCTRINE_CRAFT_BONUS.length; i += 1) {
@@ -1162,8 +1250,11 @@ export function getMorale(state, derived = null) {
 /**
  * Compute additive production multipliers for all defined resources.
  */
-export function getResourceMultipliers(state) {
-  const baseMult = roundResource(1 + getDevotionProductionBonus(state));
+export function getResourceMultipliers(state, derived = null) {
+  const energy = derived?.energy ?? getEnergyContext(state);
+  const baseMult = roundResource(
+    1 + getDevotionProductionBonus(state) + getGlobalBuildingProductionBonus(state),
+  );
   const multipliers = {};
   for (let i = 0; i < RESOURCE_IDS.length; i += 1) {
     multipliers[RESOURCE_IDS[i]] = baseMult;
@@ -1174,11 +1265,12 @@ export function getResourceMultipliers(state) {
     const count = state.buildings?.[buildingId] ?? 0;
     if (count <= 0) continue;
     const effectMult = getBuildingEffectMultiplier(state, buildingId);
+    const powerEff = (BUILDINGS[buildingId]?.energyConsumption ?? 0) > 0 ? energy.efficiency : 1;
 
     for (let j = 0; j < entries.length; j += 1) {
       const [resourceId, bonus] = entries[j];
       multipliers[resourceId] = roundResource(
-        (multipliers[resourceId] ?? baseMult) + count * bonus * effectMult,
+        (multipliers[resourceId] ?? baseMult) + count * bonus * effectMult * powerEff,
       );
     }
   }
@@ -1255,6 +1347,10 @@ export function isToggleableBuilding(buildingId) {
  * for at least one of its positive outputs.
  */
 export function hasBuildingOutputRoom(state, buildingId, derived = null) {
+  const def = BUILDINGS[buildingId];
+  if ((def?.energyProduction ?? 0) > 0 || (def?.globalProductionBonus ?? 0) > 0) {
+    return true;
+  }
   const production =
     derived?.buildingProd?.[buildingId] ?? getBuildingProductionPerSecond(state, buildingId);
 
@@ -1289,16 +1385,19 @@ export function getBaseResourceRates(state, derived = null) {
     jobProd[id] = 0;
   }
 
+  const energy = derived?.energy ?? getEnergyContext(state);
+
   for (let i = 0; i < STATIC_PROD_BUILDINGS.length; i += 1) {
     const [buildingId] = STATIC_PROD_BUILDINGS[i];
     const count = state.buildings?.[buildingId] ?? 0;
     if (count <= 0) continue;
 
+    const powerEff = (BUILDINGS[buildingId]?.energyConsumption ?? 0) > 0 ? energy.efficiency : 1;
     const prodMap =
       derived?.buildingProd?.[buildingId] ?? getBuildingProductionPerSecond(state, buildingId);
     for (const resourceId in prodMap) {
       buildingProd[resourceId] = roundResource(
-        (buildingProd[resourceId] ?? 0) + count * prodMap[resourceId],
+        (buildingProd[resourceId] ?? 0) + count * prodMap[resourceId] * powerEff,
       );
     }
   }
@@ -1322,7 +1421,7 @@ export function getBaseResourceRates(state, derived = null) {
   const moraleDerived =
     derived && derived.population !== undefined ? derived : { ...(derived ?? {}), population };
   const morale = derived?.morale ?? getMorale(state, moraleDerived);
-  const multipliers = derived?.multipliers ?? getResourceMultipliers(state);
+  const multipliers = derived?.multipliers ?? getResourceMultipliers(state, { energy });
   const seasonalFoodMultiplier =
     derived?.seasonalFoodMultiplier ?? getSeasonalFoodContext(state).foodMultiplier;
   const rates = {};
@@ -1360,7 +1459,12 @@ export function getBaseResourceRates(state, derived = null) {
  * Compute the maximum number of active units of `buildingId` sustainable
  * solely from pre-converter net input production rates.
  */
-export function getMaxSustainableActiveBuildings(state, buildingId, baseRates = null) {
+export function getMaxSustainableActiveBuildings(
+  state,
+  buildingId,
+  baseRates = null,
+  inputCapFraction = 1,
+) {
   const building = BUILDINGS[buildingId];
   if (!building || building.toggleable !== true) return 0;
 
@@ -1377,7 +1481,8 @@ export function getMaxSustainableActiveBuildings(state, buildingId, baseRates = 
     if (availRate < -EPSILON) {
       return 0;
     }
-    maxUnits = Math.min(maxUnits, Math.floor((availRate + EPSILON) / perUnit));
+    const usableRate = availRate * inputCapFraction;
+    maxUnits = Math.min(maxUnits, Math.floor((usableRate + EPSILON) / perUnit));
   }
   return Math.max(0, maxUnits);
 }
@@ -1395,7 +1500,14 @@ export function isConverterStarving(state, def, active, rates) {
   return false;
 }
 
-export function applyConverterRates(rates, def, units, multipliers, prodMap = null) {
+export function applyConverterRates(
+  rates,
+  def,
+  units,
+  multipliers,
+  prodMap = null,
+  energyEfficiency = 1,
+) {
   const consEntries = BUILDING_CONSUMPTION_ENTRIES[def.id];
   for (let i = 0; i < consEntries.length; i += 1) {
     const [resourceId, perUnit] = consEntries[i];
@@ -1403,12 +1515,13 @@ export function applyConverterRates(rates, def, units, multipliers, prodMap = nu
     rates[resourceId] = roundResource((rates[resourceId] ?? 0) - units * perUnit);
   }
   const prod = prodMap ?? def.productionPerSecond;
+  const powerEff = (def.energyConsumption ?? 0) > 0 ? energyEfficiency : 1;
   if (prod) {
     for (const resourceId in prod) {
       const perSecond = prod[resourceId];
       if (perSecond <= 0) continue;
       rates[resourceId] = roundResource(
-        (rates[resourceId] ?? 0) + units * perSecond * (multipliers[resourceId] ?? 1),
+        (rates[resourceId] ?? 0) + units * perSecond * powerEff * (multipliers[resourceId] ?? 1),
       );
     }
   }
@@ -1431,12 +1544,13 @@ export function getResourceRates(state, derived = null) {
     return derived?.baseRates ?? getBaseResourceRates(state, derived);
   }
 
+  const energy = derived?.energy ?? getEnergyContext(state);
   const rates = derived?.baseRates
     ? { ...derived.baseRates }
-    : getBaseResourceRates(state, derived);
+    : getBaseResourceRates(state, { ...(derived ?? {}), energy });
 
   const caps = derived?.caps ?? getResourceCaps(state);
-  const multipliers = derived?.multipliers ?? getResourceMultipliers(state);
+  const multipliers = derived?.multipliers ?? getResourceMultipliers(state, { energy });
   const buildingProdCache = derived?.buildingProd ?? null;
 
   for (let i = 0; i < TOGGLEABLE_BUILDING_IDS.length; i += 1) {
@@ -1460,6 +1574,7 @@ export function getResourceRates(state, derived = null) {
       effectiveActive,
       multipliers,
       buildingProdCache?.[buildingId] ?? getBuildingProductionPerSecond(state, buildingId),
+      energy.efficiency,
     );
   }
 

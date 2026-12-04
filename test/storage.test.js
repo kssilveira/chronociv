@@ -69,6 +69,10 @@ function makeResources(overrides = {}) {
     blueprint: 0,
     spices: 0,
     silk: 0,
+    oil: 0,
+    concrete: 0,
+    alloy: 0,
+    kerosene: 0,
     ...overrides,
   };
 }
@@ -97,6 +101,25 @@ function makeBuildings(overrides = {}) {
     monument: 0,
     harbor: 0,
     tradeShip: 0,
+    quarry: 0,
+    mint: 0,
+    oilWell: 0,
+    steamworks: 0,
+    calciner: 0,
+    magneto: 0,
+    factory: 0,
+    biolab: 0,
+    ...overrides,
+  };
+}
+
+function makeActiveBuildings(overrides = {}) {
+  return {
+    smelter: 0,
+    mint: 0,
+    steamworks: 0,
+    calciner: 0,
+    magneto: 0,
     ...overrides,
   };
 }
@@ -109,6 +132,7 @@ function makeJobs(overrides = {}) {
     hunter: 0,
     miner: 0,
     priest: 0,
+    geologist: 0,
     ...overrides,
   };
 }
@@ -133,6 +157,11 @@ function makeTechnologies(overrides = {}) {
     civilService: false,
     navigation: false,
     cartography: false,
+    chemistry: false,
+    electricity: false,
+    metallurgy: false,
+    industrialization: false,
+    combustion: false,
     ...overrides,
   };
 }
@@ -166,6 +195,11 @@ function makeUpgrades(overrides = {}) {
     cargoHolds: false,
     titaniumTools: false,
     alloyedAxes: false,
+    pneumaticDrills: false,
+    rotaryKilns: false,
+    bessemerProcess: false,
+    concreteFoundations: false,
+    pumpjack: false,
     ...overrides,
   };
 }
@@ -229,10 +263,22 @@ function makeAutoplayConfig(overrides = {}) {
       monument: false,
       harbor: false,
       tradeShip: false,
+      quarry: false,
+      mint: false,
+      oilWell: false,
+      steamworks: false,
+      calciner: false,
+      magneto: false,
+      factory: false,
+      biolab: false,
       ...overrides.buildings,
     },
     activeBuildings: {
       smelter: false,
+      mint: false,
+      steamworks: false,
+      calciner: false,
+      magneto: false,
       ...overrides.activeBuildings,
     },
     recipes: {
@@ -248,6 +294,9 @@ function makeAutoplayConfig(overrides = {}) {
       craftCompendium: false,
       craftMegalith: false,
       craftBlueprint: false,
+      craftAlloy: false,
+      craftConcrete: false,
+      craftKerosene: false,
       ...overrides.recipes,
     },
     jobs: {
@@ -257,6 +306,7 @@ function makeAutoplayConfig(overrides = {}) {
       hunter: false,
       miner: false,
       priest: false,
+      geologist: false,
       ...overrides.jobs,
     },
     technologies: {
@@ -335,7 +385,7 @@ test('saveState writes under chronociv:state and loadSavedState round-trips exac
     tick: 420,
     resources: makeResources({ food: 18.44, wood: 3, science: 25, stamina: 40, furs: 30, ivory: 10, whiteStags: 0.05 }),
     buildings: makeBuildings({ gardenPlot: 2, hut: 1, library: 1 }),
-    activeBuildings: { smelter: 0 },
+    activeBuildings: makeActiveBuildings(),
     jobs: makeJobs({ woodcutter: 1, scholar: 1 }),
     technologies: makeTechnologies(),
     upgrades: makeUpgrades(),
@@ -382,7 +432,7 @@ test('sanitizeState clamps out-of-range resources and resets invalid counts and 
       tick: 0,
       resources: makeResources({ food: 1000 }),
       buildings: makeBuildings(),
-      activeBuildings: { smelter: 0 },
+      activeBuildings: makeActiveBuildings(),
       jobs: makeJobs(),
       technologies: makeTechnologies(),
       upgrades: makeUpgrades(),
@@ -404,7 +454,7 @@ test('sanitizeState clamps out-of-range resources and resets invalid counts and 
       tick: 0,
       resources: makeResources(),
       buildings: makeBuildings(),
-      activeBuildings: { smelter: 0 },
+      activeBuildings: makeActiveBuildings(),
       jobs: makeJobs(),
       technologies: makeTechnologies(),
       upgrades: makeUpgrades(),
@@ -427,7 +477,7 @@ test('sanitizeState clamps out-of-range resources and resets invalid counts and 
       tick: 10,
       resources: makeResources({ food: 12 }),
       buildings: makeBuildings({ gardenPlot: 3 }),
-      activeBuildings: { smelter: 0 },
+      activeBuildings: makeActiveBuildings(),
       jobs: makeJobs(),
       technologies: makeTechnologies(),
       upgrades: makeUpgrades(),
@@ -449,7 +499,7 @@ test('sanitizeState clamps out-of-range resources and resets invalid counts and 
       tick: 10,
       resources: makeResources({ food: 12 }),
       buildings: makeBuildings({ gardenPlot: 3 }),
-      activeBuildings: { smelter: 0 },
+      activeBuildings: makeActiveBuildings(),
       jobs: makeJobs(),
       technologies: makeTechnologies(),
       upgrades: makeUpgrades(),
@@ -473,7 +523,7 @@ test('sanitizeState clamps out-of-range resources and resets invalid counts and 
       tick: 50,
       resources: makeResources({ food: 20, wood: 10 }),
       buildings: makeBuildings({ gardenPlot: 2, hut: 1 }),
-      activeBuildings: { smelter: 0 },
+      activeBuildings: makeActiveBuildings(),
       jobs: makeJobs({ woodcutter: 2 }),
       technologies: makeTechnologies(),
       upgrades: makeUpgrades(),
@@ -498,7 +548,7 @@ test('sanitizeState clamps out-of-range resources and resets invalid counts and 
       tick: 75,
       resources: makeResources({ food: 20, wood: 10, science: 200 }),
       buildings: makeBuildings({ gardenPlot: 2, hut: 1, library: 1 }),
-      activeBuildings: { smelter: 0 },
+      activeBuildings: makeActiveBuildings(),
       jobs: makeJobs({ woodcutter: 2 }),
       technologies: makeTechnologies(),
       upgrades: makeUpgrades(),
@@ -522,7 +572,7 @@ test('sanitizeState clamps out-of-range resources and resets invalid counts and 
       tick: 80,
       resources: makeResources({ food: 20, wood: 10 }),
       buildings: makeBuildings({ gardenPlot: 2, hut: 1 }),
-      activeBuildings: { smelter: 0 },
+      activeBuildings: makeActiveBuildings(),
       jobs: makeJobs({ woodcutter: 1, farmer: 1 }),
       technologies: makeTechnologies({ agriculture: true }),
       upgrades: makeUpgrades(),
@@ -548,7 +598,7 @@ test('sanitizeState clamps out-of-range resources and resets invalid counts and 
       tick: 90,
       resources: makeResources({ food: 1000 }),
       buildings: makeBuildings({ gardenPlot: 2, hut: 1 }),
-      activeBuildings: { smelter: 0 },
+      activeBuildings: makeActiveBuildings(),
       jobs: makeJobs({ woodcutter: 1 }),
       technologies: makeTechnologies(),
       upgrades: makeUpgrades(),
@@ -573,7 +623,7 @@ test('sanitizeState clamps out-of-range resources and resets invalid counts and 
       tick: 92,
       resources: makeResources({ food: 50, wood: 25 }),
       buildings: makeBuildings({ gardenPlot: 2 }),
-      activeBuildings: { smelter: 0 },
+      activeBuildings: makeActiveBuildings(),
       jobs: makeJobs(),
       technologies: makeTechnologies(),
       upgrades: makeUpgrades(),
@@ -598,7 +648,7 @@ test('sanitizeState clamps out-of-range resources and resets invalid counts and 
       tick: 95,
       resources: makeResources({ food: 3200, wood: 350 }),
       buildings: makeBuildings({ gardenPlot: 2, hut: 1, barn: 1 }),
-      activeBuildings: { smelter: 0 },
+      activeBuildings: makeActiveBuildings(),
       jobs: makeJobs({ woodcutter: 1, farmer: 1 }),
       technologies: makeTechnologies({ agriculture: true }),
       upgrades: makeUpgrades(),
@@ -640,7 +690,7 @@ test('sanitizeState clamps out-of-range resources and resets invalid counts and 
         whiteStags: 0.15,
       }),
       buildings: makeBuildings({ gardenPlot: 2, hut: 2, library: 1 }),
-      activeBuildings: { smelter: 0 },
+      activeBuildings: makeActiveBuildings(),
       jobs: makeJobs({ woodcutter: 1, hunter: 2 }),
       technologies: makeTechnologies({ archery: true }),
       upgrades: makeUpgrades(),
@@ -757,7 +807,7 @@ test('saveTimelinesWorkspace, loadTimelinesWorkspace, and clearTimelinesWorkspac
           tick: 200,
           resources: makeResources({ food: 42.5, wood: 7 }),
           buildings: makeBuildings({ gardenPlot: 2, hut: 1 }),
-          activeBuildings: { smelter: 0 },
+          activeBuildings: makeActiveBuildings(),
           jobs: makeJobs({ woodcutter: 2 }),
           technologies: makeTechnologies(),
           upgrades: makeUpgrades(),
@@ -780,7 +830,7 @@ test('saveTimelinesWorkspace, loadTimelinesWorkspace, and clearTimelinesWorkspac
           tick: 15,
           resources: makeResources({ food: 12 }),
           buildings: makeBuildings(),
-          activeBuildings: { smelter: 0 },
+          activeBuildings: makeActiveBuildings(),
           jobs: makeJobs(),
           technologies: makeTechnologies(),
           upgrades: makeUpgrades(),
@@ -829,7 +879,7 @@ test('loadTimelinesWorkspace migrates legacy chronociv:state and chronociv:autop
           tick: 120,
           resources: makeResources({ food: 55.2 }),
           buildings: makeBuildings({ gardenPlot: 3 }),
-          activeBuildings: { smelter: 0 },
+          activeBuildings: makeActiveBuildings(),
           jobs: makeJobs(),
           technologies: makeTechnologies(),
           upgrades: makeUpgrades(),
@@ -909,7 +959,7 @@ test('sanitizeTimelinesWorkspace rejects corrupt payloads, deduplicates IDs, and
           tick: 10,
           resources: makeResources({ food: 25 }),
           buildings: makeBuildings({ gardenPlot: 1 }),
-          activeBuildings: { smelter: 0 },
+          activeBuildings: makeActiveBuildings(),
           jobs: makeJobs(),
           technologies: makeTechnologies(),
           upgrades: makeUpgrades(),
@@ -928,7 +978,7 @@ test('sanitizeTimelinesWorkspace rejects corrupt payloads, deduplicates IDs, and
           tick: 0,
           resources: makeResources({ food: 12 }),
           buildings: makeBuildings(),
-          activeBuildings: { smelter: 0 },
+          activeBuildings: makeActiveBuildings(),
           jobs: makeJobs(),
           technologies: makeTechnologies(),
           upgrades: makeUpgrades(),
@@ -957,6 +1007,7 @@ test('saveUiPreferences writes under chronociv:ui and round-trips safely', () =>
     'timelineControls',
     'resourcesPanel',
     'resources',
+    'facilities',
     'crafting',
     'research',
     'upgrades',
@@ -1337,7 +1388,13 @@ test('sanitizeState migrates pre-metalWorking saves, strips locked smelter/activ
   const migrated = sanitizeState(preMetalSave);
   assert.equal(migrated.resources.iron, 0);
   assert.equal(migrated.buildings.smelter, 0);
-  assert.deepEqual(migrated.activeBuildings, { smelter: 0 });
+  assert.deepEqual(migrated.activeBuildings, {
+    smelter: 0,
+    mint: 0,
+    steamworks: 0,
+    calciner: 0,
+    magneto: 0,
+  });
   assert.equal(migrated.technologies.metalWorking, false);
 
   const lockedSmelterReset = sanitizeState({
@@ -1349,7 +1406,13 @@ test('sanitizeState migrates pre-metalWorking saves, strips locked smelter/activ
     technologies: { agriculture: true, archery: false, mining: true, metalWorking: false },
   });
   assert.equal(lockedSmelterReset.buildings.smelter, 0);
-  assert.deepEqual(lockedSmelterReset.activeBuildings, { smelter: 0 });
+  assert.deepEqual(lockedSmelterReset.activeBuildings, {
+    smelter: 0,
+    mint: 0,
+    steamworks: 0,
+    calciner: 0,
+    magneto: 0,
+  });
   assert.equal(lockedSmelterReset.resources.iron, 50);
 
   const clampedActive = sanitizeState({
@@ -1361,7 +1424,13 @@ test('sanitizeState migrates pre-metalWorking saves, strips locked smelter/activ
     technologies: { agriculture: true, archery: false, mining: true, metalWorking: true },
   });
   assert.equal(clampedActive.buildings.smelter, 2);
-  assert.deepEqual(clampedActive.activeBuildings, { smelter: 2 });
+  assert.deepEqual(clampedActive.activeBuildings, {
+    smelter: 2,
+    mint: 0,
+    steamworks: 0,
+    calciner: 0,
+    magneto: 0,
+  });
   assert.equal(clampedActive.resources.iron, 100);
 });
 
@@ -1505,6 +1574,7 @@ test('sanitizeState migrates pre-construction saves, strips locked log houses an
     hunter: 0,
     miner: 0,
     priest: 0,
+    geologist: 0,
   });
 
   // Locked logHouse and lumberMill reset to 0 when construction is false and do not grant housing or stamina cap
@@ -1534,6 +1604,7 @@ test('sanitizeState migrates pre-construction saves, strips locked log houses an
     hunter: 0,
     miner: 1,
     priest: 0,
+    geologist: 0,
   });
 });
 
@@ -1887,4 +1958,101 @@ test('Wave 2 storage migration initializes diplomacy, strips locked polities, an
   assert.equal(auto.diplomacy.mountainClans, false);
   assert.equal(auto.embassies.maritimeLeague, false);
   assert.equal(auto.trades.caravanConfederacy, true);
+});
+
+test('Wave 3 storage migration initializes oil, industrial goods, geologist, strips locked Wave 3 items, and clamps activeBuildings and oil', () => {
+  const preWave3Save = {
+    version: 1,
+    tick: 1200,
+    resources: { food: 400, oil: 500, alloy: 4 },
+    buildings: {
+      gardenPlot: 6,
+      tradepost: 1,
+      quarry: 2,
+      mint: 3,
+      oilWell: 1,
+      steamworks: 2,
+      calciner: 1,
+      factory: 2, // locked without industrialization
+    },
+    activeBuildings: {
+      smelter: 0,
+      mint: 5, // clamped to 3
+      steamworks: 4, // stripped (electricity false)
+      calciner: 1, // stripped (metallurgy false)
+    },
+    jobs: {
+      woodcutter: 0,
+      geologist: 2, // stripped (chemistry false)
+    },
+    technologies: {
+      agriculture: true,
+      currency: true,
+      chemistry: false,
+    },
+    upgrades: {
+      pneumaticDrills: true, // stripped
+    },
+  };
+  const lockedMigrated = sanitizeState(preWave3Save);
+  assert.equal(lockedMigrated.buildings.quarry, 0);
+  assert.equal(lockedMigrated.buildings.mint, 0);
+  assert.equal(lockedMigrated.buildings.oilWell, 0);
+  assert.equal(lockedMigrated.buildings.steamworks, 0);
+  assert.equal(lockedMigrated.buildings.factory, 0);
+  assert.equal(lockedMigrated.activeBuildings.mint, 0);
+  assert.equal(lockedMigrated.activeBuildings.steamworks, 0);
+  assert.equal(lockedMigrated.jobs.geologist, 0);
+  assert.equal(lockedMigrated.upgrades.pneumaticDrills, false);
+  assert.equal(lockedMigrated.resources.oil, 150); // clamped to base cap 150
+  assert.equal(lockedMigrated.resources.alloy, 4);
+  assert.equal(lockedMigrated.resources.concrete, 0);
+  assert.equal(lockedMigrated.resources.kerosene, 0);
+
+  const unlockedWave3 = sanitizeState({
+    ...preWave3Save,
+    buildings: {
+      ...preWave3Save.buildings,
+      hut: 2, // 4 settlers
+      workshop: 1,
+    },
+    technologies: {
+      agriculture: true,
+      currency: true,
+      chemistry: true,
+      electricity: true,
+      metallurgy: true,
+    },
+    upgrades: {
+      pneumaticDrills: true,
+    },
+  });
+  assert.equal(unlockedWave3.buildings.quarry, 2);
+  assert.equal(unlockedWave3.buildings.mint, 3);
+  assert.equal(unlockedWave3.buildings.oilWell, 1);
+  assert.equal(unlockedWave3.buildings.steamworks, 2);
+  assert.equal(unlockedWave3.buildings.calciner, 1);
+  assert.equal(unlockedWave3.buildings.factory, 0);
+  assert.equal(unlockedWave3.activeBuildings.mint, 3);
+  assert.equal(unlockedWave3.activeBuildings.steamworks, 2);
+  assert.equal(unlockedWave3.activeBuildings.calciner, 1);
+  assert.equal(unlockedWave3.jobs.geologist, 2);
+  assert.equal(unlockedWave3.upgrades.pneumaticDrills, true);
+  assert.equal(unlockedWave3.resources.oil, 300); // 150 base + 150 oilWell
+
+  const auto = sanitizeAutoplayConfig({
+    buildings: { quarry: true, factory: true },
+    activeBuildings: { steamworks: true, magneto: true },
+    recipes: { craftAlloy: true },
+    jobs: { geologist: true },
+  });
+  assert.equal(auto.buildings.quarry, true);
+  assert.equal(auto.buildings.factory, true);
+  assert.equal(auto.buildings.mint, false);
+  assert.equal(auto.activeBuildings.steamworks, true);
+  assert.equal(auto.activeBuildings.magneto, true);
+  assert.equal(auto.activeBuildings.calciner, false);
+  assert.equal(auto.recipes.craftAlloy, true);
+  assert.equal(auto.recipes.craftKerosene, false);
+  assert.equal(auto.jobs.geologist, true);
 });

@@ -1,4 +1,5 @@
 import {
+  BROWNOUT_MIN_EFFICIENCY,
   BUILDINGS,
   DOCTRINES,
   EXPEDITIONS,
@@ -23,9 +24,11 @@ import {
   canResearchTech,
   getBaseResourceRates,
   getBuildingCost,
+  getBuildingEnergyProduction,
   getBuildingProductionPerSecond,
   getCraftMultiplier,
   getEmbassyCost,
+  getEnergyContext,
   getJobMultipliers,
   getMaxCraftCount,
   getMaxSustainableActiveBuildings,
@@ -71,6 +74,7 @@ import {
   DOCTRINE_COST_ENTRIES,
   DOCTRINE_ENTRIES,
   DOCTRINE_IDS,
+  ENERGY_BUILDINGS,
   EXPEDITION_COST_ENTRIES,
   EXPEDITION_IDS,
   HIGHER_PRIORITY_SHARED_INPUT_RECIPES,
@@ -86,6 +90,7 @@ import {
   RESOURCE_GATED_BUILDING_SET,
   RESOURCE_GATED_EXPEDITION_SET,
   RESOURCE_GATED_RECIPE_SET,
+  SHARED_INPUT_POLITIES_BY_RECIPE,
   TECH_ENTRIES,
   TECH_IDS,
   TOGGLEABLE_BUILDING_IDS,
@@ -228,6 +233,15 @@ export function getAutoplayRecipeInputReserves(state, caps = null, derived = nul
 export function getAutoplayUnlockReserves(state, caps = null) {
   const resolvedCaps = caps ?? getResourceCaps(state);
   const reserves = {};
+
+  for (let i = 0; i < BUILDING_IDS.length; i += 1) {
+    const buildingId = BUILDING_IDS[i];
+    if ((state.buildings?.[buildingId] ?? 0) > 0) continue;
+    if (!isBuildingUnlocked(state, buildingId) || isBuildingAtCapacity(state, buildingId)) {
+      continue;
+    }
+    reserveCostIfFitsCaps(reserves, getBuildingCost(buildingId, 0, state), resolvedCaps);
+  }
 
   for (let i = 0; i < TECH_ENTRIES.length; i += 1) {
     const [techId] = TECH_ENTRIES[i];
@@ -461,12 +475,29 @@ export function isInputReservedForHigherPriorityRecipe(
   if (!autoplay?.recipes || typeof autoplay.recipes !== 'object') {
     return false;
   }
-  if (isCraftedRecipeInConsumerDemand(state, recipeId, derived?.baseReserves ?? reserves)) {
+  const baseReserves = derived?.baseReserves ?? reserves;
+  if (isCraftedRecipeInConsumerDemand(state, recipeId, baseReserves)) {
     return false;
   }
   const higherIds = HIGHER_PRIORITY_SHARED_INPUT_RECIPES[recipeId];
-  if (!higherIds || higherIds.length === 0) {
+  const sharedPolities =
+    autoplay?.trades && typeof autoplay.trades === 'object'
+      ? SHARED_INPUT_POLITIES_BY_RECIPE[recipeId]
+      : null;
+  if ((!higherIds || higherIds.length === 0) && (!sharedPolities || sharedPolities.length === 0)) {
     return false;
+  }
+
+  const unlockReserves = derived?.unlockReserves ?? null;
+  const outputs = RECIPES[recipeId]?.outputs;
+  let thisInConsumerDemand = false;
+  if (outputs && baseReserves) {
+    for (const rOut in outputs) {
+      if ((baseReserves[rOut] ?? 0) > (state.resources?.[rOut] ?? 0) + EPSILON) {
+        thisInConsumerDemand = true;
+        break;
+      }
+    }
   }
 
   const thisThreshold =
@@ -485,54 +516,127 @@ export function isInputReservedForHigherPriorityRecipe(
   const recipeOutputsCache = derived?.recipeOutputs ?? null;
   const recipeThresholdsCache = derived?.recipeThresholds ?? null;
 
-  for (let i = 0; i < higherIds.length; i += 1) {
-    const otherId = higherIds[i];
-    if (autoplay.recipes[otherId] !== true || !isRecipeUnlocked(state, otherId)) continue;
-    if (
-      !hasRecipeOutputRoom(state, otherId, {
-        caps,
-        craftMultiplier,
-        recipeOutputs: recipeOutputsCache,
-      })
-    ) {
-      continue;
-    }
-
-    const otherRawInputs = recipeInputsCache?.[otherId] ?? getRecipeInputs(state, otherId);
-    let fitsCap = true;
-    for (const r in otherRawInputs) {
-      const amt = otherRawInputs[r];
-      const cap = caps[r] ?? Infinity;
-      if (Number.isFinite(cap) && amt > cap + EPSILON) {
-        fitsCap = false;
-        break;
+  if (higherIds && higherIds.length > 0) {
+    for (let i = 0; i < higherIds.length; i += 1) {
+      const otherId = higherIds[i];
+      if (autoplay.recipes[otherId] !== true || !isRecipeUnlocked(state, otherId)) continue;
+      if (
+        !hasRecipeOutputRoom(state, otherId, {
+          caps,
+          craftMultiplier,
+          recipeOutputs: recipeOutputsCache,
+        })
+      ) {
+        continue;
       }
-    }
-    if (!fitsCap) continue;
 
-    const otherThreshold =
-      recipeThresholdsCache?.[otherId] ??
-      getAutoplayRecipeThresholdCost(state, otherId, caps, reserves, derived);
-    let hasHigherShared = false;
-    let nonSharedReady = true;
-    for (const r in otherThreshold) {
-      const otherNeed = otherThreshold[r];
-      if (Object.hasOwn(thisThreshold, r)) {
+      const otherRawInputs = recipeInputsCache?.[otherId] ?? getRecipeInputs(state, otherId);
+      let fitsCap = true;
+      for (const r in otherRawInputs) {
+        const amt = otherRawInputs[r];
         const cap = caps[r] ?? Infinity;
-        if (
-          otherNeed > thisThreshold[r] + EPSILON &&
-          (!Number.isFinite(cap) || otherNeed <= cap + EPSILON)
-        ) {
-          hasHigherShared = true;
+        if (Number.isFinite(cap) && amt > cap + EPSILON) {
+          fitsCap = false;
+          break;
         }
-      } else if ((state.resources?.[r] ?? 0) + EPSILON < otherNeed) {
-        nonSharedReady = false;
-        break;
+      }
+      if (!fitsCap) continue;
+
+      const otherThreshold =
+        recipeThresholdsCache?.[otherId] ??
+        getAutoplayRecipeThresholdCost(state, otherId, caps, reserves, derived);
+      let hasHigherShared = false;
+      let nonSharedReady = true;
+      for (const r in otherThreshold) {
+        const otherNeed = otherThreshold[r];
+        if (Object.hasOwn(thisThreshold, r)) {
+          const cap = caps[r] ?? Infinity;
+          if (
+            otherNeed > thisThreshold[r] + EPSILON &&
+            (!Number.isFinite(cap) || otherNeed <= cap + EPSILON)
+          ) {
+            hasHigherShared = true;
+          }
+        } else if ((state.resources?.[r] ?? 0) + EPSILON < otherNeed) {
+          nonSharedReady = false;
+          break;
+        }
+      }
+
+      if (hasHigherShared && nonSharedReady) {
+        if (thisInConsumerDemand) {
+          const otherOutputs = RECIPES[otherId]?.outputs;
+          let otherUnlockSatisfied = true;
+          if (otherOutputs) {
+            for (const rOut in otherOutputs) {
+              const minUnlock = Math.max(20, unlockReserves?.[rOut] ?? 0);
+              if ((state.resources?.[rOut] ?? 0) + EPSILON < minUnlock) {
+                otherUnlockSatisfied = false;
+                break;
+              }
+            }
+          }
+          if (otherUnlockSatisfied) {
+            continue;
+          }
+        }
+        return true;
       }
     }
+  }
 
-    if (hasHigherShared && nonSharedReady) {
-      return true;
+  if (!thisInConsumerDemand && sharedPolities && sharedPolities.length > 0) {
+    for (let i = 0; i < sharedPolities.length; i += 1) {
+      const polityId = sharedPolities[i];
+      if (autoplay.trades[polityId] !== true || !isPolityDiscovered(state, polityId)) continue;
+      const yields =
+        derived?.polityTradeYields?.[polityId] ?? getPolityTradeYields(state, polityId);
+      if (
+        !hasTradeOutputRoom(state, polityId, {
+          caps,
+          polityTradeYields: { [polityId]: yields },
+        }) ||
+        !hasAutoplayTradeNeed(state, polityId, caps, baseReserves, yields)
+      ) {
+        continue;
+      }
+
+      let fitsCap = true;
+      const polityCostEntries = POLITY_TRADE_COST_ENTRIES[polityId];
+      for (let j = 0; j < polityCostEntries.length; j += 1) {
+        const [r, amt] = polityCostEntries[j];
+        const cap = caps[r] ?? Infinity;
+        if (Number.isFinite(cap) && amt > cap + EPSILON) {
+          fitsCap = false;
+          break;
+        }
+      }
+      if (!fitsCap) continue;
+
+      const otherThreshold =
+        derived?.tradeThresholds?.[polityId] ??
+        getAutoplayTradeThresholdCost(state, polityId, caps, reserves, derived);
+      let hasHigherShared = false;
+      let nonSharedReady = true;
+      for (const r in otherThreshold) {
+        const otherNeed = otherThreshold[r];
+        if (Object.hasOwn(thisThreshold, r)) {
+          const cap = caps[r] ?? Infinity;
+          if (
+            otherNeed > thisThreshold[r] + EPSILON &&
+            (!Number.isFinite(cap) || otherNeed <= cap + EPSILON)
+          ) {
+            hasHigherShared = true;
+          }
+        } else if ((state.resources?.[r] ?? 0) + EPSILON < otherNeed) {
+          nonSharedReady = false;
+          break;
+        }
+      }
+
+      if (hasHigherShared && nonSharedReady) {
+        return true;
+      }
     }
   }
 
@@ -1000,12 +1104,9 @@ export function getAutoplayTradeCount(state, polityId, derived = null) {
     const cap = caps[r] ?? Infinity;
     const extraSafety = r === 'food' ? FESTIVAL_FOOD_SAFETY_RESERVE : 0;
     const reserve = (tradeReserves?.[r] ?? 0) + extraSafety;
-    if (Number.isFinite(cap) && reserve >= cap - EPSILON) {
-      safeCount = Math.min(safeCount, 1);
-    } else {
-      const current = state.resources?.[r] ?? 0;
-      safeCount = Math.min(safeCount, Math.floor((current - reserve + EPSILON) / unitCost));
-    }
+    const effectiveReserve = computeEffectiveReserve(cap, reserve, unitCost);
+    const current = state.resources?.[r] ?? 0;
+    safeCount = Math.min(safeCount, Math.floor((current - effectiveReserve + EPSILON) / unitCost));
     if (safeCount <= 0) {
       return 0;
     }
@@ -1154,6 +1255,98 @@ export function getAutoplaySummary(autoplay) {
 }
 
 /**
+ * Return true if buying one more `buildingId` would put the Power Grid into a brownout
+ * or deepen an existing power deficit (accounting for toggleable generators when enabled).
+ */
+export function wouldBuildingCauseBrownout(
+  state,
+  buildingId,
+  autoplay = null,
+  derived = null,
+) {
+  const building = BUILDINGS[buildingId];
+  if (!building || building.toggleable === true || (building.energyConsumption ?? 0) <= 0) {
+    return false;
+  }
+
+  if (derived?.brownoutBlocked && derived.brownoutBlocked[buildingId] !== undefined) {
+    return derived.brownoutBlocked[buildingId];
+  }
+
+  const beforeEnergy = derived?.energy ?? getEnergyContext(state);
+  const afterState = {
+    ...state,
+    buildings: {
+      ...state.buildings,
+      [building.id]: (state.buildings?.[building.id] ?? 0) + 1,
+    },
+    activeBuildings: { ...state.activeBuildings },
+    jobs: { ...state.jobs },
+    technologies: { ...state.technologies },
+    upgrades: { ...state.upgrades },
+  };
+
+  const targetJobs = computeAutoplayJobTargets(afterState, autoplay);
+  if (targetJobs) {
+    afterState.jobs = targetJobs;
+  }
+  const owned = state.buildings?.[building.id] ?? 0;
+  const targetActive = computeAutoplayActiveBuildingTargets(afterState, autoplay, {
+    caps: derived?.caps,
+    multipliers: derived?.multipliers,
+    buildingProd: derived?.buildingProd,
+  });
+  if (targetActive) {
+    afterState.activeBuildings = targetActive;
+  }
+
+  for (let i = 0; i < ENERGY_BUILDINGS.length; i += 1) {
+    const [otherId, other] = ENERGY_BUILDINGS[i];
+    if (other.toggleable !== true || (other.energyConsumption ?? 0) <= 0) continue;
+    const otherOwned = state.buildings?.[otherId] ?? 0;
+    if (otherOwned <= 0) continue;
+    const beforeActive = state.activeBuildings?.[otherId] ?? 0;
+    const floorActive =
+      owned > 0 && autoplay?.activeBuildings?.[otherId] === true
+        ? Math.max(beforeActive, 1)
+        : beforeActive;
+    if ((afterState.activeBuildings[otherId] ?? 0) < floorActive) {
+      afterState.activeBuildings[otherId] = floorActive;
+    }
+  }
+
+  let reservedEnergy = 0;
+  if (owned > 0 && autoplay?.buildings && typeof autoplay.buildings === 'object') {
+    for (let i = 0; i < ENERGY_BUILDINGS.length; i += 1) {
+      const [otherId, other] = ENERGY_BUILDINGS[i];
+      if (
+        otherId === building.id ||
+        other.toggleable === true ||
+        (other.energyConsumption ?? 0) <= 0
+      ) {
+        continue;
+      }
+      if (
+        (state.buildings?.[otherId] ?? 0) === 0 &&
+        autoplay.buildings[otherId] === true &&
+        isBuildingUnlocked(state, otherId) &&
+        !isBuildingAtCapacity(state, otherId)
+      ) {
+        reservedEnergy += other.energyConsumption;
+      }
+    }
+  }
+
+  const afterEnergy = getEnergyContext(afterState);
+  const blocked = afterEnergy.net < reservedEnergy - EPSILON;
+
+  if (derived?.brownoutBlocked) {
+    derived.brownoutBlocked[buildingId] = blocked;
+  }
+  return blocked;
+}
+
+/**
  * Return true if buying one more `buildingId` would make any non-luxury resource's net rate
  * negative or worsen an already-negative net rate (accounting for auto-assigned
  * Farmers when enabled and unlocked).
@@ -1200,9 +1393,12 @@ export function wouldBuildingMakeRateNegative(
     afterState.activeBuildings = targetActive;
   }
 
+  const afterEnergy = getEnergyContext(afterState);
+  const afterMultipliers = getResourceMultipliers(afterState, { energy: afterEnergy });
   const afterRates = getResourceRates(afterState, {
     caps: derived?.caps,
-    multipliers: derived?.multipliers,
+    multipliers: afterMultipliers,
+    energy: afterEnergy,
     buildingProd: derived?.buildingProd,
   });
 
@@ -1418,12 +1614,29 @@ export function computeAutoplayActiveBuildingTargets(state, autoplay, derived = 
   const runningRates = { ...baseRatesSource };
   const targets = {};
 
+  let runningEnergySupply = 0;
+  let runningEnergyDemand = 0;
+  for (let i = 0; i < ENERGY_BUILDINGS.length; i += 1) {
+    const [eId, eDef] = ENERGY_BUILDINGS[i];
+    if (eDef.toggleable === true) continue;
+    const eOwned = Math.max(0, state.buildings?.[eId] ?? 0);
+    if (eOwned <= 0) continue;
+    if ((eDef.energyProduction ?? 0) > 0) {
+      runningEnergySupply += eOwned * getBuildingEnergyProduction(state, eId);
+    }
+    if ((eDef.energyConsumption ?? 0) > 0) {
+      runningEnergyDemand += eOwned * (eDef.energyConsumption ?? 0);
+    }
+  }
+  let runningEnergyNet = roundResource(runningEnergySupply - runningEnergyDemand);
+
   for (let i = 0; i < TOGGLEABLE_BUILDING_IDS.length; i += 1) {
     const id = TOGGLEABLE_BUILDING_IDS[i];
     const def = BUILDINGS[id];
     const owned = Math.max(0, state.buildings?.[id] ?? 0);
     const current = clamp(state.activeBuildings?.[id] ?? 0, 0, owned);
     let nextActive = current;
+    const perUnitPower = getBuildingEnergyProduction(state, id);
 
     if (autoplay.activeBuildings[id] === true && isBuildingUnlocked(state, id)) {
       if (
@@ -1433,11 +1646,41 @@ export function computeAutoplayActiveBuildingTargets(state, autoplay, derived = 
           buildingProd: buildingProdCache,
         })
       ) {
-        nextActive = getMaxSustainableActiveBuildings(state, id, runningRates);
+        const capFrac = def.autoplayInputCapFraction ?? 1;
+        let safeUnits = getMaxSustainableActiveBuildings(state, id, runningRates, capFrac);
+        if (perUnitPower > 0) {
+          if (runningEnergyNet < -EPSILON) {
+            const maxUnits = getMaxSustainableActiveBuildings(state, id, runningRates, 1);
+            const neededUnits = Math.ceil((-runningEnergyNet - EPSILON) / perUnitPower);
+            safeUnits = Math.min(maxUnits, Math.max(safeUnits, neededUnits));
+          }
+        } else if ((def.energyConsumption ?? 0) > 0) {
+          const maxByPower =
+            runningEnergyNet < -EPSILON
+              ? 0
+              : Math.floor((runningEnergyNet + EPSILON) / def.energyConsumption);
+          safeUnits = Math.min(safeUnits, maxByPower);
+        }
+        nextActive = safeUnits;
       }
     }
 
     targets[id] = nextActive;
+    if (nextActive > 0) {
+      if (perUnitPower > 0) {
+        runningEnergySupply = roundResource(runningEnergySupply + nextActive * perUnitPower);
+      }
+      if ((def.energyConsumption ?? 0) > 0) {
+        runningEnergyDemand = roundResource(
+          runningEnergyDemand + nextActive * def.energyConsumption,
+        );
+      }
+      runningEnergyNet = roundResource(runningEnergySupply - runningEnergyDemand);
+    }
+    const energyEfficiency =
+      runningEnergyDemand > 0 && runningEnergySupply < runningEnergyDemand - EPSILON
+        ? roundResource(clamp(runningEnergySupply / runningEnergyDemand, BROWNOUT_MIN_EFFICIENCY, 1))
+        : 1;
     if (
       nextActive > 0 &&
       hasBuildingOutputRoom(state, id, {
@@ -1456,6 +1699,7 @@ export function computeAutoplayActiveBuildingTargets(state, autoplay, derived = 
           effectiveActive,
           multipliers,
           buildingProdCache?.[id] ?? getBuildingProductionPerSecond(state, id),
+          energyEfficiency,
         );
       }
     }
@@ -1529,8 +1773,10 @@ export function hasStarvingActiveBuilding(state, derived = null) {
   }
 
   const caps = derived?.caps ?? getResourceCaps(state);
-  const multipliers = derived?.multipliers ?? getResourceMultipliers(state);
-  const baseRatesSource = derived?.baseRates ?? getBaseResourceRates(state, { multipliers });
+  const energy = derived?.energy ?? getEnergyContext(state);
+  const multipliers = derived?.multipliers ?? getResourceMultipliers(state, { energy });
+  const baseRatesSource =
+    derived?.baseRates ?? getBaseResourceRates(state, { energy, multipliers });
   const buildingProdCache = derived?.buildingProd ?? null;
   const runningRates = { ...baseRatesSource };
 
@@ -1559,6 +1805,7 @@ export function hasStarvingActiveBuilding(state, derived = null) {
       active,
       multipliers,
       buildingProdCache?.[id] ?? getBuildingProductionPerSecond(state, id),
+      energy.efficiency,
     );
   }
 
@@ -1575,11 +1822,12 @@ export function resolveStarvingBuildings(next, events, derived = null) {
   }
 
   const caps = derived?.caps ?? getResourceCaps(next);
-  const multipliers = derived?.multipliers ?? getResourceMultipliers(next);
+  const energy = derived?.energy ?? getEnergyContext(next);
+  const multipliers = derived?.multipliers ?? getResourceMultipliers(next, { energy });
   const buildingProdCache = derived?.buildingProd ?? null;
   const runningRates = derived?.baseRates
     ? { ...derived.baseRates }
-    : getBaseResourceRates(next, { multipliers });
+    : getBaseResourceRates(next, { energy, multipliers });
   let starved = false;
 
   for (let i = 0; i < TOGGLEABLE_BUILDING_IDS.length; i += 1) {
@@ -1621,6 +1869,7 @@ export function resolveStarvingBuildings(next, events, derived = null) {
         nextActive,
         multipliers,
         buildingProdCache?.[id] ?? getBuildingProductionPerSecond(next, id),
+        energy.efficiency,
       );
     }
   }
@@ -1698,7 +1947,11 @@ export function hasImmediateAutoplayAction(state, autoplay, derived = null) {
             derived?.buildingCosts?.[buildingId] ??
               getBuildingCost(buildingId, state.buildings?.[buildingId] ?? 0, state),
           );
-      if (affordable && !wouldBuildingMakeRateNegative(state, buildingId, autoplay, derived)) {
+      if (
+        affordable &&
+        !wouldBuildingMakeRateNegative(state, buildingId, autoplay, derived) &&
+        !wouldBuildingCauseBrownout(state, buildingId, autoplay, derived)
+      ) {
         return true;
       }
     }
@@ -1773,6 +2026,8 @@ export function hasImmediateAutoplayAction(state, autoplay, derived = null) {
       const recipeCheckDerived = {
         caps: recipeCaps,
         reserves: recipeReserves,
+        baseReserves: derived?.reserves ?? recipeReserves,
+        unlockReserves: derived?.unlockReserves ?? getAutoplayUnlockReserves(state, recipeCaps),
         craftMultiplier,
         autoplay,
         recipeInputs: derived?.recipeInputs ?? null,

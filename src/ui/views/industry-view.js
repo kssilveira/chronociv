@@ -1,8 +1,10 @@
-import { RECIPES, RESOURCES, UPGRADES } from '../../engine/definitions.js';
+import { BUILDINGS, RECIPES, RESOURCES, UPGRADES } from '../../engine/definitions.js';
+import { INDUSTRY_BUILDING_IDS } from '../../engine/registries.js';
 import {
   canAfford,
   canBuyUpgrade,
   getCostProgress,
+  getEnergyContext,
   getRecipeInputs,
   getRecipeOutputs,
   getTimeToAfford,
@@ -17,17 +19,30 @@ import {
   sanitizeCraftQuantity,
 } from '../../runtime/storage.js';
 import { createActionCard, updateActionCard } from '../action-card.js';
-import { el, formatResourceList, twoDecimalFormatter } from '../dom.js';
+import { createBuildingCard, syncBuildingCardVisibility, updateBuildingCard } from '../building-card.js';
+import {
+  el,
+  formatResourceList,
+  integerFormatter,
+  preciseAmountFormatter,
+  setTooltipMaxStatus,
+  setTooltipStatus,
+  twoDecimalFormatter,
+} from '../dom.js';
 
 const CRAFT_QUANTITY_ALL = Number.MAX_SAFE_INTEGER;
 
 /**
- * Create the Industry & Craft domain tab view (Crafting and Workshop Upgrades).
+ * Create the Industry & Craft domain tab view (Industrial Facilities, Crafting, and Workshop Upgrades).
  */
 export function createIndustryView({
   initialCraftQuantity = DEFAULT_CRAFT_QUANTITY,
   createCollapsibleHeader,
   registerCollapsibleSection,
+  onBuyBuilding,
+  onToggleAutoBuy,
+  onSetBuildingActive,
+  onToggleAutoActiveBuilding,
   onCraftRecipe,
   onToggleAutoRecipe,
   onChangeCraftQuantity,
@@ -37,6 +52,60 @@ export function createIndustryView({
   let craftQuantity = sanitizeCraftQuantity(initialCraftQuantity);
 
   const root = el('div', 'domain-view industry-view');
+
+  // Industrial Facilities & Power Grid section
+  const facilitiesGroup = el('div', 'control-group');
+  const { heading: facilitiesHeading, button: facilitiesCollapseBtn } = createCollapsibleHeader({
+    id: 'facilities',
+    headingTag: 'h3',
+    headingClass: 'section-heading',
+    titleClass: 'section-subtitle',
+    titleText: 'Industrial Facilities',
+    toggleClass: 'section-collapse-toggle',
+  });
+  const facilitiesBody = el('div', 'section-body');
+
+  const powerGridSummary = el('div', 'power-grid-summary');
+  powerGridSummary.tabIndex = 0;
+  powerGridSummary.dataset.tooltip =
+    'Settlement Power Grid balances active generators (Steamworks, Magnetos) against powered facilities (Calciners, Factories, Biolabs).';
+  powerGridSummary.dataset.tooltipEffect = 'Grid efficiency: 100%';
+  setTooltipStatus(powerGridSummary, 'Requires Electricity', 'muted');
+
+  const powerGridStats = el('div', 'power-grid-stats');
+  const powerSupplyEl = el('span', 'power-grid-stat', 'Power: +0 W');
+  const powerDemandEl = el('span', 'power-grid-stat', 'Demand: 0 W');
+  const powerNetEl = el('span', 'power-grid-stat', 'Net: +0 W');
+  powerGridStats.append(powerSupplyEl, powerDemandEl, powerNetEl);
+
+  const powerBadgeEl = el('span', 'power-grid-badge', '100% eff.');
+  powerBadgeEl.hidden = true;
+  powerGridSummary.append(powerGridStats, powerBadgeEl);
+
+  const facilityList = el('div', 'building-list');
+  const facilityCards = new Map();
+  for (const buildingId of INDUSTRY_BUILDING_IDS) {
+    const def = BUILDINGS[buildingId];
+    const card = createBuildingCard({
+      def,
+      onBuyBuilding,
+      onToggleAutoBuy,
+      onSetBuildingActive,
+      onToggleAutoActiveBuilding,
+    });
+    facilityList.append(card.card);
+    facilityCards.set(def.id, card);
+  }
+
+  facilitiesBody.append(powerGridSummary, facilityList);
+  facilitiesGroup.append(facilitiesHeading, facilitiesBody);
+  registerCollapsibleSection({
+    id: 'facilities',
+    root: facilitiesGroup,
+    button: facilitiesCollapseBtn,
+    body: facilitiesBody,
+    tabId: 'industry',
+  });
 
   // Crafting section
   const craftingGroup = el('div', 'control-group');
@@ -159,16 +228,96 @@ export function createIndustryView({
     tabId: 'industry',
   });
 
-  root.append(craftingGroup, upgradesGroup);
+  root.append(facilitiesGroup, craftingGroup, upgradesGroup);
 
+  let powerGridUnlocked = false;
   let lastTabStatus = { unlocked: false, hasActionable: false };
+  let latestBuildingContext = null;
+  let lastFormattedBuildingFilter = null;
 
-  function update({ state, autoplay, speed, caps, craftMultiplier, frameDerived }) {
+  function update({
+    state,
+    autoplay,
+    speed,
+    caps,
+    rates = null,
+    craftMultiplier,
+    frameDerived,
+    filterEnabled = true,
+  }) {
+    latestBuildingContext = { state, rates, caps };
+    lastFormattedBuildingFilter = filterEnabled;
+
+    let anyFacilityUnlocked = false;
+    let anyActionable = false;
+
+    for (const card of facilityCards.values()) {
+      const res = updateBuildingCard(card, {
+        state,
+        autoplay,
+        speed,
+        caps,
+        rates,
+        frameDerived,
+        filterEnabled,
+      });
+      if (res.unlocked) anyFacilityUnlocked = true;
+      if (res.actionable) anyActionable = true;
+    }
+
+    const energy = frameDerived?.energy ?? getEnergyContext(state);
+    powerGridUnlocked = energy.unlocked;
+    powerGridSummary.classList.toggle('is-locked', !powerGridUnlocked);
+    powerGridSummary.classList.toggle('is-brownout', energy.brownout);
+    powerSupplyEl.textContent = `Power: +${preciseAmountFormatter.format(energy.supply)} W`;
+    powerDemandEl.textContent = `Demand: ${preciseAmountFormatter.format(energy.demand)} W`;
+    const netSign = energy.net >= 0 ? '+' : '−';
+    powerNetEl.textContent = `Net: ${netSign}${preciseAmountFormatter.format(Math.abs(energy.net))} W`;
+    powerNetEl.classList.toggle('is-positive', energy.net > 0);
+    powerNetEl.classList.toggle('is-negative', energy.net < 0);
+
+    const effPct = Math.round(energy.efficiency * 100);
+    if (energy.brownout) {
+      powerBadgeEl.textContent = `Brownout · ${integerFormatter.format(effPct)}% eff.`;
+      powerBadgeEl.classList.add('is-brownout');
+      powerBadgeEl.hidden = false;
+    } else if (energy.demand > 0) {
+      powerBadgeEl.textContent = '100% eff.';
+      powerBadgeEl.classList.remove('is-brownout');
+      powerBadgeEl.hidden = false;
+    } else {
+      powerBadgeEl.hidden = true;
+      powerBadgeEl.classList.remove('is-brownout');
+    }
+
+    powerGridSummary.dataset.tooltipEffect = `Grid efficiency: ${integerFormatter.format(effPct)}%`;
+    if (!powerGridUnlocked) {
+      setTooltipStatus(powerGridSummary, 'Requires Electricity', 'muted');
+      setTooltipMaxStatus(powerGridSummary, '', '');
+    } else if (energy.brownout) {
+      setTooltipStatus(
+        powerGridSummary,
+        `Brownout: ${netSign}${preciseAmountFormatter.format(Math.abs(energy.net))} W deficit`,
+        'deficit',
+      );
+      setTooltipMaxStatus(
+        powerGridSummary,
+        `Powered facilities run at ${integerFormatter.format(effPct)}% output`,
+        'capped',
+      );
+    } else {
+      setTooltipStatus(
+        powerGridSummary,
+        `Surplus: +${preciseAmountFormatter.format(Math.max(0, energy.net))} W`,
+        energy.supply > 0 ? 'ready' : 'muted',
+      );
+      setTooltipMaxStatus(powerGridSummary, '', '');
+    }
+
     craftingBonusEl.textContent = `Craft output: ×${twoDecimalFormatter.format(craftMultiplier)}`;
     craftingBonusEl.classList.toggle('is-boosted', craftMultiplier > 1 + 1e-6);
 
     let anyRecipeUnlocked = false;
-    let anyActionable = false;
 
     for (const [recipeId, card] of recipeCards.entries()) {
       const unlocked = isRecipeUnlocked(state, recipeId);
@@ -236,7 +385,7 @@ export function createIndustryView({
     }
 
     lastTabStatus = {
-      unlocked: anyRecipeUnlocked || anyUpgradeUnlocked,
+      unlocked: anyFacilityUnlocked || anyRecipeUnlocked || anyUpgradeUnlocked,
       hasActionable: anyActionable,
     };
   }
@@ -255,9 +404,22 @@ export function createIndustryView({
   }
 
   function syncVisibility(filterEnabled) {
+    const needsEffectRefresh =
+      latestBuildingContext !== null && lastFormattedBuildingFilter !== filterEnabled;
+    const fVis = syncBuildingCardVisibility(
+      facilityCards,
+      facilitiesGroup,
+      filterEnabled,
+      latestBuildingContext,
+      needsEffectRefresh,
+    );
+    if (needsEffectRefresh) {
+      lastFormattedBuildingFilter = filterEnabled;
+    }
+    powerGridSummary.hidden = filterEnabled && !powerGridUnlocked;
     const cVis = syncCardGroupVisibility(craftingGroup, recipeCards, filterEnabled);
     const uVis = syncCardGroupVisibility(upgradesGroup, upgradeCards, filterEnabled);
-    return cVis || uVis;
+    return fVis || cVis || uVis;
   }
 
   return {
