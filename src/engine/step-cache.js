@@ -6,10 +6,9 @@ import {
   getAutoplayFestivalThresholdCost,
   getAutoplayRecipeInputReserves,
   getAutoplayUnlockReserves,
-  hasOutputInReserves,
   isCraftedRecipeInConsumerDemand,
 } from './autoplay.js';
-import { BUILDINGS, EXPEDITIONS, RECIPES, TICKS_PER_SEASON } from './definitions.js';
+import { EXPEDITIONS, BUILDINGS, TICKS_PER_SEASON } from './definitions.js';
 import {
   applyConverterRates,
   getActiveLuxuryMask,
@@ -81,8 +80,6 @@ import {
   STATIC_PROD_BUILDINGS,
   TECH_IDS,
   TOGGLEABLE_BUILDING_IDS,
-  UNCAPPED_POLITY_IDS,
-  UNCAPPED_RECIPE_IDS,
   UPGRADE_IDS,
 } from './registries.js';
 
@@ -201,7 +198,6 @@ export function createStepCache(autoplay) {
   let anyActiveToggleable = false;
   let resourceGatedUnlockMask = 0;
   let craftedDemandMask = 0;
-  let uncappedUnlockDemandMask = 0;
 
   let pendingAutoTechs = [];
   let pendingAutoUpgrades = [];
@@ -259,26 +255,6 @@ export function createStepCache(autoplay) {
       }
     }
     toggleableCappedOutputs = next;
-  }
-
-  function computeUncappedUnlockDemandMask(state) {
-    if (!unlockReserves) return 0;
-    let mask = 0;
-    for (let i = 0; i < UNCAPPED_RECIPE_IDS.length; i += 1) {
-      const rId = UNCAPPED_RECIPE_IDS[i];
-      if (hasOutputInReserves(state, RECIPES[rId]?.outputs, unlockReserves)) {
-        mask |= 1 << i;
-      }
-    }
-    const offset = UNCAPPED_RECIPE_IDS.length;
-    for (let i = 0; i < UNCAPPED_POLITY_IDS.length; i += 1) {
-      const pId = UNCAPPED_POLITY_IDS[i];
-      const yields = polityTradeYields?.[pId] ?? getPolityTradeYields(state, pId);
-      if (hasOutputInReserves(state, yields, unlockReserves)) {
-        mask |= 1 << (offset + i);
-      }
-    }
-    return mask;
   }
 
   function rebuildExpeditionThresholds(state) {
@@ -655,13 +631,7 @@ export function createStepCache(autoplay) {
       }
 
       if (hasEnabledTrades) {
-        tradeThresholds = buildTradeThresholds(
-          state,
-          caps,
-          recipeReserves,
-          unlockReserves,
-          polityTradeYields,
-        );
+        tradeThresholds = buildTradeThresholds(state, caps, recipeReserves);
         tradeThresholdEntries = buildEntriesMap(tradeThresholds);
       } else {
         tradeThresholds = null;
@@ -712,12 +682,6 @@ export function createStepCache(autoplay) {
         prevCraftMultiplier = null;
       }
 
-      if (hasEnabledTrades || hasEnabledRecipes) {
-        uncappedUnlockDemandMask = computeUncappedUnlockDemandMask(state);
-      } else {
-        uncappedUnlockDemandMask = 0;
-      }
-
       if (expeditionYields === null || upgradesChanged) {
         expeditionYields = {};
         for (let i = 0; i < EXPEDITION_IDS.length; i += 1) {
@@ -742,8 +706,6 @@ export function createStepCache(autoplay) {
     } else if (hasReserveConsumer || hasAutoFestival) {
       const nextMask = computeResourceGatedUnlockMask(state);
       const nextDemandMask = hasEnabledRecipes ? computeCraftedDemandMask(state, reserves) : 0;
-      const nextUncappedMask =
-        hasEnabledTrades || hasEnabledRecipes ? computeUncappedUnlockDemandMask(state) : 0;
       if (nextMask !== resourceGatedUnlockMask) {
         resourceGatedUnlockMask = nextMask;
         unlockReserves = getAutoplayUnlockReserves(state, caps);
@@ -768,17 +730,8 @@ export function createStepCache(autoplay) {
             festivalThreshold,
           );
         }
-        if (hasEnabledTrades || hasEnabledRecipes) {
-          uncappedUnlockDemandMask = computeUncappedUnlockDemandMask(state);
-        }
         if (hasEnabledTrades) {
-          tradeThresholds = buildTradeThresholds(
-            state,
-            caps,
-            recipeReserves,
-            unlockReserves,
-            polityTradeYields,
-          );
+          tradeThresholds = buildTradeThresholds(state, caps, recipeReserves);
           tradeThresholdEntries = buildEntriesMap(tradeThresholds);
         }
         if (hasEnabledRecipes) {
@@ -794,30 +747,6 @@ export function createStepCache(autoplay) {
           recipeThresholdEntries = buildEntriesMap(recipeThresholds);
         }
         rebuildExpeditionThresholds(state);
-      } else if (nextUncappedMask !== uncappedUnlockDemandMask) {
-        uncappedUnlockDemandMask = nextUncappedMask;
-        if (hasEnabledTrades) {
-          tradeThresholds = buildTradeThresholds(
-            state,
-            caps,
-            recipeReserves,
-            unlockReserves,
-            polityTradeYields,
-          );
-          tradeThresholdEntries = buildEntriesMap(tradeThresholds);
-        }
-        if (hasEnabledRecipes) {
-          craftedDemandMask = nextDemandMask;
-          recipeThresholds = buildRecipeThresholds(
-            state,
-            caps,
-            recipeReserves,
-            unlockReserves,
-            recipeInputs,
-            reserves,
-          );
-          recipeThresholdEntries = buildEntriesMap(recipeThresholds);
-        }
       } else if (hasEnabledRecipes && nextDemandMask !== craftedDemandMask) {
         craftedDemandMask = nextDemandMask;
         recipeThresholds = buildRecipeThresholds(
@@ -995,17 +924,8 @@ export function createStepCache(autoplay) {
         festivalThreshold,
       );
     }
-    if (hasEnabledTrades || hasEnabledRecipes) {
-      uncappedUnlockDemandMask = computeUncappedUnlockDemandMask(state);
-    }
     if (hasEnabledTrades) {
-      tradeThresholds = buildTradeThresholds(
-        state,
-        caps,
-        recipeReserves,
-        unlockReserves,
-        polityTradeYields,
-      );
+      tradeThresholds = buildTradeThresholds(state, caps, recipeReserves);
       tradeThresholdEntries = buildEntriesMap(tradeThresholds);
     }
     if (hasEnabledRecipes) {

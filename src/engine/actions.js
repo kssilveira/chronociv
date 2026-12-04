@@ -942,13 +942,7 @@ export function runTick(
         );
       }
       if (!activeTradeThresholds) {
-        activeTradeThresholds = buildTradeThresholds(
-          next,
-          flowCaps,
-          recipeReserves,
-          unlockReserves,
-          activeTradeYields,
-        );
+        activeTradeThresholds = buildTradeThresholds(next, flowCaps, recipeReserves);
       }
       const tradeDerived = {
         caps: flowCaps,

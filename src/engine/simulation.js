@@ -3,10 +3,6 @@
  * Re-exports derived queries, autoplay policies, tick execution, and fast-forward acceleration.
  */
 
-export {
-  AUTOPLAY_CAP_TRIGGER_RATIO,
-  AUTOPLAY_UNCAPPED_BATCH_MULTIPLIER,
-} from './definitions.js';
 export { roundResource } from './math.js';
 export {
   canAdoptDoctrine,
@@ -128,7 +124,6 @@ export {
   getAutoplayTradeThresholdCost,
   getAutoplayUnlockReserves,
   hasAutoplayTradeNeed,
-  hasNearCapInput,
   isCraftedRecipeInConsumerDemand,
   wouldBuildingCauseBrownout,
   wouldBuildingMakeRateNegative,

@@ -335,10 +335,10 @@ test('getTimeToMaxBuilding estimates total time to max plots and matches autopla
   assert.ok(Math.abs(estimate.seconds - simulatedSeconds) < 1);
 });
 
-test('autoplay handles hut purchase, immediate woodcutter assignment, and near-cap food refining', () => {
+test('autoplay handles hut purchase, immediate woodcutter assignment, and food refining', () => {
   const state = {
     ...createInitialState(),
-    // Below 95% food cap (1000): Hut & woodcutter still run immediately, refineFood waits for near-cap
+    // Consumer reserve includes next Garden Plot (16 food), so >= 116 food is required before auto-refining
     resources: { food: 120, wood: 5 },
     buildings: { gardenPlot: 2, hut: 0 },
   };
@@ -349,34 +349,21 @@ test('autoplay handles hut purchase, immediate woodcutter assignment, and near-c
   };
 
   const res = tick(state, [], autoplay);
-  // Hut bought (5 wood), 2 settlers arrive & immediately assigned to woodcutter; refineFood holds below 95% cap
+  // Hut bought (5 wood), 2 settlers arrive & immediately assigned to woodcutter, 100 food refined to 1 wood
   assert.equal(res.state.buildings.hut, 1);
   assert.equal(res.state.jobs.woodcutter, 2);
   assert.equal(getIdleSettlers(res.state), 0);
-  assert.equal(res.state.resources.wood, Number((0.4 / TICKS_PER_SECOND).toFixed(4)));
+  // 1 wood from refineFood + 1 tick from 2 woodcutters (0.4/s)
+  assert.equal(res.state.resources.wood, Number((1 + 0.4 / TICKS_PER_SECOND).toFixed(4)));
   assert.deepEqual(
     res.events.map((e) => e.type),
-    ['BUILDING_PURCHASED', 'JOB_ASSIGNED'],
+    ['BUILDING_PURCHASED', 'JOB_ASSIGNED', 'RECIPE_CRAFTED'],
   );
 
-  // At 95% of food cap (950 of 1000), autoplay refineFood crafts bulk above reserve
-  const foodCap = getResourceCaps(res.state).food;
-  const nearCapFood = {
-    ...res.state,
-    resources: { ...res.state.resources, food: Math.ceil(foodCap * 0.95), wood: 0 },
-  };
-  const afterRefine = tick(nearCapFood, [], {
-    buildings: { gardenPlot: false, hut: false },
-    recipes: { refineFood: true },
-    jobs: { woodcutter: false },
-  });
-  assert.equal(afterRefine.events.some((e) => e.type === 'RECIPE_CRAFTED'), true);
-  assert.ok(afterRefine.state.resources.wood >= 9);
-
-  // When wood is full, autoplay refineFood does not burn food even at near-cap food
+  // When wood is full, autoplay refineFood does not burn food
   const fullWood = {
     ...res.state,
-    resources: { food: Math.ceil(foodCap * 0.95), wood: RESOURCES.wood.baseCap },
+    resources: { food: 200, wood: RESOURCES.wood.baseCap },
   };
   const afterFull = tick(fullWood, [], {
     buildings: { gardenPlot: false, hut: false },
@@ -384,7 +371,7 @@ test('autoplay handles hut purchase, immediate woodcutter assignment, and near-c
     jobs: { woodcutter: false },
   });
   assert.equal(afterFull.events.some((e) => e.type === 'RECIPE_CRAFTED'), false);
-  assert.ok(afterFull.state.resources.food >= Math.ceil(foodCap * 0.95));
+  assert.ok(afterFull.state.resources.food >= 200);
 });
 
 test('auto-buy skips buildings that make or worsen negative resource production while allowing recovery and manual buys', () => {
@@ -1316,23 +1303,23 @@ test('Aqueduct requires Engineering, scales at 1.12x minerals, boosts Garden Plo
   assert.equal(threeWithAqueducts.farmer, 4);
 });
 
-test('consumer-aware auto-craft preserves unlocked building/tech/upgrade reserves and >= 1 luxury reserve, crafting at near-cap or 10x batch', () => {
+test('consumer-aware auto-craft preserves unlocked building/tech/upgrade reserves and >= 1 luxury reserve, crafting at cap or surplus', () => {
   const base = createInitialState();
   // Amphitheatre (writing unlocked) costs 150 wood > Workshop(1) 115 wood > Barn(1) 88 wood
-  // craftBeam input = 100 wood -> reserve threshold = 250; craftParchment is uncapped -> 10x100 + 1 = 1001 furs
+  // craftBeam input = 100 wood -> threshold = min(capWood, 100 + 150 = 250)
   const state = {
     ...base,
     resources: {
       ...base.resources,
       wood: 200, // enough for craftBeam manually (100) and Amphitheatre (150), NOT enough for surplus!
-      furs: 100, // craftParchment needs 100 furs + >= 1 luxury reserve
+      furs: 100, // craftParchment needs 100 furs + >= 1 luxury reserve = 101 furs
       stamina: 0,
     },
     buildings: {
       ...base.buildings,
       gardenPlot: 2,
       hut: 1,
-      barn: 1, // wood cap = 400 (95% = 380)
+      barn: 1, // wood cap = 400
       workshop: 1, // next Workshop costs 115 wood
     },
     technologies: {
@@ -1345,50 +1332,30 @@ test('consumer-aware auto-craft preserves unlocked building/tech/upgrade reserve
   assert.equal(getAutoplayRecipeInputReserve(state, 'wood'), 150); // Amphitheatre = 150 wood
   assert.equal(getAutoplayRecipeInputReserve(state, 'furs'), 1); // luxury floor = 1
   assert.deepEqual(getAutoplayRecipeThresholdCost(state, 'craftBeam'), { wood: 250 });
-  // While unlock reserves demand parchment (parchment=0 < 3), craftParchment triggers at 1x + 1 luxury reserve = 101
   assert.deepEqual(getAutoplayRecipeThresholdCost(state, 'craftParchment'), { furs: 101 });
-  // Once unlock parchment reserve is met, uncapped craftParchment batches at 10x + 1 luxury reserve = 1001
-  assert.deepEqual(
-    getAutoplayRecipeThresholdCost(
-      { ...state, resources: { ...state.resources, parchment: 3 } },
-      'craftParchment',
-    ),
-    { furs: 1001 },
-  );
 
-  // Below near-cap (260 wood < 380) and below threshold/batch: neither auto-crafts!
-  const blocked = tick(
-    { ...state, resources: { ...state.resources, wood: 260, furs: 100 } },
-    [],
-    { recipes: { craftBeam: true, craftParchment: true } },
-  );
+  // At 200 wood and 100 furs: NEITHER craftBeam NOR craftParchment auto-crafts!
+  const blocked = tick(state, [], {
+    recipes: { craftBeam: true, craftParchment: true },
+  });
   assert.equal(blocked.state.resources.beam, 0);
   assert.equal(blocked.state.resources.parchment, 0);
   assert.equal(
     blocked.state.resources.furs,
     Number((100 - (2 * 0.02) / TICKS_PER_SECOND).toFixed(4)),
-  );
+  ); // 2 settlers consume luxury per tick; reserve preserved!
 
-  // Once parchment unlock reserve is met, 105 furs holds below 10x batch threshold (1001)
-  const batchBlocked = tick(
-    { ...state, resources: { ...state.resources, wood: 260, furs: 105, parchment: 3 } },
-    [],
-    { recipes: { craftBeam: true, craftParchment: true } },
-  );
-  assert.equal(batchBlocked.state.resources.beam, 0);
-  assert.equal(batchBlocked.state.resources.parchment, 3);
-
-  // At near-cap (380 wood >= 95% of 400) and 10x batch threshold (1005 furs >= 1001): both auto-craft cleanly, leaving >= 150 wood and >= 1 furs
+  // Above threshold (250 wood and 101 furs): both auto-craft cleanly, leaving 1+ furs and >= 150 wood for Amphitheatre
   const surplus = {
     ...state,
-    resources: { ...state.resources, wood: 380, furs: 1005 },
+    resources: { ...state.resources, wood: 260, furs: 105 },
   };
   const crafted = tick(surplus, [], {
     recipes: { craftBeam: true, craftParchment: true },
   });
-  assert.equal(crafted.state.resources.beam, 2.12);
-  assert.equal(crafted.state.resources.wood, 180); // >= 150 reserve intact!
-  assert.equal(crafted.state.resources.parchment, 10.6);
+  assert.equal(crafted.state.resources.beam, 1.06);
+  assert.equal(crafted.state.resources.wood, 160); // >= 150 reserve intact!
+  assert.equal(crafted.state.resources.parchment, 1.06);
   assert.ok(crafted.state.resources.furs >= 4.9); // >= 1 reserve intact!
 
   // When an unlocked building/upgrade costs MORE than storage cap (capped at e.g. 200 wood without Barn),
@@ -1516,8 +1483,9 @@ test('consumer-aware auto-craft lets craftMegalith craft ahead of craftScaffold 
   assert.equal(res.state.resources.scaffold, 10);
 });
 
-test('autoplay bulk crafts surplus above reserves at near-cap and bulk launches expeditions without violating reserves or caps', () => {
+test('autoplay bulk crafts surplus above reserves and bulk launches expeditions without violating reserves or caps', () => {
   const base = createInitialState();
+  // Workshop 0, Hut 0, Wood cap = 200 (Library cost 25? Locked? No, Woodcutter/Hut=1 cost 10 wood reserve)
   const bulkCraftState = {
     ...base,
     resources: {
@@ -1532,44 +1500,26 @@ test('autoplay bulk crafts surplus above reserves at near-cap and bulk launches 
       barn: 1, // wood cap = 400
     },
   };
-  // Sub-95% food holds cleanly
-  const heldCraft = tick(bulkCraftState, [], { recipes: { refineFood: true } });
-  assert.equal(heldCraft.events.length, 0);
-
-  // At 95% food cap, bulk refineFood crafts all surplus above the 49 food reserve in 1 tick
-  const foodCap = getResourceCaps(bulkCraftState).food;
-  const nearCapFood = Math.ceil(foodCap * 0.95);
-  const expectedCrafts = Math.floor((nearCapFood - 49) / 100);
-  const crafted = tick(
-    { ...bulkCraftState, resources: { ...bulkCraftState.resources, food: nearCapFood } },
-    [],
-    { recipes: { refineFood: true } },
-  );
+  // food surplus = 950 - 49 = 901 -> bulk refineFood crafts 9 times in 1 tick while keeping food >= 49
+  const crafted = tick(bulkCraftState, [], { recipes: { refineFood: true } });
   assert.equal(crafted.events.length, 1);
   assert.equal(crafted.events[0].type, 'RECIPE_CRAFTED');
-  assert.equal(crafted.events[0].count, expectedCrafts);
-  assert.equal(crafted.state.resources.wood, 100 + expectedCrafts);
+  assert.equal(crafted.events[0].count, 9);
+  assert.equal(crafted.state.resources.wood, 109);
   assert.ok(crafted.state.resources.food >= 49);
 
-  // Bulk expeditions hold below 95% of 400 stamina cap (380) and launch 3 times in 1 tick at 380 leaving 80 stamina
+  // Bulk expeditions: 350 stamina -> launches 3 times in 1 tick leaving 50 stamina
   const bulkHuntState = {
     ...base,
     buildings: { ...base.buildings, hut: 6 }, // stamina cap 400
     resources: { ...base.resources, food: 500, stamina: 350 },
     technologies: { ...base.technologies, archery: true },
   };
-  const heldHunt = tick(bulkHuntState, [], { expeditions: { sendHunters: true } });
-  assert.equal(heldHunt.events.length, 0);
-
-  const hunted = tick(
-    { ...bulkHuntState, resources: { ...bulkHuntState.resources, stamina: 380 } },
-    [],
-    { expeditions: { sendHunters: true } },
-  );
+  const hunted = tick(bulkHuntState, [], { expeditions: { sendHunters: true } });
   assert.equal(hunted.events.length, 1);
   assert.equal(hunted.events[0].type, 'EXPEDITION_LAUNCHED');
   assert.equal(hunted.events[0].count, 3);
-  assert.equal(hunted.state.resources.stamina, 80);
+  assert.equal(hunted.state.resources.stamina, 50);
   assert.equal(hunted.state.resources.whiteStags, 0.15);
 });
 
@@ -1644,18 +1594,11 @@ test('Wave 2 autoplay discovers polities, builds embassies, trades demand-safely
   assert.equal(afterYield.state.diplomacy.polities.riverlandAgrarians.trades, 0);
   assert.equal(afterYield.state.diplomacy.polities.maritimeLeague.trades, 0);
 
-  // At gold = 95% of gold cap (and >= 40), Maritime League executes first
-  const nearCapGoldState = {
-    ...sharedGoldState,
-    resources: {
-      ...sharedGoldState.resources,
-      gold: Math.ceil(getResourceCaps(sharedGoldState).gold * 0.95),
-    },
-  };
-  const afterMaritime = tick(nearCapGoldState, [], {
+  // At gold=45 (>= 40), Maritime League executes first
+  const afterMaritime = tick(sharedGoldState, [], {
     trades: { riverlandAgrarians: true, maritimeLeague: true },
   });
-  assert.ok(afterMaritime.state.diplomacy.polities.maritimeLeague.trades >= 1);
+  assert.equal(afterMaritime.state.diplomacy.polities.maritimeLeague.trades, 1);
   assert.ok(afterMaritime.state.resources.titanium > 0);
 
   // 3. Luxury target stops Caravan Confederacy once Spices & Silk >= TRADE_LUXURY_AUTO_TARGET and Gold cap is full

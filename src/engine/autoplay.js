@@ -1,6 +1,4 @@
 import {
-  AUTOPLAY_CAP_TRIGGER_RATIO,
-  AUTOPLAY_UNCAPPED_BATCH_MULTIPLIER,
   BROWNOUT_MIN_EFFICIENCY,
   BUILDINGS,
   DOCTRINES,
@@ -84,19 +82,16 @@ import {
   DOCTRINE_ENTRIES,
   DOCTRINE_IDS,
   ENERGY_BUILDINGS,
-  EXPEDITION_CAPPED_INPUTS,
   EXPEDITION_COST_ENTRIES,
   EXPEDITION_IDS,
   HIGHER_PRIORITY_SHARED_INPUT_RECIPES,
   HIGHER_PRIORITY_SHARED_INPUT_TRADES,
   JOB_IDS,
   LUXURY_RESOURCES,
-  POLITY_CAPPED_TRADE_INPUTS,
   POLITY_DISCOVERY_COST_ENTRIES,
   POLITY_ENTRIES,
   POLITY_IDS,
   POLITY_TRADE_COST_ENTRIES,
-  RECIPE_CAPPED_INPUTS,
   RECIPE_IDS,
   RESOURCE_ENTRIES,
   RESOURCE_GATED_BUILDING_SET,
@@ -375,61 +370,24 @@ export function getAutoplayRecipeInputReserve(state, resourceId, caps = null) {
 }
 
 /**
- * Return true when no finite-capped input is required, or at least one finite-capped input
- * in `cappedInputs` has reached `AUTOPLAY_CAP_TRIGGER_RATIO` (95%) of its storage cap.
- */
-export function hasNearCapInput(state, cappedInputs, caps) {
-  if (!cappedInputs || cappedInputs.length === 0) {
-    return true;
-  }
-  for (let i = 0; i < cappedInputs.length; i += 1) {
-    const resId = cappedInputs[i];
-    const cap = caps?.[resId] ?? Infinity;
-    if (Number.isFinite(cap) && cap > 0) {
-      if ((state.resources?.[resId] ?? 0) + EPSILON >= roundResource(cap * AUTOPLAY_CAP_TRIGGER_RATIO)) {
-        return true;
-      }
-    }
-  }
-  return false;
-}
-
-export function hasOutputInReserves(state, outputs, targetReserves) {
-  if (!outputs || !targetReserves) return false;
-  for (const rOut in outputs) {
-    if ((targetReserves[rOut] ?? 0) > (state.resources?.[rOut] ?? 0) + EPSILON) {
-      return true;
-    }
-  }
-  return false;
-}
-
-/**
  * Compute the effective input thresholds required for autoplay to craft `recipeId`,
  * ensuring each input is either at storage cap or has enough surplus above consumer reserves.
  */
 export function getAutoplayRecipeThresholdCost(state, recipeId, caps = null, reserves = null, derived = null) {
   const resolvedCaps = caps ?? derived?.caps ?? getResourceCaps(state);
   const baseReserves =
-    derived?.baseReserves ?? reserves ?? derived?.reserves ?? getAutoplayRecipeInputReserves(state, resolvedCaps, derived);
+    derived?.baseReserves ?? reserves ?? derived?.reserves ?? getAutoplayRecipeInputReserves(state, resolvedCaps);
   const inDemand = isCraftedRecipeInConsumerDemand(state, recipeId, baseReserves);
-  const resolvedUnlockReserves =
-    derived?.unlockReserves ?? getAutoplayUnlockReserves(state, resolvedCaps);
   const resolvedReserves = inDemand
-    ? resolvedUnlockReserves
+    ? (derived?.unlockReserves ?? getAutoplayUnlockReserves(state, resolvedCaps))
     : (reserves ?? derived?.reserves ?? baseReserves);
-  const uncappedBatch =
-    RECIPE_CAPPED_INPUTS[recipeId]?.length === 0 &&
-    !hasOutputInReserves(state, RECIPES[recipeId]?.outputs, resolvedUnlockReserves)
-      ? AUTOPLAY_UNCAPPED_BATCH_MULTIPLIER
-      : 1;
   const inputs = derived?.recipeInputs?.[recipeId] ?? getRecipeInputs(state, recipeId);
   const thresholds = {};
   for (const resourceId in inputs) {
     const inputCost = inputs[resourceId];
     const cap = resolvedCaps[resourceId] ?? Infinity;
     const reserve = resolvedReserves[resourceId] ?? 0;
-    const rawThreshold = roundResource(inputCost * uncappedBatch + reserve);
+    const rawThreshold = roundResource(inputCost + reserve);
     thresholds[resourceId] = Number.isFinite(cap) ? Math.min(cap, rawThreshold) : rawThreshold;
   }
   return thresholds;
@@ -450,17 +408,12 @@ export function buildRecipeThresholds(
     const activeReserves = isCraftedRecipeInConsumerDemand(state, recipeId, baseReserves)
       ? unlockReserves
       : recipeReserves;
-    const uncappedBatch =
-      RECIPE_CAPPED_INPUTS[recipeId]?.length === 0 &&
-      !hasOutputInReserves(state, RECIPES[recipeId]?.outputs, unlockReserves)
-        ? AUTOPLAY_UNCAPPED_BATCH_MULTIPLIER
-        : 1;
     const map = {};
     for (const resourceId in inputs) {
       const inputCost = inputs[resourceId];
       const cap = caps[resourceId] ?? Infinity;
       const reserve = activeReserves?.[resourceId] ?? 0;
-      const rawThreshold = roundResource(inputCost * uncappedBatch + reserve);
+      const rawThreshold = roundResource(inputCost + reserve);
       map[resourceId] = Number.isFinite(cap) ? Math.min(cap, rawThreshold) : rawThreshold;
     }
     thresholds[recipeId] = map;
@@ -659,10 +612,6 @@ export function isInputReservedForHigherPriorityRecipe(
 export function canAutoplayCraftRecipe(state, recipeId, derived = null) {
   const recipe = RECIPES[recipeId];
   if (!recipe) return false;
-  const caps = derived?.caps ?? getResourceCaps(state);
-  if (!hasNearCapInput(state, RECIPE_CAPPED_INPUTS[recipeId], caps)) {
-    return false;
-  }
   const threshEntries = derived?.recipeThresholdEntries?.[recipeId];
   if (threshEntries && !canAffordEntries(state, threshEntries)) {
     return false;
@@ -677,6 +626,7 @@ export function canAutoplayCraftRecipe(state, recipeId, derived = null) {
   ) {
     return false;
   }
+  const caps = derived?.caps ?? getResourceCaps(state);
   if (!hasRecipeOutputRoom(state, recipeId, derived ?? { caps })) return false;
   if (!threshEntries) {
     const rawInputs = derived?.recipeInputs?.[recipeId] ?? getRecipeInputs(state, recipeId);
@@ -878,9 +828,6 @@ export function getAutoplayExpeditionLaunchCount(state, expeditionId, derived = 
     return 0;
   }
   const caps = derived?.caps ?? getResourceCaps(state);
-  if (!hasNearCapInput(state, EXPEDITION_CAPPED_INPUTS[expeditionId], caps)) {
-    return 0;
-  }
   if (!hasExpeditionOutputRoom(state, expeditionId, { caps })) {
     return 0;
   }
@@ -979,16 +926,6 @@ export function getAutoplayTradeThresholdCost(
     reserves ??
     derived?.reserves ??
     getAutoplayRecipeInputReserves(state, resolvedCaps, derived);
-  let uncappedBatch = 1;
-  if (POLITY_CAPPED_TRADE_INPUTS[polityId]?.length === 0) {
-    const resolvedUnlockReserves =
-      derived?.unlockReserves ?? getAutoplayUnlockReserves(state, resolvedCaps);
-    const yields =
-      derived?.polityTradeYields?.[polityId] ?? getPolityTradeYields(state, polityId);
-    if (!hasOutputInReserves(state, yields, resolvedUnlockReserves)) {
-      uncappedBatch = AUTOPLAY_UNCAPPED_BATCH_MULTIPLIER;
-    }
-  }
   const thresholds = {};
   const entries = POLITY_TRADE_COST_ENTRIES[polityId];
   for (let i = 0; i < entries.length; i += 1) {
@@ -996,31 +933,16 @@ export function getAutoplayTradeThresholdCost(
     const cap = resolvedCaps[resourceId] ?? Infinity;
     const extraSafety = resourceId === 'food' ? FESTIVAL_FOOD_SAFETY_RESERVE : 0;
     const reserve = (resolvedReserves[resourceId] ?? 0) + extraSafety;
-    const raw = roundResource(unitCost * uncappedBatch + reserve);
+    const raw = roundResource(unitCost + reserve);
     thresholds[resourceId] = Number.isFinite(cap) ? Math.min(cap, raw) : raw;
   }
   return thresholds;
 }
 
-export function buildTradeThresholds(
-  state,
-  caps,
-  tradeReserves,
-  unlockReserves = null,
-  polityTradeYields = null,
-) {
+export function buildTradeThresholds(state, caps, tradeReserves) {
   const thresholds = {};
-  const resolvedUnlockReserves = unlockReserves ?? getAutoplayUnlockReserves(state, caps);
   for (let i = 0; i < POLITY_IDS.length; i += 1) {
     const polityId = POLITY_IDS[i];
-    let uncappedBatch = 1;
-    if (POLITY_CAPPED_TRADE_INPUTS[polityId]?.length === 0) {
-      const yields =
-        polityTradeYields?.[polityId] ?? getPolityTradeYields(state, polityId);
-      if (!hasOutputInReserves(state, yields, resolvedUnlockReserves)) {
-        uncappedBatch = AUTOPLAY_UNCAPPED_BATCH_MULTIPLIER;
-      }
-    }
     const map = {};
     const entries = POLITY_TRADE_COST_ENTRIES[polityId];
     for (let j = 0; j < entries.length; j += 1) {
@@ -1028,7 +950,7 @@ export function buildTradeThresholds(
       const cap = caps[resourceId] ?? Infinity;
       const extraSafety = resourceId === 'food' ? FESTIVAL_FOOD_SAFETY_RESERVE : 0;
       const reserve = (tradeReserves?.[resourceId] ?? 0) + extraSafety;
-      const raw = roundResource(unitCost * uncappedBatch + reserve);
+      const raw = roundResource(unitCost + reserve);
       map[resourceId] = Number.isFinite(cap) ? Math.min(cap, raw) : raw;
     }
     thresholds[polityId] = map;
@@ -1116,10 +1038,6 @@ export function isInputReservedForHigherPriorityTrade(
 export function canAutoplayTradePolity(state, polityId, derived = null) {
   const polity = POLITIES[polityId];
   if (!polity) return false;
-  const caps = derived?.caps ?? getResourceCaps(state);
-  if (!hasNearCapInput(state, POLITY_CAPPED_TRADE_INPUTS[polityId], caps)) {
-    return false;
-  }
   const threshEntries = derived?.tradeThresholdEntries?.[polityId];
   if (threshEntries && !canAffordEntries(state, threshEntries)) {
     return false;
@@ -1130,6 +1048,7 @@ export function canAutoplayTradePolity(state, polityId, derived = null) {
   if (derived?.prefilteredTrades !== true && !isPolityDiscovered(state, polityId)) {
     return false;
   }
+  const caps = derived?.caps ?? getResourceCaps(state);
   const yields = derived?.polityTradeYields?.[polityId] ?? getPolityTradeYields(state, polityId);
   if (!hasTradeOutputRoom(state, polityId, { caps, polityTradeYields: { [polityId]: yields } })) {
     return false;
@@ -2481,7 +2400,6 @@ export function hasImmediateAutoplayAction(state, autoplay, derived = null) {
           return true;
         }
       } else if (
-        hasNearCapInput(state, EXPEDITION_CAPPED_INPUTS[expeditionId], expCaps) &&
         canAfford(state, def.cost) &&
         hasExpeditionOutputRoom(state, expeditionId, { caps: expCaps })
       ) {

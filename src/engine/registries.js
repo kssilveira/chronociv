@@ -22,27 +22,6 @@ export function hasResourceRequirement(requires) {
   return false;
 }
 
-function isCappedResourceId(resId) {
-  const baseCap = RESOURCES[resId]?.baseCap;
-  return baseCap !== null && baseCap !== undefined;
-}
-
-function buildCappedInputsMap(ids, getInputs) {
-  const byId = {};
-  for (let i = 0; i < ids.length; i += 1) {
-    const id = ids[i];
-    const inputs = getInputs(id);
-    const capped = [];
-    for (const resId in inputs) {
-      if ((inputs[resId] ?? 0) > 0 && isCappedResourceId(resId)) {
-        capped.push(resId);
-      }
-    }
-    byId[id] = Object.freeze(capped);
-  }
-  return Object.freeze(byId);
-}
-
 export const RESOURCE_IDS = Object.freeze(Object.keys(RESOURCES));
 export const RESOURCE_ENTRIES = Object.freeze(Object.entries(RESOURCES));
 export const LUXURY_RESOURCES = Object.freeze(
@@ -168,10 +147,6 @@ export const RECIPE_INPUT_ENTRIES = Object.freeze(
 export const RECIPE_OUTPUT_ENTRIES = Object.freeze(
   Object.fromEntries(RECIPE_IDS.map((id) => [id, Object.entries(RECIPES[id].outputs ?? {})])),
 );
-export const RECIPE_CAPPED_INPUTS = buildCappedInputsMap(RECIPE_IDS, (id) => RECIPES[id].inputs ?? {});
-export const UNCAPPED_RECIPE_IDS = Object.freeze(
-  RECIPE_IDS.filter((id) => RECIPE_CAPPED_INPUTS[id].length === 0),
-);
 export const CRAFTED_INPUT_RECIPE_IDS = Object.freeze(
   RECIPE_IDS.filter((id) => {
     if (RECIPES[id].demandDriven === true) return true;
@@ -203,10 +178,6 @@ export const EXPEDITION_COST_ENTRIES = Object.freeze(
 );
 export const EXPEDITION_YIELD_ENTRIES = Object.freeze(
   Object.fromEntries(EXPEDITION_ENTRIES.map(([id, def]) => [id, Object.entries(def.yields ?? {})])),
-);
-export const EXPEDITION_CAPPED_INPUTS = buildCappedInputsMap(
-  EXPEDITION_IDS,
-  (id) => EXPEDITIONS[id].cost ?? {},
 );
 
 export const STORAGE_BONUS_UPGRADES = Object.freeze(
@@ -439,13 +410,6 @@ export const POLITY_EMBASSY_BASE_COST_ENTRIES = Object.freeze(
 );
 export const POLITY_TRADE_COST_ENTRIES = Object.freeze(
   Object.fromEntries(POLITY_ENTRIES.map(([id, def]) => [id, Object.entries(def.tradeCost ?? {})])),
-);
-export const POLITY_CAPPED_TRADE_INPUTS = buildCappedInputsMap(
-  POLITY_IDS,
-  (id) => POLITIES[id].tradeCost ?? {},
-);
-export const UNCAPPED_POLITY_IDS = Object.freeze(
-  POLITY_IDS.filter((id) => POLITY_CAPPED_TRADE_INPUTS[id].length === 0),
 );
 export const RESOURCE_GATED_POLITY_SET = new Set(
   POLITY_ENTRIES.filter(([, def]) => hasResourceRequirement(def.requires)).map(([id]) => id),

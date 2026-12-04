@@ -20,8 +20,6 @@ export const LUXURY_UPKEEP_REDUCTION_SOFT_CAP = 0.75;
 export const COMPENDIUM_SCIENCE_CAP_PER_UNIT = 10;
 export const COMPENDIUM_SCIENCE_CAP_MAX_RATIO = 1;
 export const BROWNOUT_MIN_EFFICIENCY = 0.25;
-export const AUTOPLAY_CAP_TRIGGER_RATIO = 0.95;
-export const AUTOPLAY_UNCAPPED_BATCH_MULTIPLIER = 10;
 
 function deepFreeze(obj) {
   for (const value of Object.values(obj)) {

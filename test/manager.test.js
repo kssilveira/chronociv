@@ -551,7 +551,7 @@ test('stepTicks does not mutate input state and matches tick() across same-tick 
   // Autoplay count=600 across same-tick agriculture -> barn unlock and stagPasture resource-gated unlock
   const stagStart = {
     ...start,
-    resources: { ...start.resources, whiteStags: 1.95, stamina: 185 },
+    resources: { ...start.resources, whiteStags: 1.95, stamina: 95 },
   };
   const stagSnapshot = structuredClone(stagStart);
   let refState = stagStart;
