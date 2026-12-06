@@ -1,9 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  ACHIEVEMENTS,
   BUILDINGS,
+  CHALLENGES,
+  COSMETIC_CRESTS,
+  COSMETIC_THEMES,
   DEVOTION_TIERS,
   DOCTRINES,
+  EPOCH_PERKS,
   ERAS,
   EXPEDITIONS,
   FESTIVAL_COST,
@@ -490,4 +495,52 @@ test('REPEATABLE_TOPO_ORDER is strictly acyclic across recipes, expeditions, and
       }
     }
   }
+});
+
+test('Wave 6 EPOCH_PERKS, CHALLENGES, ACHIEVEMENTS, and COSMETICS cross-references are valid and acyclic', () => {
+  const eraIdSet = new Set(ERAS.map((e) => e.id));
+
+  for (const [id, def] of Object.entries(EPOCH_PERKS)) {
+    assert.equal(def.id, id);
+    assert.ok(def.cost > 0);
+    if (def.requires?.perks) {
+      for (const reqId of def.requires.perks) {
+        assert.ok(EPOCH_PERKS[reqId], `Unknown required perk ${reqId} on ${id}`);
+        assert.notEqual(reqId, id);
+      }
+    }
+    if (def.headStart?.resources) {
+      assertResourceMapValid(def.headStart.resources, `EPOCH_PERKS.${id}.headStart.resources`);
+    }
+    if (def.headStart?.buildings) {
+      for (const bId of Object.keys(def.headStart.buildings)) {
+        assert.ok(BUILDINGS[bId], `Unknown headStart building ${bId} on ${id}`);
+      }
+    }
+    if (def.headStart?.technologies) {
+      for (const tId of def.headStart.technologies) {
+        assert.ok(TECHNOLOGIES[tId], `Unknown headStart tech ${tId} on ${id}`);
+      }
+    }
+    if (def.unlocksCrest) {
+      assert.ok(COSMETIC_CRESTS[def.unlocksCrest], `Unknown crest ${def.unlocksCrest} on ${id}`);
+    }
+  }
+
+  for (const [id, def] of Object.entries(CHALLENGES)) {
+    assert.equal(def.id, id);
+    assertRequiresValid(def.goal, `CHALLENGES.${id}.goal`);
+    assert.ok(def.legacyReward > 0);
+    assert.ok(COSMETIC_CRESTS[def.crestId], `Unknown crest ${def.crestId} on challenge ${id}`);
+  }
+
+  for (const [id, def] of Object.entries(ACHIEVEMENTS)) {
+    assert.equal(def.id, id);
+    if (def.criteria?.eraId) {
+      assert.ok(eraIdSet.has(def.criteria.eraId), `Unknown eraId ${def.criteria.eraId} on achievement ${id}`);
+    }
+  }
+
+  assert.ok(COSMETIC_CRESTS.none);
+  assert.ok(COSMETIC_THEMES.obsidian);
 });

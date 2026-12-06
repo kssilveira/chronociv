@@ -1,7 +1,13 @@
 import {
+  ACHIEVEMENTS,
   BUILDINGS,
+  CHALLENGES,
   CIVIC_AUTOPLAY_KEYS,
+  COSMETIC_CRESTS,
+  COSMETIC_THEMES,
   DOCTRINES,
+  EPOCH_PERKS,
+  ERAS,
   EXPEDITIONS,
   JOBS,
   POLITIES,
@@ -711,3 +717,21 @@ export const COMPILED_EXPEDITION_REQUIRES = compileRequiresMap(EXPEDITION_ENTRIE
 export const COMPILED_DOCTRINE_REQUIRES = compileRequiresMap(DOCTRINE_ENTRIES);
 export const COMPILED_POLITY_REQUIRES = compileRequiresMap(POLITY_ENTRIES);
 export const COMPILED_SPACE_MISSION_REQUIRES = compileRequiresMap(SPACE_MISSION_ENTRIES);
+
+export const ERA_IDS = Object.freeze(ERAS.map((era) => era.id));
+export const ERA_INDEX_BY_ID = Object.freeze(
+  Object.fromEntries(ERAS.map((era, idx) => [era.id, idx])),
+);
+export const EPOCH_PERK_IDS = Object.freeze(Object.keys(EPOCH_PERKS));
+export const EPOCH_PERK_ENTRIES = Object.freeze(Object.entries(EPOCH_PERKS));
+export const CHALLENGE_IDS = Object.freeze(Object.keys(CHALLENGES));
+export const CHALLENGE_ENTRIES = Object.freeze(Object.entries(CHALLENGES));
+export const COMPILED_CHALLENGE_GOALS = Object.freeze(
+  Object.fromEntries(
+    CHALLENGE_ENTRIES.map(([id, def]) => [id, compileRequires(def.goal)]),
+  ),
+);
+export const ACHIEVEMENT_IDS = Object.freeze(Object.keys(ACHIEVEMENTS));
+export const ACHIEVEMENT_ENTRIES = Object.freeze(Object.entries(ACHIEVEMENTS));
+export const COSMETIC_CREST_IDS = Object.freeze(Object.keys(COSMETIC_CRESTS));
+export const COSMETIC_THEME_IDS = Object.freeze(Object.keys(COSMETIC_THEMES));

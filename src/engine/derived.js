@@ -1,21 +1,35 @@
 import {
+  ACHIEVEMENTS,
   BASE_MORALE,
   BROWNOUT_MIN_EFFICIENCY,
   BUILDINGS,
+  CHALLENGES,
   COMPENDIUM_SCIENCE_CAP_MAX_RATIO,
   COMPENDIUM_SCIENCE_CAP_PER_UNIT,
+  COSMETIC_CRESTS,
+  COSMETIC_THEMES,
   DAYS_PER_SEASON,
   DAYS_PER_YEAR,
   DEVOTION_TIERS,
   DOCTRINES,
   EMBASSY_YIELD_BONUS_PER_LEVEL,
+  EPOCH_PERKS,
   ERAS,
   EXPEDITIONS,
   FESTIVAL_COST,
   FESTIVAL_MORALE_BONUS,
   FOOD_UPKEEP_REDUCTION_SOFT_CAP,
+  GAME_STATE_VERSION,
   JOBS,
   LAUNCH_COST_REDUCTION_SOFT_CAP,
+  LEGACY_ERA_BONUSES,
+  LEGACY_PER_DEVOTION_TIER,
+  LEGACY_PER_SPACE_MISSION,
+  LEGACY_POPULATION_THRESHOLD,
+  LEGACY_PROD_ASYMPTOTIC_EXTRA,
+  LEGACY_PROD_BONUS_PER_POINT,
+  LEGACY_PROD_LINEAR_CAP,
+  LEGACY_TECHS_PER_POINT,
   LUXURY_UPKEEP_REDUCTION_SOFT_CAP,
   MIN_MANUAL_CONSECRATE_FAITH,
   MIN_MORALE,
@@ -34,6 +48,7 @@ import {
   TECHNOLOGIES,
   TICKS_PER_SEASON,
   TICKS_PER_SECOND,
+  TICKS_PER_YEAR,
   TRADE_SHIP_BASE_YIELD_BONUS,
   UPGRADES,
   WEATHER_CYCLE,
@@ -41,6 +56,8 @@ import {
 } from './definitions.js';
 import { EPSILON, clamp, roundResource } from './math.js';
 import {
+  ACHIEVEMENT_ENTRIES,
+  ACHIEVEMENT_IDS,
   BUILDING_BASE_COST_ENTRIES,
   BUILDING_CAPACITY_UPGRADES,
   BUILDING_CONSUMPTION_ENTRIES,
@@ -53,7 +70,10 @@ import {
   BUILDING_TRADE_YIELD_UPGRADES,
   CAP_BONUS_RESOURCE_ID_SET,
   CAP_BONUS_RESOURCES,
+  CHALLENGE_ENTRIES,
+  CHALLENGE_IDS,
   COMPILED_BUILDING_REQUIRES,
+  COMPILED_CHALLENGE_GOALS,
   COMPILED_DOCTRINE_REQUIRES,
   COMPILED_EXPEDITION_REQUIRES,
   COMPILED_JOB_REQUIRES,
@@ -73,6 +93,10 @@ import {
   DOCTRINE_PROD_MULT_INDEXED,
   DOCTRINE_STORAGE_BONUS_BY_BUILDING,
   ENERGY_BUILDINGS,
+  EPOCH_PERK_ENTRIES,
+  EPOCH_PERK_IDS,
+  ERA_IDS,
+  ERA_INDEX_BY_ID,
   EXPEDITION_YIELD_ENTRIES,
   EXPEDITION_YIELD_UPGRADES,
   FOOD_UPKEEP_BUILDINGS,
@@ -108,6 +132,7 @@ import {
   STORAGE_BUILDINGS_INDEXED,
   STORAGE_BONUS_UPGRADES_BY_BUILDING,
   TECH_DISCOUNT_POLITIES,
+  TECH_IDS,
   TECH_PROD_MULT_INDEXED,
   TOGGLEABLE_BUILDING_IDS,
   TOGGLEABLE_CONSUMERS_BY_RESOURCE,
@@ -127,9 +152,106 @@ const _bProdBuf = new Float64Array(RESOURCE_COUNT);
 const _jProdBuf = new Float64Array(RESOURCE_COUNT);
 
 /**
+ * Create a fresh, JSON-serializable per-timeline prestige & challenge meta state.
+ */
+export function createInitialMeta() {
+  const perks = {};
+  for (let i = 0; i < EPOCH_PERK_IDS.length; i += 1) {
+    perks[EPOCH_PERK_IDS[i]] = false;
+  }
+
+  const completedChallenges = {};
+  for (let i = 0; i < CHALLENGE_IDS.length; i += 1) {
+    completedChallenges[CHALLENGE_IDS[i]] = false;
+  }
+
+  const achievements = {};
+  for (let i = 0; i < ACHIEVEMENT_IDS.length; i += 1) {
+    achievements[ACHIEVEMENT_IDS[i]] = false;
+  }
+
+  const erasReached = {};
+  for (let i = 0; i < ERA_IDS.length; i += 1) {
+    erasReached[ERA_IDS[i]] = ERA_IDS[i] === 'era1';
+  }
+
+  return {
+    resets: 0,
+    legacy: 0,
+    totalLegacyEarned: 0,
+    perks,
+    activeChallenge: null,
+    completedChallenges,
+    achievements,
+    cosmetics: {
+      crestId: 'none',
+      themeId: 'obsidian',
+    },
+    stats: {
+      priorTicks: 0,
+      maxPopulation: 0,
+      highestEraId: 'era1',
+      erasReached,
+      bestResetLegacy: 0,
+      totalChallengesCompleted: 0,
+    },
+  };
+}
+
+/**
+ * Clone a `GameState.meta` object cleanly.
+ */
+export function cloneMeta(meta) {
+  const base = createInitialMeta();
+  if (!meta || typeof meta !== 'object') {
+    return base;
+  }
+  for (let i = 0; i < EPOCH_PERK_IDS.length; i += 1) {
+    const id = EPOCH_PERK_IDS[i];
+    base.perks[id] = meta.perks?.[id] === true;
+  }
+  for (let i = 0; i < CHALLENGE_IDS.length; i += 1) {
+    const id = CHALLENGE_IDS[i];
+    base.completedChallenges[id] = meta.completedChallenges?.[id] === true;
+  }
+  for (let i = 0; i < ACHIEVEMENT_IDS.length; i += 1) {
+    const id = ACHIEVEMENT_IDS[i];
+    base.achievements[id] = meta.achievements?.[id] === true;
+  }
+  for (let i = 0; i < ERA_IDS.length; i += 1) {
+    const id = ERA_IDS[i];
+    base.stats.erasReached[id] = id === 'era1' || meta.stats?.erasReached?.[id] === true;
+  }
+  base.resets = meta.resets ?? 0;
+  base.legacy = meta.legacy ?? 0;
+  base.totalLegacyEarned = meta.totalLegacyEarned ?? 0;
+  base.activeChallenge =
+    typeof meta.activeChallenge === 'string' && CHALLENGES[meta.activeChallenge]
+      ? meta.activeChallenge
+      : null;
+  base.cosmetics.crestId =
+    typeof meta.cosmetics?.crestId === 'string' && COSMETIC_CRESTS[meta.cosmetics.crestId]
+      ? meta.cosmetics.crestId
+      : 'none';
+  base.cosmetics.themeId =
+    typeof meta.cosmetics?.themeId === 'string' && COSMETIC_THEMES[meta.cosmetics.themeId]
+      ? meta.cosmetics.themeId
+      : 'obsidian';
+  base.stats.priorTicks = meta.stats?.priorTicks ?? 0;
+  base.stats.maxPopulation = meta.stats?.maxPopulation ?? 0;
+  base.stats.highestEraId =
+    typeof meta.stats?.highestEraId === 'string' && ERA_INDEX_BY_ID[meta.stats.highestEraId] !== undefined
+      ? meta.stats.highestEraId
+      : 'era1';
+  base.stats.bestResetLegacy = meta.stats?.bestResetLegacy ?? 0;
+  base.stats.totalChallengesCompleted = meta.stats?.totalChallengesCompleted ?? 0;
+  return base;
+}
+
+/**
  * Create a fresh, JSON-serializable initial GameState.
  */
-export function createInitialState() {
+export function createInitialState(meta = null) {
   const resources = {};
   for (let i = 0; i < RESOURCE_ENTRIES.length; i += 1) {
     const [id, def] = RESOURCE_ENTRIES[i];
@@ -181,7 +303,7 @@ export function createInitialState() {
   }
 
   return {
-    version: 1,
+    version: GAME_STATE_VERSION,
     tick: 0,
     resources,
     buildings,
@@ -202,7 +324,53 @@ export function createInitialState() {
     space: {
       missions,
     },
+    meta: meta ? cloneMeta(meta) : createInitialMeta(),
   };
+}
+
+/**
+ * Create a fresh run state preserving `meta` and applying any owned head-start Epoch Perks,
+ * clamped to active challenge/storage caps.
+ */
+export function createResetRunState(meta) {
+  const next = createInitialState(meta);
+  for (let i = 0; i < EPOCH_PERK_ENTRIES.length; i += 1) {
+    const [perkId, def] = EPOCH_PERK_ENTRIES[i];
+    if (next.meta.perks[perkId] !== true || !def.headStart) continue;
+    const hs = def.headStart;
+    if (hs.resources) {
+      for (const [resId, amount] of Object.entries(hs.resources)) {
+        if (next.resources[resId] !== undefined) {
+          next.resources[resId] = roundResource(next.resources[resId] + amount);
+        }
+      }
+    }
+    if (hs.buildings) {
+      for (const [bId, count] of Object.entries(hs.buildings)) {
+        if (next.buildings[bId] !== undefined) {
+          next.buildings[bId] = Math.max(next.buildings[bId], count);
+        }
+      }
+    }
+    if (hs.technologies) {
+      for (let j = 0; j < hs.technologies.length; j += 1) {
+        const techId = hs.technologies[j];
+        if (next.technologies[techId] !== undefined) {
+          next.technologies[techId] = true;
+        }
+      }
+    }
+  }
+  const caps = getResourceCaps(next);
+  for (let i = 0; i < RESOURCE_IDS.length; i += 1) {
+    const rId = RESOURCE_IDS[i];
+    const cap = caps[rId];
+    if (Number.isFinite(cap)) {
+      next.resources[rId] = roundResource(clamp(next.resources[rId] ?? 0, 0, cap));
+    }
+  }
+  syncStructuralMeta(next);
+  return next;
 }
 
 /**
@@ -246,6 +414,7 @@ export function cloneState(state) {
     space: {
       missions,
     },
+    meta: cloneMeta(state.meta),
   };
 }
 
@@ -460,6 +629,31 @@ function computeSeasonalFoodMultiplier(seasonModifier, weatherModifier, mitigati
  * Derive current season, deterministic weather state, and active food multiplier from `state`.
  */
 export function getSeasonalFoodContext(state) {
+  const mitigation = getSeasonalPenaltyMitigation(state);
+  if (hasActiveChallengeRule(state, 'permanentHarshWinter')) {
+    const season = SEASONS[3];
+    const weather = WEATHER_STATES.harsh;
+    const foodMultiplier = computeSeasonalFoodMultiplier(
+      season.foodModifier,
+      weather.foodModifier,
+      mitigation,
+    );
+    return {
+      active: true,
+      forced: true,
+      seasonId: season.id,
+      seasonName: season.name,
+      weatherId: weather.id,
+      weatherName: weather.name,
+      seasonModifier: season.foodModifier,
+      weatherModifier: weather.foodModifier,
+      mitigation,
+      foodMultiplier,
+      nextSeasonTick: Infinity,
+      totalSeasonIndex: 3,
+    };
+  }
+
   const rawTick = state?.tick;
   const tick =
     typeof rawTick === 'number' && Number.isFinite(rawTick) && rawTick >= 0
@@ -469,7 +663,6 @@ export function getSeasonalFoodContext(state) {
   const season = SEASONS[totalSeasonIndex % SEASONS.length];
   const weatherId = WEATHER_CYCLE[totalSeasonIndex % WEATHER_CYCLE.length];
   const weather = WEATHER_STATES[weatherId];
-  const mitigation = getSeasonalPenaltyMitigation(state);
   const active = state?.technologies?.calendar === true;
   const foodMultiplier = active
     ? computeSeasonalFoodMultiplier(season.foodModifier, weather.foodModifier, mitigation)
@@ -477,6 +670,7 @@ export function getSeasonalFoodContext(state) {
 
   return {
     active,
+    forced: false,
     seasonId: season.id,
     seasonName: season.name,
     weatherId: weather.id,
@@ -494,6 +688,13 @@ export function getSeasonalFoodContext(state) {
  * Return the minimum (worst-case Harsh Winter) food multiplier across the 12-season weather cycle.
  */
 export function getMinSeasonalFoodMultiplier(state) {
+  if (hasActiveChallengeRule(state, 'permanentHarshWinter')) {
+    return computeSeasonalFoodMultiplier(
+      SEASONS[3].foodModifier,
+      WEATHER_STATES.harsh.foodModifier,
+      getSeasonalPenaltyMitigation(state),
+    );
+  }
   if (state?.technologies?.calendar !== true) return 1;
   const mitigation = getSeasonalPenaltyMitigation(state);
   let minMult = Infinity;
@@ -516,6 +717,13 @@ export function getMinSeasonalFoodMultiplier(state) {
  * Return the exact arithmetic mean food multiplier across the 12-season weather cycle.
  */
 export function getMeanSeasonalFoodMultiplier(state) {
+  if (hasActiveChallengeRule(state, 'permanentHarshWinter')) {
+    return computeSeasonalFoodMultiplier(
+      SEASONS[3].foodModifier,
+      WEATHER_STATES.harsh.foodModifier,
+      getSeasonalPenaltyMitigation(state),
+    );
+  }
   if (state?.technologies?.calendar !== true) return 1;
   const mitigation = getSeasonalPenaltyMitigation(state);
   let sum = 0;
@@ -619,6 +827,9 @@ export function getDevotionConversionMultiplier(state) {
     if (state?.upgrades?.[upgradeId] === true) {
       mult += def.devotionConversionBonus ?? 0;
     }
+  }
+  if (state?.meta?.perks?.inheritedMomentum === true) {
+    mult += EPOCH_PERKS.inheritedMomentum.devotionConversionBonus ?? 0;
   }
   return roundResource(mult);
 }
@@ -768,7 +979,8 @@ export function canLaunchSpaceMission(state, missionId) {
 }
 
 /**
- * Compute global storage capacity multiplier from off-world storage structures such as Cryo Storage.
+ * Compute global storage capacity multiplier from off-world storage structures such as Cryo Storage
+ * and active Challenge modifiers such as Frugal Stores.
  */
 export function getGlobalStorageMultiplier(state) {
   let mult = 1;
@@ -779,7 +991,9 @@ export function getGlobalStorageMultiplier(state) {
       mult += count * (def.globalStorageBonus ?? 0) * getBuildingEffectMultiplier(state, buildingId);
     }
   }
-  return mult === 1 ? 1 : roundResource(mult);
+  const challengeMult = getChallengeStorageMultiplier(state);
+  const combined = mult * challengeMult;
+  return combined === 1 ? 1 : roundResource(combined);
 }
 
 /**
@@ -835,18 +1049,22 @@ export function getTechCostDiscount(state) {
 }
 
 /**
- * Compute effective research cost map for `techId` after embassy discounts.
+ * Compute effective research cost map for `techId` after embassy and Epoch Perk discounts.
  */
 export function getTechCost(state, techId) {
   const tech = TECHNOLOGIES[techId];
   if (!tech) return {};
   const discount = getTechCostDiscount(state);
-  if (discount <= 0 || !tech.cost?.science) {
+  const perkDiscount =
+    state?.meta?.perks?.scholarlyLineage === true
+      ? (EPOCH_PERKS.scholarlyLineage.techScienceDiscount ?? 0)
+      : 0;
+  if ((discount <= 0 && perkDiscount <= 0) || !tech.cost?.science) {
     return tech.cost;
   }
   return {
     ...tech.cost,
-    science: Math.max(1, Math.ceil(tech.cost.science * (1 - discount))),
+    science: Math.max(1, Math.ceil(tech.cost.science * (1 - discount) * (1 - perkDiscount))),
   };
 }
 
@@ -1248,6 +1466,12 @@ export function getCraftMultiplier(state, derived = null) {
       mult += def.craftBonus ?? 0;
     }
   }
+  if (state?.meta?.perks?.masterArtisans === true) {
+    mult += EPOCH_PERKS.masterArtisans.craftBonus ?? 0;
+  }
+  if (state?.meta?.completedChallenges?.autarky === true) {
+    mult += CHALLENGES.autarky.reward?.craftBonus ?? 0;
+  }
   return roundResource(mult);
 }
 
@@ -1337,6 +1561,9 @@ export function getExpeditionYields(state, expeditionId) {
     if (bonus !== 0) {
       mult += bonus;
     }
+  }
+  if (state?.meta?.perks?.expeditedLogistics === true) {
+    mult += EPOCH_PERKS.expeditedLogistics.expeditionYieldBonus ?? 0;
   }
   mult = roundResource(mult);
 
@@ -1528,6 +1755,9 @@ export function getMorale(state, derived = null) {
   }
   morale += derived?.buildingMoraleBonus ?? getBuildingMoraleBonus(state);
   morale += derived?.doctrineMoraleBonus ?? getDoctrineMoraleBonus(state);
+  if (state?.meta?.perks?.inheritedMomentum === true) {
+    morale += EPOCH_PERKS.inheritedMomentum.moraleBonus ?? 0;
+  }
   const festivalActive =
     derived?.festivalActive !== undefined ? derived.festivalActive : isFestivalActive(state);
   if (festivalActive) {
@@ -1542,10 +1772,21 @@ export function getMorale(state, derived = null) {
  */
 export function getResourceMultipliers(state, derived = null) {
   const energy = derived?.energy ?? getEnergyContext(state);
+  const metaBonuses = getMetaProductionBonuses(state);
   const baseMult = roundResource(
-    1 + getDevotionProductionBonus(state) + getGlobalBuildingProductionBonus(state),
+    1 +
+      getDevotionProductionBonus(state) +
+      getGlobalBuildingProductionBonus(state) +
+      metaBonuses.globalBonus,
   );
   _multBuf.fill(baseMult);
+
+  for (const resId in metaBonuses.byResource) {
+    const idx = RESOURCE_INDEX[resId];
+    if (idx !== undefined) {
+      _multBuf[idx] = roundResource(_multBuf[idx] + metaBonuses.byResource[resId]);
+    }
+  }
 
   for (let i = 0; i < MULTIPLIER_BUILDINGS_INDEXED.length; i += 1) {
     const [buildingId, hasEnergyCons, entries] = MULTIPLIER_BUILDINGS_INDEXED[i];
@@ -2027,12 +2268,16 @@ export function getBuildingMaxCount(state, buildingId, derived = null) {
 
   const owned = state.buildings?.[buildingId] ?? 0;
   const storageMult = getBuildingStorageMultiplier(state, buildingId);
+  const challengeStorageMult = getChallengeStorageMultiplier(state);
   const globalStorageMult = getGlobalStorageMultiplier(state);
   const selfGlobalBonus =
     (building.globalStorageBonus ?? 0) > 0
-      ? building.globalStorageBonus * getBuildingEffectMultiplier(state, buildingId)
+      ? building.globalStorageBonus * getBuildingEffectMultiplier(state, buildingId) * challengeStorageMult
       : 0;
-  const baseGlobalWithoutSelf = Math.max(1, roundResource(globalStorageMult - owned * selfGlobalBonus));
+  const baseGlobalWithoutSelf = Math.max(
+    challengeStorageMult,
+    roundResource(globalStorageMult - owned * selfGlobalBonus),
+  );
   const boundedEntries = [];
   for (let i = 0; i < baseEntries.length; i += 1) {
     const [resourceId, baseAmount] = baseEntries[i];
@@ -2456,6 +2701,7 @@ export function isDiplomacyUnlocked(state) {
  * Check whether an envoy can currently be sent to discover `polityId`.
  */
 export function canDiscoverPolity(state, polityId) {
+  if (isDiplomacyDisabled(state)) return false;
   const polity = POLITIES[polityId];
   if (!polity) return false;
   return (
@@ -2549,6 +2795,7 @@ export function getEmbassyMaxCount(state, polityId, derived = null) {
  * Check whether an Embassy can currently be built for `polityId`.
  */
 export function canBuildEmbassy(state, polityId) {
+  if (isDiplomacyDisabled(state)) return false;
   if (!isPolityDiscovered(state, polityId)) return false;
   const embassies = Math.max(0, state?.diplomacy?.polities?.[polityId]?.embassies ?? 0);
   return canAfford(state, getEmbassyCost(polityId, embassies));
@@ -2580,6 +2827,9 @@ export function getTradeYieldMultiplier(state, polityId) {
     for (const [buildingId, perBuilding] of Object.entries(def.buildingTradeYieldBonus)) {
       mult += (state?.buildings?.[buildingId] ?? 0) * perBuilding;
     }
+  }
+  if (state?.meta?.perks?.expeditedLogistics === true) {
+    mult += EPOCH_PERKS.expeditedLogistics.tradeYieldBonus ?? 0;
   }
   return roundResource(mult);
 }
@@ -2632,6 +2882,7 @@ export function hasTradeOutputRoom(state, polityId, derived = null) {
  * Compute maximum number of bulk trades executable with `polityId`.
  */
 export function getMaxTradeCount(state, polityId, derived = null) {
+  if (isDiplomacyDisabled(state)) return 0;
   const polity = POLITIES[polityId];
   if (!polity || !isPolityDiscovered(state, polityId)) return 0;
   const caps = derived?.caps ?? getResourceCaps(state);
@@ -2683,4 +2934,431 @@ export function getMaxTradeCount(state, polityId, derived = null) {
  */
 export function canTradePolity(state, polityId, derived = null) {
   return getMaxTradeCount(state, polityId, derived) > 0;
+}
+
+/**
+ * Return the active Challenge definition for `state`, or null if none is active.
+ */
+export function getActiveChallenge(state) {
+  const id = state?.meta?.activeChallenge;
+  return typeof id === 'string' && CHALLENGES[id] ? CHALLENGES[id] : null;
+}
+
+/**
+ * Check whether the active Challenge enables `ruleKey`.
+ */
+export function hasActiveChallengeRule(state, ruleKey) {
+  return Boolean(getActiveChallenge(state)?.rules?.[ruleKey]);
+}
+
+/**
+ * Check whether automated directives are disabled by the active Challenge (e.g. Ironman).
+ */
+export function isAutoplayDisabled(state) {
+  return hasActiveChallengeRule(state, 'disableAutoplay');
+}
+
+/**
+ * Check whether diplomacy, embassies, and trade are disabled by the active Challenge (e.g. Autarky).
+ */
+export function isDiplomacyDisabled(state) {
+  return hasActiveChallengeRule(state, 'disableDiplomacy');
+}
+
+/**
+ * Return global finite storage cap multiplier imposed by the active Challenge (1 normally, 0.5 under Frugal Stores).
+ */
+export function getChallengeStorageMultiplier(state) {
+  return getActiveChallenge(state)?.rules?.storageCapMultiplier ?? 1;
+}
+
+/**
+ * Check whether `challengeId` has already been completed on this timeline.
+ */
+export function isChallengeCompleted(state, challengeId) {
+  return Boolean(CHALLENGES[challengeId]) && state?.meta?.completedChallenges?.[challengeId] === true;
+}
+
+/**
+ * Check whether the current run meets the completion goal for its active Challenge.
+ */
+export function isActiveChallengeGoalMet(state) {
+  const active = getActiveChallenge(state);
+  if (!active) return false;
+  return isCompiledRequirementMet(state, COMPILED_CHALLENGE_GOALS[active.id]);
+}
+
+/**
+ * Check whether `challengeId` can currently be started (no challenge already active).
+ */
+export function canStartChallenge(state, challengeId) {
+  return Boolean(CHALLENGES[challengeId]) && !getActiveChallenge(state);
+}
+
+/**
+ * Check whether the active Challenge goal is met and ready to claim.
+ */
+export function canCompleteChallenge(state) {
+  return isActiveChallengeGoalMet(state);
+}
+
+/**
+ * Check whether an active Challenge can currently be abandoned.
+ */
+export function canAbandonChallenge(state) {
+  return Boolean(getActiveChallenge(state));
+}
+
+/**
+ * Check whether `perkId` has already been purchased on this timeline.
+ */
+export function isEpochPerkOwned(state, perkId) {
+  return Boolean(EPOCH_PERKS[perkId]) && state?.meta?.perks?.[perkId] === true;
+}
+
+/**
+ * Check whether `perkId` has met its prerequisite Epoch Perks.
+ */
+export function isEpochPerkUnlocked(state, perkId) {
+  const def = EPOCH_PERKS[perkId];
+  if (!def) return false;
+  const reqPerks = def.requires?.perks;
+  if (!reqPerks) return true;
+  for (let i = 0; i < reqPerks.length; i += 1) {
+    if (state?.meta?.perks?.[reqPerks[i]] !== true) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Check whether `perkId` is unlocked, unowned, and affordable with spendable Legacy.
+ */
+export function canBuyEpochPerk(state, perkId) {
+  const def = EPOCH_PERKS[perkId];
+  if (!def) return false;
+  return (
+    !isEpochPerkOwned(state, perkId) &&
+    isEpochPerkUnlocked(state, perkId) &&
+    (state?.meta?.legacy ?? 0) >= def.cost
+  );
+}
+
+/**
+ * Compute itemized Legacy earned on resetting the current run.
+ */
+export function getPendingLegacyBreakdown(state) {
+  const pop = getPopulation(state);
+  const population = Math.max(0, pop - LEGACY_POPULATION_THRESHOLD);
+  const eraId = getSettlementEra(state).id;
+  const era = LEGACY_ERA_BONUSES[eraId] ?? 0;
+  let researchedTechs = 0;
+  for (let i = 0; i < TECH_IDS.length; i += 1) {
+    if (state?.technologies?.[TECH_IDS[i]] === true) {
+      researchedTechs += 1;
+    }
+  }
+  const technologies = Math.floor(researchedTechs / LEGACY_TECHS_PER_POINT);
+  const devotion = getDevotionTier(state).tier * LEGACY_PER_DEVOTION_TIER;
+  let completedMissions = 0;
+  for (let i = 0; i < SPACE_MISSION_IDS.length; i += 1) {
+    if (state?.space?.missions?.[SPACE_MISSION_IDS[i]] === true) {
+      completedMissions += 1;
+    }
+  }
+  const spaceMissions = completedMissions * LEGACY_PER_SPACE_MISSION;
+  const runLegacy = population + era + technologies + devotion + spaceMissions;
+
+  const activeChallenge = getActiveChallenge(state);
+  const challengeBonus =
+    activeChallenge &&
+    isActiveChallengeGoalMet(state) &&
+    !isChallengeCompleted(state, activeChallenge.id)
+      ? (activeChallenge.legacyReward ?? 0)
+      : 0;
+
+  return {
+    population,
+    era,
+    technologies,
+    devotion,
+    spaceMissions,
+    runLegacy,
+    challengeBonus,
+    total: runLegacy + challengeBonus,
+  };
+}
+
+/**
+ * Return total Legacy that would be gained by resetting the current timeline run.
+ */
+export function getPendingLegacyGain(state) {
+  return getPendingLegacyBreakdown(state).total;
+}
+
+/**
+ * Check whether the current timeline run has earned at least 1 Legacy or met its active Challenge goal.
+ */
+export function canResetTimeline(state) {
+  const bd = getPendingLegacyBreakdown(state);
+  return bd.runLegacy >= 1 || isActiveChallengeGoalMet(state);
+}
+
+/**
+ * Compute speed-only global production bonus from cumulative Legacy earned on this timeline.
+ */
+export function getLegacyProductionBonus(state) {
+  const totalEarned = Math.max(0, state?.meta?.totalLegacyEarned ?? 0);
+  const raw = totalEarned * LEGACY_PROD_BONUS_PER_POINT;
+  if (raw <= 0) return 0;
+  if (raw <= LEGACY_PROD_LINEAR_CAP) {
+    return roundResource(raw);
+  }
+  const excess = raw - LEGACY_PROD_LINEAR_CAP;
+  return roundResource(
+    LEGACY_PROD_LINEAR_CAP +
+      (LEGACY_PROD_ASYMPTOTIC_EXTRA * excess) / (LEGACY_PROD_ASYMPTOTIC_EXTRA + excess),
+  );
+}
+
+/**
+ * Compute aggregate speed-only global and per-resource production bonuses from Legacy, Epoch Perks,
+ * and completed Challenges.
+ */
+export function getMetaProductionBonuses(state) {
+  let globalBonus = getLegacyProductionBonus(state);
+  const byResource = {};
+
+  const perks = state?.meta?.perks;
+  if (perks) {
+    for (let i = 0; i < EPOCH_PERK_ENTRIES.length; i += 1) {
+      const [perkId, def] = EPOCH_PERK_ENTRIES[i];
+      if (perks[perkId] !== true) continue;
+      if ((def.globalProductionBonus ?? 0) > 0) {
+        globalBonus += def.globalProductionBonus;
+      }
+      if (def.productionMultiplier) {
+        for (const [resId, bonus] of Object.entries(def.productionMultiplier)) {
+          byResource[resId] = roundResource((byResource[resId] ?? 0) + bonus);
+        }
+      }
+    }
+  }
+
+  const completed = state?.meta?.completedChallenges;
+  if (completed) {
+    for (let i = 0; i < CHALLENGE_ENTRIES.length; i += 1) {
+      const [challengeId, def] = CHALLENGE_ENTRIES[i];
+      if (completed[challengeId] !== true || !def.reward) continue;
+      if ((def.reward.globalProductionBonus ?? 0) > 0) {
+        globalBonus += def.reward.globalProductionBonus;
+      }
+      if (def.reward.productionMultiplier) {
+        for (const [resId, bonus] of Object.entries(def.reward.productionMultiplier)) {
+          byResource[resId] = roundResource((byResource[resId] ?? 0) + bonus);
+        }
+      }
+    }
+  }
+
+  return {
+    globalBonus: roundResource(globalBonus),
+    byResource,
+  };
+}
+
+/**
+ * Return cumulative simulation ticks across all runs on this timeline.
+ */
+export function getLifetimeTicks(state) {
+  const prior = Math.max(0, state?.meta?.stats?.priorTicks ?? 0);
+  const cur = Math.max(0, state?.tick ?? 0);
+  return prior + cur;
+}
+
+/**
+ * Derive merged lifetime statistics across `state.meta.stats` and the current live run.
+ */
+export function getLifetimeStats(state) {
+  const stats = state?.meta?.stats;
+  const pop = getPopulation(state);
+  const era = getSettlementEra(state);
+  const storedHighestId =
+    typeof stats?.highestEraId === 'string' && ERA_INDEX_BY_ID[stats.highestEraId] !== undefined
+      ? stats.highestEraId
+      : 'era1';
+  const liveEraIdx = ERA_INDEX_BY_ID[era.id] ?? 0;
+  const storedEraIdx = ERA_INDEX_BY_ID[storedHighestId] ?? 0;
+  const highestEraId = liveEraIdx >= storedEraIdx ? era.id : storedHighestId;
+
+  const erasReached = {};
+  for (let i = 0; i < ERA_IDS.length; i += 1) {
+    const id = ERA_IDS[i];
+    erasReached[id] =
+      id === 'era1' ||
+      stats?.erasReached?.[id] === true ||
+      i <= liveEraIdx;
+  }
+
+  let challengesCompleted = 0;
+  for (let i = 0; i < CHALLENGE_IDS.length; i += 1) {
+    if (state?.meta?.completedChallenges?.[CHALLENGE_IDS[i]] === true) {
+      challengesCompleted += 1;
+    }
+  }
+
+  return {
+    totalTicks: getLifetimeTicks(state),
+    resets: Math.max(0, state?.meta?.resets ?? 0),
+    maxPopulation: Math.max(stats?.maxPopulation ?? 0, pop),
+    highestEraId,
+    erasReached,
+    bestResetLegacy: Math.max(0, stats?.bestResetLegacy ?? 0),
+    challengesCompleted: Math.max(stats?.totalChallengesCompleted ?? 0, challengesCompleted),
+  };
+}
+
+function checkAchievementLive(state, achievementId, context = null) {
+  const def = ACHIEVEMENTS[achievementId];
+  if (!def?.criteria) return false;
+  const c = def.criteria;
+  if (typeof c.minPopulation === 'number') {
+    const maxPop = context?.maxPopulation ?? Math.max(state?.meta?.stats?.maxPopulation ?? 0, getPopulation(state));
+    if (maxPop < c.minPopulation) return false;
+  }
+  if (c.eraId) {
+    const targetIdx = ERA_INDEX_BY_ID[c.eraId] ?? Infinity;
+    const highestId = context?.highestEraId ?? getLifetimeStats(state).highestEraId;
+    const highestIdx = ERA_INDEX_BY_ID[highestId] ?? 0;
+    if (highestIdx < targetIdx) return false;
+  }
+  if (c.allSpaceMissions === true) {
+    for (let i = 0; i < SPACE_MISSION_IDS.length; i += 1) {
+      if (state?.space?.missions?.[SPACE_MISSION_IDS[i]] !== true) {
+        return false;
+      }
+    }
+  }
+  if (typeof c.minDevotionTier === 'number') {
+    if (getDevotionTier(state).tier < c.minDevotionTier) return false;
+  }
+  if (typeof c.minLifetimeYears === 'number') {
+    if (getLifetimeTicks(state) < c.minLifetimeYears * TICKS_PER_YEAR) return false;
+  }
+  if (typeof c.minResets === 'number') {
+    if ((state?.meta?.resets ?? 0) < c.minResets) return false;
+  }
+  if (typeof c.minChallengesCompleted === 'number') {
+    const completedCount = context?.challengesCompleted ?? getLifetimeStats(state).challengesCompleted;
+    if (completedCount < c.minChallengesCompleted) return false;
+  }
+  return true;
+}
+
+/**
+ * Check whether `achievementId` is unlocked (either previously latched or met in the live run).
+ */
+export function isAchievementUnlocked(state, achievementId) {
+  if (!ACHIEVEMENTS[achievementId]) return false;
+  if (state?.meta?.achievements?.[achievementId] === true) return true;
+  return checkAchievementLive(state, achievementId);
+}
+
+/**
+ * Update `state.meta.stats` and latch structural achievements in place on structural changes.
+ */
+export function syncStructuralMeta(state) {
+  if (!state || typeof state !== 'object') return;
+  if (!state.meta || typeof state.meta !== 'object') {
+    state.meta = createInitialMeta();
+  }
+  const meta = state.meta;
+  const stats = meta.stats;
+  const pop = getPopulation(state);
+  if (pop > stats.maxPopulation) {
+    stats.maxPopulation = pop;
+  }
+
+  const era = getSettlementEra(state);
+  const liveEraIdx = ERA_INDEX_BY_ID[era.id] ?? 0;
+  const storedEraIdx = ERA_INDEX_BY_ID[stats.highestEraId] ?? 0;
+  if (liveEraIdx > storedEraIdx) {
+    stats.highestEraId = era.id;
+  }
+  for (let i = 0; i <= liveEraIdx && i < ERA_IDS.length; i += 1) {
+    stats.erasReached[ERA_IDS[i]] = true;
+  }
+
+  let challengesCompleted = 0;
+  for (let i = 0; i < CHALLENGE_IDS.length; i += 1) {
+    if (meta.completedChallenges?.[CHALLENGE_IDS[i]] === true) {
+      challengesCompleted += 1;
+    }
+  }
+  stats.totalChallengesCompleted = Math.max(stats.totalChallengesCompleted ?? 0, challengesCompleted);
+
+  const highestEraId = stats.highestEraId;
+  const context = {
+    maxPopulation: stats.maxPopulation,
+    highestEraId,
+    challengesCompleted: stats.totalChallengesCompleted,
+  };
+  for (let i = 0; i < ACHIEVEMENT_ENTRIES.length; i += 1) {
+    const [achId, def] = ACHIEVEMENT_ENTRIES[i];
+    if (meta.achievements[achId] === true) continue;
+    if (def.criteria?.minLifetimeYears !== undefined) continue;
+    if (checkAchievementLive(state, achId, context)) {
+      meta.achievements[achId] = true;
+    }
+  }
+}
+
+/**
+ * Latch all achievements (including time-based lifetime milestones) prior to a reset or challenge transition.
+ */
+export function latchAllAchievements(state) {
+  syncStructuralMeta(state);
+  const meta = state.meta;
+  for (let i = 0; i < ACHIEVEMENT_ENTRIES.length; i += 1) {
+    const [achId] = ACHIEVEMENT_ENTRIES[i];
+    if (meta.achievements[achId] === true) continue;
+    if (checkAchievementLive(state, achId)) {
+      meta.achievements[achId] = true;
+    }
+  }
+}
+
+function isCosmeticRequirementMet(state, req) {
+  if (!req) return true;
+  if (typeof req.minResets === 'number' && (state?.meta?.resets ?? 0) < req.minResets) {
+    return false;
+  }
+  if (typeof req.minTotalLegacy === 'number' && (state?.meta?.totalLegacyEarned ?? 0) < req.minTotalLegacy) {
+    return false;
+  }
+  if (typeof req.minChallengesCompleted === 'number') {
+    if (getLifetimeStats(state).challengesCompleted < req.minChallengesCompleted) {
+      return false;
+    }
+  }
+  if (req.challengeId && !isChallengeCompleted(state, req.challengeId)) {
+    return false;
+  }
+  if (req.perkId && !isEpochPerkOwned(state, req.perkId)) {
+    return false;
+  }
+  if (Array.isArray(req.any) && req.any.length > 0) {
+    return req.any.some((branch) => isCosmeticRequirementMet(state, branch));
+  }
+  return true;
+}
+
+/**
+ * Check whether a cosmetic `'crest'` or `'theme'` option is unlocked on this timeline.
+ */
+export function isCosmeticUnlocked(state, kind, id) {
+  const def = kind === 'crest' ? COSMETIC_CRESTS[id] : kind === 'theme' ? COSMETIC_THEMES[id] : null;
+  if (!def) return false;
+  return isCosmeticRequirementMet(state, def.requires);
 }

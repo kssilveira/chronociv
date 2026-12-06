@@ -59,6 +59,7 @@ import {
   getMaxCraftCount,
   getMaxSustainableActiveBuildings,
   getMorale,
+  getPendingLegacyGain,
   getPopulation,
   getRecipeInputs,
   getRecipeOutputs,
@@ -74,7 +75,10 @@ import {
   hasBuildingOutputRoom,
   hasExpeditionOutputRoom,
   hasRecipeOutputRoom,
+  isActiveChallengeGoalMet,
+  isAutoplayDisabled,
   isBuildingUnlocked,
+  isDiplomacyDisabled,
   isExpeditionUnlocked,
   isJobUnlocked,
   isRecipeUnlocked,
@@ -381,6 +385,15 @@ test('fastForward simulates 365 days at 100x speed with all autoplay enabled qui
   assert.ok(ff.summary.expeditions.sendHunters > 1_000_000);
   assert.ok(Number.isFinite(ff.state.resources.whiteStags) && ff.state.resources.whiteStags >= 0);
   assert.ok(Number.isFinite(ff.state.resources.furs) && ff.state.resources.furs >= 0);
+  // Zero-reset reachability invariants: Auto all never resets, starts challenges, or spends Legacy
+  assert.equal(ff.state.meta.resets, 0);
+  assert.equal(ff.state.meta.legacy, 0);
+  assert.equal(ff.state.meta.activeChallenge, null);
+  assert.ok(getPendingLegacyGain(ff.state) > 200);
+  assert.equal(ff.state.meta.achievements.firstSettlement, true);
+  assert.equal(ff.state.meta.achievements.spacefaringAge, true);
+  assert.equal(ff.state.meta.achievements.deepSpacePioneer, true);
+  assert.equal(ff.state.meta.achievements.devotedOrder, true);
 });
 
 test('morale decay triggers farmer rebalance in both tick() and fastForward()', () => {
@@ -1713,4 +1726,88 @@ test('fastForward matches stepTicks across Wave 5 Spaceport discount, Space miss
       { absTol: 1, relTol: 0.02 },
     );
   }
+});
+
+test('Wave 6 fastForward matches stepTicks across post-reset Epoch Perks, Endless Winter, Autarky, Frugal Stores, and Ironman', () => {
+  const autoAll = createDefaultAutoplay(true);
+
+  // 1. Post-reset run with Legacy + Epoch Perks active
+  const baseWithPerks = tick(
+    {
+      ...createInitialState(),
+      tick: 500,
+      buildings: { ...createInitialState().buildings, hut: 10 },
+      technologies: { ...createInitialState().technologies, agriculture: true, engineering: true },
+    },
+    [{ type: 'RESET_TIMELINE' }],
+  ).state;
+  const perkedStart = tick(baseWithPerks, [
+    { type: 'BUY_EPOCH_PERK', perkId: 'headStartSupplies' },
+    { type: 'BUY_EPOCH_PERK', perkId: 'acceleratedTempo' },
+  ]).state;
+  const perkRef = stepTicks(perkedStart, 3_000, [], autoAll);
+  const perkFF = fastForward(perkedStart, 3_000, autoAll);
+  assert.equal(perkFF.state.tick, perkRef.state.tick);
+  assert.deepEqual(perkFF.state.technologies, perkRef.state.technologies);
+  assert.deepEqual(perkFF.state.buildings, perkRef.state.buildings);
+  assert.deepEqual(perkFF.state.jobs, perkRef.state.jobs);
+  for (const r of ['food', 'wood', 'minerals', 'science']) {
+    assertCloseResource(perkFF.state.resources[r] ?? 0, perkRef.state.resources[r] ?? 0, `perks ${r}`);
+  }
+
+  // 2. Endless Winter challenge parity + reachability to Engineering
+  const winterStart = tick(createInitialState(), [{ type: 'START_CHALLENGE', challengeId: 'endlessWinter' }]).state;
+  const winterRef = stepTicks(winterStart, 8_000, [], autoAll);
+  const winterFF = fastForward(winterStart, 8_000, autoAll);
+  assert.equal(winterFF.state.tick, winterRef.state.tick);
+  assert.deepEqual(winterFF.state.technologies, winterRef.state.technologies);
+  assert.ok(
+    Math.abs((winterFF.state.buildings.gardenPlot ?? 0) - (winterRef.state.buildings.gardenPlot ?? 0)) <= 1,
+  );
+  assert.ok(
+    Math.abs((winterFF.state.buildings.pasture ?? 0) - (winterRef.state.buildings.pasture ?? 0)) <= 1,
+  );
+  assert.ok((winterFF.state.resources.food ?? 0) >= 0);
+  const winterLong = fastForward(winterStart, 200_000, autoAll);
+  assert.equal(isActiveChallengeGoalMet(winterLong.state), true, 'Endless Winter should reach Engineering');
+
+  // 3. Autarky challenge parity + reachability to Electricity without diplomacy
+  const autarkyStart = tick(createInitialState(), [{ type: 'START_CHALLENGE', challengeId: 'autarky' }]).state;
+  assert.equal(isDiplomacyDisabled(autarkyStart), true);
+  const autarkyRef = stepTicks(autarkyStart, 8_000, [], autoAll);
+  const autarkyFF = fastForward(autarkyStart, 8_000, autoAll);
+  assert.equal(autarkyFF.state.tick, autarkyRef.state.tick);
+  assert.deepEqual(autarkyFF.state.technologies, autarkyRef.state.technologies);
+  assert.deepEqual(autarkyFF.state.diplomacy, autarkyRef.state.diplomacy);
+  assert.ok(Object.values(autarkyFF.state.diplomacy.polities).every((p) => p.discovered === false));
+  const autarkyLong = fastForward(autarkyStart, 600_000, autoAll);
+  assert.equal(isActiveChallengeGoalMet(autarkyLong.state), true, 'Autarky should reach Electricity without diplomacy');
+
+  // 4. Frugal Stores challenge parity + reachability to Engineering under 0.5x caps
+  const frugalStart = tick(createInitialState(), [{ type: 'START_CHALLENGE', challengeId: 'frugalStores' }]).state;
+  const frugalRef = stepTicks(frugalStart, 8_000, [], autoAll);
+  const frugalFF = fastForward(frugalStart, 8_000, autoAll);
+  assert.equal(frugalFF.state.tick, frugalRef.state.tick);
+  assert.deepEqual(frugalFF.state.technologies, frugalRef.state.technologies);
+  assert.equal(getResourceCaps(frugalFF.state).food, getResourceCaps(frugalRef.state).food);
+  const frugalLong = fastForward(frugalStart, 200_000, autoAll);
+  assert.equal(isActiveChallengeGoalMet(frugalLong.state), true, 'Frugal Stores should reach Engineering under 0.5x caps');
+
+  // 5. Ironman ignores autoplay completely in both stepTicks and fastForward
+  const ironStart = tick(
+    {
+      ...createInitialState(),
+      buildings: { ...createInitialState().buildings, gardenPlot: 2 },
+      resources: { ...createInitialState().resources, food: 200 },
+    },
+    [{ type: 'START_CHALLENGE', challengeId: 'ironman' }],
+    autoAll,
+  ).state;
+  assert.equal(isAutoplayDisabled(ironStart), true);
+  const ironWithPlot = tick(ironStart, [{ type: 'BUY_BUILDING', buildingId: 'gardenPlot' }], autoAll).state;
+  const ironRef = stepTicks(ironWithPlot, 2_000, [], autoAll);
+  const ironFF = fastForward(ironWithPlot, 2_000, autoAll);
+  assert.deepEqual(ironFF.state, ironRef.state);
+  assert.equal(ironFF.state.buildings.gardenPlot, 1);
+  assert.equal(ironFF.state.buildings.hut, 0);
 });

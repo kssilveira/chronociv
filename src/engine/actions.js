@@ -1,6 +1,10 @@
 import {
   BUILDINGS,
+  CHALLENGES,
+  COSMETIC_CRESTS,
+  COSMETIC_THEMES,
   DOCTRINES,
+  EPOCH_PERKS,
   EXPEDITIONS,
   FESTIVAL_COST,
   FESTIVAL_DURATION_TICKS,
@@ -33,18 +37,25 @@ import {
   wouldBuildingMakeRateNegative,
 } from './autoplay.js';
 import {
+  canAbandonChallenge,
   canAdoptDoctrine,
   canAfford,
   canAffordEntries,
   canBuildEmbassy,
+  canBuyEpochPerk,
   canBuyUpgrade,
+  canCompleteChallenge,
   canConsecrateFaith,
   canDiscoverPolity,
   canHoldFestival,
   canLaunchExpedition,
   canLaunchSpaceMission,
   canResearchTech,
+  canResetTimeline,
+  canStartChallenge,
   cloneState,
+  createResetRunState,
+  getActiveChallenge,
   getActiveLuxuryMask,
   getBaseResourceRates,
   getBuildingCost,
@@ -64,6 +75,7 @@ import {
   getMaxCraftCount,
   getMaxTradeCount,
   getMoralePenaltyReduction,
+  getPendingLegacyBreakdown,
   getPolityTradeYields,
   getPopulation,
   getRecipeInputs,
@@ -75,8 +87,12 @@ import {
   getSpaceMissionCost,
   getTechCost,
   hasBuildingOutputRoom,
+  isActiveChallengeGoalMet,
+  isAutoplayDisabled,
   isBuildingAtCapacity,
   isBuildingUnlocked,
+  isChallengeCompleted,
+  isCosmeticUnlocked,
   isDoctrineAdopted,
   isDoctrineUnlocked,
   isExpeditionUnlocked,
@@ -88,6 +104,8 @@ import {
   isSpaceMissionUnlocked,
   isTechUnlocked,
   isUpgradeUnlocked,
+  latchAllAchievements,
+  syncStructuralMeta,
 } from './derived.js';
 import { EPSILON, clamp, roundResource } from './math.js';
 import {
@@ -599,6 +617,152 @@ function tryTradePolity(
   return true;
 }
 
+function applyFreshRunToState(target, freshRun) {
+  target.version = freshRun.version;
+  target.tick = freshRun.tick;
+  target.resources = freshRun.resources;
+  target.buildings = freshRun.buildings;
+  target.activeBuildings = freshRun.activeBuildings;
+  target.jobs = freshRun.jobs;
+  target.technologies = freshRun.technologies;
+  target.upgrades = freshRun.upgrades;
+  target.faith = freshRun.faith;
+  target.buffs = freshRun.buffs;
+  target.diplomacy = freshRun.diplomacy;
+  target.space = freshRun.space;
+  target.meta = freshRun.meta;
+}
+
+function tryResetTimeline(next, source, events) {
+  if (source !== 'player' || !canResetTimeline(next)) return false;
+
+  latchAllAchievements(next);
+  const breakdown = getPendingLegacyBreakdown(next);
+  const activeChallenge = getActiveChallenge(next);
+  const goalMet = Boolean(activeChallenge && isActiveChallengeGoalMet(next));
+  const completedChallengeId = goalMet ? activeChallenge.id : null;
+  if (completedChallengeId) {
+    next.meta.completedChallenges[completedChallengeId] = true;
+  }
+
+  next.meta.resets += 1;
+  next.meta.legacy += breakdown.total;
+  next.meta.totalLegacyEarned += breakdown.total;
+  next.meta.activeChallenge = null;
+  next.meta.stats.priorTicks += Math.max(0, next.tick ?? 0);
+  next.meta.stats.bestResetLegacy = Math.max(next.meta.stats.bestResetLegacy ?? 0, breakdown.total);
+
+  const fresh = createResetRunState(next.meta);
+  latchAllAchievements(fresh);
+  applyFreshRunToState(next, fresh);
+
+  events.push({
+    type: 'TIMELINE_RESET',
+    legacyGained: breakdown.total,
+    resets: next.meta.resets,
+    completedChallengeId,
+    source,
+  });
+  return true;
+}
+
+function tryBuyEpochPerk(next, perkId, source, events) {
+  const perk = EPOCH_PERKS[perkId];
+  if (source !== 'player' || !perk || !canBuyEpochPerk(next, perk.id)) return false;
+
+  next.meta.legacy = Math.max(0, (next.meta.legacy ?? 0) - perk.cost);
+  next.meta.perks[perk.id] = true;
+  latchAllAchievements(next);
+
+  events.push({
+    type: 'EPOCH_PERK_PURCHASED',
+    perkId: perk.id,
+    cost: perk.cost,
+    source,
+  });
+  return true;
+}
+
+function tryStartChallenge(next, challengeId, source, events) {
+  const challenge = CHALLENGES[challengeId];
+  if (source !== 'player' || !challenge || !canStartChallenge(next, challenge.id)) return false;
+
+  latchAllAchievements(next);
+  next.meta.stats.priorTicks += Math.max(0, next.tick ?? 0);
+  next.meta.activeChallenge = challenge.id;
+
+  const fresh = createResetRunState(next.meta);
+  latchAllAchievements(fresh);
+  applyFreshRunToState(next, fresh);
+
+  events.push({
+    type: 'CHALLENGE_STARTED',
+    challengeId: challenge.id,
+    source,
+  });
+  return true;
+}
+
+function tryCompleteChallenge(next, source, events) {
+  if (source !== 'player' || !canCompleteChallenge(next)) return false;
+  const challenge = getActiveChallenge(next);
+  if (!challenge) return false;
+
+  const firstClear = !isChallengeCompleted(next, challenge.id);
+  const legacyGained = firstClear ? (challenge.legacyReward ?? 0) : 0;
+  next.meta.completedChallenges[challenge.id] = true;
+  next.meta.activeChallenge = null;
+  if (legacyGained > 0) {
+    next.meta.legacy += legacyGained;
+    next.meta.totalLegacyEarned += legacyGained;
+  }
+  latchAllAchievements(next);
+
+  events.push({
+    type: 'CHALLENGE_COMPLETED',
+    challengeId: challenge.id,
+    legacyGained,
+    firstClear,
+    source,
+  });
+  return true;
+}
+
+function tryAbandonChallenge(next, source, events) {
+  if (source !== 'player' || !canAbandonChallenge(next)) return false;
+  const challengeId = next.meta.activeChallenge;
+
+  latchAllAchievements(next);
+  next.meta.stats.priorTicks += Math.max(0, next.tick ?? 0);
+  next.meta.activeChallenge = null;
+
+  const fresh = createResetRunState(next.meta);
+  latchAllAchievements(fresh);
+  applyFreshRunToState(next, fresh);
+
+  events.push({
+    type: 'CHALLENGE_ABANDONED',
+    challengeId,
+    source,
+  });
+  return true;
+}
+
+function trySelectCosmetic(next, kind, id, source) {
+  if (source !== 'player' || !isCosmeticUnlocked(next, kind, id)) return false;
+  if (kind === 'crest' && COSMETIC_CRESTS[id]) {
+    if (next.meta.cosmetics.crestId === id) return false;
+    next.meta.cosmetics.crestId = id;
+    return true;
+  }
+  if (kind === 'theme' && COSMETIC_THEMES[id]) {
+    if (next.meta.cosmetics.themeId === id) return false;
+    next.meta.cosmetics.themeId = id;
+    return true;
+  }
+  return false;
+}
+
 export function runTick(
   state,
   actions = [],
@@ -652,16 +816,30 @@ export function runTick(
       tryTradePolity(next, action.polityId, 'player', events, action.count ?? 1);
     } else if (action.type === 'LAUNCH_SPACE_MISSION') {
       tryLaunchSpaceMission(next, action.missionId, 'player', events);
+    } else if (action.type === 'RESET_TIMELINE') {
+      tryResetTimeline(next, 'player', events);
+    } else if (action.type === 'BUY_EPOCH_PERK') {
+      tryBuyEpochPerk(next, action.perkId, 'player', events);
+    } else if (action.type === 'START_CHALLENGE') {
+      tryStartChallenge(next, action.challengeId, 'player', events);
+    } else if (action.type === 'COMPLETE_CHALLENGE') {
+      tryCompleteChallenge(next, 'player', events);
+    } else if (action.type === 'ABANDON_CHALLENGE') {
+      tryAbandonChallenge(next, 'player', events);
+    } else if (action.type === 'SELECT_COSMETIC') {
+      trySelectCosmetic(next, action.kind, action.id, 'player');
     }
   }
 
-  if (autoplay?.technologies && typeof autoplay.technologies === 'object') {
+  const effectiveAutoplay = isAutoplayDisabled(next) ? null : autoplay;
+
+  if (effectiveAutoplay?.technologies && typeof effectiveAutoplay.technologies === 'object') {
     const usePrefiltered = !structureChanged && initialDerived?.pendingAutoTechs != null;
     const techList = usePrefiltered ? initialDerived.pendingAutoTechs : TECH_IDS;
     for (let i = 0; i < techList.length; i += 1) {
       const techId = techList[i];
       if (
-        autoplay.technologies[techId] === true &&
+        effectiveAutoplay.technologies[techId] === true &&
         (!usePrefiltered || !RESOURCE_GATED_TECH_SET.has(techId) || isTechUnlocked(next, techId)) &&
         tryResearchTech(next, techId, 'autoplay', events)
       ) {
@@ -673,7 +851,7 @@ export function runTick(
         if (usePrefiltered) {
           for (let j = TECH_IDS.indexOf(techId) + 1; j < TECH_IDS.length; j += 1) {
             const extraTechId = TECH_IDS[j];
-            if (autoplay.technologies[extraTechId] === true) {
+            if (effectiveAutoplay.technologies[extraTechId] === true) {
               tryResearchTech(next, extraTechId, 'autoplay', events);
             }
           }
@@ -683,13 +861,13 @@ export function runTick(
     }
   }
 
-  if (autoplay?.spaceMissions && typeof autoplay.spaceMissions === 'object') {
+  if (effectiveAutoplay?.spaceMissions && typeof effectiveAutoplay.spaceMissions === 'object') {
     const usePrefiltered = !structureChanged && initialDerived?.pendingAutoSpaceMissions != null;
     const missionList = usePrefiltered ? initialDerived.pendingAutoSpaceMissions : SPACE_MISSION_IDS;
     for (let i = 0; i < missionList.length; i += 1) {
       const missionId = missionList[i];
       if (
-        autoplay.spaceMissions[missionId] === true &&
+        effectiveAutoplay.spaceMissions[missionId] === true &&
         (!usePrefiltered ||
           !RESOURCE_GATED_SPACE_MISSION_SET.has(missionId) ||
           isSpaceMissionUnlocked(next, missionId)) &&
@@ -706,7 +884,7 @@ export function runTick(
             j += 1
           ) {
             const extraMissionId = SPACE_MISSION_IDS[j];
-            if (autoplay.spaceMissions[extraMissionId] === true) {
+            if (effectiveAutoplay.spaceMissions[extraMissionId] === true) {
               tryLaunchSpaceMission(next, extraMissionId, 'autoplay', events);
             }
           }
@@ -716,13 +894,13 @@ export function runTick(
     }
   }
 
-  if (autoplay?.upgrades && typeof autoplay.upgrades === 'object') {
+  if (effectiveAutoplay?.upgrades && typeof effectiveAutoplay.upgrades === 'object') {
     const usePrefiltered = !structureChanged && initialDerived?.pendingAutoUpgrades != null;
     const upgradeList = usePrefiltered ? initialDerived.pendingAutoUpgrades : UPGRADE_IDS;
     for (let i = 0; i < upgradeList.length; i += 1) {
       const upgradeId = upgradeList[i];
       if (
-        autoplay.upgrades[upgradeId] === true &&
+        effectiveAutoplay.upgrades[upgradeId] === true &&
         (!usePrefiltered ||
           !RESOURCE_GATED_UPGRADE_SET.has(upgradeId) ||
           isUpgradeUnlocked(next, upgradeId)) &&
@@ -738,7 +916,7 @@ export function runTick(
         if (usePrefiltered) {
           for (let j = UPGRADE_IDS.indexOf(upgradeId) + 1; j < UPGRADE_IDS.length; j += 1) {
             const extraUpgradeId = UPGRADE_IDS[j];
-            if (autoplay.upgrades[extraUpgradeId] === true) {
+            if (effectiveAutoplay.upgrades[extraUpgradeId] === true) {
               tryBuyUpgrade(next, extraUpgradeId, 'autoplay', events);
             }
           }
@@ -748,13 +926,13 @@ export function runTick(
     }
   }
 
-  if (autoplay?.doctrines && typeof autoplay.doctrines === 'object') {
+  if (effectiveAutoplay?.doctrines && typeof effectiveAutoplay.doctrines === 'object') {
     const usePrefiltered = !structureChanged && initialDerived?.pendingAutoDoctrines != null;
     const doctrineList = usePrefiltered ? initialDerived.pendingAutoDoctrines : DOCTRINE_IDS;
     for (let i = 0; i < doctrineList.length; i += 1) {
       const doctrineId = doctrineList[i];
       if (
-        autoplay.doctrines[doctrineId] === true &&
+        effectiveAutoplay.doctrines[doctrineId] === true &&
         (!usePrefiltered ||
           !RESOURCE_GATED_DOCTRINE_SET.has(doctrineId) ||
           isDoctrineUnlocked(next, doctrineId)) &&
@@ -769,7 +947,7 @@ export function runTick(
         if (usePrefiltered) {
           for (let j = DOCTRINE_IDS.indexOf(doctrineId) + 1; j < DOCTRINE_IDS.length; j += 1) {
             const extraDoctrineId = DOCTRINE_IDS[j];
-            if (autoplay.doctrines[extraDoctrineId] === true) {
+            if (effectiveAutoplay.doctrines[extraDoctrineId] === true) {
               tryAdoptDoctrine(next, extraDoctrineId, 'autoplay', events);
             }
           }
@@ -779,13 +957,13 @@ export function runTick(
     }
   }
 
-  if (autoplay?.diplomacy && typeof autoplay.diplomacy === 'object') {
+  if (effectiveAutoplay?.diplomacy && typeof effectiveAutoplay.diplomacy === 'object') {
     const usePrefiltered = !structureChanged && initialDerived?.pendingAutoPolities != null;
     const polityList = usePrefiltered ? initialDerived.pendingAutoPolities : POLITY_IDS;
     for (let i = 0; i < polityList.length; i += 1) {
       const polityId = polityList[i];
       if (
-        autoplay.diplomacy[polityId] === true &&
+        effectiveAutoplay.diplomacy[polityId] === true &&
         (!usePrefiltered ||
           !RESOURCE_GATED_POLITY_SET.has(polityId) ||
           isPolityUnlocked(next, polityId)) &&
@@ -798,7 +976,7 @@ export function runTick(
         if (usePrefiltered) {
           for (let j = POLITY_IDS.indexOf(polityId) + 1; j < POLITY_IDS.length; j += 1) {
             const extraPolityId = POLITY_IDS[j];
-            if (autoplay.diplomacy[extraPolityId] === true) {
+            if (effectiveAutoplay.diplomacy[extraPolityId] === true) {
               tryDiscoverPolity(next, extraPolityId, 'autoplay', events);
             }
           }
@@ -841,12 +1019,12 @@ export function runTick(
     }
   };
 
-  if (autoplay?.buildings && typeof autoplay.buildings === 'object') {
+  if (effectiveAutoplay?.buildings && typeof effectiveAutoplay.buildings === 'object') {
     const usePrefiltered = !structureChanged && initialDerived?.enabledAutoBuildings != null;
     const buildingList = usePrefiltered ? initialDerived.enabledAutoBuildings : BUILDING_IDS;
     for (let i = 0; i < buildingList.length; i += 1) {
       const buildingId = buildingList[i];
-      if (autoplay.buildings[buildingId] !== true) continue;
+      if (effectiveAutoplay.buildings[buildingId] !== true) continue;
       if (!usePrefiltered && isBuildingAtCapacity(next, buildingId)) continue;
       if (
         (!usePrefiltered || RESOURCE_GATED_BUILDING_SET.has(buildingId)) &&
@@ -870,8 +1048,8 @@ export function runTick(
           );
       if (
         affordable &&
-        !wouldBuildingMakeRateNegative(next, buildingId, autoplay, buildingDerived) &&
-        !wouldBuildingCauseBrownout(next, buildingId, autoplay, buildingDerived) &&
+        !wouldBuildingMakeRateNegative(next, buildingId, effectiveAutoplay, buildingDerived) &&
+        !wouldBuildingCauseBrownout(next, buildingId, effectiveAutoplay, buildingDerived) &&
         tryBuyBuilding(next, buildingId, 'autoplay', events)
       ) {
         structureChanged = true;
@@ -884,7 +1062,7 @@ export function runTick(
             for (let j = i + 1; j < buildingList.length; j += 1) {
               const extraId = buildingList[j];
               if (
-                autoplay.buildings[extraId] !== true ||
+                effectiveAutoplay.buildings[extraId] !== true ||
                 (RESOURCE_GATED_BUILDING_SET.has(extraId) && !isBuildingUnlocked(next, extraId))
               ) {
                 continue;
@@ -894,8 +1072,8 @@ export function runTick(
                 postBuildingCosts?.[extraId] ?? getBuildingCost(extraId, extraOwned, next);
               if (
                 canAfford(next, extraCost) &&
-                !wouldBuildingMakeRateNegative(next, extraId, autoplay, null) &&
-                !wouldBuildingCauseBrownout(next, extraId, autoplay, null) &&
+                !wouldBuildingMakeRateNegative(next, extraId, effectiveAutoplay, null) &&
+                !wouldBuildingCauseBrownout(next, extraId, effectiveAutoplay, null) &&
                 tryBuyBuilding(next, extraId, 'autoplay', events)
               ) {
                 notePurchasedBuilding(extraId, extraOwned);
@@ -910,7 +1088,7 @@ export function runTick(
             for (let j = fallbackStartIdx; j < BUILDING_IDS.length; j += 1) {
               const extraId = BUILDING_IDS[j];
               if (
-                autoplay.buildings[extraId] !== true ||
+                effectiveAutoplay.buildings[extraId] !== true ||
                 isBuildingAtCapacity(next, extraId) ||
                 !isBuildingUnlocked(next, extraId)
               ) {
@@ -921,8 +1099,8 @@ export function runTick(
                 postBuildingCosts?.[extraId] ?? getBuildingCost(extraId, extraOwned, next);
               if (
                 canAfford(next, extraCost) &&
-                !wouldBuildingMakeRateNegative(next, extraId, autoplay, null) &&
-                !wouldBuildingCauseBrownout(next, extraId, autoplay, null) &&
+                !wouldBuildingMakeRateNegative(next, extraId, effectiveAutoplay, null) &&
+                !wouldBuildingCauseBrownout(next, extraId, effectiveAutoplay, null) &&
                 tryBuyBuilding(next, extraId, 'autoplay', events)
               ) {
                 notePurchasedBuilding(extraId, extraOwned);
@@ -935,13 +1113,13 @@ export function runTick(
     }
   }
 
-  if (autoplay?.embassies && typeof autoplay.embassies === 'object') {
+  if (effectiveAutoplay?.embassies && typeof effectiveAutoplay.embassies === 'object') {
     const usePrefiltered = !structureChanged && initialDerived?.enabledAutoEmbassies != null;
     const embassyList = usePrefiltered ? initialDerived.enabledAutoEmbassies : POLITY_IDS;
     for (let i = 0; i < embassyList.length; i += 1) {
       const polityId = embassyList[i];
       if (
-        autoplay.embassies[polityId] !== true ||
+        effectiveAutoplay.embassies[polityId] !== true ||
         (!usePrefiltered && !isPolityDiscovered(next, polityId))
       ) {
         continue;
@@ -977,7 +1155,7 @@ export function runTick(
           for (let j = POLITY_IDS.indexOf(polityId) + 1; j < POLITY_IDS.length; j += 1) {
             const extraId = POLITY_IDS[j];
             if (
-              autoplay.embassies[extraId] === true &&
+              effectiveAutoplay.embassies[extraId] === true &&
               tryBuildEmbassy(next, extraId, 'autoplay', events) &&
               postEmbassyCosts
             ) {
@@ -993,7 +1171,7 @@ export function runTick(
   }
 
   if (
-    autoplay?.civic?.holdFestival === true &&
+    effectiveAutoplay?.civic?.holdFestival === true &&
     (structureChanged || initialDerived?.hasAutoFestival !== false) &&
     canAutoplayHoldFestival(next, !structureChanged && initialDerived ? initialDerived : null) &&
     tryHoldFestival(next, 'autoplay', events)
@@ -1001,6 +1179,10 @@ export function runTick(
     structureChanged = true;
     ratesDirty = true;
     resourcesChanged = true;
+  }
+
+  if (structureChanged) {
+    syncStructuralMeta(next);
   }
 
   if (stepCache && structureChanged) {
@@ -1070,8 +1252,8 @@ export function runTick(
   }
 
   if (
-    autoplay?.jobs &&
-    typeof autoplay.jobs === 'object' &&
+    effectiveAutoplay?.jobs &&
+    typeof effectiveAutoplay.jobs === 'object' &&
     (structureChanged ||
       (initialDerived?.hasAutoJobs !== false && initialDerived?.jobsBalanced !== true))
   ) {
@@ -1093,7 +1275,7 @@ export function runTick(
             seasonalFoodMultiplier: tickSeasonalFoodMultiplier,
             festivalActive: tickFestivalActive,
           };
-    if (runAutoplayJobs(next, autoplay, events, jobDerived)) {
+    if (runAutoplayJobs(next, effectiveAutoplay, events, jobDerived)) {
       if (stepCache) {
         initialDerived = stepCache.syncJobsChanged(next);
       } else {
@@ -1123,8 +1305,8 @@ export function runTick(
   }
 
   if (
-    autoplay?.activeBuildings &&
-    typeof autoplay.activeBuildings === 'object' &&
+    effectiveAutoplay?.activeBuildings &&
+    typeof effectiveAutoplay.activeBuildings === 'object' &&
     (structureChanged ||
       ratesDirty ||
       (initialDerived?.hasAutoActiveBuildings !== false &&
@@ -1141,7 +1323,7 @@ export function runTick(
             baseRates: tickBaseRates,
           };
     const preActiveEventsLen = events.length;
-    if (runAutoplayActiveBuildings(next, autoplay, events, activeDerived)) {
+    if (runAutoplayActiveBuildings(next, effectiveAutoplay, events, activeDerived)) {
       let energyOrGlobalToggled = false;
       for (let i = preActiveEventsLen; i < events.length; i += 1) {
         if (ENERGY_OR_GLOBAL_TOGGLEABLE_SET.has(events[i].buildingId)) {
@@ -1170,23 +1352,23 @@ export function runTick(
   const tradeList =
     !structureChanged && initialDerived?.enabledAutoTrades != null
       ? initialDerived.enabledAutoTrades
-      : autoplay?.trades &&
-          typeof autoplay.trades === 'object' &&
-          AUTOPLAY_POLITY_IDS.some((id) => autoplay.trades[id] === true)
+      : effectiveAutoplay?.trades &&
+          typeof effectiveAutoplay.trades === 'object' &&
+          AUTOPLAY_POLITY_IDS.some((id) => effectiveAutoplay.trades[id] === true)
         ? AUTOPLAY_POLITY_IDS
         : [];
   const recipeList =
     !structureChanged && initialDerived?.enabledAutoRecipes != null
       ? initialDerived.enabledAutoRecipes
-      : autoplay?.recipes && typeof autoplay.recipes === 'object'
+      : effectiveAutoplay?.recipes && typeof effectiveAutoplay.recipes === 'object'
         ? AUTOPLAY_RECIPE_IDS
         : [];
   const expList =
     !structureChanged && initialDerived?.enabledAutoExpeditions != null
       ? initialDerived.enabledAutoExpeditions
-      : autoplay?.expeditions &&
-          typeof autoplay.expeditions === 'object' &&
-          EXPEDITION_IDS.some((id) => autoplay.expeditions[id] === true)
+      : effectiveAutoplay?.expeditions &&
+          typeof effectiveAutoplay.expeditions === 'object' &&
+          EXPEDITION_IDS.some((id) => effectiveAutoplay.expeditions[id] === true)
         ? EXPEDITION_IDS
         : [];
   let hasReserveSafeAutoExpedition = false;
@@ -1195,7 +1377,7 @@ export function runTick(
   } else {
     for (let i = 0; i < expList.length; i += 1) {
       const expId = expList[i];
-      if (autoplay?.expeditions?.[expId] === true && EXPEDITIONS[expId]?.reserveSafe === true) {
+      if (effectiveAutoplay?.expeditions?.[expId] === true && EXPEDITIONS[expId]?.reserveSafe === true) {
         hasReserveSafeAutoExpedition = true;
         break;
       }
@@ -1261,7 +1443,7 @@ export function runTick(
       ? initialDerived.recipeReserves
       : !structureChanged && initialDerived?.recipeReserves
         ? initialDerived.recipeReserves
-        : applyPendingFestivalReserve(next, autoplay, flowCaps, baseReserves, festivalThreshold);
+        : applyPendingFestivalReserve(next, effectiveAutoplay, flowCaps, baseReserves, festivalThreshold);
     flowBaseReserves = baseReserves;
     flowUnlockReserves = unlockReserves;
     flowFestivalThreshold = festivalThreshold;
@@ -1293,7 +1475,7 @@ export function runTick(
                 reserves: recipeReserves,
                 baseReserves,
                 unlockReserves,
-                autoplay,
+                autoplay: effectiveAutoplay,
                 polityTradeYields: activeTradeYields,
                 tradeThresholds: activeTradeThresholds,
                 tradeThresholdEntries: reuseTradeTables ? initialDerived.tradeThresholdEntries : null,
@@ -1303,7 +1485,7 @@ export function runTick(
             })();
       for (let i = 0; i < tradeList.length; i += 1) {
         const polityId = tradeList[i];
-        if (tradeDerived.prefilteredTrades !== true && autoplay.trades[polityId] !== true) continue;
+        if (tradeDerived.prefilteredTrades !== true && effectiveAutoplay.trades[polityId] !== true) continue;
         const tradeCount = getAutoplayTradeCount(next, polityId, tradeDerived);
         if (
           tradeCount > 0 &&
@@ -1380,7 +1562,7 @@ export function runTick(
                 unlockReserves,
                 festivalThreshold,
                 craftMultiplier,
-                autoplay,
+                autoplay: effectiveAutoplay,
                 polityTradeYields: activeTradeYields,
                 tradeThresholds: activeTradeThresholds,
                 recipeInputs: activeRecipeInputs,
@@ -1402,7 +1584,7 @@ export function runTick(
             })();
       for (let i = 0; i < recipeList.length; i += 1) {
         const recipeId = recipeList[i];
-        if (recipeDerived.prefilteredRecipes !== true && autoplay.recipes[recipeId] !== true) {
+        if (recipeDerived.prefilteredRecipes !== true && effectiveAutoplay.recipes[recipeId] !== true) {
           continue;
         }
         const craftCount = getAutoplayRecipeCraftCount(next, recipeId, recipeDerived);
@@ -1442,7 +1624,7 @@ export function runTick(
               festivalThreshold: flowFestivalThreshold,
               expeditionThresholds:
                 !structureChanged && !capsDirty ? initialDerived?.expeditionThresholds : null,
-              autoplay,
+              autoplay: effectiveAutoplay,
             }
           : { caps: expCaps };
     const launchDerived =
@@ -1455,7 +1637,7 @@ export function runTick(
     for (let i = 0; i < expList.length; i += 1) {
       const expeditionId = expList[i];
       if (
-        (!usePrefiltered && autoplay.expeditions[expeditionId] !== true) ||
+        (!usePrefiltered && effectiveAutoplay.expeditions[expeditionId] !== true) ||
         (usePrefiltered &&
           RESOURCE_GATED_EXPEDITION_SET.has(expeditionId) &&
           !isExpeditionUnlocked(next, expeditionId))
@@ -1474,7 +1656,7 @@ export function runTick(
 
   let faithTierOrDoctrineChanged = false;
   if (
-    autoplay?.civic?.consecrateFaith === true &&
+    effectiveAutoplay?.civic?.consecrateFaith === true &&
     (structureChanged || initialDerived?.hasAutoConsecrateFaith !== false)
   ) {
     const faithCaps = getCurrentCaps();
@@ -1486,6 +1668,7 @@ export function runTick(
       const ev = events[events.length - 1];
       if (ev?.type === 'FAITH_CONSECRATED' && (ev.tierUp || ev.unlockedDoctrine)) {
         faithTierOrDoctrineChanged = true;
+        syncStructuralMeta(next);
         if (stepCache) {
           initialDerived = stepCache.syncStructural(next);
           cachedCaps = initialDerived.caps;

@@ -570,3 +570,38 @@ test('stepTicks does not mutate input state and matches tick() across same-tick 
   assert.ok(batched.state.buildings.barn >= 1);
   assert.ok(batched.state.buildings.stagPasture >= 1);
 });
+
+test('per-timeline prestige and challenge state remain 100% isolated across timelines', () => {
+  const manager = createTimelineManager();
+  manager.createTimeline(); // timeline-2
+
+  // Advance timeline-1 enough to reset and earn Legacy
+  const t1 = manager.getSnapshot().timelines[0];
+  t1.state.technologies.agriculture = true;
+  t1.state.technologies.mining = true;
+  t1.state.technologies.engineering = true;
+  t1.state.buildings.hut = 6; // 12 pop -> +7 pop, +10 era4, +1 tech = 18 Legacy
+
+  manager.selectTimeline('timeline-1');
+  manager.dispatch({ type: 'RESET_TIMELINE' }, 'timeline-1');
+  manager.stepTick();
+  manager.dispatch({ type: 'BUY_EPOCH_PERK', perkId: 'headStartSupplies' }, 'timeline-1');
+  manager.stepTick();
+
+  manager.dispatch({ type: 'START_CHALLENGE', challengeId: 'ironman' }, 'timeline-2');
+  manager.stepTick();
+
+  const snap = manager.getSnapshot();
+  const afterT1 = snap.timelines[0].state;
+  const afterT2 = snap.timelines[1].state;
+
+  assert.equal(afterT1.meta.resets, 1);
+  assert.equal(afterT1.meta.legacy, 8);
+  assert.equal(afterT1.meta.perks.headStartSupplies, true);
+  assert.equal(afterT1.meta.activeChallenge, null);
+
+  assert.equal(afterT2.meta.resets, 0);
+  assert.equal(afterT2.meta.legacy, 0);
+  assert.equal(afterT2.meta.perks.headStartSupplies, false);
+  assert.equal(afterT2.meta.activeChallenge, 'ironman');
+});

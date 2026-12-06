@@ -1802,6 +1802,11 @@ test('all 12 sections collapse per timeline, support Expand/Collapse all, and st
     'spaceLunar',
     'spaceRedPlanet',
     'spaceDeepSpace',
+    'legacyReset',
+    'epochPerks',
+    'challenges',
+    'cosmetics',
+    'achievementsStats',
     'activityLog',
   ];
 
@@ -1878,7 +1883,19 @@ test('all 12 sections collapse per timeline, support Expand/Collapse all, and st
   // Currently visible uncollapsed top-level sections on t2: timelineControls, resourcesPanel, settlementPanel, activityLog
   // Plus visible uncollapsed subsections under resourcesPanel: resources, crafting (research already collapsed, upgrades hidden)
   // Plus visible uncollapsed subsections under settlementPanel: structures, workforce (expeditions is root.hidden)
-  for (const id of ['resources', 'crafting', 'structures', 'workforce', 'timelineControls', 'activityLog']) {
+  for (const id of [
+    'resources',
+    'crafting',
+    'structures',
+    'workforce',
+    'timelineControls',
+    'legacyReset',
+    'epochPerks',
+    'challenges',
+    'cosmetics',
+    'achievementsStats',
+    'activityLog',
+  ]) {
     getSection(id).button.click();
   }
   // Collapsing parent panels hides remaining visible top-level sections while expeditions is hidden by filter
@@ -3678,7 +3695,7 @@ test('Wave 1 single-page stacked layout, sticky quick-nav bar, persistent Resour
       btn,
     ]),
   );
-  assert.deepEqual([...navBtns.keys()], ['resources', 'settlement', 'industry', 'research', 'trade', 'faith', 'space', 'activity']);
+  assert.deepEqual([...navBtns.keys()], ['resources', 'settlement', 'industry', 'research', 'trade', 'faith', 'space', 'legacy', 'activity']);
   const quickNavSelect = findOne(quickNavBar, (el) => el.classList?.contains('quick-nav-select'));
   assert.ok(quickNavSelect);
   assert.equal(quickNavSelect.children[0].value, '');
@@ -3692,7 +3709,7 @@ test('Wave 1 single-page stacked layout, sticky quick-nav bar, persistent Resour
       sec,
     ]),
   );
-  assert.deepEqual([...domainSections.keys()], ['settlement', 'industry', 'research', 'trade', 'faith', 'space']);
+  assert.deepEqual([...domainSections.keys()], ['settlement', 'industry', 'research', 'trade', 'faith', 'space', 'legacy']);
 
   const resourcesPanel = findOne(root, (el) => el.classList?.contains('resources-panel'));
   const activityPanel = findOne(root, (el) => el.classList?.contains('activity-panel'));
@@ -4341,4 +4358,121 @@ test('Wave 5 Space domain view, Space Missions, Era VIII, Spaceport discount, Cr
   const offlineChips = findAll(root, (el) => el.classList?.contains('offline-chip'));
   assert.ok(offlineChips.some((chip) => chip.textContent === 'Completed Orbital Survey'));
   assert.ok(offlineChips.some((chip) => chip.textContent === 'Completed Lunar Landing'));
+});
+
+test('Wave 6 Legacy view renders reset preview, two-click confirmations, perks, challenges, cosmetics, and Ironman/Autarky indicators', (t) => {
+  const prevDocument = globalThis.document;
+  const prevWindow = globalThis.window;
+  const { root, documentStub, windowStub } = createDomStub();
+
+  globalThis.document = documentStub;
+  globalThis.window = windowStub;
+  t.after(() => {
+    globalThis.document = prevDocument;
+    globalThis.window = prevWindow;
+  });
+
+  const calls = {
+    reset: 0,
+    perks: [],
+    startChallenge: [],
+    completeChallenge: 0,
+    abandonChallenge: 0,
+    cosmetics: [],
+  };
+
+  const ui = mountUI(root, {
+    initialHideLockedOrMaxByTimeline: { 'timeline-1': false },
+    onResetTimeline: () => { calls.reset += 1; },
+    onBuyEpochPerk: (perkId) => calls.perks.push(perkId),
+    onStartChallenge: (challengeId) => calls.startChallenge.push(challengeId),
+    onCompleteChallenge: () => { calls.completeChallenge += 1; },
+    onAbandonChallenge: () => { calls.abandonChallenge += 1; },
+    onSelectCosmetic: (kind, id) => calls.cosmetics.push({ kind, id }),
+  });
+
+  const state = createInitialState();
+  state.buildings.hut = 6; // 12 pop -> +7 pop legacy
+  state.technologies.agriculture = true;
+  state.technologies.construction = true;
+  state.technologies.engineering = true; // Era IV -> +10 era legacy + 1 tech = 18 total
+  state.meta.legacy = 15;
+  state.meta.totalLegacyEarned = 15;
+  state.meta.resets = 1;
+  state.meta.cosmetics.crestId = 'epochWanderer';
+  state.meta.cosmetics.themeId = 'astral';
+
+  const autoplay = createDefaultAutoplay(true);
+  const renderNow = () =>
+    ui.update({
+      version: 1,
+      activeTimelineId: 'timeline-1',
+      nextNumber: 2,
+      timelines: [{ id: 'timeline-1', name: 'Timeline 1', state, autoplay, speed: 10 }],
+    });
+
+  renderNow();
+
+  const shell = findOne(root, (el) => el.classList?.contains('app-shell'));
+  assert.equal(shell.dataset.chronicleTheme, 'astral');
+  const crestBadge = findOne(root, (el) => el.classList?.contains('crest-badge'));
+  assert.equal(crestBadge.hidden, false);
+  assert.equal(crestBadge.textContent, '✦ Epoch Wanderer');
+
+  const legacyDomain = findOne(root, (el) => el.dataset?.domainId === 'legacy');
+  assert.ok(legacyDomain);
+
+  // Two-click confirmation on Reset Timeline
+  const resetBtn = findOne(legacyDomain, (el) => el.classList?.contains('legacy-reset-btn'));
+  assert.equal(resetBtn.disabled, false);
+  assert.equal(resetBtn.textContent, 'Reset Timeline (+18 Legacy)');
+  resetBtn.click();
+  assert.equal(calls.reset, 0);
+  assert.equal(resetBtn.classList.contains('is-confirming'), true);
+  resetBtn.click();
+  assert.equal(calls.reset, 1);
+
+  // Buy unlocked Epoch Perk (headStartSupplies costs 10 <= 15)
+  const perkBtns = findAll(legacyDomain, (el) => el.classList?.contains('perk-btn'));
+  assert.equal(perkBtns.length, 8);
+  perkBtns[0].click();
+  assert.deepEqual(calls.perks, ['headStartSupplies']);
+
+  // Select unlocked theme
+  const themeBtns = findAll(legacyDomain, (el) => el.classList?.contains('cosmetic-btn'));
+  const obsidianBtn = themeBtns.find((b) => b.textContent === 'Obsidian Amber');
+  assert.ok(obsidianBtn && !obsidianBtn.disabled);
+  obsidianBtn.click();
+  assert.deepEqual(calls.cosmetics, [{ kind: 'theme', id: 'obsidian' }]);
+
+  // Two-click confirmation on Start Challenge (Ironman)
+  const startBtns = findAll(legacyDomain, (el) => el.classList?.contains('challenge-start-btn'));
+  assert.equal(startBtns.length, 4);
+  const ironmanBtn = startBtns[3];
+  ironmanBtn.click();
+  assert.deepEqual(calls.startChallenge, []);
+  ironmanBtn.click();
+  assert.deepEqual(calls.startChallenge, ['ironman']);
+
+  // Render while Ironman active & goal met -> Auto all disabled, challenge pill visible, Claim Victory ready
+  state.meta.activeChallenge = 'ironman';
+  state.technologies.philosophy = true;
+  renderNow();
+
+  const allAutoCheckbox = findOne(root, (el) => el.getAttribute?.('aria-label') === 'Auto all');
+  assert.equal(allAutoCheckbox.disabled, true);
+  const challengePill = findOne(root, (el) => el.classList?.contains('challenge-pill'));
+  assert.equal(challengePill.hidden, false);
+  assert.equal(challengePill.textContent, 'Ironman · Goal Met');
+
+  const completeBtn = findOne(legacyDomain, (el) => el.classList?.contains('challenge-complete-btn'));
+  assert.equal(completeBtn.disabled, false);
+  completeBtn.click();
+  assert.equal(calls.completeChallenge, 1);
+
+  // Render while Autarky active -> Autarky banner shown in Trade view
+  state.meta.activeChallenge = 'autarky';
+  renderNow();
+  const autarkyBanner = findOne(root, (el) => el.classList?.contains('challenge-disabled-banner'));
+  assert.equal(autarkyBanner.hidden, false);
 });

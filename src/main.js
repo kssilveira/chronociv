@@ -163,6 +163,24 @@ ui = mountUI(root, {
   onToggleAutoSpaceMission(missionId, enabled) {
     updateAutoplayFlag('spaceMissions', missionId, enabled);
   },
+  onResetTimeline() {
+    loop.dispatch({ type: 'RESET_TIMELINE' });
+  },
+  onBuyEpochPerk(perkId) {
+    loop.dispatch({ type: 'BUY_EPOCH_PERK', perkId });
+  },
+  onStartChallenge(challengeId) {
+    loop.dispatch({ type: 'START_CHALLENGE', challengeId });
+  },
+  onCompleteChallenge() {
+    loop.dispatch({ type: 'COMPLETE_CHALLENGE' });
+  },
+  onAbandonChallenge() {
+    loop.dispatch({ type: 'ABANDON_CHALLENGE' });
+  },
+  onSelectCosmetic(kind, id) {
+    loop.dispatch({ type: 'SELECT_COSMETIC', kind, id });
+  },
   onToggleAllAuto(enabled) {
     loop.setAllAutoplay(enabled);
   },

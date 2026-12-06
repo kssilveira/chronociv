@@ -1,9 +1,15 @@
 import {
+  ACHIEVEMENTS,
   BUILDINGS,
+  CHALLENGES,
   CIVIC_AUTOPLAY_KEYS,
+  COSMETIC_CRESTS,
+  COSMETIC_THEMES,
   DOCTRINES,
+  EPOCH_PERKS,
   EXPEDITIONS,
   FESTIVAL_DURATION_TICKS,
+  GAME_STATE_VERSION,
   JOBS,
   POLITIES,
   RECIPES,
@@ -13,18 +19,23 @@ import {
   UPGRADES,
 } from '../engine/definitions.js';
 import { roundResource } from '../engine/math.js';
+import { ERA_IDS, ERA_INDEX_BY_ID } from '../engine/registries.js';
 import {
   createDefaultAutoplay,
+  createInitialMeta,
   createInitialState,
   getBuildingCapacityLimit,
   getPopulation,
   getResourceCaps,
   isBuildingUnlocked,
+  isCosmeticUnlocked,
   isDoctrineUnlocked,
+  isEpochPerkUnlocked,
   isJobUnlocked,
   isPolityUnlocked,
   isSpaceMissionUnlocked,
   isUpgradeUnlocked,
+  latchAllAchievements,
 } from '../engine/simulation.js';
 import {
   DEFAULT_TIMELINE_SPEED,
@@ -47,6 +58,7 @@ export const WORKSPACE_TAB_IDS = Object.freeze([
   'trade',
   'faith',
   'space',
+  'legacy',
 ]);
 export const JOB_QUANTITY_OPTIONS = Object.freeze([1, 5, 'all']);
 export const CRAFT_QUANTITY_OPTIONS = Object.freeze([1, 5, 25, 'all']);
@@ -75,6 +87,11 @@ export const COLLAPSIBLE_SECTION_IDS = Object.freeze([
   'spaceLunar',
   'spaceRedPlanet',
   'spaceDeepSpace',
+  'legacyReset',
+  'epochPerks',
+  'challenges',
+  'cosmetics',
+  'achievementsStats',
   'activityLog',
 ]);
 
@@ -151,17 +168,125 @@ function removeKey(storage, key) {
   }
 }
 
+function sanitizeMeta(rawMeta) {
+  const meta = createInitialMeta();
+  if (!rawMeta || typeof rawMeta !== 'object' || Array.isArray(rawMeta)) {
+    return meta;
+  }
+
+  meta.resets =
+    Number.isInteger(rawMeta.resets) && rawMeta.resets >= 0 ? rawMeta.resets : 0;
+  meta.legacy =
+    typeof rawMeta.legacy === 'number' && Number.isFinite(rawMeta.legacy) && rawMeta.legacy >= 0
+      ? roundResource(rawMeta.legacy)
+      : 0;
+  const rawTotalLegacy =
+    typeof rawMeta.totalLegacyEarned === 'number' &&
+    Number.isFinite(rawMeta.totalLegacyEarned) &&
+    rawMeta.totalLegacyEarned >= 0
+      ? roundResource(rawMeta.totalLegacyEarned)
+      : 0;
+  meta.totalLegacyEarned = Math.max(meta.legacy, rawTotalLegacy);
+
+  for (const id of Object.keys(EPOCH_PERKS)) {
+    meta.perks[id] = rawMeta.perks?.[id] === true;
+  }
+  const perkContext = { meta };
+  let perkChanged = true;
+  while (perkChanged) {
+    perkChanged = false;
+    for (const id of Object.keys(EPOCH_PERKS)) {
+      if (meta.perks[id] === true && !isEpochPerkUnlocked(perkContext, id)) {
+        meta.perks[id] = false;
+        perkChanged = true;
+      }
+    }
+  }
+
+  meta.activeChallenge =
+    typeof rawMeta.activeChallenge === 'string' && CHALLENGES[rawMeta.activeChallenge]
+      ? rawMeta.activeChallenge
+      : null;
+
+  let completedCount = 0;
+  for (const id of Object.keys(CHALLENGES)) {
+    const done = rawMeta.completedChallenges?.[id] === true;
+    meta.completedChallenges[id] = done;
+    if (done) completedCount += 1;
+  }
+
+  for (const id of Object.keys(ACHIEVEMENTS)) {
+    meta.achievements[id] = rawMeta.achievements?.[id] === true;
+  }
+
+  const rawStats = rawMeta.stats;
+  meta.stats.priorTicks =
+    Number.isInteger(rawStats?.priorTicks) && rawStats.priorTicks >= 0
+      ? rawStats.priorTicks
+      : 0;
+  meta.stats.maxPopulation =
+    Number.isInteger(rawStats?.maxPopulation) && rawStats.maxPopulation >= 0
+      ? rawStats.maxPopulation
+      : 0;
+  meta.stats.highestEraId =
+    typeof rawStats?.highestEraId === 'string' && ERA_INDEX_BY_ID[rawStats.highestEraId] !== undefined
+      ? rawStats.highestEraId
+      : 'era1';
+  const highestIdx = ERA_INDEX_BY_ID[meta.stats.highestEraId] ?? 0;
+  for (let i = 0; i < ERA_IDS.length; i += 1) {
+    const eraId = ERA_IDS[i];
+    meta.stats.erasReached[eraId] =
+      eraId === 'era1' || i <= highestIdx || rawStats?.erasReached?.[eraId] === true;
+  }
+  meta.stats.bestResetLegacy =
+    typeof rawStats?.bestResetLegacy === 'number' &&
+    Number.isFinite(rawStats.bestResetLegacy) &&
+    rawStats.bestResetLegacy >= 0
+      ? roundResource(rawStats.bestResetLegacy)
+      : 0;
+  meta.stats.totalChallengesCompleted = Math.max(
+    completedCount,
+    Number.isInteger(rawStats?.totalChallengesCompleted) && rawStats.totalChallengesCompleted >= 0
+      ? rawStats.totalChallengesCompleted
+      : 0,
+  );
+
+  const cosmeticContext = { meta };
+  const rawCrest = rawMeta.cosmetics?.crestId;
+  meta.cosmetics.crestId =
+    typeof rawCrest === 'string' &&
+    COSMETIC_CRESTS[rawCrest] &&
+    isCosmeticUnlocked(cosmeticContext, 'crest', rawCrest)
+      ? rawCrest
+      : 'none';
+  const rawTheme = rawMeta.cosmetics?.themeId;
+  meta.cosmetics.themeId =
+    typeof rawTheme === 'string' &&
+    COSMETIC_THEMES[rawTheme] &&
+    isCosmeticUnlocked(cosmeticContext, 'theme', rawTheme)
+      ? rawTheme
+      : 'obsidian';
+
+  return meta;
+}
+
 /**
  * Validate and normalize a parsed save payload into a safe GameState,
  * or return null if the payload is structurally incompatible.
  */
 export function sanitizeState(raw) {
   const base = createInitialState();
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw) || raw.version !== base.version) {
+  if (
+    !raw ||
+    typeof raw !== 'object' ||
+    Array.isArray(raw) ||
+    (raw.version !== 1 && raw.version !== GAME_STATE_VERSION)
+  ) {
     return null;
   }
 
   const tick = Number.isInteger(raw.tick) && raw.tick >= 0 ? raw.tick : 0;
+  const meta = sanitizeMeta(raw.meta);
 
   const technologies = {};
   for (const id of Object.keys(TECHNOLOGIES)) {
@@ -239,6 +364,7 @@ export function sanitizeState(raw) {
     buffs,
     diplomacy,
     space,
+    meta,
   };
   let changed = true;
   while (changed) {
@@ -327,8 +453,8 @@ export function sanitizeState(raw) {
     remainingPopulation -= clamped;
   }
 
-  return {
-    version: base.version,
+  const result = {
+    version: GAME_STATE_VERSION,
     tick,
     resources,
     buildings,
@@ -340,7 +466,10 @@ export function sanitizeState(raw) {
     buffs,
     diplomacy,
     space,
+    meta,
   };
+  latchAllAchievements(result);
+  return result;
 }
 
 /**

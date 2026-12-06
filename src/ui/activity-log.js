@@ -1,6 +1,8 @@
 import {
   BUILDINGS,
+  CHALLENGES,
   DOCTRINES,
+  EPOCH_PERKS,
   EXPEDITIONS,
   JOBS,
   POLITIES,
@@ -55,6 +57,14 @@ export function getEventTargetId(event) {
     case 'EMBASSY_BUILT':
     case 'TRADE_EXECUTED':
       return typeof event.polityId === 'string' ? event.polityId : null;
+    case 'TIMELINE_RESET':
+      return 'timelineReset';
+    case 'EPOCH_PERK_PURCHASED':
+      return typeof event.perkId === 'string' ? event.perkId : null;
+    case 'CHALLENGE_STARTED':
+    case 'CHALLENGE_COMPLETED':
+    case 'CHALLENGE_ABANDONED':
+      return typeof event.challengeId === 'string' ? event.challengeId : null;
     default:
       return null;
   }
@@ -72,7 +82,12 @@ function canCoalesceEntry(latest, event, source, targetId) {
     event.type === 'SPACE_MISSION_COMPLETED' ||
     event.type === 'UPGRADE_PURCHASED' ||
     event.type === 'DOCTRINE_ADOPTED' ||
-    event.type === 'POLITY_DISCOVERED'
+    event.type === 'POLITY_DISCOVERED' ||
+    event.type === 'TIMELINE_RESET' ||
+    event.type === 'EPOCH_PERK_PURCHASED' ||
+    event.type === 'CHALLENGE_STARTED' ||
+    event.type === 'CHALLENGE_COMPLETED' ||
+    event.type === 'CHALLENGE_ABANDONED'
   ) {
     return false;
   }
@@ -176,6 +191,8 @@ export function appendActivityEvents(
         reason: event.reason ?? null,
         devotionGained: event.devotionGained ?? null,
         devotion: event.devotion ?? null,
+        legacyGained: event.legacyGained ?? null,
+        resets: event.resets ?? null,
       });
       if (entries.length > maxEntries) {
         entries.length = maxEntries;
@@ -304,6 +321,36 @@ export function formatActivityEntry(entry) {
         repeatCount > 1
           ? `Traded with ${name} ×${integerFormatter.format(repeatCount)}`
           : `Traded with ${name}`;
+      break;
+    }
+    case 'TIMELINE_RESET': {
+      const gained = integerFormatter.format(entry.legacyGained ?? 0);
+      const resetNum = integerFormatter.format(entry.resets ?? 0);
+      message = `Timeline Reset #${resetNum} (+${gained} Legacy)`;
+      break;
+    }
+    case 'EPOCH_PERK_PURCHASED': {
+      const name = EPOCH_PERKS[entry.targetId]?.name ?? entry.targetId;
+      message = `Unlocked Epoch Perk: ${name}`;
+      break;
+    }
+    case 'CHALLENGE_STARTED': {
+      const name = CHALLENGES[entry.targetId]?.name ?? entry.targetId;
+      message = `Started Challenge: ${name}`;
+      break;
+    }
+    case 'CHALLENGE_COMPLETED': {
+      const name = CHALLENGES[entry.targetId]?.name ?? entry.targetId;
+      const gained = entry.legacyGained ?? 0;
+      message =
+        gained > 0
+          ? `Completed Challenge: ${name} (+${integerFormatter.format(gained)} Legacy)`
+          : `Completed Challenge: ${name}`;
+      break;
+    }
+    case 'CHALLENGE_ABANDONED': {
+      const name = CHALLENGES[entry.targetId]?.name ?? entry.targetId;
+      message = `Abandoned Challenge: ${name}`;
       break;
     }
     default:

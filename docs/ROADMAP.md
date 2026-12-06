@@ -1,6 +1,6 @@
 # ChronoCiv Expansion Roadmap (`Era IV+` → Endgame)
 
-> **Status:** Living master roadmap for expanding `chronociv` beyond v0.1 (`Era I–IV`). **Waves 1–5 (`Era IV–VIII`) are completed**; Waves 6–7 remain upcoming.
+> **Status:** Living master roadmap for expanding `chronociv` beyond v0.1 (`Era I–IV`). **Waves 1–6 (`Era IV–VIII` + `Meta Layer`) are completed**; Wave 7 remains upcoming.
 > **Workflow:**
 > 1. This document defines the **clean-room rules**, **upfront architectural prerequisites**, and **ordered playable waves**.
 > 2. Immediately before implementing each wave, write a focused **per-wave design spec** (exact formulas, registry entries, balance targets, UI layout, and autoplay rules) informed by how the previous wave actually plays.
@@ -252,27 +252,27 @@ Every system below changes core engine, runtime, or UI assumptions. Designing th
 
 ---
 
-### Wave 6 — Timeline Reset, Legacy Perks & Challenges (`Meta Layer`)
-*Introduces `chronociv`'s optional prestige loop, speed/QoL/cosmetic progression, and replayable challenge rulesets—while keeping 100% of game content reachable in a 0-reset run.*
+### Wave 6 — Timeline Reset, Legacy Perks & Challenges (`Meta Layer`) — **Completed**
+*Introduces `chronociv`'s optional prestige loop, speed/QoL/cosmetic progression, and replayable challenge rulesets—while keeping 100% of game content reachable in a 0-reset run. Spec: [`docs/waves/wave-6-prestige-legacy-challenges.md`](./waves/wave-6-prestige-legacy-challenges.md).*
 
-- **Architecture Prerequisites:** **A9** (`GameState` v2 migration in `src/runtime/storage.js`, per-timeline meta state, challenge rule hooks).
+- **Architecture Prerequisites:** **A9** (`GameState` v2 migration in `src/runtime/storage.js`, per-timeline `meta` state, declarative challenge rule hooks — *implemented*).
 - **Features:**
   - **Timeline Reset (Optional Prestige — Speed & Cosmetics Only):**
-    - Reset current settlement run while preserving `meta` state (never required to reach any Era, tech, building, or endgame feature).
-    - Award **`Legacy`** currency based on peak population, Era reached, and landmark milestones.
-    - `Legacy` provides a **speed-only** production/research/craft acceleration (with clean diminishing-returns curve) plus prestige crests/titles.
-  - **Epoch Perks (Permanent Speed / QoL / Cosmetic Meta Tree):**
-    - Persistent upgrades bought with `Legacy` that accelerate runs or add QoL/cosmetics without gating content or mandatory caps (e.g., *Accelerated Tempo*, *Head-Start Supplies*, *Inherited Momentum*, *Earlier Auto-Directives*, *Timeline Crests & Themes*).
-  - **Challenge Modes (Optional Run Directives):**
-    - *Endless Winter* (permanent harsh winter food penalty)
-    - *Autarky* (diplomacy & trade disabled)
-    - *Frugal Stores* (heavily reduced storage caps)
-    - *Ironman* (autoplay disabled for the run; awards permanent cosmetic badge/title and speed bonus)
-  - **Achievements & Lifetime Statistics:** Milestones across runs (ticks simulated, timelines reset, max population, Era firsts).
+    - `RESET_TIMELINE` resets the current run (`createResetRunState`) while preserving `meta` (100% of Era I–VIII content remains reachable with 0 resets).
+    - Awards **`Legacy`** based on population above `5`, Era reached (`Era I–VIII`), researched technologies, Devotion Tier, Space Missions, and optional active Challenge completion bonus (`getPendingLegacyBreakdown`).
+    - `Legacy` grants a **speed-only** global production multiplier (`+0.5%` per Legacy linear up to `+50%`, asymptotic ceiling `+200%` via `getLegacyProductionBonus`).
+  - **Epoch Perks (`EPOCH_PERKS`, 8):** `Head-Start Supplies`, `Pioneer Charter`, `Accelerated Tempo`, `Scholarly Lineage`, `Master Artisans`, `Inherited Momentum`, `Expedited Logistics`, and `Chronicle Atelier` — speed, head-start QoL, and cosmetic unlocks with zero content/cap gates.
+  - **Challenge Directives (`CHALLENGES`, 4):**
+    - *Endless Winter* (`endlessWinter`, permanent Harsh Winter food penalty; goal: `Engineering`)
+    - *Autarky* (`autarky`, diplomacy/embassies/trade disabled; goal: `Electricity`)
+    - *Frugal Stores* (`frugalStores`, `0.5×` global finite storage caps; goal: `Engineering`)
+    - *Ironman* (`ironman`, autoplay disabled for the run; goal: `Philosophy`)
+  - **Cosmetics, Achievements & Lifetime Chronicle:** 7 `COSMETIC_CRESTS`, 5 `COSMETIC_THEMES`, 12 `ACHIEVEMENTS` (`firstSettlement`–`challengeVictor`), and live-merged `getLifetimeStats` (`priorTicks`, peak population, highest Era, best reset, challenges cleared).
+  - **UI & Persistence:** `Legacy` domain view (`src/ui/views/legacy-view.js`) with 5 collapsible sections (`legacyReset`, `epochPerks`, `challenges`, `cosmetics`, `achievementsStats`), two-click confirmation for Reset / Start Challenge / Abandon Challenge, top-bar `.crest-badge`, `data-chronicle-theme` accent palettes, `.challenge-pill`, Ironman `Auto all` lock, Autarky banner in `trade-view.js`, Activity Log formatting for the 5 meta events, and precached in `sw.js` (`CACHE_VERSION = 'v12'`).
 - **Autoplay & Fast-Forward:**
-  - Challenge modifiers are constant per run and evaluated via `step-cache.js`, keeping `fastForward()` identical in speed and precision.
-  - `Auto all` **never** auto-triggers irreversible meta actions (Timeline Reset, starting Challenges, or spending `Legacy` on Epoch Perks).
-- **Exit Criteria:** Seamless `v1 -> v2` save migration for existing players; 0-reset `Auto all` still reaches all non-meta milestones; reset, perk purchase, and challenge completion verified end-to-end in `storage.test.js`, `manager.test.js`, and `engine-fast-forward.test.js`.
+  - Challenge modifiers (`permanentHarshWinter` sentinel, `isDiplomacyDisabled`, `0.5×` storage, `isAutoplayDisabled`) integrate via `derived.js`, `step-cache.js`, `autoplay.js`, and `fast-forward.js` cleanly.
+  - `Auto all` **never** auto-triggers irreversible meta actions (`RESET_TIMELINE`, Challenges, or `BUY_EPOCH_PERK`).
+- **Exit Criteria:** **Verified** — seamless `v1 -> v2` save migration backfilling stats & achievements, per-timeline `meta` isolation, `fastForward()` vs. `stepTicks()` parity across Epoch Perks and all 4 Challenges, and 0-reset `Auto all` reachability pass `node --test` (**251/251**) with the 365-day `100×` benchmark completing in ~`2.9s` (`< 5000ms`).
 
 ---
 

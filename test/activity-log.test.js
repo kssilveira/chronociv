@@ -365,3 +365,33 @@ test('getEventTargetId and appendActivityEvents support Wave 5 SPACE_MISSION_COM
   assert.equal(formatted[2].sourceLabel, 'Manual');
   assert.equal(formatted[2].message, 'Completed Orbital Survey');
 });
+
+test('getEventTargetId and appendActivityEvents support Wave 6 meta events without coalescing', () => {
+  assert.equal(getEventTargetId({ type: 'TIMELINE_RESET', legacyGained: 40, resets: 1 }), 'timelineReset');
+  assert.equal(getEventTargetId({ type: 'EPOCH_PERK_PURCHASED', perkId: 'acceleratedTempo' }), 'acceleratedTempo');
+  assert.equal(getEventTargetId({ type: 'CHALLENGE_STARTED', challengeId: 'ironman' }), 'ironman');
+  assert.equal(getEventTargetId({ type: 'CHALLENGE_COMPLETED', challengeId: 'ironman', legacyGained: 50 }), 'ironman');
+  assert.equal(getEventTargetId({ type: 'CHALLENGE_ABANDONED', challengeId: 'autarky' }), 'autarky');
+
+  const logs = new Map();
+  const snapshot = { timelines: [{ id: 't1', state: { tick: 1200 } }] };
+  appendActivityEvents(
+    logs,
+    [
+      { type: 'TIMELINE_RESET', legacyGained: 42, resets: 1, source: 'player', timelineId: 't1' },
+      { type: 'EPOCH_PERK_PURCHASED', perkId: 'acceleratedTempo', source: 'player', timelineId: 't1' },
+      { type: 'CHALLENGE_STARTED', challengeId: 'ironman', source: 'player', timelineId: 't1' },
+      { type: 'CHALLENGE_COMPLETED', challengeId: 'ironman', legacyGained: 50, source: 'player', timelineId: 't1' },
+      { type: 'CHALLENGE_ABANDONED', challengeId: 'autarky', source: 'player', timelineId: 't1' },
+    ],
+    snapshot,
+  );
+
+  const formatted = logs.get('t1').map(formatActivityEntry);
+  assert.equal(formatted.length, 5);
+  assert.equal(formatted[0].message, 'Abandoned Challenge: Autarky');
+  assert.equal(formatted[1].message, 'Completed Challenge: Ironman (+50 Legacy)');
+  assert.equal(formatted[2].message, 'Started Challenge: Ironman');
+  assert.equal(formatted[3].message, 'Unlocked Epoch Perk: Accelerated Tempo');
+  assert.equal(formatted[4].message, 'Timeline Reset #1 (+42 Legacy)');
+});

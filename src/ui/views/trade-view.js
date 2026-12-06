@@ -16,6 +16,7 @@ import {
   getTradeYieldMultiplier,
   hasTradeOutputRoom,
   isBuildingUnlocked,
+  isDiplomacyDisabled,
   isDiplomacyUnlocked,
   isPolityDiscovered,
   isPolityUnlocked,
@@ -109,6 +110,12 @@ export function createTradeView({
   const diplomacyBody = el('div', 'section-body');
 
   const diplomacySummary = el('div', 'crafting-summary diplomacy-summary');
+  const autarkyBanner = el(
+    'div',
+    'challenge-disabled-banner',
+    'Autarky Challenge active — Diplomacy, Embassies, and Polity Trade are disabled for this run.',
+  );
+  autarkyBanner.hidden = true;
   const diplomacyCountEl = el('span', 'crafting-bonus', 'Polities discovered: 0 / 5');
   const tradeQtyGroup = el('div', 'crafting-qty trade-qty');
   tradeQtyGroup.setAttribute('role', 'group');
@@ -260,7 +267,7 @@ export function createTradeView({
     });
   }
 
-  diplomacyBody.append(diplomacySummary, polityList);
+  diplomacyBody.append(autarkyBanner, diplomacySummary, polityList);
   diplomacyGroup.append(diplomacyHeading, diplomacyBody);
   registerCollapsibleSection({
     id: 'diplomacy',
@@ -457,11 +464,13 @@ export function createTradeView({
     }
 
     diplomacyRevealed = isDiplomacyUnlocked(state);
-    diplomacySummary.classList.toggle('is-locked', !diplomacyRevealed);
+    const diplomacyDisabled = isDiplomacyDisabled(state);
+    autarkyBanner.hidden = !diplomacyDisabled;
+    diplomacySummary.classList.toggle('is-locked', !diplomacyRevealed || diplomacyDisabled);
     diplomacyCountEl.textContent = `Polities discovered: ${integerFormatter.format(discoveredCount)} / ${integerFormatter.format(totalPolities)}`;
 
     lastTabStatus = {
-      unlocked: anyBuildingUnlocked || anyPolityUnlocked || diplomacyRevealed,
+      unlocked: anyBuildingUnlocked || (!diplomacyDisabled && (anyPolityUnlocked || diplomacyRevealed)),
       hasActionable: anyActionable,
     };
   }

@@ -3,6 +3,7 @@
  * Pure data definitions with zero browser or runtime dependencies.
  */
 
+export const GAME_STATE_VERSION = 2;
 export const TICKS_PER_SECOND = 5;
 export const TICK_DURATION_MS = 1000 / TICKS_PER_SECOND;
 export const SECONDS_PER_GAME_DAY = 2;
@@ -21,6 +22,13 @@ export const COMPENDIUM_SCIENCE_CAP_PER_UNIT = 10;
 export const COMPENDIUM_SCIENCE_CAP_MAX_RATIO = 1;
 export const BROWNOUT_MIN_EFFICIENCY = 0.25;
 export const LAUNCH_COST_REDUCTION_SOFT_CAP = 0.5;
+export const LEGACY_POPULATION_THRESHOLD = 5;
+export const LEGACY_TECHS_PER_POINT = 3;
+export const LEGACY_PER_DEVOTION_TIER = 2;
+export const LEGACY_PER_SPACE_MISSION = 15;
+export const LEGACY_PROD_BONUS_PER_POINT = 0.005;
+export const LEGACY_PROD_LINEAR_CAP = 0.5;
+export const LEGACY_PROD_ASYMPTOTIC_EXTRA = 1.5;
 
 function deepFreeze(obj) {
   for (const value of Object.values(obj)) {
@@ -3980,3 +3988,327 @@ export const ERAS = deepFreeze([
     },
   },
 ]);
+
+export const LEGACY_ERA_BONUSES = deepFreeze({
+  era1: 0,
+  era2: 2,
+  era3: 5,
+  era4: 10,
+  era5: 20,
+  era6: 35,
+  era7: 60,
+  era8: 100,
+});
+
+export const EPOCH_PERKS = deepFreeze({
+  headStartSupplies: {
+    id: 'headStartSupplies',
+    name: 'Head-Start Supplies',
+    category: 'qol',
+    description: 'Begin future resets with prepared rations, cut timber, starter plots, and a shelter.',
+    effectLabel: 'Start resets with 150 Food, 60 Wood, 2 Garden Plots & 1 Hut',
+    cost: 10,
+    headStart: {
+      resources: { food: 150, wood: 60 },
+      buildings: { gardenPlot: 2, hut: 1 },
+    },
+  },
+  pioneerCharter: {
+    id: 'pioneerCharter',
+    name: 'Pioneer Charter',
+    category: 'qol',
+    description: 'Preserve foundational civic charters and agricultural records across timeline resets.',
+    effectLabel: 'Start resets with 1 Library, 1 Barn & Agriculture researched',
+    cost: 15,
+    requires: { perks: ['headStartSupplies'] },
+    headStart: {
+      buildings: { library: 1, barn: 1 },
+      technologies: ['agriculture'],
+    },
+  },
+  acceleratedTempo: {
+    id: 'acceleratedTempo',
+    name: 'Accelerated Tempo',
+    category: 'speed',
+    description: 'Streamline settlement routines with lessons retained from prior timelines.',
+    effectLabel: '+20% Global production',
+    cost: 20,
+    globalProductionBonus: 0.2,
+  },
+  scholarlyLineage: {
+    id: 'scholarlyLineage',
+    name: 'Scholarly Lineage',
+    category: 'speed',
+    description: 'Carry forward concise research methodology to accelerate scholarly inquiry.',
+    effectLabel: '+25% Science production · −10% Tech Science cost',
+    cost: 25,
+    productionMultiplier: { science: 0.25 },
+    techScienceDiscount: 0.1,
+  },
+  masterArtisans: {
+    id: 'masterArtisans',
+    name: 'Master Artisans',
+    category: 'speed',
+    description: 'Guild manuals endure across eras, improving material yields at every workbench.',
+    effectLabel: '+25% Craft output',
+    cost: 30,
+    craftBonus: 0.25,
+  },
+  inheritedMomentum: {
+    id: 'inheritedMomentum',
+    name: 'Inherited Momentum',
+    category: 'speed',
+    description: 'Enduring civic conviction strengthens communal morale and liturgical consecration.',
+    effectLabel: '+50% Faith consecration · +10% Morale',
+    cost: 45,
+    requires: { perks: ['acceleratedTempo'] },
+    devotionConversionBonus: 0.5,
+    moraleBonus: 0.1,
+  },
+  expeditedLogistics: {
+    id: 'expeditedLogistics',
+    name: 'Expedited Logistics',
+    category: 'speed',
+    description: 'Establish pre-mapped caravan routes and survey protocols for faster returns.',
+    effectLabel: '+25% Expedition & Trade yields',
+    cost: 50,
+    requires: { perks: ['masterArtisans'] },
+    expeditionYieldBonus: 0.25,
+    tradeYieldBonus: 0.25,
+  },
+  chronicleAtelier: {
+    id: 'chronicleAtelier',
+    name: 'Chronicle Atelier',
+    category: 'cosmetic',
+    description: 'Curate ceremonial banners and chronicle palettes for this timeline.',
+    effectLabel: 'Unlocks all Chronicle Themes & Architect of Ages crest',
+    cost: 25,
+    unlocksAllThemes: true,
+    unlocksCrest: 'architectOfAges',
+  },
+});
+
+export const CHALLENGES = deepFreeze({
+  endlessWinter: {
+    id: 'endlessWinter',
+    name: 'Endless Winter',
+    description: 'Endure an unbroken glacial front where every season carries Harsh Winter penalties.',
+    ruleLabel: 'Permanent Harsh Winter (−60% base Food multiplier; Winter Granaries mitigates)',
+    goalLabel: 'Research Engineering (Era IV)',
+    rewardLabel: '+35 Legacy · Permanent +10% Food production · Frostbearer crest',
+    rules: { permanentHarshWinter: true },
+    goal: { technologies: ['engineering'] },
+    legacyReward: 35,
+    reward: { productionMultiplier: { food: 0.1 } },
+    crestId: 'frostbearer',
+  },
+  autarky: {
+    id: 'autarky',
+    name: 'Autarky',
+    description: 'Develop self-sufficient industry without external envoys, embassies, or foreign trade.',
+    ruleLabel: 'Diplomacy, Embassies & Polity Trade disabled',
+    goalLabel: 'Research Electricity (Era VI)',
+    rewardLabel: '+45 Legacy · Permanent +10% Craft output · Self-Reliant crest',
+    rules: { disableDiplomacy: true },
+    goal: { technologies: ['electricity'] },
+    legacyReward: 45,
+    reward: { craftBonus: 0.1 },
+    crestId: 'selfReliant',
+  },
+  frugalStores: {
+    id: 'frugalStores',
+    name: 'Frugal Stores',
+    description: 'Operate under austere granaries and depots with halved finite resource storage caps.',
+    ruleLabel: '0.5× global finite storage caps',
+    goalLabel: 'Research Engineering (Era IV)',
+    rewardLabel: '+40 Legacy · Permanent +10% Global production · Tightship crest',
+    rules: { storageCapMultiplier: 0.5 },
+    goal: { technologies: ['engineering'] },
+    legacyReward: 40,
+    reward: { globalProductionBonus: 0.1 },
+    crestId: 'tightship',
+  },
+  ironman: {
+    id: 'ironman',
+    name: 'Ironman',
+    description: 'Guide your settlement entirely by hand with automated civic directives disabled.',
+    ruleLabel: 'Autoplay directives disabled for the run',
+    goalLabel: 'Research Philosophy (Era IV)',
+    rewardLabel: '+50 Legacy · Permanent +15% Global production · Iron Sovereign crest',
+    rules: { disableAutoplay: true },
+    goal: { technologies: ['philosophy'] },
+    legacyReward: 50,
+    reward: { globalProductionBonus: 0.15 },
+    crestId: 'ironSovereign',
+  },
+});
+
+export const ACHIEVEMENTS = deepFreeze({
+  firstSettlement: {
+    id: 'firstSettlement',
+    name: 'Growing Community',
+    description: 'House 10 or more settlers simultaneously in a settlement.',
+    criteria: { minPopulation: 10 },
+  },
+  mechanizedAge: {
+    id: 'mechanizedAge',
+    name: 'Mechanized Age',
+    description: 'Advance a settlement into Era IV · Mechanized Age.',
+    criteria: { eraId: 'era4' },
+  },
+  civicEnlightenment: {
+    id: 'civicEnlightenment',
+    name: 'Civic Enlightenment',
+    description: 'Advance a settlement into Era V · Civic Enlightenment.',
+    criteria: { eraId: 'era5' },
+  },
+  industrialPower: {
+    id: 'industrialPower',
+    name: 'Industrial Power',
+    description: 'Advance a settlement into Era VI · Industrial Power.',
+    criteria: { eraId: 'era6' },
+  },
+  atomicAge: {
+    id: 'atomicAge',
+    name: 'Atomic Age',
+    description: 'Advance a settlement into Era VII · Atomic Age.',
+    criteria: { eraId: 'era7' },
+  },
+  spacefaringAge: {
+    id: 'spacefaringAge',
+    name: 'Spacefaring Age',
+    description: 'Advance a settlement into Era VIII · Spacefaring Age.',
+    criteria: { eraId: 'era8' },
+  },
+  deepSpacePioneer: {
+    id: 'deepSpacePioneer',
+    name: 'Deep Space Pioneer',
+    description: 'Complete all 4 Space Missions in a single run.',
+    criteria: { allSpaceMissions: true },
+  },
+  grandMetropolis: {
+    id: 'grandMetropolis',
+    name: 'Grand Metropolis',
+    description: 'Reach a population of 50 settlers in a settlement.',
+    criteria: { minPopulation: 50 },
+  },
+  devotedOrder: {
+    id: 'devotedOrder',
+    name: 'Devoted Order',
+    description: 'Attain Devotion Tier 10 through consecrated Faith.',
+    criteria: { minDevotionTier: 10 },
+  },
+  centuryChronicle: {
+    id: 'centuryChronicle',
+    name: 'Century Chronicle',
+    description: 'Simulate 100 cumulative in-game years across this timeline.',
+    criteria: { minLifetimeYears: 100 },
+  },
+  firstReset: {
+    id: 'firstReset',
+    name: 'Cycle of Renewal',
+    description: 'Complete your first optional Timeline Reset.',
+    criteria: { minResets: 1 },
+  },
+  challengeVictor: {
+    id: 'challengeVictor',
+    name: 'Directive Master',
+    description: 'Complete at least 1 optional Challenge Directive.',
+    criteria: { minChallengesCompleted: 1 },
+  },
+});
+
+export const COSMETIC_CRESTS = deepFreeze({
+  none: {
+    id: 'none',
+    name: 'No Crest',
+    badgeLabel: '',
+    description: 'Display only the current Era badge in the header.',
+    unlockLabel: 'Always available',
+  },
+  epochWanderer: {
+    id: 'epochWanderer',
+    name: 'Epoch Wanderer',
+    badgeLabel: '✦ Epoch Wanderer',
+    description: 'Awarded to timelines that have completed at least 1 Timeline Reset.',
+    unlockLabel: 'Complete 1 Timeline Reset',
+    requires: { minResets: 1 },
+  },
+  frostbearer: {
+    id: 'frostbearer',
+    name: 'Frostbearer',
+    badgeLabel: '❄ Frostbearer',
+    description: 'Earned by conquering the Endless Winter challenge.',
+    unlockLabel: 'Complete Endless Winter',
+    requires: { challengeId: 'endlessWinter' },
+  },
+  selfReliant: {
+    id: 'selfReliant',
+    name: 'Self-Reliant',
+    badgeLabel: '⚒ Self-Reliant',
+    description: 'Earned by conquering the Autarky challenge.',
+    unlockLabel: 'Complete Autarky',
+    requires: { challengeId: 'autarky' },
+  },
+  tightship: {
+    id: 'tightship',
+    name: 'Tightship',
+    badgeLabel: '◈ Tightship',
+    description: 'Earned by conquering the Frugal Stores challenge.',
+    unlockLabel: 'Complete Frugal Stores',
+    requires: { challengeId: 'frugalStores' },
+  },
+  ironSovereign: {
+    id: 'ironSovereign',
+    name: 'Iron Sovereign',
+    badgeLabel: '⚑ Iron Sovereign',
+    description: 'Earned by conquering the Ironman challenge.',
+    unlockLabel: 'Complete Ironman',
+    requires: { challengeId: 'ironman' },
+  },
+  architectOfAges: {
+    id: 'architectOfAges',
+    name: 'Architect of Ages',
+    badgeLabel: '✧ Architect of Ages',
+    description: 'Curated emblem unlocked via the Chronicle Atelier perk.',
+    unlockLabel: 'Own Chronicle Atelier perk',
+    requires: { perkId: 'chronicleAtelier' },
+  },
+});
+
+export const COSMETIC_THEMES = deepFreeze({
+  obsidian: {
+    id: 'obsidian',
+    name: 'Obsidian Amber',
+    description: 'Classic dark slate canvas with warm amber and sage highlights.',
+    unlockLabel: 'Default theme',
+  },
+  astral: {
+    id: 'astral',
+    name: 'Astral Azure',
+    description: 'Cool deep-orbit cyan-blue accent palette.',
+    unlockLabel: '1+ Reset or Chronicle Atelier',
+    requires: { any: [{ minResets: 1 }, { perkId: 'chronicleAtelier' }] },
+  },
+  verdant: {
+    id: 'verdant',
+    name: 'Verdant Canopy',
+    description: 'Botanical emerald accent palette for thriving settlements.',
+    unlockLabel: '50+ Total Legacy or Chronicle Atelier',
+    requires: { any: [{ minTotalLegacy: 50 }, { perkId: 'chronicleAtelier' }] },
+  },
+  solaris: {
+    id: 'solaris',
+    name: 'Solaris Gold',
+    description: 'Radiant sunlit gold highlights earned through Challenge mastery.',
+    unlockLabel: '1+ Challenge cleared or Chronicle Atelier',
+    requires: { any: [{ minChallengesCompleted: 1 }, { perkId: 'chronicleAtelier' }] },
+  },
+  crimson: {
+    id: 'crimson',
+    name: 'Chronicle Crimson',
+    description: 'Royal carmine accent palette reserved for Chronicle Atelier patrons.',
+    unlockLabel: 'Own Chronicle Atelier perk',
+    requires: { perkId: 'chronicleAtelier' },
+  },
+});

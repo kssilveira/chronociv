@@ -78,13 +78,16 @@ import {
   getSettlerFoodUpkeepPerSecond,
   getSpaceMissionCost,
   getTechCost,
+  hasActiveChallengeRule,
   hasActiveToggleableConsumer,
   hasBuildingOutputRoom,
   hasExpeditionOutputRoom,
   hasRecipeOutputRoom,
   hasTradeOutputRoom,
+  isAutoplayDisabled,
   isBuildingAtCapacity,
   isBuildingUnlocked,
+  isDiplomacyDisabled,
   isDoctrineAdopted,
   isDoctrineUnlocked,
   isExpeditionUnlocked,
@@ -100,6 +103,7 @@ import {
   isTechUnlocked,
   isUpgradePurchased,
   isUpgradeUnlocked,
+  syncStructuralMeta,
 } from './derived.js';
 import { EPSILON, LARGE_RESOURCE_THRESHOLD, clamp, roundResource } from './math.js';
 import {
@@ -524,7 +528,7 @@ function getTicksUntilNextEvent(state, autoplay, derived) {
     }
   };
 
-  if (state.technologies?.calendar === true) {
+  if (state.technologies?.calendar === true && !hasActiveChallengeRule(state, 'permanentHarshWinter')) {
     consider(TICKS_PER_SEASON - (state.tick % TICKS_PER_SEASON), 'season');
   }
   if (isFestivalActive(state)) {
@@ -636,7 +640,7 @@ function getTicksUntilNextEvent(state, autoplay, derived) {
     }
   }
 
-  if (autoplay?.diplomacy && typeof autoplay.diplomacy === 'object') {
+  if (autoplay?.diplomacy && typeof autoplay.diplomacy === 'object' && !isDiplomacyDisabled(state)) {
     const polList = derived?.pendingAutoPolities ?? POLITY_IDS;
     const prefiltered = derived?.pendingAutoPolities != null;
     for (let i = 0; i < polList.length; i += 1) {
@@ -704,7 +708,7 @@ function getTicksUntilNextEvent(state, autoplay, derived) {
     }
   }
 
-  if (autoplay?.embassies && typeof autoplay.embassies === 'object') {
+  if (autoplay?.embassies && typeof autoplay.embassies === 'object' && !isDiplomacyDisabled(state)) {
     const embList = derived?.enabledAutoEmbassies ?? POLITY_IDS;
     const prefiltered = derived?.enabledAutoEmbassies != null;
     const embEntriesMap = derived?.embassyCostEntries ?? null;
@@ -763,7 +767,7 @@ function getTicksUntilNextEvent(state, autoplay, derived) {
     }
   }
 
-  if (autoplay?.trades && typeof autoplay.trades === 'object') {
+  if (autoplay?.trades && typeof autoplay.trades === 'object' && !isDiplomacyDisabled(state)) {
     const tList = derived?.enabledAutoTrades ?? AUTOPLAY_POLITY_IDS;
     if (tList.length > 0) {
       const reserves = derived?.reserves ?? getAutoplayRecipeInputReserves(state, caps, derived);
@@ -947,7 +951,9 @@ function computeMacroFlowContext(
   const curFestActive = festivalActive ?? isFestivalActive(state);
   const curLuxuryMask = getActiveLuxuryMask(state);
   const seasonKey =
-    !useMeanSeason && state.technologies?.calendar === true
+    !useMeanSeason &&
+    state.technologies?.calendar === true &&
+    !hasActiveChallengeRule(state, 'permanentHarshWinter')
       ? Math.floor(state.tick / TICKS_PER_SEASON)
       : -1;
 
@@ -1083,6 +1089,7 @@ function computeMacroFlowContext(
       }
     }
     if (
+      !isDiplomacyDisabled(state) &&
       autoplay?.trades?.riverlandAgrarians === true &&
       isPolityDiscovered(state, 'riverlandAgrarians')
     ) {
@@ -1106,6 +1113,7 @@ function computeMacroFlowContext(
       }
     }
     if (
+      !isDiplomacyDisabled(state) &&
       autoplay?.trades?.caravanConfederacy === true &&
       isPolityDiscovered(state, 'caravanConfederacy')
     ) {
@@ -1329,6 +1337,7 @@ function computeMacroFlowContext(
     if (key.startsWith('E:') || key === 'R:craftParchment') continue;
 
     if (key.startsWith('T:')) {
+      if (isDiplomacyDisabled(state)) continue;
       const polityId = key.slice(2);
       if (autoplay?.trades?.[polityId] !== true || !isPolityDiscovered(state, polityId)) continue;
       const def = POLITIES[polityId];
@@ -1629,7 +1638,7 @@ function getMacroStepLimitTicks(state, autoplay, derived, macroFlow, maxTicks) {
       }
     }
   }
-  if (autoplay?.diplomacy) {
+  if (autoplay?.diplomacy && !isDiplomacyDisabled(state)) {
     const list = derived?.pendingAutoPolities ?? POLITY_IDS;
     for (let i = 0; i < list.length; i += 1) {
       const id = list[i];
@@ -1687,7 +1696,7 @@ function getMacroStepLimitTicks(state, autoplay, derived, macroFlow, maxTicks) {
       }
     }
   }
-  if (autoplay?.embassies) {
+  if (autoplay?.embassies && !isDiplomacyDisabled(state)) {
     const list = derived?.enabledAutoEmbassies ?? POLITY_IDS;
     const embEntriesMap = derived?.embassyCostEntries ?? null;
     for (let i = 0; i < list.length; i += 1) {
@@ -1961,7 +1970,13 @@ function applyMacroStep(state, dt, macroFlow, summary, autoplay, derived) {
   }
 
   const applyMacroTrade = (polityId) => {
-    if (autoplay?.trades?.[polityId] !== true || !isPolityDiscovered(state, polityId)) return;
+    if (
+      isDiplomacyDisabled(state) ||
+      autoplay?.trades?.[polityId] !== true ||
+      !isPolityDiscovered(state, polityId)
+    ) {
+      return;
+    }
     const def = POLITIES[polityId];
     const yields =
       derived?.polityTradeYields?.[polityId] ?? getPolityTradeYields(state, polityId);
@@ -2132,6 +2147,9 @@ function applyMacroStep(state, dt, macroFlow, summary, autoplay, derived) {
     state.resources[r] = roundResource(clamp(pool[r], 0, cap));
   }
   state.tick += dt;
+  if (devotionStructural) {
+    syncStructuralMeta(state);
+  }
   return { capBonusCrafted, devotionStructural };
 }
 
@@ -2172,7 +2190,8 @@ function canSpanSeasonsSafely(state, derived, autoplay) {
 }
 
 function tryMacroJump(next, autoplay, derived, remainingTicks, summary, stepCache, macroControl) {
-  const calendarOn = next.technologies?.calendar === true;
+  const calendarOn =
+    next.technologies?.calendar === true && !hasActiveChallengeRule(next, 'permanentHarshWinter');
   const remSeason = calendarOn ? TICKS_PER_SEASON - (next.tick % TICKS_PER_SEASON) : remainingTicks;
   const capBound = calendarOn
     ? isFestivalActive(next)
@@ -2316,14 +2335,18 @@ export function fastForward(state, totalTicks, autoplay = null) {
   }
 
   const next = cloneState(state);
-  const stepCache = createStepCache(autoplay);
+  const effAutoplay = isAutoplayDisabled(next) ? null : autoplay;
+  const stepCache = createStepCache(effAutoplay);
   let remainingTicks = totalTicks;
   let repeatableStreak = 0;
   const macroControl = {
     macroBackoff: 0,
     structureGen: 0,
     flowCache: null,
-    preferMeanSeason: next.technologies?.calendar === true && remainingTicks >= WEATHER_CYCLE_TICKS,
+    preferMeanSeason:
+      next.technologies?.calendar === true &&
+      !hasActiveChallengeRule(next, 'permanentHarshWinter') &&
+      remainingTicks >= WEATHER_CYCLE_TICKS,
     sawSuperJump: false,
   };
   let iterations = 0;
@@ -2332,8 +2355,8 @@ export function fastForward(state, totalTicks, autoplay = null) {
     iterations += 1;
     const stepDerived = stepCache.prepare(next);
 
-    if (hasImmediateAutoplayAction(next, autoplay, stepDerived)) {
-      const result = runTick(next, [], autoplay, stepDerived, { mutate: true, stepCache });
+    if (hasImmediateAutoplayAction(next, effAutoplay, stepDerived)) {
+      const result = runTick(next, [], effAutoplay, stepDerived, { mutate: true, stepCache });
       const flags = recordEventsInSummary(result.events, summary);
       remainingTicks -= 1;
 
@@ -2345,6 +2368,7 @@ export function fastForward(state, totalTicks, autoplay = null) {
         if (
           macroControl.sawSuperJump &&
           next.technologies?.calendar === true &&
+          !hasActiveChallengeRule(next, 'permanentHarshWinter') &&
           remainingTicks >= WEATHER_CYCLE_TICKS
         ) {
           macroControl.preferMeanSeason = true;
@@ -2361,7 +2385,7 @@ export function fastForward(state, totalTicks, autoplay = null) {
         const postDerived = stepCache.prepare(next);
         const jumped = tryMacroJump(
           next,
-          autoplay,
+          effAutoplay,
           postDerived,
           remainingTicks,
           summary,
@@ -2375,22 +2399,23 @@ export function fastForward(state, totalTicks, autoplay = null) {
 
     stepCache.markJobsBalanced();
     stepCache.markActiveBuildingsBalanced();
-    const { ticks: nextEventTicks, wakeKind } = getTicksUntilNextEvent(next, autoplay, stepDerived);
+    const { ticks: nextEventTicks, wakeKind } = getTicksUntilNextEvent(next, effAutoplay, stepDerived);
     const jumpTicks = Math.min(remainingTicks, nextEventTicks);
 
-    const calendarOn = next.technologies?.calendar === true;
+    const calendarOn =
+      next.technologies?.calendar === true && !hasActiveChallengeRule(next, 'permanentHarshWinter');
     if (
       remainingTicks > 20 &&
       ((calendarOn &&
         (wakeKind === 'season' ||
           wakeKind === 'festivalExpiry' ||
           nextEventTicks >= WEATHER_CYCLE_TICKS) &&
-        (remainingTicks >= WEATHER_CYCLE_TICKS || canSpanSeasonsSafely(next, stepDerived, autoplay))) ||
+        (remainingTicks >= WEATHER_CYCLE_TICKS || canSpanSeasonsSafely(next, stepDerived, effAutoplay))) ||
         (wakeKind === 'repeatable' && repeatableStreak >= 1))
     ) {
       const jumped = tryMacroJump(
         next,
-        autoplay,
+        effAutoplay,
         stepDerived,
         remainingTicks,
         summary,
@@ -2415,14 +2440,16 @@ export function fastForward(state, totalTicks, autoplay = null) {
 
   if (remainingTicks > 0) {
     const finalDerived = stepCache.prepare(next);
-    const calendarOn = next.technologies?.calendar === true;
-    const macroFlow = computeMacroFlowContext(next, autoplay, finalDerived, {
+    const calendarOn =
+      next.technologies?.calendar === true && !hasActiveChallengeRule(next, 'permanentHarshWinter');
+    const macroFlow = computeMacroFlowContext(next, effAutoplay, finalDerived, {
       useMeanSeason: calendarOn && remainingTicks >= WEATHER_CYCLE_TICKS,
     });
-    applyMacroStep(next, remainingTicks, macroFlow, summary, autoplay, finalDerived);
+    applyMacroStep(next, remainingTicks, macroFlow, summary, effAutoplay, finalDerived);
     remainingTicks = 0;
   }
 
+  syncStructuralMeta(next);
   return {
     state: next,
     ticksSimulated: totalTicks - remainingTicks,
@@ -2522,10 +2549,11 @@ export function stepTicks(state, count, actions = [], autoplay = null, { include
   let idleStreak = 0;
 
   while (remaining > 0) {
+    const effAutoplay = isAutoplayDisabled(cur) ? null : autoplay;
     if (!isFirstTick && idleStreak >= 1 && remaining >= 2) {
       const stepDerived = stepCache.prepare(cur);
-      if (!hasImmediateAutoplayAction(cur, autoplay, stepDerived)) {
-        const { ticks: nextEventTicks } = getTicksUntilNextEvent(cur, autoplay, stepDerived);
+      if (!hasImmediateAutoplayAction(cur, effAutoplay, stepDerived)) {
+        const { ticks: nextEventTicks } = getTicksUntilNextEvent(cur, effAutoplay, stepDerived);
         const skip = Math.min(remaining, nextEventTicks);
         if (skip >= 2) {
           advanceResourcesLinearExact(cur, skip, stepDerived);

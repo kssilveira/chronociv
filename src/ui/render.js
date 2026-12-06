@@ -1,5 +1,6 @@
-import { DAYS_PER_YEAR, RESOURCES, TECHNOLOGIES } from '../engine/definitions.js';
+import { CHALLENGES, COSMETIC_CRESTS, DAYS_PER_YEAR, RESOURCES, TECHNOLOGIES } from '../engine/definitions.js';
 import {
+  getActiveChallenge,
   getAutoplaySummary,
   getCraftMultiplier,
   getEnergyContext,
@@ -13,6 +14,8 @@ import {
   getResourceRates,
   getSeasonalFoodContext,
   getSettlementEra,
+  isActiveChallengeGoalMet,
+  isAutoplayDisabled,
   isTechResearched,
 } from '../engine/simulation.js';
 import {
@@ -47,6 +50,7 @@ import { createOfflineBanner } from './offline-banner.js';
 import { createTooltipController } from './tooltip.js';
 import { createFaithView } from './views/faith-view.js';
 import { createIndustryView } from './views/industry-view.js';
+import { createLegacyView } from './views/legacy-view.js';
 import { createResearchView } from './views/research-view.js';
 import { createResourcesSidebar } from './views/resources-sidebar.js';
 import { createSettlementView } from './views/settlement-view.js';
@@ -117,6 +121,20 @@ const QUICK_NAV_ITEMS = [
     lockedByDefault: true,
   },
   {
+    id: 'legacy',
+    label: 'Legacy',
+    targetId: 'section-legacy',
+    collapsibleIds: [
+      'legacyReset',
+      'epochPerks',
+      'challenges',
+      'cosmetics',
+      'achievementsStats',
+    ],
+    isDomain: true,
+    lockedByDefault: false,
+  },
+  {
     id: 'activity',
     label: 'Activity',
     targetId: 'section-activity',
@@ -167,6 +185,12 @@ export function mountUI(
     onToggleAutoTrade,
     onLaunchSpaceMission,
     onToggleAutoSpaceMission,
+    onResetTimeline,
+    onBuyEpochPerk,
+    onStartChallenge,
+    onCompleteChallenge,
+    onAbandonChallenge,
+    onSelectCosmetic,
     onToggleAllAuto,
     onToggleHideLockedOrMax,
     onSetCollapsedSections,
@@ -310,7 +334,9 @@ export function mountUI(
   const titleGroup = el('div', 'title-group');
   const title = el('h1', 'brand-title', 'ChronoCiv');
   const eraBadge = el('span', 'era-badge', 'Era I · Dawn Camp');
-  titleGroup.append(title, eraBadge);
+  const crestBadge = el('span', 'crest-badge', '');
+  crestBadge.hidden = true;
+  titleGroup.append(title, eraBadge, crestBadge);
 
   const topBarActions = el('div', 'top-bar-actions');
   const compactToggleBtn = el('button', 'compact-toggle-btn', 'Compact');
@@ -469,13 +495,15 @@ export function mountUI(
     const tabHeader = el('div', 'timeline-tab-header');
     const nameEl = el('span', 'timeline-tab-name', timeline.name);
     const badgesEl = el('div', 'timeline-tab-badges');
+    const challengeBadge = el('span', 'timeline-tab-challenge', '');
+    challengeBadge.hidden = true;
     const deficitBadge = el('span', 'timeline-tab-deficit', 'Deficit');
     deficitBadge.hidden = true;
     const speedBadge = el('span', 'timeline-tab-speed', '1×');
     speedBadge.hidden = true;
     const autoBadge = el('span', 'timeline-tab-auto', 'Auto');
     autoBadge.hidden = true;
-    badgesEl.append(deficitBadge, speedBadge, autoBadge);
+    badgesEl.append(challengeBadge, deficitBadge, speedBadge, autoBadge);
     tabHeader.append(nameEl, badgesEl);
 
     const metaEl = el('div', 'timeline-tab-meta');
@@ -518,6 +546,7 @@ export function mountUI(
       selectBtn,
       deleteBtn,
       nameEl,
+      challengeBadge,
       deficitBadge,
       speedBadge,
       autoBadge,
@@ -636,6 +665,8 @@ export function mountUI(
   festivalPill.hidden = true;
   const powerGridPill = el('span', 'power-grid-pill');
   powerGridPill.hidden = true;
+  const challengePill = el('span', 'challenge-pill');
+  challengePill.hidden = true;
   const timelineClockSep = el('span', 'timeline-clock-sep', '·');
   timelineClockSep.setAttribute('aria-hidden', 'true');
   const timelineClockElapsed = el('span', 'timeline-clock-elapsed', '0s');
@@ -644,6 +675,7 @@ export function mountUI(
     seasonWeatherPill,
     festivalPill,
     powerGridPill,
+    challengePill,
     timelineClockSep,
     timelineClockElapsed,
   );
@@ -829,6 +861,17 @@ export function mountUI(
     onToggleAutoActiveBuilding,
   });
 
+  const legacyView = createLegacyView({
+    createCollapsibleHeader,
+    registerCollapsibleSection,
+    onResetTimeline,
+    onBuyEpochPerk,
+    onStartChallenge,
+    onCompleteChallenge,
+    onAbandonChallenge,
+    onSelectCosmetic,
+  });
+
   // Activity Log panel (stacked at bottom of right column so Resources stays sticky)
   const activityPanel = createActivityPanel({
     createCollapsibleHeader,
@@ -843,6 +886,7 @@ export function mountUI(
     trade: tradeView,
     faith: faithView,
     space: spaceView,
+    legacy: legacyView,
   };
 
   const domainStack = el('div', 'domain-stack');
@@ -1067,8 +1111,15 @@ export function mountUI(
       tab.speedBadge.hidden = speed <= 1;
       tab.speedBadge.textContent = `${speed}×`;
 
-      const hasAuto = getAutoplaySummary(timeline.autoplay).anyEnabled;
+      const hasAuto = !isAutoplayDisabled(timeline.state) && getAutoplaySummary(timeline.autoplay).anyEnabled;
       tab.autoBadge.hidden = !hasAuto;
+      const tabChallenge = timeline.state?.meta?.activeChallenge
+        ? CHALLENGES[timeline.state.meta.activeChallenge]
+        : null;
+      tab.challengeBadge.hidden = !tabChallenge;
+      if (tabChallenge) {
+        tab.challengeBadge.textContent = tabChallenge.name;
+      }
 
       const timelineCaps = getResourceCaps(timeline.state);
       const timelineEnergy = getEnergyContext(timeline.state);
@@ -1242,6 +1293,24 @@ export function mountUI(
       eraBadge.textContent = era.label;
     }
 
+    const crestId = state.meta?.cosmetics?.crestId ?? 'none';
+    const crestDef = COSMETIC_CRESTS[crestId];
+    if (crestDef && crestId !== 'none' && crestDef.badgeLabel) {
+      if (crestBadge.textContent !== crestDef.badgeLabel) {
+        crestBadge.textContent = crestDef.badgeLabel;
+      }
+      crestBadge.hidden = false;
+    } else {
+      crestBadge.hidden = true;
+    }
+
+    const themeId = state.meta?.cosmetics?.themeId ?? 'obsidian';
+    if (themeId && themeId !== 'obsidian') {
+      shell.dataset.chronicleTheme = themeId;
+    } else {
+      delete shell.dataset.chronicleTheme;
+    }
+
     activeTimelineLabel.textContent = activeTimeline.name;
     timelineRenameBtn.setAttribute('aria-label', `Rename ${activeTimeline.name}`);
 
@@ -1307,12 +1376,21 @@ export function mountUI(
       btn.setAttribute('aria-pressed', isSelected ? 'true' : 'false');
     }
 
+    const autoplayDisabled = isAutoplayDisabled(state);
     const autoSummary = getAutoplaySummary(autoplay);
-    allAutoCheckbox.checked = autoSummary.allEnabled;
-    allAutoCheckbox.indeterminate = autoSummary.partial;
-    allAutoToggle.classList.toggle('is-active', autoSummary.allEnabled);
-    allAutoToggle.classList.toggle('is-partial', autoSummary.partial);
-    if (autoSummary.allEnabled) {
+    allAutoCheckbox.disabled = autoplayDisabled;
+    allAutoCheckbox.checked = !autoplayDisabled && autoSummary.allEnabled;
+    allAutoCheckbox.indeterminate = !autoplayDisabled && autoSummary.partial;
+    allAutoToggle.classList.toggle('is-active', !autoplayDisabled && autoSummary.allEnabled);
+    allAutoToggle.classList.toggle('is-partial', !autoplayDisabled && autoSummary.partial);
+    allAutoToggle.classList.toggle('is-disabled', autoplayDisabled);
+    if (autoplayDisabled) {
+      setTooltipStatus(
+        allAutoToggle,
+        'Disabled by Ironman challenge',
+        'capped',
+      );
+    } else if (autoSummary.allEnabled) {
       setTooltipStatus(
         allAutoToggle,
         `All ${autoSummary.total} enabled · Click to disable all`,
@@ -1360,6 +1438,22 @@ export function mountUI(
       powerGridPill.classList.remove('is-brownout');
     }
 
+    const activeChallenge = getActiveChallenge(state);
+    if (activeChallenge) {
+      const goalMet = isActiveChallengeGoalMet(state);
+      const pillText = goalMet
+        ? `${activeChallenge.name} · Goal Met`
+        : activeChallenge.name;
+      if (challengePill.textContent !== pillText) {
+        challengePill.textContent = pillText;
+      }
+      challengePill.hidden = false;
+      challengePill.classList.toggle('is-ready', goalMet);
+    } else {
+      challengePill.hidden = true;
+      challengePill.classList.remove('is-ready');
+    }
+
     resourcesSidebar.update({ state, speed, caps, rates, frameDerived });
     settlementView.update({
       state,
@@ -1388,6 +1482,7 @@ export function mountUI(
     tradeView.update({ state, autoplay, speed, caps, rates, frameDerived, filterEnabled });
     faithView.update({ state, autoplay, speed, caps, rates, frameDerived, filterEnabled });
     spaceView.update({ state, autoplay, speed, caps, rates, frameDerived, filterEnabled });
+    legacyView.update({ state, timelineId: activeTimeline.id });
 
     syncVisibility();
     activityPanel.render(activeTimeline.id);

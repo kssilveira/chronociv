@@ -59,6 +59,7 @@ import {
   isBuildingAtCapacity,
   isBuildingUnlocked,
   isConverterStarving,
+  isDiplomacyDisabled,
   isDoctrineAdopted,
   isDoctrineUnlocked,
   isExpeditionUnlocked,
@@ -193,38 +194,40 @@ export function getAutoplayRecipeInputReserves(state, caps = null, derived = nul
     }
   }
 
-  for (let i = 0; i < POLITY_ENTRIES.length; i += 1) {
-    const [polityId] = POLITY_ENTRIES[i];
-    if (!isPolityDiscovered(state, polityId)) continue;
-    const embEntries = embassyCostEntries?.[polityId];
-    if (embEntries) {
-      let fits = true;
-      for (let j = 0; j < embEntries.length; j += 1) {
-        const [resourceId, required] = embEntries[j];
-        const cap = resolvedCaps[resourceId] ?? Infinity;
-        if (Number.isFinite(cap) && required > cap + EPSILON) {
-          fits = false;
-          break;
-        }
-      }
-      if (fits) {
+  if (!isDiplomacyDisabled(state)) {
+    for (let i = 0; i < POLITY_ENTRIES.length; i += 1) {
+      const [polityId] = POLITY_ENTRIES[i];
+      if (!isPolityDiscovered(state, polityId)) continue;
+      const embEntries = embassyCostEntries?.[polityId];
+      if (embEntries) {
+        let fits = true;
         for (let j = 0; j < embEntries.length; j += 1) {
           const [resourceId, required] = embEntries[j];
           const cap = resolvedCaps[resourceId] ?? Infinity;
-          if (
-            required > (reserves[resourceId] ?? 0) &&
-            (!Number.isFinite(cap) || required <= cap + EPSILON)
-          ) {
-            reserves[resourceId] = required;
+          if (Number.isFinite(cap) && required > cap + EPSILON) {
+            fits = false;
+            break;
           }
         }
-      }
-    } else {
-      const embassies = Math.max(0, state.diplomacy?.polities?.[polityId]?.embassies ?? 0);
-      const embassyCost =
-        derived?.embassyCosts?.[polityId] ?? getEmbassyCost(polityId, embassies);
-      if (allCostResourcesFitCaps(embassyCost, resolvedCaps)) {
-        reserveCostIfFitsCaps(reserves, embassyCost, resolvedCaps);
+        if (fits) {
+          for (let j = 0; j < embEntries.length; j += 1) {
+            const [resourceId, required] = embEntries[j];
+            const cap = resolvedCaps[resourceId] ?? Infinity;
+            if (
+              required > (reserves[resourceId] ?? 0) &&
+              (!Number.isFinite(cap) || required <= cap + EPSILON)
+            ) {
+              reserves[resourceId] = required;
+            }
+          }
+        }
+      } else {
+        const embassies = Math.max(0, state.diplomacy?.polities?.[polityId]?.embassies ?? 0);
+        const embassyCost =
+          derived?.embassyCosts?.[polityId] ?? getEmbassyCost(polityId, embassies);
+        if (allCostResourcesFitCaps(embassyCost, resolvedCaps)) {
+          reserveCostIfFitsCaps(reserves, embassyCost, resolvedCaps);
+        }
       }
     }
   }
@@ -309,18 +312,20 @@ export function getAutoplayUnlockReserves(state, caps = null, derived = null) {
     }
   }
 
-  for (let i = 0; i < POLITY_ENTRIES.length; i += 1) {
-    const [polityId] = POLITY_ENTRIES[i];
-    if (isPolityDiscovered(state, polityId) || !isPolityUnlocked(state, polityId)) continue;
-    const discEntries = POLITY_DISCOVERY_COST_ENTRIES[polityId];
-    for (let j = 0; j < discEntries.length; j += 1) {
-      const [resourceId, required] = discEntries[j];
-      const cap = resolvedCaps[resourceId] ?? Infinity;
-      if (
-        required > (reserves[resourceId] ?? 0) &&
-        (!Number.isFinite(cap) || required <= cap + EPSILON)
-      ) {
-        reserves[resourceId] = required;
+  if (!isDiplomacyDisabled(state)) {
+    for (let i = 0; i < POLITY_ENTRIES.length; i += 1) {
+      const [polityId] = POLITY_ENTRIES[i];
+      if (isPolityDiscovered(state, polityId) || !isPolityUnlocked(state, polityId)) continue;
+      const discEntries = POLITY_DISCOVERY_COST_ENTRIES[polityId];
+      for (let j = 0; j < discEntries.length; j += 1) {
+        const [resourceId, required] = discEntries[j];
+        const cap = resolvedCaps[resourceId] ?? Infinity;
+        if (
+          required > (reserves[resourceId] ?? 0) &&
+          (!Number.isFinite(cap) || required <= cap + EPSILON)
+        ) {
+          reserves[resourceId] = required;
+        }
       }
     }
   }

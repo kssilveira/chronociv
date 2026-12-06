@@ -296,6 +296,87 @@ function makeSpace(overrides = {}) {
   };
 }
 
+function makeMeta(overrides = {}) {
+  return {
+    resets: overrides.resets ?? 0,
+    legacy: overrides.legacy ?? 0,
+    totalLegacyEarned: overrides.totalLegacyEarned ?? 0,
+    perks: {
+      headStartSupplies: false,
+      pioneerCharter: false,
+      acceleratedTempo: false,
+      scholarlyLineage: false,
+      masterArtisans: false,
+      inheritedMomentum: false,
+      expeditedLogistics: false,
+      chronicleAtelier: false,
+      ...overrides.perks,
+    },
+    activeChallenge: overrides.activeChallenge ?? null,
+    completedChallenges: {
+      endlessWinter: false,
+      autarky: false,
+      frugalStores: false,
+      ironman: false,
+      ...overrides.completedChallenges,
+    },
+    achievements: {
+      firstSettlement: false,
+      mechanizedAge: false,
+      civicEnlightenment: false,
+      industrialPower: false,
+      atomicAge: false,
+      spacefaringAge: false,
+      deepSpacePioneer: false,
+      grandMetropolis: false,
+      devotedOrder: false,
+      centuryChronicle: false,
+      firstReset: false,
+      challengeVictor: false,
+      ...overrides.achievements,
+    },
+    cosmetics: {
+      crestId: 'none',
+      themeId: 'obsidian',
+      ...overrides.cosmetics,
+    },
+    stats: {
+      priorTicks: 0,
+      maxPopulation: 0,
+      highestEraId: 'era1',
+      erasReached: {
+        era1: true,
+        era2: false,
+        era3: false,
+        era4: false,
+        era5: false,
+        era6: false,
+        era7: false,
+        era8: false,
+        ...overrides.stats?.erasReached,
+      },
+      bestResetLegacy: 0,
+      totalChallengesCompleted: 0,
+      ...overrides.stats,
+      ...(overrides.stats?.erasReached
+        ? {
+            erasReached: {
+              era1: true,
+              era2: false,
+              era3: false,
+              era4: false,
+              era5: false,
+              era6: false,
+              era7: false,
+              era8: false,
+              ...overrides.stats.erasReached,
+            },
+          }
+        : {}),
+    },
+  };
+}
+
 function makeAutoplayConfig(overrides = {}) {
   return {
     buildings: {
@@ -468,7 +549,7 @@ function createMemoryStorage() {
 test('saveState writes under chronociv:state and loadSavedState round-trips exact state', () => {
   const storage = createMemoryStorage();
   const state = {
-    version: 1,
+    version: 2,
     tick: 420,
     resources: makeResources({ food: 18.44, wood: 3, science: 25, stamina: 40, furs: 30, ivory: 10, whiteStags: 0.05 }),
     buildings: makeBuildings({ gardenPlot: 2, hut: 1, library: 1 }),
@@ -480,6 +561,7 @@ test('saveState writes under chronociv:state and loadSavedState round-trips exac
     buffs: makeBuffs(),
     diplomacy: makeDiplomacy(),
     space: makeSpace(),
+    meta: makeMeta({ stats: { maxPopulation: 2 } }),
   };
 
   assert.equal(saveState(state, storage), true);
@@ -516,7 +598,7 @@ test('sanitizeState clamps out-of-range resources and resets invalid counts and 
       buildings: { gardenPlot: 2.5 },
     }),
     {
-      version: 1,
+      version: 2,
       tick: 0,
       resources: makeResources({ food: 1000 }),
       buildings: makeBuildings(),
@@ -528,6 +610,7 @@ test('sanitizeState clamps out-of-range resources and resets invalid counts and 
       buffs: makeBuffs(),
       diplomacy: makeDiplomacy(),
     space: makeSpace(),
+      meta: makeMeta(),
     },
   );
 
@@ -539,7 +622,7 @@ test('sanitizeState clamps out-of-range resources and resets invalid counts and 
       buildings: { gardenPlot: -3 },
     }),
     {
-      version: 1,
+      version: 2,
       tick: 0,
       resources: makeResources(),
       buildings: makeBuildings(),
@@ -551,6 +634,7 @@ test('sanitizeState clamps out-of-range resources and resets invalid counts and 
       buffs: makeBuffs(),
       diplomacy: makeDiplomacy(),
     space: makeSpace(),
+      meta: makeMeta(),
     },
   );
 
@@ -563,7 +647,7 @@ test('sanitizeState clamps out-of-range resources and resets invalid counts and 
       buildings: { gardenPlot: 3 },
     }),
     {
-      version: 1,
+      version: 2,
       tick: 10,
       resources: makeResources({ food: 12 }),
       buildings: makeBuildings({ gardenPlot: 3 }),
@@ -575,6 +659,7 @@ test('sanitizeState clamps out-of-range resources and resets invalid counts and 
       buffs: makeBuffs(),
       diplomacy: makeDiplomacy(),
     space: makeSpace(),
+      meta: makeMeta(),
     },
   );
 
@@ -586,7 +671,7 @@ test('sanitizeState clamps out-of-range resources and resets invalid counts and 
       buildings: { gardenPlot: 3 },
     }),
     {
-      version: 1,
+      version: 2,
       tick: 10,
       resources: makeResources({ food: 12 }),
       buildings: makeBuildings({ gardenPlot: 3 }),
@@ -598,6 +683,7 @@ test('sanitizeState clamps out-of-range resources and resets invalid counts and 
       buffs: makeBuffs(),
       diplomacy: makeDiplomacy(),
     space: makeSpace(),
+      meta: makeMeta(),
     },
   );
 
@@ -611,7 +697,7 @@ test('sanitizeState clamps out-of-range resources and resets invalid counts and 
       jobs: { woodcutter: 99 },
     }),
     {
-      version: 1,
+      version: 2,
       tick: 50,
       resources: makeResources({ food: 20, wood: 10 }),
       buildings: makeBuildings({ gardenPlot: 2, hut: 1 }),
@@ -623,6 +709,7 @@ test('sanitizeState clamps out-of-range resources and resets invalid counts and 
       buffs: makeBuffs(),
       diplomacy: makeDiplomacy(),
     space: makeSpace(),
+      meta: makeMeta({ stats: { maxPopulation: 2 } }),
     },
   );
 
@@ -637,7 +724,7 @@ test('sanitizeState clamps out-of-range resources and resets invalid counts and 
       technologies: { agriculture: false, archery: false },
     }),
     {
-      version: 1,
+      version: 2,
       tick: 75,
       resources: makeResources({ food: 20, wood: 10, science: 200 }),
       buildings: makeBuildings({ gardenPlot: 2, hut: 1, library: 1 }),
@@ -649,6 +736,7 @@ test('sanitizeState clamps out-of-range resources and resets invalid counts and 
       buffs: makeBuffs(),
       diplomacy: makeDiplomacy(),
     space: makeSpace(),
+      meta: makeMeta({ stats: { maxPopulation: 2 } }),
     },
   );
 
@@ -662,7 +750,7 @@ test('sanitizeState clamps out-of-range resources and resets invalid counts and 
       technologies: { agriculture: true },
     }),
     {
-      version: 1,
+      version: 2,
       tick: 80,
       resources: makeResources({ food: 20, wood: 10 }),
       buildings: makeBuildings({ gardenPlot: 2, hut: 1 }),
@@ -674,6 +762,13 @@ test('sanitizeState clamps out-of-range resources and resets invalid counts and 
       buffs: makeBuffs(),
       diplomacy: makeDiplomacy(),
     space: makeSpace(),
+      meta: makeMeta({
+        stats: {
+          maxPopulation: 2,
+          highestEraId: 'era2',
+          erasReached: { era2: true },
+        },
+      }),
     },
   );
 
@@ -689,7 +784,7 @@ test('sanitizeState clamps out-of-range resources and resets invalid counts and 
       technologies: { agriculture: false },
     }),
     {
-      version: 1,
+      version: 2,
       tick: 90,
       resources: makeResources({ food: 1000 }),
       buildings: makeBuildings({ gardenPlot: 2, hut: 1 }),
@@ -701,6 +796,7 @@ test('sanitizeState clamps out-of-range resources and resets invalid counts and 
       buffs: makeBuffs(),
       diplomacy: makeDiplomacy(),
     space: makeSpace(),
+      meta: makeMeta({ stats: { maxPopulation: 2 } }),
     },
   );
 
@@ -715,7 +811,7 @@ test('sanitizeState clamps out-of-range resources and resets invalid counts and 
       technologies: { agriculture: false },
     }),
     {
-      version: 1,
+      version: 2,
       tick: 92,
       resources: makeResources({ food: 50, wood: 25 }),
       buildings: makeBuildings({ gardenPlot: 2 }),
@@ -727,6 +823,7 @@ test('sanitizeState clamps out-of-range resources and resets invalid counts and 
       buffs: makeBuffs(),
       diplomacy: makeDiplomacy(),
     space: makeSpace(),
+      meta: makeMeta(),
     },
   );
 
@@ -741,7 +838,7 @@ test('sanitizeState clamps out-of-range resources and resets invalid counts and 
       technologies: { agriculture: true },
     }),
     {
-      version: 1,
+      version: 2,
       tick: 95,
       resources: makeResources({ food: 3200, wood: 350 }),
       buildings: makeBuildings({ gardenPlot: 2, hut: 1, barn: 1 }),
@@ -753,6 +850,13 @@ test('sanitizeState clamps out-of-range resources and resets invalid counts and 
       buffs: makeBuffs(),
       diplomacy: makeDiplomacy(),
     space: makeSpace(),
+      meta: makeMeta({
+        stats: {
+          maxPopulation: 2,
+          highestEraId: 'era2',
+          erasReached: { era2: true },
+        },
+      }),
     },
   );
 
@@ -776,7 +880,7 @@ test('sanitizeState clamps out-of-range resources and resets invalid counts and 
       technologies: { agriculture: false, archery: true },
     }),
     {
-      version: 1,
+      version: 2,
       tick: 120,
       resources: makeResources({
         food: 50,
@@ -796,6 +900,7 @@ test('sanitizeState clamps out-of-range resources and resets invalid counts and 
       buffs: makeBuffs(),
       diplomacy: makeDiplomacy(),
     space: makeSpace(),
+      meta: makeMeta({ stats: { maxPopulation: 4 } }),
     },
   );
 
@@ -902,7 +1007,7 @@ test('saveTimelinesWorkspace, loadTimelinesWorkspace, and clearTimelinesWorkspac
         id: 'timeline-1',
         name: 'Timeline 1',
         state: {
-          version: 1,
+          version: 2,
           tick: 200,
           resources: makeResources({ food: 42.5, wood: 7 }),
           buildings: makeBuildings({ gardenPlot: 2, hut: 1 }),
@@ -914,6 +1019,7 @@ test('saveTimelinesWorkspace, loadTimelinesWorkspace, and clearTimelinesWorkspac
           buffs: makeBuffs(),
           diplomacy: makeDiplomacy(),
     space: makeSpace(),
+          meta: makeMeta({ stats: { maxPopulation: 2 } }),
         },
         autoplay: makeAutoplayConfig({
           buildings: { gardenPlot: true, hut: true },
@@ -926,7 +1032,7 @@ test('saveTimelinesWorkspace, loadTimelinesWorkspace, and clearTimelinesWorkspac
         id: 'timeline-2',
         name: 'Timeline 2',
         state: {
-          version: 1,
+          version: 2,
           tick: 15,
           resources: makeResources({ food: 12 }),
           buildings: makeBuildings(),
@@ -938,6 +1044,7 @@ test('saveTimelinesWorkspace, loadTimelinesWorkspace, and clearTimelinesWorkspac
           buffs: makeBuffs(),
           diplomacy: makeDiplomacy(),
     space: makeSpace(),
+          meta: makeMeta(),
         },
         autoplay: makeAutoplayConfig(),
         speed: 100,
@@ -976,7 +1083,7 @@ test('loadTimelinesWorkspace migrates legacy chronociv:state and chronociv:autop
         id: 'timeline-1',
         name: 'Timeline 1',
         state: {
-          version: 1,
+          version: 2,
           tick: 120,
           resources: makeResources({ food: 55.2 }),
           buildings: makeBuildings({ gardenPlot: 3 }),
@@ -988,6 +1095,7 @@ test('loadTimelinesWorkspace migrates legacy chronociv:state and chronociv:autop
           buffs: makeBuffs(),
           diplomacy: makeDiplomacy(),
     space: makeSpace(),
+          meta: makeMeta(),
         },
         autoplay: makeAutoplayConfig({ buildings: { gardenPlot: true } }),
         speed: 1,
@@ -1057,7 +1165,7 @@ test('sanitizeTimelinesWorkspace rejects corrupt payloads, deduplicates IDs, and
         id: 'timeline-3',
         name: 'Timeline 1',
         state: {
-          version: 1,
+          version: 2,
           tick: 10,
           resources: makeResources({ food: 25 }),
           buildings: makeBuildings({ gardenPlot: 1 }),
@@ -1069,6 +1177,7 @@ test('sanitizeTimelinesWorkspace rejects corrupt payloads, deduplicates IDs, and
           buffs: makeBuffs(),
           diplomacy: makeDiplomacy(),
     space: makeSpace(),
+          meta: makeMeta(),
         },
         autoplay: makeAutoplayConfig({ buildings: { gardenPlot: true } }),
         speed: 1,
@@ -1077,7 +1186,7 @@ test('sanitizeTimelinesWorkspace rejects corrupt payloads, deduplicates IDs, and
         id: 'timeline-4',
         name: 'Missing Speed',
         state: {
-          version: 1,
+          version: 2,
           tick: 0,
           resources: makeResources({ food: 12 }),
           buildings: makeBuildings(),
@@ -1089,6 +1198,7 @@ test('sanitizeTimelinesWorkspace rejects corrupt payloads, deduplicates IDs, and
           buffs: makeBuffs(),
           diplomacy: makeDiplomacy(),
     space: makeSpace(),
+          meta: makeMeta(),
         },
         autoplay: makeAutoplayConfig(),
         speed: 1,
@@ -1105,7 +1215,7 @@ test('saveUiPreferences writes under chronociv:ui and round-trips safely', () =>
   assert.equal(DEFAULT_CRAFT_QUANTITY, 1);
   assert.deepEqual(CRAFT_QUANTITY_OPTIONS, [1, 5, 25, 'all']);
   assert.equal(DEFAULT_WORKSPACE_TAB, 'settlement');
-  assert.deepEqual(WORKSPACE_TAB_IDS, ['settlement', 'industry', 'research', 'trade', 'faith', 'space']);
+  assert.deepEqual(WORKSPACE_TAB_IDS, ['settlement', 'industry', 'research', 'trade', 'faith', 'space', 'legacy']);
   assert.deepEqual(COLLAPSIBLE_SECTION_IDS, [
     'timelines',
     'timelineControls',
@@ -1131,6 +1241,11 @@ test('saveUiPreferences writes under chronociv:ui and round-trips safely', () =>
     'spaceLunar',
     'spaceRedPlanet',
     'spaceDeepSpace',
+    'legacyReset',
+    'epochPerks',
+    'challenges',
+    'cosmetics',
+    'achievementsStats',
     'activityLog',
   ]);
   assert.deepEqual(createDefaultUiPreferences(), {
@@ -2388,4 +2503,56 @@ test('Wave 5 storage migration initializes space slice, strips locked space enti
   assert.equal(auto.spaceMissions.lowOrbitMission, true);
   assert.equal(auto.spaceMissions.lunarMission, false);
   assert.equal(auto.spaceMissions.outerGiantsMission, true);
+});
+
+test('Wave 6 v1 -> v2 storage migration backfills meta stats/achievements, strips locked perks/cosmetics, and clamps Frugal Stores', () => {
+  // 1. v1 save without meta upgrades cleanly to v2 and backfills population/era achievements
+  const v1Save = {
+    version: 1,
+    tick: 12_000,
+    resources: { food: 500 },
+    buildings: { gardenPlot: 4, hut: 5 }, // 10 pop -> firstSettlement
+    technologies: { agriculture: true, construction: true, engineering: true }, // Era IV -> mechanizedAge
+  };
+  const migrated = sanitizeState(v1Save);
+  assert.equal(migrated.version, 2);
+  assert.equal(migrated.meta.resets, 0);
+  assert.equal(migrated.meta.stats.maxPopulation, 10);
+  assert.equal(migrated.meta.stats.highestEraId, 'era4');
+  assert.equal(migrated.meta.stats.erasReached.era4, true);
+  assert.equal(migrated.meta.achievements.firstSettlement, true);
+  assert.equal(migrated.meta.achievements.mechanizedAge, true);
+
+  // 2. v2 save strips un-met parent perks/cosmetics and enforces Frugal Stores 0.5x resource clamp
+  const frugalV2 = sanitizeState({
+    version: 2,
+    tick: 500,
+    resources: { food: 900, wood: 180 },
+    buildings: { gardenPlot: 2, hut: 1 },
+    meta: {
+      resets: 0,
+      legacy: 20,
+      totalLegacyEarned: 10, // normalized to >= legacy (20)
+      perks: {
+        headStartSupplies: false,
+        pioneerCharter: true, // stripped because parent headStartSupplies is false
+        chronicleAtelier: false,
+      },
+      activeChallenge: 'frugalStores',
+      completedChallenges: { endlessWinter: true },
+      cosmetics: {
+        crestId: 'architectOfAges', // stripped because chronicleAtelier is false
+        themeId: 'solaris', // kept because endlessWinter completed (minChallengesCompleted: 1)
+      },
+    },
+  });
+  assert.equal(frugalV2.version, 2);
+  assert.equal(frugalV2.meta.totalLegacyEarned, 20);
+  assert.equal(frugalV2.meta.perks.pioneerCharter, false);
+  assert.equal(frugalV2.meta.activeChallenge, 'frugalStores');
+  assert.equal(frugalV2.meta.cosmetics.crestId, 'none');
+  assert.equal(frugalV2.meta.cosmetics.themeId, 'solaris');
+  assert.equal(frugalV2.meta.achievements.challengeVictor, true);
+  assert.equal(frugalV2.resources.food, 500); // 1000 * 0.5
+  assert.equal(frugalV2.resources.wood, 100); // 200 * 0.5
 });

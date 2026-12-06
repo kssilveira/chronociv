@@ -1,5 +1,5 @@
 const CACHE_PREFIX = 'chronociv-';
-const CACHE_VERSION = 'v11';
+const CACHE_VERSION = 'v12';
 const CACHE_NAME = `${CACHE_PREFIX}${CACHE_VERSION}`;
 
 const PRECACHE_ASSETS = [
@@ -40,6 +40,7 @@ const PRECACHE_ASSETS = [
   './src/ui/tooltip.js',
   './src/ui/views/faith-view.js',
   './src/ui/views/industry-view.js',
+  './src/ui/views/legacy-view.js',
   './src/ui/views/research-view.js',
   './src/ui/views/resources-sidebar.js',
   './src/ui/views/settlement-view.js',

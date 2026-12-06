@@ -3,14 +3,17 @@ import assert from 'node:assert/strict';
 import {
   BASE_MORALE,
   BUILDINGS,
+  CHALLENGES,
   COMPENDIUM_SCIENCE_CAP_MAX_RATIO,
   COMPENDIUM_SCIENCE_CAP_PER_UNIT,
   DOCTRINES,
+  EPOCH_PERKS,
   EXPEDITIONS,
   FESTIVAL_COST,
   FESTIVAL_DURATION_TICKS,
   FESTIVAL_MORALE_BONUS,
   FOOD_UPKEEP_REDUCTION_SOFT_CAP,
+  GAME_STATE_VERSION,
   JOBS,
   LUXURY_UPKEEP_REDUCTION_SOFT_CAP,
   MIN_MORALE,
@@ -27,16 +30,25 @@ import {
   UPGRADES,
 } from '../src/engine/definitions.js';
 import {
+  canAbandonChallenge,
   canAfford,
+  canBuyEpochPerk,
   canBuyUpgrade,
+  canCompleteChallenge,
   canCraftRecipe,
+  canDiscoverPolity,
   canLaunchExpedition,
   canResearchTech,
+  canResetTimeline,
+  canStartChallenge,
+  canTradePolity,
   computeAutoplayActiveBuildingTargets,
   computeAutoplayJobTargets,
   createDefaultAutoplay,
+  createInitialMeta,
   createInitialState,
   fastForward,
+  getActiveChallenge,
   getActiveLuxuries,
   getAutoplayRecipeInputReserve,
   getAutoplayRecipeThresholdCost,
@@ -49,34 +61,49 @@ import {
   getCompendiumScienceCapDetails,
   getCostProgress,
   getCraftMultiplier,
+  getDevotionConversionMultiplier,
+  getDevotionTier,
   getExpeditionYields,
   getFoodUpkeepReduction,
   getGameClock,
+  getGlobalStorageMultiplier,
   getIdleSettlers,
   getJobMultipliers,
+  getLegacyProductionBonus,
+  getLifetimeStats,
   getLuxuryUpkeepReduction,
   getMaxCraftCount,
   getMaxSustainableActiveBuildings,
   getMorale,
+  getPendingLegacyBreakdown,
+  getPendingLegacyGain,
   getPopulation,
   getRecipeInputs,
   getRecipeOutputs,
   getResourceCaps,
   getResourceMultipliers,
   getResourceRates,
+  getSeasonalFoodContext,
   getSettlerFoodUpkeepPerSecond,
   getSettlementEra,
-  getSeasonalFoodContext,
-  getDevotionTier,
-  getDevotionConversionMultiplier,
+  getTechCost,
   getTimeToAfford,
   getTimeToCapSeconds,
   getTimeToEmptySeconds,
   getTimeToMaxBuilding,
+  getTradeYieldMultiplier,
   hasBuildingOutputRoom,
   hasExpeditionOutputRoom,
   hasRecipeOutputRoom,
+  isAchievementUnlocked,
+  isActiveChallengeGoalMet,
+  isAutoplayDisabled,
   isBuildingUnlocked,
+  isChallengeCompleted,
+  isCosmeticUnlocked,
+  isDiplomacyDisabled,
+  isEpochPerkOwned,
+  isEpochPerkUnlocked,
   isExpeditionUnlocked,
   isJobUnlocked,
   isRecipeUnlocked,
@@ -93,7 +120,7 @@ import {
 test('createInitialState starts with enough food to buy the first Garden Plot and round-trips through JSON', () => {
   const state = createInitialState();
   assert.deepEqual(state, {
-    version: 1,
+    version: GAME_STATE_VERSION,
     tick: 0,
     resources: {
       food: 12,
@@ -313,6 +340,7 @@ test('createInitialState starts with enough food to buy the first Garden Plot an
         outerGiantsMission: false,
       },
     },
+    meta: createInitialMeta(),
   });
 
   assert.equal(RESOURCES.food.initialAmount, 12);
@@ -1245,4 +1273,155 @@ test('CONSECRATE_FAITH, Devotion Tiers, Doctrines, Sanctuaries, Priest, and Era 
 
   // Monument consumes Antiquities? Check sanctuaryGrove produces antiquities
   assert.ok(getResourceRates(adopted.state).antiquities > 0);
+});
+
+test('Wave 6 Timeline Reset, Legacy curve, Epoch Perks, Challenges, Cosmetics, and Achievements work accurately', () => {
+  const base = createInitialState();
+  assert.equal(canResetTimeline(base), false);
+  assert.equal(getPendingLegacyGain(base), 0);
+  assert.equal(getLegacyProductionBonus(base), 0);
+
+  // Build up an Era VIII run and verify Legacy breakdown
+  const advanced = {
+    ...base,
+    tick: 1000,
+    buildings: { ...base.buildings, hut: 10 }, // 20 pop -> +15 pop legacy
+    technologies: {
+      ...base.technologies,
+      agriculture: true,
+      mining: true,
+      engineering: true,
+      theology: true,
+      electricity: true,
+      nuclearFission: true,
+      orbitalEngineering: true, // Era VIII -> +100 era legacy; 7 techs -> +2 tech legacy
+    },
+    faith: { ...base.faith, devotion: 1500 }, // Tier 3 -> +6 devotion legacy
+    space: { missions: { ...base.space.missions, lowOrbitMission: true } }, // +15 mission legacy
+  };
+  const breakdown = getPendingLegacyBreakdown(advanced);
+  assert.equal(breakdown.population, 15);
+  assert.equal(breakdown.era, 100);
+  assert.equal(breakdown.technologies, 2);
+  assert.equal(breakdown.devotion, 6);
+  assert.equal(breakdown.spaceMissions, 15);
+  assert.equal(breakdown.total, 138);
+  assert.equal(canResetTimeline(advanced), true);
+
+  // Auto all never triggers reset, perk purchases, or challenge actions
+  const autoAll = createDefaultAutoplay(true);
+  const autoTicked = tick(advanced, [], autoAll);
+  assert.equal(autoTicked.state.meta.resets, 0);
+  assert.equal(autoTicked.state.meta.legacy, 0);
+
+  // Manual RESET_TIMELINE banks Legacy, increments resets & priorTicks, latches achievements, resets run
+  const resetRes = tick(advanced, [{ type: 'RESET_TIMELINE' }], autoAll);
+  assert.equal(resetRes.state.meta.resets, 1);
+  assert.equal(resetRes.state.meta.legacy, 138);
+  assert.equal(resetRes.state.meta.totalLegacyEarned, 138);
+  assert.equal(resetRes.state.meta.stats.priorTicks, 1000);
+  assert.equal(resetRes.state.meta.stats.maxPopulation, 20);
+  assert.equal(resetRes.state.meta.stats.highestEraId, 'era8');
+  assert.equal(isAchievementUnlocked(resetRes.state, 'firstReset'), true);
+  assert.equal(isAchievementUnlocked(resetRes.state, 'spacefaringAge'), true);
+  assert.equal(isCosmeticUnlocked(resetRes.state, 'crest', 'epochWanderer'), true);
+  assert.equal(isCosmeticUnlocked(resetRes.state, 'theme', 'astral'), true);
+  assert.equal(isCosmeticUnlocked(resetRes.state, 'theme', 'verdant'), true);
+  assert.equal(resetRes.state.tick, 1); // 0 on reset + 1 tick elapsed
+  assert.ok(resetRes.events.some((ev) => ev.type === 'TIMELINE_RESET' && ev.legacyGained === 138));
+
+  // Verify Legacy diminishing returns curve: 138 * 0.005 = 0.69 -> 0.5 + (1.5 * 0.19) / (1.5 + 0.19)
+  const expectedBonus = Math.round((0.5 + (1.5 * 0.19) / (1.5 + 0.19)) * 1e6) / 1e6;
+  assert.equal(getLegacyProductionBonus(resetRes.state), expectedBonus);
+
+  // Epoch Perks: Head-Start Supplies -> Pioneer Charter, Accelerated Tempo -> Inherited Momentum, Scholarly Lineage, Master Artisans, Expedited Logistics, Chronicle Atelier
+  assert.equal(isEpochPerkUnlocked(resetRes.state, 'pioneerCharter'), false);
+  assert.equal(canBuyEpochPerk(resetRes.state, 'pioneerCharter'), false);
+  let perkState = tick(resetRes.state, [{ type: 'BUY_EPOCH_PERK', perkId: 'headStartSupplies' }]).state;
+  assert.equal(isEpochPerkOwned(perkState, 'headStartSupplies'), true);
+  assert.equal(isEpochPerkUnlocked(perkState, 'pioneerCharter'), true);
+  perkState = tick(perkState, [
+    { type: 'BUY_EPOCH_PERK', perkId: 'pioneerCharter' },
+    { type: 'BUY_EPOCH_PERK', perkId: 'acceleratedTempo' },
+    { type: 'BUY_EPOCH_PERK', perkId: 'scholarlyLineage' },
+    { type: 'BUY_EPOCH_PERK', perkId: 'masterArtisans' },
+    { type: 'BUY_EPOCH_PERK', perkId: 'chronicleAtelier' },
+  ]).state;
+  assert.equal(isCosmeticUnlocked(perkState, 'crest', 'architectOfAges'), true);
+  assert.equal(isCosmeticUnlocked(perkState, 'theme', 'crimson'), true);
+  // 138 - (10 + 15 + 20 + 25 + 30 + 25) = 13 Legacy left
+  assert.equal(perkState.meta.legacy, 13);
+  // Verify Scholarly Lineage discounts Science tech cost by 10%
+  assert.equal(getTechCost(perkState, 'mining').science, 360);
+  // Verify Master Artisans adds +25% craft multiplier
+  assert.equal(getCraftMultiplier(perkState), 1.25);
+
+  // Select cosmetics
+  const styled = tick(perkState, [
+    { type: 'SELECT_COSMETIC', kind: 'crest', id: 'architectOfAges' },
+    { type: 'SELECT_COSMETIC', kind: 'theme', id: 'crimson' },
+  ]).state;
+  assert.equal(styled.meta.cosmetics.crestId, 'architectOfAges');
+  assert.equal(styled.meta.cosmetics.themeId, 'crimson');
+
+  // Start Endless Winter challenge: head-start perks apply cleanly and Harsh Winter is active
+  const winterRun = tick(styled, [{ type: 'START_CHALLENGE', challengeId: 'endlessWinter' }]).state;
+  assert.equal(getActiveChallenge(winterRun).id, 'endlessWinter');
+  assert.ok(winterRun.buildings.gardenPlot >= 2);
+  assert.ok(winterRun.buildings.hut >= 1);
+  assert.ok(winterRun.buildings.library >= 1);
+  assert.ok(winterRun.buildings.barn >= 1);
+  assert.equal(winterRun.technologies.agriculture, true);
+  assert.equal(getSeasonalFoodContext(winterRun).forced, true);
+  assert.equal(getSeasonalFoodContext(winterRun).foodMultiplier, 0.4);
+  // Cannot start another challenge while active
+  assert.equal(canStartChallenge(winterRun, 'autarky'), false);
+
+  // Meeting goal allows COMPLETE_CHALLENGE and grants +35 Legacy + Frostbearer crest
+  const winterGoalReady = {
+    ...winterRun,
+    technologies: { ...winterRun.technologies, engineering: true },
+  };
+  assert.equal(isActiveChallengeGoalMet(winterGoalReady), true);
+  assert.equal(canCompleteChallenge(winterGoalReady), true);
+  const completedWinter = tick(winterGoalReady, [{ type: 'COMPLETE_CHALLENGE' }]);
+  assert.equal(getActiveChallenge(completedWinter.state), null);
+  assert.equal(isChallengeCompleted(completedWinter.state, 'endlessWinter'), true);
+  assert.equal(completedWinter.state.meta.legacy, 48); // 13 + 35
+  assert.equal(isCosmeticUnlocked(completedWinter.state, 'crest', 'frostbearer'), true);
+  assert.equal(isAchievementUnlocked(completedWinter.state, 'challengeVictor'), true);
+
+  // Frugal Stores halves finite storage caps including getBuildingMaxCount
+  const frugalStart = tick(completedWinter.state, [{ type: 'START_CHALLENGE', challengeId: 'frugalStores' }]).state;
+  assert.equal(getGlobalStorageMultiplier(frugalStart), 0.5);
+  assert.equal(getResourceCaps(frugalStart).food, 1750); // (1000 base + 2500 barn) * 0.5
+  assert.equal(getResourceCaps(frugalStart).wood, 200); // (200 base + 200 barn) * 0.5
+  assert.ok(getBuildingMaxCount(frugalStart, 'library') < getBuildingMaxCount(completedWinter.state, 'library'));
+
+  // Abandon Frugal Stores and start Autarky -> diplomacy disabled
+  const abandoned = tick(frugalStart, [{ type: 'ABANDON_CHALLENGE' }]).state;
+  assert.equal(getActiveChallenge(abandoned), null);
+  const autarkyStart = tick(abandoned, [{ type: 'START_CHALLENGE', challengeId: 'autarky' }]).state;
+  assert.equal(isDiplomacyDisabled(autarkyStart), true);
+  const autarkyRich = {
+    ...autarkyStart,
+    technologies: { ...autarkyStart.technologies, currency: true, civilService: true },
+    resources: { ...autarkyStart.resources, gold: 500, culture: 500 },
+  };
+  assert.equal(canDiscoverPolity(autarkyRich, 'riverlandAgrarians'), false);
+  const abandonedAutarky = tick(autarkyRich, [{ type: 'ABANDON_CHALLENGE' }]).state;
+
+  // Ironman disables autoplay completely
+  const ironmanStart = tick(abandonedAutarky, [{ type: 'START_CHALLENGE', challengeId: 'ironman' }], autoAll).state;
+  assert.equal(isAutoplayDisabled(ironmanStart), true);
+  const ironmanTick = tick(
+    { ...ironmanStart, resources: { ...ironmanStart.resources, food: 500 } },
+    [],
+    autoAll,
+  );
+  assert.equal(ironmanTick.events.length, 0);
+  assert.equal(ironmanTick.state.buildings.gardenPlot, 2); // unchanged by autoplay
+  assert.equal(canAbandonChallenge(ironmanStart), true);
+  assert.equal(getLifetimeStats(ironmanStart).challengesCompleted, 1);
+  assert.ok(EPOCH_PERKS.acceleratedTempo && CHALLENGES.ironman);
 });
