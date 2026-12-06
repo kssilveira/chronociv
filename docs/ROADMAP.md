@@ -1,6 +1,6 @@
 # ChronoCiv Expansion Roadmap (`Era IV+` → Endgame)
 
-> **Status:** Living master roadmap for expanding `chronociv` beyond v0.1 (`Era I–IV`). **Waves 1–6 (`Era IV–VIII` + `Meta Layer`) are completed**; Wave 7 remains upcoming.
+> **Status:** Living master roadmap for expanding `chronociv` beyond v0.1 (`Era I–IV`). **All planned waves (Waves 1–7, `Era IV–IX` + `Meta Layer` + `Endgame`) are completed.**
 > **Workflow:**
 > 1. This document defines the **clean-room rules**, **upfront architectural prerequisites**, and **ordered playable waves**.
 > 2. Immediately before implementing each wave, write a focused **per-wave design spec** (exact formulas, registry entries, balance targets, UI layout, and autoplay rules) informed by how the previous wave actually plays.
@@ -276,19 +276,22 @@ Every system below changes core engine, runtime, or UI assumptions. Designing th
 
 ---
 
-### Wave 7 — Chronology & Deep Time (`Endgame`)
-*Unlocks `chronociv`'s late-game temporal engineering inside each isolated timeline: manipulating time and carrying optional head-start assets across Timeline Resets, 100% reachable in a 0-reset run.*
+### Wave 7 — Chronology & Deep Time (`Endgame`) — **Completed**
+*Unlocks `chronociv`'s late-game temporal engineering inside each isolated timeline: manipulating time and carrying optional head-start assets across Timeline Resets, 100% reachable in a 0-reset run. Spec: [`docs/waves/wave-7-chronology-deep-time.md`](./waves/wave-7-chronology-deep-time.md).*
 
-- **Architecture Prerequisites:** **A10** (Cross-Reset Carry-Over Snapshots within each isolated timeline).
+- **Architecture Prerequisites:** **A10** (Per-timeline isolated Cross-Reset Carry-Over Snapshots inside `RESET_TIMELINE` — *implemented*).
 - **Features:**
-  - **Chrono-Forge & Chrono-Anchors:**
-    - Late-game resource (`chronon` / `chronoCell`) generated via deep-space + fusion/temporal facilities (fully reachable with 0 resets).
-    - `Chrono-Anchor` structures preserve a fraction of stockpiled/crafted resources as an optional speed/head-start convenience if the player triggers a Timeline Reset.
-  - **Epoch Leaps:** Controlled time-skip mechanics (using `fastForward()` directly under the hood) funded by `chronoCell` charges, with clean diminishing/cooldown bounds.
-  - **Deep-Time Archive:** Endless late-game sinks for `antimatter`, `megalith`, `compendium`, and `chronoCell` that reward long-horizon runs.
+  - **Resource (`37 → 38`), Technologies (`33 → 36`), Upgrades (`42 → 45`) & Era IX:**
+    - `Chrono Cell` (`chronoCell`), unlocked by `Chronology` (`Era IX · Chronology Age`, `+160` Legacy bonus), followed by `Temporal Anchoring` and `Deep-Time Engineering`; Workshop upgrades `Temporal Calibration`, `Resonance Coils`, and `Archive Indexing`.
+  - **Chrono-Forge & Chrono-Anchors (`domain: 'chronology'`):**
+    - `Chrono-Forge` (`togglePriority: 9`, `-8 W`, `Antimatter + Helion` → `Chrono Cell`).
+    - `Chrono-Anchor` (`-6 W`, `+2%` soft-capped up to `25%` cross-reset carry-over for non-excluded resources across voluntary `RESET_TIMELINE`, never on Challenges, excluding `Stamina` and `Faith`).
+  - **Epoch Leaps (`EPOCH_LEAPS`, 3):** Manual-only `fastForward()`-backed time skips (`Seasonal Leap` 90d, `Epochal Year` 360d, `Decade Surge` 3,600d) with `1.15^n` scaling cost and `Resonance Coils`-reducible cooldowns (`Auto all` never leaps; obeys `Ironman`).
+  - **Deep-Time Archive & Chronicle Vault:** Late-game sinks (`Deep-Time Archive` & unpowered unbounded `Chronicle Vault`) converting `Antimatter`, `Megalith`, `Compendium`, and `Chrono Cell` into enduring global production, craft, storage, morale, and Science/Culture/Faith bonuses.
+  - **UI, Cosmetics, Achievements & PWA:** `Chronology` domain view (`src/ui/views/chronology-view.js`) with `Temporal Infrastructure`, `Epoch Leaps`, and `Deep-Time Archive` (`chronoFacilities`, `epochLeaps`, `deepTimeArchive` in `COLLAPSIBLE_SECTION_IDS`), `Legacy` carry-over preview & `Epoch Leaps` lifetime stat, `3` Achievements (`chronologyAge`, `deepTimeArchivist`, `epochLeaper` — 15 total), `⌛ Chrono-Keeper` crest (8 total), `Deep-Time Violet` (`chronos`) theme (6 total), `EPOCH_LEAPED` Activity Log formatting, and `sw.js` (`CACHE_VERSION = 'v13'`).
 - **Autoplay & Fast-Forward:**
-  - Epoch Leaps and Chrono-Anchors compose directly with `fastForward()` without violating determinism or worker responsiveness, and `Auto all` reaches all Wave 7 structures/sinks from `createInitialState()` in a 0-reset run.
-- **Exit Criteria:** Full `Era I` → `Endgame` loop reachable in a single 0-reset `Auto all` run, automatable, deterministic, and offline-capable.
+  - `Chrono-Forge` (`togglePriority: 9`) respects `Antimatter Containment` (`11`) and `Nuclear Reactor` (`15`) fuel/power priority and cap continuity; `EPOCH_LEAP` runs `fastForward()` deterministically; `Auto all` reaches `Era IX` and all 50 buildings in a single 0-reset run.
+- **Exit Criteria:** **Verified** — Cross-reset carry-over isolation, `EPOCH_LEAP` determinism/cooldowns/`Ironman`, `fastForward()` vs. `stepTicks()` parity, storage sanitization, Chronology UI rendering, and 0-reset `Auto all` full-game reachability (`Era I–IX`, 38 resources, 50 buildings, 36 techs, 45 upgrades) pass `node --test` (**256/256**) with the 365-day `100×` benchmark completing in ~`2.7s` (`< 5000ms`).
 
 ---
 

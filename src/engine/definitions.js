@@ -29,6 +29,9 @@ export const LEGACY_PER_SPACE_MISSION = 15;
 export const LEGACY_PROD_BONUS_PER_POINT = 0.005;
 export const LEGACY_PROD_LINEAR_CAP = 0.5;
 export const LEGACY_PROD_ASYMPTOTIC_EXTRA = 1.5;
+export const CHRONO_ANCHOR_CARRY_OVER_SOFT_CAP = 0.25;
+export const EPOCH_LEAP_COST_RATIO = 1.15;
+export const EPOCH_LEAP_MAX_SCALING_STEPS = 40;
 
 function deepFreeze(obj) {
   for (const value of Object.values(obj)) {
@@ -91,6 +94,8 @@ export const STANDING_TIERS = deepFreeze([
   { minEmbassies: 6, name: 'Allied' },
   { minEmbassies: 10, name: 'Chartered' },
 ]);
+
+export const CARRY_OVER_EXCLUDED_RESOURCES = deepFreeze(['stamina', 'faith']);
 
 export const RESOURCES = deepFreeze({
   food: {
@@ -485,6 +490,17 @@ export const RESOURCES = deepFreeze({
     requires: {
       technologies: ['exoticPhysics'],
       missions: ['outerGiantsMission'],
+    },
+  },
+  chronoCell: {
+    id: 'chronoCell',
+    name: 'Chrono Cell',
+    description: 'Stabilized temporal capacitors forged from Antimatter and Helion to power Epoch Leaps, Chrono-Anchors, and the Deep-Time Archive.',
+    baseCap: null,
+    initialAmount: 0,
+    displayDecimals: 2,
+    requires: {
+      technologies: ['chronology'],
     },
   },
 });
@@ -1562,6 +1578,115 @@ export const BUILDINGS = deepFreeze({
       missions: ['outerGiantsMission'],
     },
   },
+  chronoForge: {
+    id: 'chronoForge',
+    name: 'Chrono-Forge',
+    domain: 'chronology',
+    description: 'A toggleable temporal accelerator forging Chrono Cells from Antimatter and Helion while expanding scientific and containment caps.',
+    baseCost: {
+      alloy: 160,
+      helion: 120,
+      exoticIsotope: 75,
+      antimatter: 35,
+      starchart: 450,
+    },
+    costRatio: 1.42,
+    toggleable: true,
+    togglePriority: 9,
+    autoplayInputCapFraction: 0.5,
+    energyConsumption: 8,
+    consumptionPerSecond: {
+      antimatter: 0.015,
+      helion: 0.15,
+    },
+    productionPerSecond: {
+      chronoCell: 0.01,
+    },
+    storageBonus: {
+      antimatter: 20,
+      science: 12000,
+    },
+    requires: {
+      technologies: ['chronology'],
+    },
+  },
+  chronoAnchor: {
+    id: 'chronoAnchor',
+    name: 'Chrono-Anchor',
+    domain: 'chronology',
+    description: 'Temporal stabilizer preserving a soft-capped fraction of stockpiled and crafted resources across Timeline Resets while boosting global output.',
+    baseCost: {
+      alloy: 180,
+      concrete: 120,
+      antimatter: 50,
+      chronoCell: 12,
+      exoticIsotope: 90,
+    },
+    costRatio: 1.48,
+    energyConsumption: 6,
+    resetCarryOverFraction: 0.02,
+    globalProductionBonus: 0.05,
+    storageBonus: {
+      science: 10000,
+      antimatter: 15,
+      helion: 60,
+    },
+    requires: {
+      technologies: ['temporalAnchoring'],
+    },
+  },
+  deepTimeArchive: {
+    id: 'deepTimeArchive',
+    name: 'Deep-Time Archive',
+    domain: 'chronology',
+    description: 'A monumental cryogenic repository converting Megaliths, Compendiums, Antimatter, and Chrono Cells into enduring production, craft, and global storage multipliers.',
+    baseCost: {
+      antimatter: 60,
+      megalith: 40,
+      compendium: 1000,
+      chronoCell: 20,
+    },
+    costRatio: 1.45,
+    energyConsumption: 8,
+    globalProductionBonus: 0.15,
+    craftBonus: 0.15,
+    globalStorageBonus: 0.08,
+    storageBonus: {
+      antimatter: 40,
+      science: 25000,
+    },
+    productionPerSecond: {
+      science: 25,
+      culture: 5,
+      faith: 2,
+    },
+    requires: {
+      technologies: ['deepTimeEngineering'],
+    },
+  },
+  chronicleVault: {
+    id: 'chronicleVault',
+    name: 'Chronicle Vault',
+    domain: 'chronology',
+    description: 'An unpowered deep-time granite sanctum storing civilization records for compounding global output, scholarship, culture, faith, and morale.',
+    baseCost: {
+      megalith: 80,
+      compendium: 4000,
+      chronoCell: 25,
+      exoticIsotope: 150,
+    },
+    costRatio: 1.45,
+    globalProductionBonus: 0.1,
+    productionMultiplier: {
+      science: 0.05,
+      culture: 0.05,
+      faith: 0.05,
+    },
+    moraleBonus: 0.02,
+    requires: {
+      technologies: ['deepTimeEngineering'],
+    },
+  },
 });
 
 export const RECIPES = deepFreeze({
@@ -2412,6 +2537,67 @@ export const TECHNOLOGIES = deepFreeze({
     requires: {
       technologies: ['deepSpacePropulsion'],
       missions: ['outerGiantsMission'],
+    },
+  },
+  chronology: {
+    id: 'chronology',
+    name: 'Chronology',
+    description: 'Relativistic temporal engineering and phase stabilization that unlock Chrono Cells, Chrono-Forges, and Era IX.',
+    effectLabel: '+25% Science · Unlocks Chrono Cell, Chrono-Forge, Temporal Calibration',
+    cost: {
+      science: 140000,
+      blueprint: 110,
+      antimatter: 40,
+      exoticIsotope: 80,
+      starchart: 650,
+    },
+    productionMultiplier: {
+      science: 0.25,
+    },
+    requires: {
+      technologies: ['exoticPhysics'],
+      missions: ['outerGiantsMission'],
+      buildings: {
+        deepSpaceBeacon: 1,
+      },
+    },
+  },
+  temporalAnchoring: {
+    id: 'temporalAnchoring',
+    name: 'Temporal Anchoring',
+    description: 'Phase-locked boundary fields that enable Chrono-Anchors and controlled Epoch Leaps across time.',
+    effectLabel: 'Unlocks Chrono-Anchor, Seasonal Leap, Epochal Year, Resonance Coils',
+    cost: {
+      science: 210000,
+      blueprint: 140,
+      antimatter: 80,
+      chronoCell: 15,
+      helion: 180,
+    },
+    requires: {
+      technologies: ['chronology'],
+      buildings: {
+        chronoForge: 1,
+      },
+    },
+  },
+  deepTimeEngineering: {
+    id: 'deepTimeEngineering',
+    name: 'Deep-Time Engineering',
+    description: 'Multi-millennia structural preservation unlocking the Deep-Time Archive, Chronicle Vaults, and Decade Surge leaps.',
+    effectLabel: 'Unlocks Deep-Time Archive, Chronicle Vault, Decade Surge, Archive Indexing',
+    cost: {
+      science: 320000,
+      blueprint: 180,
+      antimatter: 140,
+      chronoCell: 40,
+      megalith: 25,
+    },
+    requires: {
+      technologies: ['temporalAnchoring'],
+      buildings: {
+        chronoAnchor: 1,
+      },
     },
   },
 });
@@ -3407,6 +3593,87 @@ export const UPGRADES = deepFreeze({
       missions: ['outerGiantsMission'],
     },
   },
+  temporalCalibration: {
+    id: 'temporalCalibration',
+    name: 'Temporal Calibration',
+    description: 'Precision phase resonators doubling Chrono-Forge output and expanding containment storage.',
+    effectLabel: 'Chrono-Forges +0.01 Chrono Cell/s & +50% storage',
+    cost: {
+      chronoCell: 10,
+      antimatter: 45,
+      exoticIsotope: 90,
+      science: 170000,
+    },
+    buildingProductionBonus: {
+      chronoForge: {
+        chronoCell: 0.01,
+      },
+    },
+    buildingStorageBonus: {
+      chronoForge: 0.5,
+    },
+    requires: {
+      buildings: {
+        workshop: 1,
+        chronoForge: 1,
+      },
+      technologies: ['chronology'],
+    },
+  },
+  resonanceCoils: {
+    id: 'resonanceCoils',
+    name: 'Resonance Coils',
+    description: 'Harmonic anchor windings strengthening Chrono-Anchor carry-over and shortening Epoch Leap cooldowns.',
+    effectLabel: '+50% Chrono-Anchor effectiveness · −20% Epoch Leap cooldown',
+    cost: {
+      chronoCell: 25,
+      antimatter: 75,
+      alloy: 200,
+      science: 250000,
+    },
+    buildingEffectMultiplier: {
+      chronoAnchor: 0.5,
+    },
+    leapCooldownReduction: 0.2,
+    requires: {
+      buildings: {
+        workshop: 1,
+        chronoAnchor: 1,
+      },
+      technologies: ['temporalAnchoring'],
+    },
+  },
+  archiveIndexing: {
+    id: 'archiveIndexing',
+    name: 'Archive Indexing',
+    description: 'Holographic catalog matrices magnifying Deep-Time Archive bonuses and Deep-Space Beacon telemetry.',
+    effectLabel: '+40% Deep-Time Archive effectiveness & storage · Deep-Space Beacons +0.25 Star Chart/s',
+    cost: {
+      chronoCell: 45,
+      antimatter: 120,
+      megalith: 80,
+      compendium: 5000,
+      science: 360000,
+    },
+    buildingEffectMultiplier: {
+      deepTimeArchive: 0.4,
+    },
+    buildingStorageBonus: {
+      deepTimeArchive: 0.4,
+    },
+    buildingProductionBonus: {
+      deepSpaceBeacon: {
+        starchart: 0.25,
+      },
+    },
+    requires: {
+      buildings: {
+        workshop: 1,
+        deepTimeArchive: 1,
+      },
+      technologies: ['deepTimeEngineering'],
+    },
+  },
 });
 
 export const DEVOTION_TIERS = deepFreeze([
@@ -3987,7 +4254,73 @@ export const ERAS = deepFreeze([
       ],
     },
   },
+  {
+    id: 'era9',
+    roman: 'IX',
+    name: 'Chronology Age',
+    label: 'Era IX · Chronology Age',
+    requires: {
+      any: [
+        { technologies: ['chronology'] },
+        { buildings: { chronoForge: 1 } },
+      ],
+    },
+  },
 ]);
+
+export const EPOCH_LEAPS = deepFreeze({
+  seasonLeap: {
+    id: 'seasonLeap',
+    name: 'Seasonal Leap',
+    description: 'Project the settlement forward by one full 90-day season using deterministic fast-forward simulation.',
+    durationLabel: '1 Season (90 days)',
+    leapTicks: TICKS_PER_SEASON,
+    baseCost: {
+      chronoCell: 5,
+    },
+    cooldownTicks: 300,
+    requires: {
+      technologies: ['temporalAnchoring'],
+      buildings: {
+        chronoForge: 1,
+      },
+    },
+  },
+  yearLeap: {
+    id: 'yearLeap',
+    name: 'Epochal Year',
+    description: 'Project the settlement forward by one full 360-day calendar year using deterministic fast-forward simulation.',
+    durationLabel: '1 Year (360 days)',
+    leapTicks: TICKS_PER_YEAR,
+    baseCost: {
+      chronoCell: 18,
+    },
+    cooldownTicks: 900,
+    requires: {
+      technologies: ['temporalAnchoring'],
+      buildings: {
+        chronoAnchor: 1,
+      },
+    },
+  },
+  decadeLeap: {
+    id: 'decadeLeap',
+    name: 'Decade Surge',
+    description: 'Execute a ten-year temporal surge across 3,600 game days backed by Deep-Time Archive telemetry.',
+    durationLabel: '10 Years (3,600 days)',
+    leapTicks: TICKS_PER_YEAR * 10,
+    baseCost: {
+      chronoCell: 75,
+    },
+    cooldownTicks: 3600,
+    requires: {
+      technologies: ['deepTimeEngineering'],
+      buildings: {
+        deepTimeArchive: 1,
+      },
+    },
+  },
+});
 
 export const LEGACY_ERA_BONUSES = deepFreeze({
   era1: 0,
@@ -3998,6 +4331,7 @@ export const LEGACY_ERA_BONUSES = deepFreeze({
   era6: 35,
   era7: 60,
   era8: 100,
+  era9: 160,
 });
 
 export const EPOCH_PERKS = deepFreeze({
@@ -4216,6 +4550,24 @@ export const ACHIEVEMENTS = deepFreeze({
     description: 'Complete at least 1 optional Challenge Directive.',
     criteria: { minChallengesCompleted: 1 },
   },
+  chronologyAge: {
+    id: 'chronologyAge',
+    name: 'Chronology Age',
+    description: 'Advance a settlement into Era IX · Chronology Age.',
+    criteria: { eraId: 'era9' },
+  },
+  deepTimeArchivist: {
+    id: 'deepTimeArchivist',
+    name: 'Deep-Time Archivist',
+    description: 'Construct a Deep-Time Archive to preserve civilization across eons.',
+    criteria: { buildings: { deepTimeArchive: 1 } },
+  },
+  epochLeaper: {
+    id: 'epochLeaper',
+    name: 'Epoch Leaper',
+    description: 'Perform your first controlled Epoch Leap using Chrono Cells.',
+    criteria: { minEpochLeaps: 1 },
+  },
 });
 
 export const COSMETIC_CRESTS = deepFreeze({
@@ -4274,6 +4626,14 @@ export const COSMETIC_CRESTS = deepFreeze({
     unlockLabel: 'Own Chronicle Atelier perk',
     requires: { perkId: 'chronicleAtelier' },
   },
+  chronoKeeper: {
+    id: 'chronoKeeper',
+    name: 'Chrono-Keeper',
+    badgeLabel: '⌛ Chrono-Keeper',
+    description: 'Awarded to settlements that reach Era IX · Chronology Age.',
+    unlockLabel: 'Reach Era IX · Chronology Age',
+    requires: { eraId: 'era9' },
+  },
 });
 
 export const COSMETIC_THEMES = deepFreeze({
@@ -4310,5 +4670,12 @@ export const COSMETIC_THEMES = deepFreeze({
     description: 'Royal carmine accent palette reserved for Chronicle Atelier patrons.',
     unlockLabel: 'Own Chronicle Atelier perk',
     requires: { perkId: 'chronicleAtelier' },
+  },
+  chronos: {
+    id: 'chronos',
+    name: 'Deep-Time Violet',
+    description: 'Luminous twilight violet-gold palette inspired by temporal archives.',
+    unlockLabel: 'Reach Era IX or own Chronicle Atelier',
+    requires: { any: [{ eraId: 'era9' }, { perkId: 'chronicleAtelier' }] },
   },
 });

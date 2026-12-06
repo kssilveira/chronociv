@@ -4,6 +4,7 @@ import {
   COSMETIC_CRESTS,
   COSMETIC_THEMES,
   DOCTRINES,
+  EPOCH_LEAPS,
   EPOCH_PERKS,
   EXPEDITIONS,
   FESTIVAL_COST,
@@ -53,7 +54,10 @@ import {
   canResearchTech,
   canResetTimeline,
   canStartChallenge,
+  canTriggerEpochLeap,
   cloneState,
+  computeChronoAnchorCarryOver,
+  createInitialMeta,
   createResetRunState,
   getActiveChallenge,
   getActiveLuxuryMask,
@@ -67,6 +71,8 @@ import {
   getDoctrineMoraleBonus,
   getEmbassyCost,
   getEnergyContext,
+  getEpochLeapCooldownTicks,
+  getEpochLeapCost,
   getExpeditionYields,
   getFoodUpkeepReduction,
   getIdleSettlers,
@@ -108,6 +114,7 @@ import {
   syncStructuralMeta,
 } from './derived.js';
 import { EPSILON, clamp, roundResource } from './math.js';
+import { fastForward } from './fast-forward.js';
 import {
   AUTOPLAY_POLITY_IDS,
   AUTOPLAY_RECIPE_IDS,
@@ -630,6 +637,7 @@ function applyFreshRunToState(target, freshRun) {
   target.buffs = freshRun.buffs;
   target.diplomacy = freshRun.diplomacy;
   target.space = freshRun.space;
+  target.chronology = freshRun.chronology;
   target.meta = freshRun.meta;
 }
 
@@ -638,6 +646,7 @@ function tryResetTimeline(next, source, events) {
 
   latchAllAchievements(next);
   const breakdown = getPendingLegacyBreakdown(next);
+  const carryOver = computeChronoAnchorCarryOver(next);
   const activeChallenge = getActiveChallenge(next);
   const goalMet = Boolean(activeChallenge && isActiveChallengeGoalMet(next));
   const completedChallengeId = goalMet ? activeChallenge.id : null;
@@ -652,7 +661,7 @@ function tryResetTimeline(next, source, events) {
   next.meta.stats.priorTicks += Math.max(0, next.tick ?? 0);
   next.meta.stats.bestResetLegacy = Math.max(next.meta.stats.bestResetLegacy ?? 0, breakdown.total);
 
-  const fresh = createResetRunState(next.meta);
+  const fresh = createResetRunState(next.meta, carryOver);
   latchAllAchievements(fresh);
   applyFreshRunToState(next, fresh);
 
@@ -661,6 +670,46 @@ function tryResetTimeline(next, source, events) {
     legacyGained: breakdown.total,
     resets: next.meta.resets,
     completedChallengeId,
+    carryOverFraction: carryOver.fraction,
+    carriedResourceCount: carryOver.resourceCount,
+    source,
+  });
+  return true;
+}
+
+function tryEpochLeap(next, leapId, autoplay, source, events) {
+  const leap = EPOCH_LEAPS[leapId];
+  if (source !== 'player' || !leap || !canTriggerEpochLeap(next, leap.id)) return false;
+
+  const cost = getEpochLeapCost(next, leap.id);
+  const cooldownTicks = getEpochLeapCooldownTicks(next, leap.id);
+
+  for (const resourceId in cost) {
+    const currentAmount = next.resources[resourceId] ?? 0;
+    next.resources[resourceId] = roundResource(Math.max(0, currentAmount - cost[resourceId]));
+  }
+
+  if (!next.chronology || typeof next.chronology !== 'object') {
+    next.chronology = { leapsPerformed: 0, leapCooldownUntilTick: 0 };
+  }
+  if (!next.meta || typeof next.meta !== 'object') {
+    next.meta = createInitialMeta();
+  }
+  next.chronology.leapsPerformed = (next.chronology.leapsPerformed ?? 0) + 1;
+  next.meta.stats.totalEpochLeaps = (next.meta.stats.totalEpochLeaps ?? 0) + 1;
+
+  const effectiveAutoplay = isAutoplayDisabled(next) ? null : autoplay;
+  const jumped = fastForward(next, leap.leapTicks, effectiveAutoplay);
+  applyFreshRunToState(next, jumped.state);
+  next.chronology.leapCooldownUntilTick = next.tick + 1 + cooldownTicks;
+  latchAllAchievements(next);
+
+  events.push({
+    type: 'EPOCH_LEAPED',
+    leapId: leap.id,
+    ticksLeaped: leap.leapTicks,
+    cost,
+    leapsPerformed: next.chronology.leapsPerformed,
     source,
   });
   return true;
@@ -828,6 +877,8 @@ export function runTick(
       tryAbandonChallenge(next, 'player', events);
     } else if (action.type === 'SELECT_COSMETIC') {
       trySelectCosmetic(next, action.kind, action.id, 'player');
+    } else if (action.type === 'EPOCH_LEAP') {
+      tryEpochLeap(next, action.leapId, autoplay, 'player', events);
     }
   }
 

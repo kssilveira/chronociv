@@ -1,11 +1,13 @@
 import {
   ACHIEVEMENTS,
   BUILDINGS,
+  CARRY_OVER_EXCLUDED_RESOURCES,
   CHALLENGES,
   CIVIC_AUTOPLAY_KEYS,
   COSMETIC_CRESTS,
   COSMETIC_THEMES,
   DOCTRINES,
+  EPOCH_LEAPS,
   EPOCH_PERKS,
   ERAS,
   EXPEDITIONS,
@@ -112,6 +114,10 @@ export const GLOBAL_STORAGE_BUILDINGS = Object.freeze(
 export const LAUNCH_DISCOUNT_BUILDINGS = Object.freeze(
   BUILDING_ENTRIES.filter(([, def]) => (def.launchCostReduction ?? 0) > 0),
 );
+export const CARRY_OVER_BUILDINGS = Object.freeze(
+  BUILDING_ENTRIES.filter(([, def]) => (def.resetCarryOverFraction ?? 0) > 0),
+);
+export const CARRY_OVER_EXCLUDED_RESOURCE_SET = new Set(CARRY_OVER_EXCLUDED_RESOURCES);
 
 export const HOUSING_BUILDINGS = Object.freeze(
   BUILDING_ENTRIES.filter(([, def]) => (def.housing ?? 0) > 0),
@@ -303,6 +309,9 @@ export const BUILDING_ENERGY_UPGRADES = Object.freeze(
 );
 export const BUILDING_COST_UPGRADES = Object.freeze(
   UPGRADE_ENTRIES.filter(([, def]) => def.buildingCostMultiplier),
+);
+export const LEAP_COOLDOWN_UPGRADES = Object.freeze(
+  UPGRADE_ENTRIES.filter(([, def]) => (def.leapCooldownReduction ?? 0) > 0),
 );
 
 function buildByBuildingIndex(entries, getMap, includeZero = false) {
@@ -501,6 +510,7 @@ export const BUILDING_MAX_REQUIRED_COUNT = Object.freeze(
       JOBS,
       EXPEDITIONS,
       SPACE_MISSIONS,
+      EPOCH_LEAPS,
       RESOURCES,
     ];
     for (let i = 0; i < maps.length; i += 1) {
@@ -550,7 +560,8 @@ export const SETTLEMENT_BUILDING_IDS = Object.freeze(
       def.domain !== 'faith' &&
       def.domain !== 'trade' &&
       def.domain !== 'industry' &&
-      def.domain !== 'space',
+      def.domain !== 'space' &&
+      def.domain !== 'chronology',
   ).map(([id]) => id),
 );
 export const INDUSTRY_BUILDING_IDS = Object.freeze(
@@ -564,6 +575,9 @@ export const TRADE_BUILDING_IDS = Object.freeze(
 );
 export const SPACE_BUILDING_IDS = Object.freeze(
   BUILDING_ENTRIES.filter(([, def]) => def.domain === 'space').map(([id]) => id),
+);
+export const CHRONOLOGY_BUILDING_IDS = Object.freeze(
+  BUILDING_ENTRIES.filter(([, def]) => def.domain === 'chronology').map(([id]) => id),
 );
 
 export const SPACE_ZONE_IDS = Object.freeze(SPACE_ZONES.map((zone) => zone.id));
@@ -735,3 +749,6 @@ export const ACHIEVEMENT_IDS = Object.freeze(Object.keys(ACHIEVEMENTS));
 export const ACHIEVEMENT_ENTRIES = Object.freeze(Object.entries(ACHIEVEMENTS));
 export const COSMETIC_CREST_IDS = Object.freeze(Object.keys(COSMETIC_CRESTS));
 export const COSMETIC_THEME_IDS = Object.freeze(Object.keys(COSMETIC_THEMES));
+export const EPOCH_LEAP_IDS = Object.freeze(Object.keys(EPOCH_LEAPS));
+export const EPOCH_LEAP_ENTRIES = Object.freeze(Object.entries(EPOCH_LEAPS));
+export const COMPILED_EPOCH_LEAP_REQUIRES = compileRequiresMap(EPOCH_LEAP_ENTRIES);

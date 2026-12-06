@@ -4,6 +4,7 @@ import {
   BROWNOUT_MIN_EFFICIENCY,
   BUILDINGS,
   CHALLENGES,
+  CHRONO_ANCHOR_CARRY_OVER_SOFT_CAP,
   COMPENDIUM_SCIENCE_CAP_MAX_RATIO,
   COMPENDIUM_SCIENCE_CAP_PER_UNIT,
   COSMETIC_CRESTS,
@@ -13,6 +14,9 @@ import {
   DEVOTION_TIERS,
   DOCTRINES,
   EMBASSY_YIELD_BONUS_PER_LEVEL,
+  EPOCH_LEAP_COST_RATIO,
+  EPOCH_LEAP_MAX_SCALING_STEPS,
+  EPOCH_LEAPS,
   EPOCH_PERKS,
   ERAS,
   EXPEDITIONS,
@@ -70,11 +74,14 @@ import {
   BUILDING_TRADE_YIELD_UPGRADES,
   CAP_BONUS_RESOURCE_ID_SET,
   CAP_BONUS_RESOURCES,
+  CARRY_OVER_BUILDINGS,
+  CARRY_OVER_EXCLUDED_RESOURCE_SET,
   CHALLENGE_ENTRIES,
   CHALLENGE_IDS,
   COMPILED_BUILDING_REQUIRES,
   COMPILED_CHALLENGE_GOALS,
   COMPILED_DOCTRINE_REQUIRES,
+  COMPILED_EPOCH_LEAP_REQUIRES,
   COMPILED_EXPEDITION_REQUIRES,
   COMPILED_JOB_REQUIRES,
   COMPILED_POLITY_REQUIRES,
@@ -107,6 +114,7 @@ import {
   JOB_IDS,
   JOB_MULT_UPGRADES,
   LAUNCH_DISCOUNT_BUILDINGS,
+  LEAP_COOLDOWN_UPGRADES,
   LUXURY_RESOURCES,
   LUXURY_UPKEEP_BUILDINGS,
   MORALE_BONUS_BUILDINGS,
@@ -194,6 +202,7 @@ export function createInitialMeta() {
       erasReached,
       bestResetLegacy: 0,
       totalChallengesCompleted: 0,
+      totalEpochLeaps: 0,
     },
   };
 }
@@ -245,6 +254,7 @@ export function cloneMeta(meta) {
       : 'era1';
   base.stats.bestResetLegacy = meta.stats?.bestResetLegacy ?? 0;
   base.stats.totalChallengesCompleted = meta.stats?.totalChallengesCompleted ?? 0;
+  base.stats.totalEpochLeaps = meta.stats?.totalEpochLeaps ?? 0;
   return base;
 }
 
@@ -324,15 +334,19 @@ export function createInitialState(meta = null) {
     space: {
       missions,
     },
+    chronology: {
+      leapsPerformed: 0,
+      leapCooldownUntilTick: 0,
+    },
     meta: meta ? cloneMeta(meta) : createInitialMeta(),
   };
 }
 
 /**
- * Create a fresh run state preserving `meta` and applying any owned head-start Epoch Perks,
- * clamped to active challenge/storage caps.
+ * Create a fresh run state preserving `meta`, applying any owned head-start Epoch Perks
+ * and optional Chrono-Anchor carry-over resources, clamped to active challenge/storage caps.
  */
-export function createResetRunState(meta) {
+export function createResetRunState(meta, carryOver = null) {
   const next = createInitialState(meta);
   for (let i = 0; i < EPOCH_PERK_ENTRIES.length; i += 1) {
     const [perkId, def] = EPOCH_PERK_ENTRIES[i];
@@ -358,6 +372,13 @@ export function createResetRunState(meta) {
         if (next.technologies[techId] !== undefined) {
           next.technologies[techId] = true;
         }
+      }
+    }
+  }
+  if (carryOver?.resources) {
+    for (const [resId, amount] of Object.entries(carryOver.resources)) {
+      if (next.resources[resId] !== undefined && typeof amount === 'number' && amount > 0) {
+        next.resources[resId] = roundResource(next.resources[resId] + amount);
       }
     }
   }
@@ -413,6 +434,10 @@ export function cloneState(state) {
     },
     space: {
       missions,
+    },
+    chronology: {
+      leapsPerformed: state.chronology?.leapsPerformed ?? 0,
+      leapCooldownUntilTick: state.chronology?.leapCooldownUntilTick ?? 0,
     },
     meta: cloneMeta(state.meta),
   };
@@ -3216,6 +3241,7 @@ export function getLifetimeStats(state) {
     erasReached,
     bestResetLegacy: Math.max(0, stats?.bestResetLegacy ?? 0),
     challengesCompleted: Math.max(stats?.totalChallengesCompleted ?? 0, challengesCompleted),
+    totalEpochLeaps: Math.max(0, stats?.totalEpochLeaps ?? 0),
   };
 }
 
@@ -3252,6 +3278,14 @@ function checkAchievementLive(state, achievementId, context = null) {
   if (typeof c.minChallengesCompleted === 'number') {
     const completedCount = context?.challengesCompleted ?? getLifetimeStats(state).challengesCompleted;
     if (completedCount < c.minChallengesCompleted) return false;
+  }
+  if (c.buildings) {
+    for (const [bId, minCount] of Object.entries(c.buildings)) {
+      if ((state?.buildings?.[bId] ?? 0) < minCount) return false;
+    }
+  }
+  if (typeof c.minEpochLeaps === 'number') {
+    if ((state?.meta?.stats?.totalEpochLeaps ?? 0) < c.minEpochLeaps) return false;
   }
   return true;
 }
@@ -3348,6 +3382,12 @@ function isCosmeticRequirementMet(state, req) {
   if (req.perkId && !isEpochPerkOwned(state, req.perkId)) {
     return false;
   }
+  if (req.eraId) {
+    const targetIdx = ERA_INDEX_BY_ID[req.eraId] ?? Infinity;
+    const highestId = getLifetimeStats(state).highestEraId;
+    const highestIdx = ERA_INDEX_BY_ID[highestId] ?? 0;
+    if (highestIdx < targetIdx) return false;
+  }
   if (Array.isArray(req.any) && req.any.length > 0) {
     return req.any.some((branch) => isCosmeticRequirementMet(state, branch));
   }
@@ -3361,4 +3401,180 @@ export function isCosmeticUnlocked(state, kind, id) {
   const def = kind === 'crest' ? COSMETIC_CRESTS[id] : kind === 'theme' ? COSMETIC_THEMES[id] : null;
   if (!def) return false;
   return isCosmeticRequirementMet(state, def.requires);
+}
+
+/**
+ * Check whether Chronology & Deep Time UI and structures are unlocked.
+ */
+export function isChronologyUnlocked(state) {
+  return (
+    state?.technologies?.chronology === true ||
+    isTechUnlocked(state, 'chronology') ||
+    (state?.buildings?.chronoForge ?? 0) > 0
+  );
+}
+
+/**
+ * Compute fractional cross-reset resource carry-over from Chrono-Anchors,
+ * soft-capped at CHRONO_ANCHOR_CARRY_OVER_SOFT_CAP.
+ */
+export function getChronoAnchorCarryOverFraction(state) {
+  let raw = 0;
+  for (let i = 0; i < CARRY_OVER_BUILDINGS.length; i += 1) {
+    const [buildingId, def] = CARRY_OVER_BUILDINGS[i];
+    const owned = Math.max(0, state?.buildings?.[buildingId] ?? 0);
+    if (owned > 0) {
+      raw +=
+        owned *
+        (def.resetCarryOverFraction ?? 0) *
+        getBuildingEffectMultiplier(state, buildingId);
+    }
+  }
+  return applySoftCap(raw, CHRONO_ANCHOR_CARRY_OVER_SOFT_CAP);
+}
+
+/**
+ * Compute carry-over resource snapshot from Chrono-Anchors for voluntary Timeline Resets
+ * (excluding volatile civic gauges such as Stamina and Faith).
+ */
+export function computeChronoAnchorCarryOver(state) {
+  const fraction = getChronoAnchorCarryOverFraction(state);
+  const resources = {};
+  let resourceCount = 0;
+  if (fraction <= 0) {
+    return { fraction: 0, resources, resourceCount: 0 };
+  }
+  for (let i = 0; i < RESOURCE_IDS.length; i += 1) {
+    const resId = RESOURCE_IDS[i];
+    if (CARRY_OVER_EXCLUDED_RESOURCE_SET.has(resId)) continue;
+    const current = Math.max(0, state?.resources?.[resId] ?? 0);
+    if (current <= 0) continue;
+    const carried = roundResource(current * fraction);
+    if (carried > 0) {
+      resources[resId] = carried;
+      resourceCount += 1;
+    }
+  }
+  return { fraction, resources, resourceCount };
+}
+
+/**
+ * Preview carry-over resources clamped to fresh post-reset storage caps.
+ */
+export function getChronoAnchorCarryOverPreview(state) {
+  const raw = computeChronoAnchorCarryOver(state);
+  if (raw.fraction <= 0 || raw.resourceCount === 0) {
+    return { fraction: raw.fraction, resources: {}, resourceCount: 0 };
+  }
+  const previewMeta = cloneMeta(state?.meta);
+  previewMeta.activeChallenge = null;
+  const freshCaps = getResourceCaps(createResetRunState(previewMeta));
+  const resources = {};
+  let resourceCount = 0;
+  for (const [resId, amount] of Object.entries(raw.resources)) {
+    const cap = freshCaps[resId] ?? Infinity;
+    const clamped = Number.isFinite(cap) ? roundResource(Math.min(cap, amount)) : amount;
+    if (clamped > 0) {
+      resources[resId] = clamped;
+      resourceCount += 1;
+    }
+  }
+  return {
+    fraction: raw.fraction,
+    resources,
+    resourceCount,
+  };
+}
+
+/**
+ * Check whether `leapId` has met its unlock prerequisites.
+ */
+export function isEpochLeapUnlocked(state, leapId) {
+  const def = EPOCH_LEAPS[leapId];
+  if (!def) return false;
+  return isCompiledRequirementMet(state, COMPILED_EPOCH_LEAP_REQUIRES[leapId]);
+}
+
+/**
+ * Compute scaled resource cost for triggering `leapId` based on leaps performed in this run.
+ */
+export function getEpochLeapCost(state, leapId) {
+  const def = EPOCH_LEAPS[leapId];
+  if (!def) return {};
+  const leapsPerformed = Math.max(0, state?.chronology?.leapsPerformed ?? 0);
+  const steps = Math.min(leapsPerformed, EPOCH_LEAP_MAX_SCALING_STEPS);
+  const mult = Math.pow(EPOCH_LEAP_COST_RATIO, steps);
+  const cost = {};
+  for (const [resId, baseAmount] of Object.entries(def.baseCost ?? {})) {
+    cost[resId] = Math.ceil(baseAmount * mult);
+  }
+  return cost;
+}
+
+/**
+ * Compute effective cooldown in ticks for `leapId` after upgrade cooldown reductions.
+ */
+export function getEpochLeapCooldownTicks(state, leapId) {
+  const def = EPOCH_LEAPS[leapId];
+  if (!def) return 0;
+  let totalReduction = 0;
+  for (let i = 0; i < LEAP_COOLDOWN_UPGRADES.length; i += 1) {
+    const [upgradeId, upDef] = LEAP_COOLDOWN_UPGRADES[i];
+    if (state?.upgrades?.[upgradeId] === true) {
+      totalReduction += upDef.leapCooldownReduction ?? 0;
+    }
+  }
+  return Math.max(1, Math.round(def.cooldownTicks * Math.max(0.2, 1 - totalReduction)));
+}
+
+/**
+ * Return remaining Epoch Leap cooldown ticks before the next leap can be triggered.
+ */
+export function getEpochLeapRemainingCooldownTicks(state) {
+  const until = state?.chronology?.leapCooldownUntilTick ?? 0;
+  const cur = state?.tick ?? 0;
+  return Math.max(0, until - cur);
+}
+
+/**
+ * Check whether `leapId` is unlocked, off cooldown, and affordable.
+ */
+export function canTriggerEpochLeap(state, leapId) {
+  const def = EPOCH_LEAPS[leapId];
+  if (!def) return false;
+  return (
+    isEpochLeapUnlocked(state, leapId) &&
+    getEpochLeapRemainingCooldownTicks(state) === 0 &&
+    canAfford(state, getEpochLeapCost(state, leapId))
+  );
+}
+
+/**
+ * Summarize Deep-Time Archive and Chronicle Vault aggregate endgame contributions.
+ */
+export function getDeepTimeArchiveStats(state) {
+  const archiveCount = Math.max(0, state?.buildings?.deepTimeArchive ?? 0);
+  const vaultCount = Math.max(0, state?.buildings?.chronicleVault ?? 0);
+  const archiveMult = getBuildingEffectMultiplier(state, 'deepTimeArchive');
+  const vaultMult = getBuildingEffectMultiplier(state, 'chronicleVault');
+  const archiveDef = BUILDINGS.deepTimeArchive;
+  const vaultDef = BUILDINGS.chronicleVault;
+  const globalProductionBonus = roundResource(
+    archiveCount * (archiveDef.globalProductionBonus ?? 0) * archiveMult +
+      vaultCount * (vaultDef.globalProductionBonus ?? 0) * vaultMult,
+  );
+  const craftBonus = roundResource(
+    archiveCount * (archiveDef.craftBonus ?? 0) * archiveMult,
+  );
+  const globalStorageBonus = roundResource(
+    archiveCount * (archiveDef.globalStorageBonus ?? 0) * archiveMult,
+  );
+  return {
+    archiveCount,
+    vaultCount,
+    totalDepth: archiveCount + vaultCount,
+    globalProductionBonus,
+    craftBonus,
+    globalStorageBonus,
+  };
 }

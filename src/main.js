@@ -163,6 +163,9 @@ ui = mountUI(root, {
   onToggleAutoSpaceMission(missionId, enabled) {
     updateAutoplayFlag('spaceMissions', missionId, enabled);
   },
+  onTriggerEpochLeap(leapId) {
+    loop.dispatch({ type: 'EPOCH_LEAP', leapId });
+  },
   onResetTimeline() {
     loop.dispatch({ type: 'RESET_TIMELINE' });
   },

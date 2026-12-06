@@ -143,6 +143,10 @@ test('createDefaultAutoplay defaults all buildings, activeBuildings, recipes, jo
       solarArray: false,
       antimatterContainment: false,
       deepSpaceBeacon: false,
+      chronoForge: false,
+      chronoAnchor: false,
+      deepTimeArchive: false,
+      chronicleVault: false,
     },
     activeBuildings: {
       smelter: false,
@@ -154,6 +158,7 @@ test('createDefaultAutoplay defaults all buildings, activeBuildings, recipes, jo
       reactor: false,
       orbitalRefinery: false,
       antimatterContainment: false,
+      chronoForge: false,
     },
     recipes: {
       refineFood: false,
@@ -216,6 +221,9 @@ test('createDefaultAutoplay defaults all buildings, activeBuildings, recipes, jo
       orbitalEngineering: false,
       deepSpacePropulsion: false,
       exoticPhysics: false,
+      chronology: false,
+      temporalAnchoring: false,
+      deepTimeEngineering: false,
     },
     upgrades: {
       foodEnrichment: false,
@@ -260,6 +268,9 @@ test('createDefaultAutoplay defaults all buildings, activeBuildings, recipes, jo
       fusionThrusters: false,
       orbitalPhotovoltaics: false,
       magneticBottles: false,
+      temporalCalibration: false,
+      resonanceCoils: false,
+      archiveIndexing: false,
     },
     expeditions: { sendHunters: false, skySurvey: false },
     doctrines: {
@@ -1034,6 +1045,7 @@ test('autoplay.activeBuildings scales Smelters to sustainable rate and does not 
     mint: 0,
     orbitalRefinery: 0,
     antimatterContainment: 0,
+    chronoForge: 0,
   });
   const r1 = tick(state, [], autoplay);
   assert.equal(r1.state.activeBuildings.smelter, 3);
@@ -1081,6 +1093,7 @@ test('autoplay.activeBuildings scales Smelters to sustainable rate and does not 
     mint: 0,
     orbitalRefinery: 0,
     antimatterContainment: 0,
+    chronoForge: 0,
   });
   const rFull = tick(fullIron, [], autoplay);
   assert.equal(rFull.state.activeBuildings.smelter, 3);
@@ -2162,4 +2175,5 @@ test('Wave 5 Space mission autoplay, unlock reserves, Spaceport cache invalidati
   assert.equal(spaceTargets.reactor, 1);
   assert.equal(spaceTargets.orbitalRefinery, 1);
   assert.equal(spaceTargets.antimatterContainment, 1);
+  assert.equal(spaceTargets.chronoForge, 0);
 });

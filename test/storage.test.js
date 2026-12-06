@@ -78,6 +78,7 @@ function makeResources(overrides = {}) {
     helion: 0,
     exoticIsotope: 0,
     antimatter: 0,
+    chronoCell: 0,
     ...overrides,
   };
 }
@@ -130,6 +131,10 @@ function makeBuildings(overrides = {}) {
     solarArray: 0,
     antimatterContainment: 0,
     deepSpaceBeacon: 0,
+    chronoForge: 0,
+    chronoAnchor: 0,
+    deepTimeArchive: 0,
+    chronicleVault: 0,
     ...overrides,
   };
 }
@@ -145,6 +150,7 @@ function makeActiveBuildings(overrides = {}) {
     reactor: 0,
     orbitalRefinery: 0,
     antimatterContainment: 0,
+    chronoForge: 0,
     ...overrides,
   };
 }
@@ -198,6 +204,9 @@ function makeTechnologies(overrides = {}) {
     orbitalEngineering: false,
     deepSpacePropulsion: false,
     exoticPhysics: false,
+    chronology: false,
+    temporalAnchoring: false,
+    deepTimeEngineering: false,
     ...overrides,
   };
 }
@@ -246,6 +255,9 @@ function makeUpgrades(overrides = {}) {
     fusionThrusters: false,
     orbitalPhotovoltaics: false,
     magneticBottles: false,
+    temporalCalibration: false,
+    resonanceCoils: false,
+    archiveIndexing: false,
     ...overrides,
   };
 }
@@ -296,6 +308,14 @@ function makeSpace(overrides = {}) {
   };
 }
 
+function makeChronology(overrides = {}) {
+  return {
+    leapsPerformed: 0,
+    leapCooldownUntilTick: 0,
+    ...overrides,
+  };
+}
+
 function makeMeta(overrides = {}) {
   return {
     resets: overrides.resets ?? 0,
@@ -333,6 +353,9 @@ function makeMeta(overrides = {}) {
       centuryChronicle: false,
       firstReset: false,
       challengeVictor: false,
+      chronologyAge: false,
+      deepTimeArchivist: false,
+      epochLeaper: false,
       ...overrides.achievements,
     },
     cosmetics: {
@@ -353,10 +376,12 @@ function makeMeta(overrides = {}) {
         era6: false,
         era7: false,
         era8: false,
+        era9: false,
         ...overrides.stats?.erasReached,
       },
       bestResetLegacy: 0,
       totalChallengesCompleted: 0,
+      totalEpochLeaps: 0,
       ...overrides.stats,
       ...(overrides.stats?.erasReached
         ? {
@@ -369,6 +394,7 @@ function makeMeta(overrides = {}) {
               era6: false,
               era7: false,
               era8: false,
+              era9: false,
               ...overrides.stats.erasReached,
             },
           }
@@ -426,6 +452,10 @@ function makeAutoplayConfig(overrides = {}) {
       solarArray: false,
       antimatterContainment: false,
       deepSpaceBeacon: false,
+      chronoForge: false,
+      chronoAnchor: false,
+      deepTimeArchive: false,
+      chronicleVault: false,
       ...overrides.buildings,
     },
     activeBuildings: {
@@ -438,6 +468,7 @@ function makeAutoplayConfig(overrides = {}) {
       reactor: false,
       orbitalRefinery: false,
       antimatterContainment: false,
+      chronoForge: false,
       ...overrides.activeBuildings,
     },
     recipes: {
@@ -561,6 +592,7 @@ test('saveState writes under chronociv:state and loadSavedState round-trips exac
     buffs: makeBuffs(),
     diplomacy: makeDiplomacy(),
     space: makeSpace(),
+    chronology: makeChronology(),
     meta: makeMeta({ stats: { maxPopulation: 2 } }),
   };
 
@@ -610,6 +642,7 @@ test('sanitizeState clamps out-of-range resources and resets invalid counts and 
       buffs: makeBuffs(),
       diplomacy: makeDiplomacy(),
     space: makeSpace(),
+    chronology: makeChronology(),
       meta: makeMeta(),
     },
   );
@@ -634,6 +667,7 @@ test('sanitizeState clamps out-of-range resources and resets invalid counts and 
       buffs: makeBuffs(),
       diplomacy: makeDiplomacy(),
     space: makeSpace(),
+    chronology: makeChronology(),
       meta: makeMeta(),
     },
   );
@@ -659,6 +693,7 @@ test('sanitizeState clamps out-of-range resources and resets invalid counts and 
       buffs: makeBuffs(),
       diplomacy: makeDiplomacy(),
     space: makeSpace(),
+    chronology: makeChronology(),
       meta: makeMeta(),
     },
   );
@@ -683,6 +718,7 @@ test('sanitizeState clamps out-of-range resources and resets invalid counts and 
       buffs: makeBuffs(),
       diplomacy: makeDiplomacy(),
     space: makeSpace(),
+    chronology: makeChronology(),
       meta: makeMeta(),
     },
   );
@@ -709,6 +745,7 @@ test('sanitizeState clamps out-of-range resources and resets invalid counts and 
       buffs: makeBuffs(),
       diplomacy: makeDiplomacy(),
     space: makeSpace(),
+    chronology: makeChronology(),
       meta: makeMeta({ stats: { maxPopulation: 2 } }),
     },
   );
@@ -736,6 +773,7 @@ test('sanitizeState clamps out-of-range resources and resets invalid counts and 
       buffs: makeBuffs(),
       diplomacy: makeDiplomacy(),
     space: makeSpace(),
+    chronology: makeChronology(),
       meta: makeMeta({ stats: { maxPopulation: 2 } }),
     },
   );
@@ -762,6 +800,7 @@ test('sanitizeState clamps out-of-range resources and resets invalid counts and 
       buffs: makeBuffs(),
       diplomacy: makeDiplomacy(),
     space: makeSpace(),
+    chronology: makeChronology(),
       meta: makeMeta({
         stats: {
           maxPopulation: 2,
@@ -796,6 +835,7 @@ test('sanitizeState clamps out-of-range resources and resets invalid counts and 
       buffs: makeBuffs(),
       diplomacy: makeDiplomacy(),
     space: makeSpace(),
+    chronology: makeChronology(),
       meta: makeMeta({ stats: { maxPopulation: 2 } }),
     },
   );
@@ -823,6 +863,7 @@ test('sanitizeState clamps out-of-range resources and resets invalid counts and 
       buffs: makeBuffs(),
       diplomacy: makeDiplomacy(),
     space: makeSpace(),
+    chronology: makeChronology(),
       meta: makeMeta(),
     },
   );
@@ -850,6 +891,7 @@ test('sanitizeState clamps out-of-range resources and resets invalid counts and 
       buffs: makeBuffs(),
       diplomacy: makeDiplomacy(),
     space: makeSpace(),
+    chronology: makeChronology(),
       meta: makeMeta({
         stats: {
           maxPopulation: 2,
@@ -900,6 +942,7 @@ test('sanitizeState clamps out-of-range resources and resets invalid counts and 
       buffs: makeBuffs(),
       diplomacy: makeDiplomacy(),
     space: makeSpace(),
+    chronology: makeChronology(),
       meta: makeMeta({ stats: { maxPopulation: 4 } }),
     },
   );
@@ -1019,6 +1062,7 @@ test('saveTimelinesWorkspace, loadTimelinesWorkspace, and clearTimelinesWorkspac
           buffs: makeBuffs(),
           diplomacy: makeDiplomacy(),
     space: makeSpace(),
+    chronology: makeChronology(),
           meta: makeMeta({ stats: { maxPopulation: 2 } }),
         },
         autoplay: makeAutoplayConfig({
@@ -1044,6 +1088,7 @@ test('saveTimelinesWorkspace, loadTimelinesWorkspace, and clearTimelinesWorkspac
           buffs: makeBuffs(),
           diplomacy: makeDiplomacy(),
     space: makeSpace(),
+    chronology: makeChronology(),
           meta: makeMeta(),
         },
         autoplay: makeAutoplayConfig(),
@@ -1095,6 +1140,7 @@ test('loadTimelinesWorkspace migrates legacy chronociv:state and chronociv:autop
           buffs: makeBuffs(),
           diplomacy: makeDiplomacy(),
     space: makeSpace(),
+    chronology: makeChronology(),
           meta: makeMeta(),
         },
         autoplay: makeAutoplayConfig({ buildings: { gardenPlot: true } }),
@@ -1177,6 +1223,7 @@ test('sanitizeTimelinesWorkspace rejects corrupt payloads, deduplicates IDs, and
           buffs: makeBuffs(),
           diplomacy: makeDiplomacy(),
     space: makeSpace(),
+    chronology: makeChronology(),
           meta: makeMeta(),
         },
         autoplay: makeAutoplayConfig({ buildings: { gardenPlot: true } }),
@@ -1198,6 +1245,7 @@ test('sanitizeTimelinesWorkspace rejects corrupt payloads, deduplicates IDs, and
           buffs: makeBuffs(),
           diplomacy: makeDiplomacy(),
     space: makeSpace(),
+    chronology: makeChronology(),
           meta: makeMeta(),
         },
         autoplay: makeAutoplayConfig(),
@@ -1215,7 +1263,7 @@ test('saveUiPreferences writes under chronociv:ui and round-trips safely', () =>
   assert.equal(DEFAULT_CRAFT_QUANTITY, 1);
   assert.deepEqual(CRAFT_QUANTITY_OPTIONS, [1, 5, 25, 'all']);
   assert.equal(DEFAULT_WORKSPACE_TAB, 'settlement');
-  assert.deepEqual(WORKSPACE_TAB_IDS, ['settlement', 'industry', 'research', 'trade', 'faith', 'space', 'legacy']);
+  assert.deepEqual(WORKSPACE_TAB_IDS, ['settlement', 'industry', 'research', 'trade', 'faith', 'space', 'chronology', 'legacy']);
   assert.deepEqual(COLLAPSIBLE_SECTION_IDS, [
     'timelines',
     'timelineControls',
@@ -1241,6 +1289,9 @@ test('saveUiPreferences writes under chronociv:ui and round-trips safely', () =>
     'spaceLunar',
     'spaceRedPlanet',
     'spaceDeepSpace',
+    'chronoFacilities',
+    'epochLeaps',
+    'deepTimeArchive',
     'legacyReset',
     'epochPerks',
     'challenges',
@@ -1623,6 +1674,7 @@ test('sanitizeState migrates pre-metalWorking saves, strips locked smelter/activ
     reactor: 0,
     orbitalRefinery: 0,
     antimatterContainment: 0,
+    chronoForge: 0,
   });
   assert.equal(migrated.technologies.metalWorking, false);
 
@@ -1645,6 +1697,7 @@ test('sanitizeState migrates pre-metalWorking saves, strips locked smelter/activ
     reactor: 0,
     orbitalRefinery: 0,
     antimatterContainment: 0,
+    chronoForge: 0,
   });
   assert.equal(lockedSmelterReset.resources.iron, 50);
 
@@ -1667,6 +1720,7 @@ test('sanitizeState migrates pre-metalWorking saves, strips locked smelter/activ
     reactor: 0,
     orbitalRefinery: 0,
     antimatterContainment: 0,
+    chronoForge: 0,
   });
   assert.equal(clampedActive.resources.iron, 100);
 });
@@ -2555,4 +2609,122 @@ test('Wave 6 v1 -> v2 storage migration backfills meta stats/achievements, strip
   assert.equal(frugalV2.meta.achievements.challengeVictor, true);
   assert.equal(frugalV2.resources.food, 500); // 1000 * 0.5
   assert.equal(frugalV2.resources.wood, 100); // 200 * 0.5
+});
+
+test('Wave 7 storage migration initializes chronology slice, strips locked Wave 7 entities, clamps cooldowns, and preserves Era IX cosmetics & achievements', () => {
+  const lockedWave7 = sanitizeState({
+    version: 2,
+    tick: 5000,
+    resources: { food: 400, chronoCell: 42.5 },
+    buildings: {
+      gardenPlot: 6,
+      hut: 2,
+      workshop: 1,
+      chronoForge: 2,
+      chronoAnchor: 1,
+      deepTimeArchive: 1,
+      chronicleVault: 2,
+    },
+    activeBuildings: {
+      chronoForge: 3,
+    },
+    technologies: {
+      exoticPhysics: false,
+      chronology: false,
+      temporalAnchoring: false,
+      deepTimeEngineering: false,
+    },
+    upgrades: {
+      temporalCalibration: true,
+      resonanceCoils: true,
+      archiveIndexing: true,
+    },
+    chronology: {
+      leapsPerformed: 4,
+      leapCooldownUntilTick: 9000,
+    },
+  });
+  assert.deepEqual(lockedWave7.chronology, { leapsPerformed: 0, leapCooldownUntilTick: 0 });
+  assert.equal(lockedWave7.buildings.chronoForge, 0);
+  assert.equal(lockedWave7.buildings.chronoAnchor, 0);
+  assert.equal(lockedWave7.buildings.deepTimeArchive, 0);
+  assert.equal(lockedWave7.buildings.chronicleVault, 0);
+  assert.equal(lockedWave7.activeBuildings.chronoForge, 0);
+  assert.equal(lockedWave7.upgrades.temporalCalibration, false);
+  assert.equal(lockedWave7.upgrades.resonanceCoils, false);
+  assert.equal(lockedWave7.upgrades.archiveIndexing, false);
+  assert.equal(lockedWave7.resources.chronoCell, 42.5);
+
+  const unlockedWave7 = sanitizeState({
+    version: 2,
+    tick: 5000,
+    resources: { food: 400, chronoCell: 120.75 },
+    buildings: {
+      gardenPlot: 6,
+      hut: 2,
+      workshop: 1,
+      spaceport: 1,
+      deepSpaceBeacon: 1,
+      chronoForge: 2,
+      chronoAnchor: 1,
+      deepTimeArchive: 1,
+      chronicleVault: 2,
+    },
+    activeBuildings: {
+      chronoForge: 5, // clamped to 2
+    },
+    technologies: {
+      agriculture: true,
+      rocketry: true,
+      orbitalEngineering: true,
+      deepSpacePropulsion: true,
+      exoticPhysics: true,
+      chronology: true,
+      temporalAnchoring: true,
+      deepTimeEngineering: true,
+    },
+    upgrades: {
+      temporalCalibration: true,
+      resonanceCoils: true,
+      archiveIndexing: true,
+    },
+    space: {
+      missions: {
+        lowOrbitMission: true,
+        lunarMission: true,
+        redPlanetMission: true,
+        outerGiantsMission: true,
+      },
+    },
+    chronology: {
+      leapsPerformed: 3,
+      leapCooldownUntilTick: 999_999, // clamped to tick + 36000
+    },
+    meta: {
+      stats: {
+        highestEraId: 'era9',
+        totalEpochLeaps: 5,
+      },
+      cosmetics: {
+        crestId: 'chronoKeeper',
+        themeId: 'chronos',
+      },
+    },
+  });
+  assert.equal(unlockedWave7.buildings.chronoForge, 2);
+  assert.equal(unlockedWave7.activeBuildings.chronoForge, 2);
+  assert.equal(unlockedWave7.buildings.chronoAnchor, 1);
+  assert.equal(unlockedWave7.buildings.deepTimeArchive, 1);
+  assert.equal(unlockedWave7.buildings.chronicleVault, 2);
+  assert.equal(unlockedWave7.upgrades.temporalCalibration, true);
+  assert.equal(unlockedWave7.upgrades.resonanceCoils, true);
+  assert.equal(unlockedWave7.upgrades.archiveIndexing, true);
+  assert.equal(unlockedWave7.chronology.leapsPerformed, 3);
+  assert.equal(unlockedWave7.chronology.leapCooldownUntilTick, 5000 + 3600);
+  assert.equal(unlockedWave7.meta.stats.totalEpochLeaps, 5);
+  assert.equal(unlockedWave7.meta.cosmetics.crestId, 'chronoKeeper');
+  assert.equal(unlockedWave7.meta.cosmetics.themeId, 'chronos');
+  assert.equal(unlockedWave7.meta.achievements.chronologyAge, true);
+  assert.equal(unlockedWave7.meta.achievements.deepTimeArchivist, true);
+  assert.equal(unlockedWave7.meta.achievements.epochLeaper, true);
 });

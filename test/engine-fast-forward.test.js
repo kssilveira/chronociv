@@ -319,7 +319,7 @@ test('fastForward simulates 365 days at 100x speed with all autoplay enabled qui
   assert.ok(ff.state.buildings.sanctuaryGrove >= 1);
   assert.ok(ff.state.buildings.monument >= 1);
   assert.ok(ff.state.resources.antiquities > 0);
-  assert.equal(getSettlementEra(ff.state).id, 'era8');
+  assert.equal(getSettlementEra(ff.state).id, 'era9');
   assert.equal(getDevotionTier(ff.state).tier, 10);
   assert.ok(Object.keys(TECHNOLOGIES).every((id) => ff.state.technologies[id] === true));
   assert.ok(Object.keys(SPACE_MISSIONS).every((id) => isSpaceMissionCompleted(ff.state, id)));
@@ -352,6 +352,10 @@ test('fastForward simulates 365 days at 100x speed with all autoplay enabled qui
   assert.ok(ff.state.buildings.solarArray >= 1);
   assert.ok(ff.state.buildings.antimatterContainment >= 1);
   assert.ok(ff.state.buildings.deepSpaceBeacon >= 1);
+  assert.ok(ff.state.buildings.chronoForge >= 1);
+  assert.ok(ff.state.buildings.chronoAnchor >= 1);
+  assert.ok(ff.state.buildings.deepTimeArchive >= 1);
+  assert.ok(ff.state.buildings.chronicleVault >= 1);
   assert.ok(getGlobalStorageMultiplier(ff.state) > 1);
   assert.equal(isJobUnlocked(ff.state, 'geologist'), true);
   assert.equal(isJobUnlocked(ff.state, 'engineer'), true);
@@ -369,6 +373,7 @@ test('fastForward simulates 365 days at 100x speed with all autoplay enabled qui
   assert.ok(ff.state.resources.helion > 0);
   assert.ok(ff.state.resources.exoticIsotope > 0);
   assert.ok(ff.state.resources.antimatter > 0);
+  assert.ok(ff.state.resources.chronoCell > 0);
   assert.ok((ff.summary.expeditions.skySurvey ?? 0) > 0);
   for (const polityId of Object.keys(POLITIES)) {
     assert.equal(ff.state.diplomacy.polities[polityId].discovered, true, `${polityId} discovered`);
@@ -385,15 +390,18 @@ test('fastForward simulates 365 days at 100x speed with all autoplay enabled qui
   assert.ok(ff.summary.expeditions.sendHunters > 1_000_000);
   assert.ok(Number.isFinite(ff.state.resources.whiteStags) && ff.state.resources.whiteStags >= 0);
   assert.ok(Number.isFinite(ff.state.resources.furs) && ff.state.resources.furs >= 0);
-  // Zero-reset reachability invariants: Auto all never resets, starts challenges, or spends Legacy
+  // Zero-reset reachability invariants: Auto all never resets, starts challenges, leaps, or spends Legacy
   assert.equal(ff.state.meta.resets, 0);
   assert.equal(ff.state.meta.legacy, 0);
   assert.equal(ff.state.meta.activeChallenge, null);
+  assert.equal(ff.state.chronology.leapsPerformed, 0);
   assert.ok(getPendingLegacyGain(ff.state) > 200);
   assert.equal(ff.state.meta.achievements.firstSettlement, true);
   assert.equal(ff.state.meta.achievements.spacefaringAge, true);
   assert.equal(ff.state.meta.achievements.deepSpacePioneer, true);
   assert.equal(ff.state.meta.achievements.devotedOrder, true);
+  assert.equal(ff.state.meta.achievements.chronologyAge, true);
+  assert.equal(ff.state.meta.achievements.deepTimeArchivist, true);
 });
 
 test('morale decay triggers farmer rebalance in both tick() and fastForward()', () => {
@@ -1810,4 +1818,200 @@ test('Wave 6 fastForward matches stepTicks across post-reset Epoch Perks, Endles
   assert.deepEqual(ironFF.state, ironRef.state);
   assert.equal(ironFF.state.buildings.gardenPlot, 1);
   assert.equal(ironFF.state.buildings.hut, 0);
+});
+
+test('Wave 7 fastForward matches stepTicks across Chrono-Forge, Chrono-Anchor, Deep-Time Archive, Chronicle Vault, and EPOCH_LEAP determinism', () => {
+  const base = createInitialState();
+  const start = {
+    ...base,
+    resources: {
+      ...base.resources,
+      food: 6000,
+      wood: 3000,
+      minerals: 3000,
+      iron: 800,
+      gold: 200,
+      coal: 400,
+      oil: 1500,
+      titanium: 1200,
+      steel: 600,
+      slab: 1200,
+      concrete: 800,
+      alloy: 1000,
+      kerosene: 800,
+      blueprint: 600,
+      megalith: 400,
+      compendium: 12000,
+      science: 800000,
+      starchart: 3000,
+      uranium: 300,
+      helion: 600,
+      exoticIsotope: 500,
+      antimatter: 200,
+      chronoCell: 80,
+    },
+    buildings: {
+      ...base.buildings,
+      gardenPlot: 18,
+      hut: 8,
+      library: 25,
+      academy: 15,
+      observatory: 30,
+      barn: 8,
+      warehouse: 4,
+      harbor: 8,
+      vault: 4,
+      workshop: 2,
+      factory: 2,
+      mine: 4,
+      quarry: 4,
+      oilWell: 6,
+      calciner: 2,
+      accelerator: 2,
+      reactor: 6,
+      spaceport: 4,
+      satellite: 6,
+      lunarOutpost: 6,
+      cryoStorage: 2,
+      dustExtractor: 2,
+      beltHarvester: 2,
+      gasSkimmer: 2,
+      solarArray: 6,
+      antimatterContainment: 4,
+      deepSpaceBeacon: 2,
+      chronoForge: 2,
+      chronoAnchor: 1,
+    },
+    activeBuildings: {
+      ...base.activeBuildings,
+      calciner: 2,
+      accelerator: 2,
+      reactor: 6,
+      antimatterContainment: 4,
+      chronoForge: 2,
+    },
+    jobs: {
+      ...base.jobs,
+      woodcutter: 2,
+      scholar: 6,
+      farmer: 4,
+      miner: 2,
+      engineer: 2,
+    },
+    technologies: {
+      ...base.technologies,
+      agriculture: true,
+      archery: true,
+      mining: true,
+      metalWorking: true,
+      mathematics: true,
+      construction: true,
+      engineering: true,
+      machinery: true,
+      writing: true,
+      currency: true,
+      philosophy: true,
+      theology: true,
+      civilService: true,
+      navigation: true,
+      cartography: true,
+      chemistry: true,
+      electricity: true,
+      metallurgy: true,
+      industrialization: true,
+      combustion: true,
+      astronomy: true,
+      acoustics: true,
+      physics: true,
+      nuclearFission: true,
+      particlePhysics: true,
+      robotics: true,
+      rocketry: true,
+      orbitalEngineering: true,
+      deepSpacePropulsion: true,
+      exoticPhysics: true,
+      chronology: true,
+      temporalAnchoring: true,
+      deepTimeEngineering: false,
+    },
+    upgrades: {
+      ...base.upgrades,
+      goldOre: true,
+      deepMining: true,
+      coalFurnace: true,
+      rotaryKilns: true,
+      lunarTelemetry: true,
+      thoriumEnrichment: true,
+      automatedAssembly: true,
+      synchrotronCoils: true,
+      reinforcedVaults: true,
+      orbitalAssembly: true,
+      cryoInsulation: true,
+      fusionThrusters: true,
+      orbitalPhotovoltaics: true,
+      magneticBottles: true,
+      temporalCalibration: false,
+      resonanceCoils: false,
+      archiveIndexing: false,
+    },
+    space: {
+      missions: {
+        lowOrbitMission: true,
+        lunarMission: true,
+        redPlanetMission: true,
+        outerGiantsMission: true,
+      },
+    },
+  };
+
+  const autoplay = {
+    ...createDefaultAutoplay(false),
+    technologies: { deepTimeEngineering: true },
+    upgrades: { temporalCalibration: true, resonanceCoils: true, archiveIndexing: true },
+    buildings: {
+      chronoForge: true,
+      chronoAnchor: true,
+      deepTimeArchive: true,
+      chronicleVault: true,
+    },
+    activeBuildings: {
+      calciner: true,
+      accelerator: true,
+      reactor: true,
+      antimatterContainment: true,
+      chronoForge: true,
+    },
+    jobs: { woodcutter: true, scholar: true, farmer: true, miner: true, engineer: true },
+  };
+
+  const totalTicks = 4_000;
+  const ref = stepTicks(start, totalTicks, [], autoplay);
+  const ff = fastForward(start, totalTicks, autoplay);
+
+  assert.equal(ff.state.tick, ref.state.tick);
+  assert.deepEqual(ff.state.technologies, ref.state.technologies);
+  assert.deepEqual(ff.state.upgrades, ref.state.upgrades);
+  assert.deepEqual(ff.state.buildings, ref.state.buildings);
+  assert.deepEqual(ff.state.activeBuildings, ref.state.activeBuildings);
+  assert.deepEqual(ff.state.jobs, ref.state.jobs);
+  assert.deepEqual(getEnergyContext(ff.state), getEnergyContext(ref.state));
+  assert.equal(getEnergyContext(ff.state).brownout, false);
+  assert.equal(ff.state.technologies.deepTimeEngineering, true);
+  assert.ok(ff.state.buildings.deepTimeArchive >= 1);
+  assert.ok(ff.state.buildings.chronicleVault >= 1);
+  assert.equal(ff.state.chronology.leapsPerformed, 0);
+  for (const r of ['antimatter', 'helion', 'chronoCell', 'science', 'culture', 'faith']) {
+    assertCloseResource(
+      ff.state.resources[r] ?? 0,
+      ref.state.resources[r] ?? 0,
+      `wave7 ${r}`,
+      { absTol: 1.5, relTol: 0.02 },
+    );
+  }
+
+  // EPOCH_LEAP determinism check: two identical calls produce bit-for-bit identical output
+  const leap1 = tick(ff.state, [{ type: 'EPOCH_LEAP', leapId: 'seasonLeap' }], autoplay);
+  const leap2 = tick(ff.state, [{ type: 'EPOCH_LEAP', leapId: 'seasonLeap' }], autoplay);
+  assert.deepEqual(leap1.state, leap2.state);
+  assert.equal(leap1.state.chronology.leapsPerformed, 1);
 });

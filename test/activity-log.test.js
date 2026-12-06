@@ -395,3 +395,33 @@ test('getEventTargetId and appendActivityEvents support Wave 6 meta events witho
   assert.equal(formatted[3].message, 'Unlocked Epoch Perk: Accelerated Tempo');
   assert.equal(formatted[4].message, 'Timeline Reset #1 (+42 Legacy)');
 });
+
+test('getEventTargetId and appendActivityEvents support Wave 7 EPOCH_LEAPED and carry-over TIMELINE_RESET', () => {
+  assert.equal(getEventTargetId({ type: 'EPOCH_LEAPED', leapId: 'seasonLeap' }), 'seasonLeap');
+
+  const logs = new Map();
+  const snapshot = { timelines: [{ id: 't1', state: { tick: 1500 } }] };
+  appendActivityEvents(
+    logs,
+    [
+      { type: 'EPOCH_LEAPED', leapId: 'seasonLeap', ticksLeaped: 900, source: 'player', timelineId: 't1' },
+      { type: 'EPOCH_LEAPED', leapId: 'seasonLeap', ticksLeaped: 900, source: 'player', timelineId: 't1' },
+      {
+        type: 'TIMELINE_RESET',
+        legacyGained: 180,
+        resets: 2,
+        carryOverFraction: 0.04,
+        carriedResourceCount: 10,
+        source: 'player',
+        timelineId: 't1',
+      },
+    ],
+    snapshot,
+  );
+
+  const formatted = logs.get('t1').map(formatActivityEntry);
+  assert.equal(formatted.length, 3);
+  assert.equal(formatted[0].message, 'Timeline Reset #2 (+180 Legacy) · Carry-over 4%');
+  assert.equal(formatted[1].message, 'Epoch Leap: Seasonal Leap (+1 Season (90 days))');
+  assert.equal(formatted[2].message, 'Epoch Leap: Seasonal Leap (+1 Season (90 days))');
+});

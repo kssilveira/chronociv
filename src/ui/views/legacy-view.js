@@ -13,6 +13,7 @@ import {
   canCompleteChallenge,
   canResetTimeline,
   canStartChallenge,
+  getChronoAnchorCarryOverPreview,
   getLegacyProductionBonus,
   getLifetimeStats,
   getPendingLegacyBreakdown,
@@ -126,6 +127,8 @@ export function createLegacyView({
     'legacy-reset-breakdown',
     'Pop +0 · Era +0 · Techs +0 · Devotion +0 · Missions +0',
   );
+  const carryOverNoteEl = el('div', 'legacy-carryover-note', '');
+  carryOverNoteEl.hidden = true;
   const resetBtn = el('button', 'action-btn legacy-reset-btn', 'Reset Timeline (+0 Legacy)');
   resetBtn.type = 'button';
 
@@ -146,7 +149,7 @@ export function createLegacyView({
     }
   });
 
-  resetCard.append(resetPreviewEl, resetBreakdownEl, resetBtn);
+  resetCard.append(resetPreviewEl, resetBreakdownEl, carryOverNoteEl, resetBtn);
   resetBody.append(summaryGrid, policyNote, resetCard);
   resetGroup.append(resetHeading, resetBody);
   registerCollapsibleSection({
@@ -393,13 +396,15 @@ export function createLegacyView({
   const statHighestEra = createStatPill('Highest Era', 'Era I · Dawn Camp');
   const statBestReset = createStatPill('Best Reset', '0 Legacy');
   const statChallenges = createStatPill('Challenges Cleared', '0 / 4');
-  const statAchievements = createStatPill('Achievements', '0 / 12');
+  const statEpochLeaps = createStatPill('Epoch Leaps', '0');
+  const statAchievements = createStatPill('Achievements', '0 / 15');
   statsGrid.append(
     statTime.pill,
     statPeakPop.pill,
     statHighestEra.pill,
     statBestReset.pill,
     statChallenges.pill,
+    statEpochLeaps.pill,
     statAchievements.pill,
   );
 
@@ -489,6 +494,16 @@ export function createLegacyView({
         ? ` · Challenge +${integerFormatter.format(breakdown.challengeBonus)}`
         : '';
     resetBreakdownEl.textContent = `Pop +${integerFormatter.format(breakdown.population)} · Era +${integerFormatter.format(breakdown.era)} · Techs +${integerFormatter.format(breakdown.technologies)} · Devotion +${integerFormatter.format(breakdown.devotion)} · Missions +${integerFormatter.format(breakdown.spaceMissions)}${challengeSuffix}`;
+
+    const carryPreview = getChronoAnchorCarryOverPreview(state);
+    if (carryPreview.fraction > 0) {
+      const pctText = (Math.round(carryPreview.fraction * 1000) / 10).toString();
+      const resLabel = carryPreview.resourceCount === 1 ? 'resource' : 'resources';
+      carryOverNoteEl.textContent = `Chrono-Anchor carry-over: ${pctText}% (${integerFormatter.format(carryPreview.resourceCount)} ${resLabel} preserved on Reset)`;
+      carryOverNoteEl.hidden = false;
+    } else {
+      carryOverNoteEl.hidden = true;
+    }
 
     resetBtn.disabled = !resettable;
     resetBtn.classList.toggle('is-affordable', resettable);
@@ -615,6 +630,7 @@ export function createLegacyView({
     statHighestEra.value.textContent = ERA_LABEL_BY_ID[stats.highestEraId] ?? stats.highestEraId;
     statBestReset.value.textContent = `${integerFormatter.format(stats.bestResetLegacy)} Legacy`;
     statChallenges.value.textContent = `${integerFormatter.format(stats.challengesCompleted)} / ${integerFormatter.format(challengeCards.size)}`;
+    statEpochLeaps.value.textContent = integerFormatter.format(stats.totalEpochLeaps ?? 0);
 
     let unlockedAchievements = 0;
     for (const [achId, entry] of achievementBadges.entries()) {

@@ -256,6 +256,12 @@ export function formatBuildingEffect(def, state = null, rates = null, caps = nul
       `+${preciseAmountFormatter.format(def.globalStorageBonus * effectMult * 100)}% Global storage`,
     );
   }
+  if ((def.resetCarryOverFraction ?? 0) > 0) {
+    const effectMult = state ? getBuildingEffectMultiplier(state, def.id) : 1;
+    parts.push(
+      `+${preciseAmountFormatter.format(def.resetCarryOverFraction * effectMult * 100)}% Reset carry-over`,
+    );
+  }
   if (state && (def.energyConsumption ?? 0) > 0 && (state.buildings?.[def.id] ?? 0) > 0) {
     const energy = getEnergyContext(state);
     if (energy.brownout) {

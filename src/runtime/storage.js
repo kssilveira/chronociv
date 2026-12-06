@@ -6,6 +6,7 @@ import {
   COSMETIC_CRESTS,
   COSMETIC_THEMES,
   DOCTRINES,
+  EPOCH_LEAPS,
   EPOCH_PERKS,
   EXPEDITIONS,
   FESTIVAL_DURATION_TICKS,
@@ -58,6 +59,7 @@ export const WORKSPACE_TAB_IDS = Object.freeze([
   'trade',
   'faith',
   'space',
+  'chronology',
   'legacy',
 ]);
 export const JOB_QUANTITY_OPTIONS = Object.freeze([1, 5, 'all']);
@@ -87,6 +89,9 @@ export const COLLAPSIBLE_SECTION_IDS = Object.freeze([
   'spaceLunar',
   'spaceRedPlanet',
   'spaceDeepSpace',
+  'chronoFacilities',
+  'epochLeaps',
+  'deepTimeArchive',
   'legacyReset',
   'epochPerks',
   'challenges',
@@ -250,6 +255,10 @@ function sanitizeMeta(rawMeta) {
       ? rawStats.totalChallengesCompleted
       : 0,
   );
+  meta.stats.totalEpochLeaps =
+    Number.isInteger(rawStats?.totalEpochLeaps) && rawStats.totalEpochLeaps >= 0
+      ? rawStats.totalEpochLeaps
+      : 0;
 
   const cosmeticContext = { meta };
   const rawCrest = rawMeta.cosmetics?.crestId;
@@ -353,6 +362,27 @@ export function sanitizeState(raw) {
     space.missions[id] = raw.space?.missions?.[id] === true;
   }
 
+  const maxLeapCooldown = Math.max(
+    ...Object.values(EPOCH_LEAPS).map((leap) => leap.cooldownTicks ?? 0),
+  );
+  const rawLeapCooldown = raw.chronology?.leapCooldownUntilTick;
+  const chronology =
+    technologies.temporalAnchoring === true
+      ? {
+          leapsPerformed:
+            Number.isInteger(raw.chronology?.leapsPerformed) && raw.chronology.leapsPerformed >= 0
+              ? raw.chronology.leapsPerformed
+              : 0,
+          leapCooldownUntilTick:
+            Number.isInteger(rawLeapCooldown) && rawLeapCooldown > 0
+              ? Math.min(rawLeapCooldown, tick + maxLeapCooldown)
+              : 0,
+        }
+      : {
+          leapsPerformed: 0,
+          leapCooldownUntilTick: 0,
+        };
+
   const unlockedContext = {
     ...base,
     tick,
@@ -364,6 +394,7 @@ export function sanitizeState(raw) {
     buffs,
     diplomacy,
     space,
+    chronology,
     meta,
   };
   let changed = true;
@@ -466,6 +497,7 @@ export function sanitizeState(raw) {
     buffs,
     diplomacy,
     space,
+    chronology,
     meta,
   };
   latchAllAchievements(result);

@@ -938,6 +938,9 @@ test('timeline tabs render compact 2-item summaries, full hover tooltips, and no
   allTechsLuxuryDecayState.technologies.orbitalEngineering = true;
   allTechsLuxuryDecayState.technologies.deepSpacePropulsion = true;
   allTechsLuxuryDecayState.technologies.exoticPhysics = true;
+  allTechsLuxuryDecayState.technologies.chronology = true;
+  allTechsLuxuryDecayState.technologies.temporalAnchoring = true;
+  allTechsLuxuryDecayState.technologies.deepTimeEngineering = true;
   allTechsLuxuryDecayState.resources.food = 600;
   allTechsLuxuryDecayState.resources.wood = 80;
   allTechsLuxuryDecayState.resources.furs = 25; // decays at -0.08/s, luxury only!
@@ -970,33 +973,33 @@ test('timeline tabs render compact 2-item summaries, full hover tooltips, and no
   assert.equal(t2.metaEl.textContent, '250 Food · 5 Wood');
   assert.equal(t3.metaEl.textContent, '2 Pop · 18 Wood');
   assert.equal(t4.metaEl.textContent, '2 Pop · 1.5K Sci');
-  assert.equal(t5.metaEl.textContent, '4 Pop · 1/33 Techs');
-  assert.equal(t6.metaEl.textContent, '4 Pop · 33/33 Techs');
+  assert.equal(t5.metaEl.textContent, '4 Pop · 1/36 Techs');
+  assert.equal(t6.metaEl.textContent, '4 Pop · 36/36 Techs');
 
   // Tooltip datasets live on selectBtn (never tab root)
   assert.equal(t1.tab.dataset.tooltip, undefined);
   assert.equal(t1.selectBtn.dataset.tooltip, 'Food: 12');
   assert.equal(t1.selectBtn.dataset.tooltipEffect, '0 Garden Plots');
-  assert.equal(t1.selectBtn.dataset.tooltipStatus, 'Techs: 0/33');
+  assert.equal(t1.selectBtn.dataset.tooltipStatus, 'Techs: 0/36');
   assert.equal(t1.selectBtn.dataset.tooltipStatusTone, 'muted');
   assert.equal(t1.selectBtn.dataset.tooltipMax, '');
 
-  assert.equal(t4.selectBtn.dataset.tooltipStatus, 'Techs: 0/33');
+  assert.equal(t4.selectBtn.dataset.tooltipStatus, 'Techs: 0/36');
   assert.match(t4.selectBtn.dataset.tooltip, /Science: 1\.5K \(\+0\.72\/s\)/);
   assert.equal(t4.selectBtn.dataset.tooltipEffect, '2 Settlers (1 idle) · Morale 100%');
 
   // Non-luxury Food deficit triggers badge, .is-deficit, and tooltipMax alert
   assert.equal(t5.deficitBadge.hidden, false);
   assert.equal(t5.tab.classList.contains('is-deficit'), true);
-  assert.equal(t5.selectBtn.dataset.tooltipStatus, 'Techs: 1/33');
+  assert.equal(t5.selectBtn.dataset.tooltipStatus, 'Techs: 1/36');
   assert.equal(t5.selectBtn.dataset.tooltipStatusTone, 'active');
   assert.equal(t5.selectBtn.dataset.tooltipMax, 'Deficit: Food (-2.4/s)');
   assert.equal(t5.selectBtn.dataset.tooltipMaxTone, 'deficit');
 
-  // Luxury-only decay (Furs) does NOT trigger deficit badge or .is-deficit, and 33/33 techs has ready tone
+  // Luxury-only decay (Furs) does NOT trigger deficit badge or .is-deficit, and 36/36 techs has ready tone
   assert.equal(t6.deficitBadge.hidden, true);
   assert.equal(t6.tab.classList.contains('is-deficit'), false);
-  assert.equal(t6.selectBtn.dataset.tooltipStatus, 'Techs: 33/33');
+  assert.equal(t6.selectBtn.dataset.tooltipStatus, 'Techs: 36/36');
   assert.equal(t6.selectBtn.dataset.tooltipStatusTone, 'ready');
   assert.equal(t6.selectBtn.dataset.tooltipEffect, '4 Settlers (4 idle) · Morale 110%');
   assert.equal(t6.selectBtn.dataset.tooltipMax, '');
@@ -1802,6 +1805,9 @@ test('all 12 sections collapse per timeline, support Expand/Collapse all, and st
     'spaceLunar',
     'spaceRedPlanet',
     'spaceDeepSpace',
+    'chronoFacilities',
+    'epochLeaps',
+    'deepTimeArchive',
     'legacyReset',
     'epochPerks',
     'challenges',
@@ -3695,7 +3701,7 @@ test('Wave 1 single-page stacked layout, sticky quick-nav bar, persistent Resour
       btn,
     ]),
   );
-  assert.deepEqual([...navBtns.keys()], ['resources', 'settlement', 'industry', 'research', 'trade', 'faith', 'space', 'legacy', 'activity']);
+  assert.deepEqual([...navBtns.keys()], ['resources', 'settlement', 'industry', 'research', 'trade', 'faith', 'space', 'chronology', 'legacy', 'activity']);
   const quickNavSelect = findOne(quickNavBar, (el) => el.classList?.contains('quick-nav-select'));
   assert.ok(quickNavSelect);
   assert.equal(quickNavSelect.children[0].value, '');
@@ -3709,7 +3715,7 @@ test('Wave 1 single-page stacked layout, sticky quick-nav bar, persistent Resour
       sec,
     ]),
   );
-  assert.deepEqual([...domainSections.keys()], ['settlement', 'industry', 'research', 'trade', 'faith', 'space', 'legacy']);
+  assert.deepEqual([...domainSections.keys()], ['settlement', 'industry', 'research', 'trade', 'faith', 'space', 'chronology', 'legacy']);
 
   const resourcesPanel = findOne(root, (el) => el.classList?.contains('resources-panel'));
   const activityPanel = findOne(root, (el) => el.classList?.contains('activity-panel'));
@@ -4475,4 +4481,102 @@ test('Wave 6 Legacy view renders reset preview, two-click confirmations, perks, 
   renderNow();
   const autarkyBanner = findOne(root, (el) => el.classList?.contains('challenge-disabled-banner'));
   assert.equal(autarkyBanner.hidden, false);
+});
+
+test('Wave 7 Chronology view, Era IX, Epoch Leaps, Legacy carry-over preview, Chrono-Keeper crest, and Deep-Time Violet theme render cleanly', async (t) => {
+  const prevDocument = globalThis.document;
+  const prevWindow = globalThis.window;
+  const { root, documentStub, windowStub } = createDomStub();
+
+  globalThis.document = documentStub;
+  globalThis.window = windowStub;
+  t.after(() => {
+    globalThis.document = prevDocument;
+    globalThis.window = prevWindow;
+  });
+
+  const leaps = [];
+  const ui = mountUI(root, {
+    onTriggerEpochLeap(leapId) {
+      leaps.push(leapId);
+    },
+  });
+
+  const state = createInitialState();
+  state.tick = 1000;
+  state.technologies.agriculture = true;
+  state.technologies.rocketry = true;
+  state.technologies.orbitalEngineering = true;
+  state.technologies.deepSpacePropulsion = true;
+  state.technologies.exoticPhysics = true;
+  state.technologies.chronology = true;
+  state.technologies.temporalAnchoring = true;
+  state.technologies.deepTimeEngineering = true;
+  state.space.missions.lowOrbitMission = true;
+  state.space.missions.lunarMission = true;
+  state.space.missions.redPlanetMission = true;
+  state.space.missions.outerGiantsMission = true;
+  state.buildings.hut = 6;
+  state.buildings.deepSpaceBeacon = 1;
+  state.buildings.chronoForge = 1;
+  state.buildings.chronoAnchor = 2;
+  state.buildings.deepTimeArchive = 1;
+  state.buildings.chronicleVault = 1;
+  state.activeBuildings.chronoForge = 1;
+  state.resources.chronoCell = 80;
+  state.resources.food = 500;
+  state.resources.alloy = 100;
+  state.chronology.leapsPerformed = 1;
+  state.meta.stats.highestEraId = 'era9';
+  state.meta.stats.totalEpochLeaps = 2;
+  state.meta.cosmetics.crestId = 'chronoKeeper';
+  state.meta.cosmetics.themeId = 'chronos';
+
+  const autoplay = createDefaultAutoplay(true);
+  const renderNow = () =>
+    ui.update({
+      version: 1,
+      activeTimelineId: 'timeline-1',
+      nextNumber: 2,
+      timelines: [{ id: 'timeline-1', name: 'Timeline 1', state, autoplay, speed: 10 }],
+    });
+
+  renderNow();
+
+  const shell = findOne(root, (el) => el.classList?.contains('app-shell'));
+  assert.equal(shell.dataset.chronicleTheme, 'chronos');
+  const eraBadge = findOne(root, (el) => el.classList?.contains('era-badge'));
+  assert.equal(eraBadge.textContent, 'Era IX · Chronology Age');
+  const crestBadge = findOne(root, (el) => el.classList?.contains('crest-badge'));
+  assert.equal(crestBadge.hidden, false);
+  assert.equal(crestBadge.textContent, '⌛ Chrono-Keeper');
+
+  const chronoDomain = findOne(root, (el) => el.dataset?.domainId === 'chronology');
+  assert.ok(chronoDomain);
+  assert.equal(chronoDomain.hidden, false);
+
+  const carryPill = findOne(chronoDomain, (el) => el.classList?.contains('chrono-carryover-pill'));
+  assert.match(carryPill.textContent, /Reset carry-over:/);
+  const archivePill = findOne(chronoDomain, (el) => el.classList?.contains('chrono-archive-pill'));
+  assert.equal(archivePill.textContent, 'Archive Depth: 2');
+
+  const leapBtns = findAll(chronoDomain, (el) => el.classList?.contains('epoch-leap-btn'));
+  assert.equal(leapBtns.length, 3);
+  assert.equal(leapBtns[0].disabled, false); // seasonLeap cost ceil(5*1.15) = 6 <= 80
+  leapBtns[0].click();
+  assert.deepEqual(leaps, ['seasonLeap']);
+
+  // Cooldown state disables leap buttons and updates cooldown pill
+  state.chronology.leapCooldownUntilTick = 1250;
+  renderNow();
+  const cooldownPill = findOne(chronoDomain, (el) => el.classList?.contains('epoch-leap-cooldown'));
+  assert.equal(cooldownPill.classList.contains('is-cooling'), true);
+  assert.match(cooldownPill.textContent, /Cooldown:/);
+  assert.equal(leapBtns[0].disabled, true);
+
+  // Legacy view displays Chrono-Anchor carry-over preview & Epoch Leaps lifetime pill
+  const legacyDomain = findOne(root, (el) => el.dataset?.domainId === 'legacy');
+  const carryNote = findOne(legacyDomain, (el) => el.classList?.contains('legacy-carryover-note'));
+  assert.equal(carryNote.hidden, false);
+  assert.match(carryNote.textContent, /Chrono-Anchor carry-over:/);
 });

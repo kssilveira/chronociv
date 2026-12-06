@@ -2,6 +2,7 @@ import {
   BUILDINGS,
   CHALLENGES,
   DOCTRINES,
+  EPOCH_LEAPS,
   EPOCH_PERKS,
   EXPEDITIONS,
   JOBS,
@@ -9,6 +10,8 @@ import {
   RECIPES,
   SPACE_MISSIONS,
   TECHNOLOGIES,
+  TICKS_PER_SEASON,
+  TICKS_PER_YEAR,
   UPGRADES,
 } from '../engine/definitions.js';
 import { getGameClock } from '../engine/simulation.js';
@@ -65,6 +68,8 @@ export function getEventTargetId(event) {
     case 'CHALLENGE_COMPLETED':
     case 'CHALLENGE_ABANDONED':
       return typeof event.challengeId === 'string' ? event.challengeId : null;
+    case 'EPOCH_LEAPED':
+      return typeof event.leapId === 'string' ? event.leapId : null;
     default:
       return null;
   }
@@ -87,7 +92,8 @@ function canCoalesceEntry(latest, event, source, targetId) {
     event.type === 'EPOCH_PERK_PURCHASED' ||
     event.type === 'CHALLENGE_STARTED' ||
     event.type === 'CHALLENGE_COMPLETED' ||
-    event.type === 'CHALLENGE_ABANDONED'
+    event.type === 'CHALLENGE_ABANDONED' ||
+    event.type === 'EPOCH_LEAPED'
   ) {
     return false;
   }
@@ -193,6 +199,9 @@ export function appendActivityEvents(
         devotion: event.devotion ?? null,
         legacyGained: event.legacyGained ?? null,
         resets: event.resets ?? null,
+        carryOverFraction: event.carryOverFraction ?? null,
+        carriedResourceCount: event.carriedResourceCount ?? null,
+        ticksLeaped: event.ticksLeaped ?? null,
       });
       if (entries.length > maxEntries) {
         entries.length = maxEntries;
@@ -326,7 +335,28 @@ export function formatActivityEntry(entry) {
     case 'TIMELINE_RESET': {
       const gained = integerFormatter.format(entry.legacyGained ?? 0);
       const resetNum = integerFormatter.format(entry.resets ?? 0);
-      message = `Timeline Reset #${resetNum} (+${gained} Legacy)`;
+      const carryPct = Math.round((entry.carryOverFraction ?? 0) * 1000) / 10;
+      const carrySuffix = carryPct > 0 ? ` · Carry-over ${decimalFormatter.format(carryPct)}%` : '';
+      message = `Timeline Reset #${resetNum} (+${gained} Legacy)${carrySuffix}`;
+      break;
+    }
+    case 'EPOCH_LEAPED': {
+      const def = EPOCH_LEAPS[entry.targetId];
+      const name = def?.name ?? entry.targetId;
+      const ticks = entry.ticksLeaped ?? def?.leapTicks ?? 0;
+      let durationText = def?.durationLabel ?? '';
+      if (!durationText && ticks > 0) {
+        if (ticks >= TICKS_PER_YEAR) {
+          const years = Math.round((ticks / TICKS_PER_YEAR) * 10) / 10;
+          durationText = `${years}y`;
+        } else if (ticks >= TICKS_PER_SEASON) {
+          const seasons = Math.round((ticks / TICKS_PER_SEASON) * 10) / 10;
+          durationText = `${seasons}s`;
+        } else {
+          durationText = `${integerFormatter.format(ticks)} ticks`;
+        }
+      }
+      message = durationText ? `Epoch Leap: ${name} (+${durationText})` : `Epoch Leap: ${name}`;
       break;
     }
     case 'EPOCH_PERK_PURCHASED': {

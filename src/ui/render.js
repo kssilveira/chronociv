@@ -48,6 +48,7 @@ import {
 import { formatCompact, formatDuration, formatElapsed, formatGameDate } from './format.js';
 import { createOfflineBanner } from './offline-banner.js';
 import { createTooltipController } from './tooltip.js';
+import { createChronologyView } from './views/chronology-view.js';
 import { createFaithView } from './views/faith-view.js';
 import { createIndustryView } from './views/industry-view.js';
 import { createLegacyView } from './views/legacy-view.js';
@@ -121,6 +122,14 @@ const QUICK_NAV_ITEMS = [
     lockedByDefault: true,
   },
   {
+    id: 'chronology',
+    label: 'Chronology',
+    targetId: 'section-chronology',
+    collapsibleIds: ['chronoFacilities', 'epochLeaps', 'deepTimeArchive'],
+    isDomain: true,
+    lockedByDefault: true,
+  },
+  {
     id: 'legacy',
     label: 'Legacy',
     targetId: 'section-legacy',
@@ -185,6 +194,7 @@ export function mountUI(
     onToggleAutoTrade,
     onLaunchSpaceMission,
     onToggleAutoSpaceMission,
+    onTriggerEpochLeap,
     onResetTimeline,
     onBuyEpochPerk,
     onStartChallenge,
@@ -861,6 +871,16 @@ export function mountUI(
     onToggleAutoActiveBuilding,
   });
 
+  const chronologyView = createChronologyView({
+    createCollapsibleHeader,
+    registerCollapsibleSection,
+    onBuyBuilding,
+    onToggleAutoBuy,
+    onSetBuildingActive,
+    onToggleAutoActiveBuilding,
+    onTriggerEpochLeap,
+  });
+
   const legacyView = createLegacyView({
     createCollapsibleHeader,
     registerCollapsibleSection,
@@ -886,6 +906,7 @@ export function mountUI(
     trade: tradeView,
     faith: faithView,
     space: spaceView,
+    chronology: chronologyView,
     legacy: legacyView,
   };
 
@@ -1482,6 +1503,7 @@ export function mountUI(
     tradeView.update({ state, autoplay, speed, caps, rates, frameDerived, filterEnabled });
     faithView.update({ state, autoplay, speed, caps, rates, frameDerived, filterEnabled });
     spaceView.update({ state, autoplay, speed, caps, rates, frameDerived, filterEnabled });
+    chronologyView.update({ state, autoplay, speed, caps, rates, frameDerived, filterEnabled });
     legacyView.update({ state, timelineId: activeTimeline.id });
 
     syncVisibility();

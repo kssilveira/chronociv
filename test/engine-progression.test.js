@@ -378,6 +378,7 @@ test('Scholar requires 1 Library, produces Science boosted by Library multiplier
     helion: 1,
     exoticIsotope: 1,
     antimatter: 1,
+    chronoCell: 1,
   });
 
   const rates = getResourceRates(twoLibraries);
@@ -461,6 +462,7 @@ test('Barn scales 50 * 1.75^n, expands Food (+2500) and Wood (+200) caps, and li
     helion: 50,
     exoticIsotope: Infinity,
     antimatter: 25,
+    chronoCell: Infinity,
   });
   // Hut costs at n=6,7: 320, 640 -> wood cap 400 allows 7 huts
   assert.equal(getBuildingMaxCount(oneBarn, 'hut'), 7);
@@ -511,6 +513,7 @@ test('Barn scales 50 * 1.75^n, expands Food (+2500) and Wood (+200) caps, and li
     helion: 50,
     exoticIsotope: Infinity,
     antimatter: 25,
+    chronoCell: Infinity,
   });
   // Hut costs at n=8,9: 1280, 2560 -> wood cap 1400 allows 9 huts
   assert.equal(getBuildingMaxCount(sixBarns, 'hut'), 9);

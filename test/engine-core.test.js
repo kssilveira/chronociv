@@ -7,6 +7,7 @@ import {
   COMPENDIUM_SCIENCE_CAP_MAX_RATIO,
   COMPENDIUM_SCIENCE_CAP_PER_UNIT,
   DOCTRINES,
+  EPOCH_LEAPS,
   EPOCH_PERKS,
   EXPEDITIONS,
   FESTIVAL_COST,
@@ -42,8 +43,10 @@ import {
   canResetTimeline,
   canStartChallenge,
   canTradePolity,
+  canTriggerEpochLeap,
   computeAutoplayActiveBuildingTargets,
   computeAutoplayJobTargets,
+  computeChronoAnchorCarryOver,
   createDefaultAutoplay,
   createInitialMeta,
   createInitialState,
@@ -58,11 +61,17 @@ import {
   getBuildingMaxCount,
   getBuildingMaxProgress,
   getBuildingMoraleBonus,
+  getChronoAnchorCarryOverFraction,
+  getChronoAnchorCarryOverPreview,
   getCompendiumScienceCapDetails,
   getCostProgress,
   getCraftMultiplier,
+  getDeepTimeArchiveStats,
   getDevotionConversionMultiplier,
   getDevotionTier,
+  getEpochLeapCooldownTicks,
+  getEpochLeapCost,
+  getEpochLeapRemainingCooldownTicks,
   getExpeditionYields,
   getFoodUpkeepReduction,
   getGameClock,
@@ -92,6 +101,7 @@ import {
   getTimeToEmptySeconds,
   getTimeToMaxBuilding,
   getTradeYieldMultiplier,
+  hasActiveToggleableConsumer,
   hasBuildingOutputRoom,
   hasExpeditionOutputRoom,
   hasRecipeOutputRoom,
@@ -100,8 +110,10 @@ import {
   isAutoplayDisabled,
   isBuildingUnlocked,
   isChallengeCompleted,
+  isChronologyUnlocked,
   isCosmeticUnlocked,
   isDiplomacyDisabled,
+  isEpochLeapUnlocked,
   isEpochPerkOwned,
   isEpochPerkUnlocked,
   isExpeditionUnlocked,
@@ -160,6 +172,7 @@ test('createInitialState starts with enough food to buy the first Garden Plot an
       helion: 0,
       exoticIsotope: 0,
       antimatter: 0,
+      chronoCell: 0,
     },
     buildings: {
       gardenPlot: 0,
@@ -208,6 +221,10 @@ test('createInitialState starts with enough food to buy the first Garden Plot an
       solarArray: 0,
       antimatterContainment: 0,
       deepSpaceBeacon: 0,
+      chronoForge: 0,
+      chronoAnchor: 0,
+      deepTimeArchive: 0,
+      chronicleVault: 0,
     },
     activeBuildings: {
       smelter: 0,
@@ -219,6 +236,7 @@ test('createInitialState starts with enough food to buy the first Garden Plot an
       reactor: 0,
       orbitalRefinery: 0,
       antimatterContainment: 0,
+      chronoForge: 0,
     },
     jobs: {
       woodcutter: 0,
@@ -264,6 +282,9 @@ test('createInitialState starts with enough food to buy the first Garden Plot an
       orbitalEngineering: false,
       deepSpacePropulsion: false,
       exoticPhysics: false,
+      chronology: false,
+      temporalAnchoring: false,
+      deepTimeEngineering: false,
     },
     upgrades: {
       foodEnrichment: false,
@@ -308,6 +329,9 @@ test('createInitialState starts with enough food to buy the first Garden Plot an
       fusionThrusters: false,
       orbitalPhotovoltaics: false,
       magneticBottles: false,
+      temporalCalibration: false,
+      resonanceCoils: false,
+      archiveIndexing: false,
     },
     faith: {
       devotion: 0,
@@ -339,6 +363,10 @@ test('createInitialState starts with enough food to buy the first Garden Plot an
         redPlanetMission: false,
         outerGiantsMission: false,
       },
+    },
+    chronology: {
+      leapsPerformed: 0,
+      leapCooldownUntilTick: 0,
     },
     meta: createInitialMeta(),
   });
@@ -433,6 +461,7 @@ test('gardenPlot generates 0.8/sec across TICKS_PER_SECOND ticks and clamps at c
     helion: 0,
     exoticIsotope: 0,
     antimatter: 0,
+    chronoCell: 0,
   });
   assert.deepEqual(getResourceCaps(state), {
     food: 1000,
@@ -472,6 +501,7 @@ test('gardenPlot generates 0.8/sec across TICKS_PER_SECOND ticks and clamps at c
     helion: 50,
     exoticIsotope: Infinity,
     antimatter: 25,
+    chronoCell: Infinity,
   });
 
   state = tick(state).state;
@@ -1424,4 +1454,251 @@ test('Wave 6 Timeline Reset, Legacy curve, Epoch Perks, Challenges, Cosmetics, a
   assert.equal(canAbandonChallenge(ironmanStart), true);
   assert.equal(getLifetimeStats(ironmanStart).challengesCompleted, 1);
   assert.ok(EPOCH_PERKS.acceleratedTempo && CHALLENGES.ironman);
+});
+
+test('Wave 7 Chronology, Chrono-Forge, Chrono-Anchor carry-over, Epoch Leaps, Deep-Time Archive, Era IX, and cosmetics work accurately', () => {
+  const base = createInitialState();
+  const preChronology = {
+    ...base,
+    resources: {
+      ...base.resources,
+      food: 5000,
+      wood: 2000,
+      minerals: 2000,
+      iron: 500,
+      coal: 200,
+      gold: 100,
+      titanium: 400,
+      alloy: 500,
+      concrete: 500,
+      kerosene: 200,
+      blueprint: 500,
+      starchart: 2000,
+      uranium: 200,
+      helion: 500,
+      exoticIsotope: 500,
+      antimatter: 260,
+      megalith: 200,
+      compendium: 25000,
+      science: 800000,
+      stamina: 100,
+      faith: 90,
+      furs: 50,
+    },
+    buildings: {
+      ...base.buildings,
+      gardenPlot: 15,
+      hut: 6, // 12 settlers
+      barn: 6,
+      library: 40,
+      academy: 40,
+      observatory: 60,
+      workshop: 2,
+      vault: 4,
+      reactor: 6,
+      lunarOutpost: 6,
+      cryoStorage: 10,
+      solarArray: 8, // plenty of power headroom
+      antimatterContainment: 6,
+      deepSpaceBeacon: 4,
+    },
+    activeBuildings: {
+      ...base.activeBuildings,
+      reactor: 6,
+      antimatterContainment: 6,
+    },
+    technologies: {
+      ...base.technologies,
+      agriculture: true,
+      rocketry: true,
+      orbitalEngineering: true,
+      deepSpacePropulsion: true,
+      exoticPhysics: true,
+    },
+    space: {
+      missions: {
+        lowOrbitMission: true,
+        lunarMission: true,
+        redPlanetMission: true,
+        outerGiantsMission: true,
+      },
+    },
+  };
+
+  assert.equal(isChronologyUnlocked(preChronology), true);
+  assert.equal(getSettlementEra(preChronology).id, 'era8');
+
+  // 1. Research Chronology -> Era IX, Chrono-Keeper crest, Deep-Time Violet theme, Chrono-Forge
+  let res = tick(preChronology, [{ type: 'RESEARCH_TECH', techId: 'chronology' }]);
+  assert.equal(res.state.technologies.chronology, true);
+  assert.equal(getSettlementEra(res.state).id, 'era9');
+  assert.equal(isAchievementUnlocked(res.state, 'chronologyAge'), true);
+  assert.equal(isCosmeticUnlocked(res.state, 'crest', 'chronoKeeper'), true);
+  assert.equal(isCosmeticUnlocked(res.state, 'theme', 'chronos'), true);
+  assert.equal(getPendingLegacyBreakdown(res.state).era, 160);
+
+  // 2. Build Chrono-Forge, activate it, verify cap continuity for Antimatter Containment & Chrono Cell production
+  res = tick(res.state, [
+    { type: 'BUY_BUILDING', buildingId: 'chronoForge' },
+    { type: 'SET_BUILDING_ACTIVE', buildingId: 'chronoForge', delta: 1 },
+  ]);
+  assert.equal(res.state.buildings.chronoForge, 1);
+  assert.equal(res.state.activeBuildings.chronoForge, 1);
+  assert.equal(hasActiveToggleableConsumer(res.state, 'antimatter', 'antimatterContainment'), true);
+  assert.ok(getResourceRates(res.state).chronoCell > 0);
+
+  // 3. Temporal Calibration + Temporal Anchoring + Chrono-Anchor + Resonance Coils
+  res = tick(
+    {
+      ...res.state,
+      resources: {
+        ...res.state.resources,
+        chronoCell: 200,
+        science: 420000,
+        antimatter: 360,
+        helion: 500,
+        alloy: 1000,
+        concrete: 1000,
+        exoticIsotope: 1000,
+      },
+    },
+    [
+      { type: 'BUY_UPGRADE', upgradeId: 'temporalCalibration' },
+      { type: 'RESEARCH_TECH', techId: 'temporalAnchoring' },
+      { type: 'BUY_BUILDING', buildingId: 'chronoAnchor' },
+      { type: 'BUY_BUILDING', buildingId: 'chronoAnchor' },
+    ],
+  );
+  res = tick(
+    {
+      ...res.state,
+      resources: {
+        ...res.state.resources,
+        science: 400000,
+        antimatter: 200,
+      },
+    },
+    [{ type: 'BUY_UPGRADE', upgradeId: 'resonanceCoils' }],
+  );
+  assert.equal(res.state.upgrades.temporalCalibration, true);
+  assert.equal(res.state.technologies.temporalAnchoring, true);
+  assert.equal(res.state.buildings.chronoAnchor, 2);
+  assert.equal(res.state.upgrades.resonanceCoils, true);
+
+  // Carry-over fraction with 2 Chrono-Anchors * 0.02 * 1.5 (Resonance Coils) = 0.06 (linear below 0.25 soft-cap)
+  assert.equal(getChronoAnchorCarryOverFraction(res.state), 0.06);
+  // Above 0.25 soft-cap (e.g. 10 Chrono-Anchors -> 0.30 raw -> soft-capped at 0.296875)
+  const expectedSoftCapped = Math.round((0.25 + (0.75 * 0.05) / (0.75 + 0.05)) * 1e6) / 1e6;
+  assert.equal(
+    getChronoAnchorCarryOverFraction({
+      ...res.state,
+      buildings: { ...res.state.buildings, chronoAnchor: 10 },
+    }),
+    expectedSoftCapped,
+  );
+  const carrySnapshot = computeChronoAnchorCarryOver(res.state);
+  assert.equal(carrySnapshot.resources.stamina, undefined);
+  assert.equal(carrySnapshot.resources.faith, undefined);
+  assert.ok(carrySnapshot.resources.chronoCell > 0);
+  const preview = getChronoAnchorCarryOverPreview(res.state);
+  assert.ok(preview.resources.food <= getResourceCaps(createInitialState()).food);
+
+  // 4. Deep-Time Engineering + Deep-Time Archive + Chronicle Vault (unbounded) + Archive Indexing
+  res = tick(
+    {
+      ...res.state,
+      resources: {
+        ...res.state.resources,
+        science: 400000,
+        antimatter: 400,
+        chronoCell: 200,
+        megalith: 500,
+        compendium: 25000,
+      },
+    },
+    [
+      { type: 'RESEARCH_TECH', techId: 'deepTimeEngineering' },
+      { type: 'BUY_BUILDING', buildingId: 'deepTimeArchive' },
+      { type: 'BUY_BUILDING', buildingId: 'chronicleVault' },
+    ],
+  );
+  res = tick(
+    {
+      ...res.state,
+      resources: {
+        ...res.state.resources,
+        science: 400000,
+        antimatter: 200,
+      },
+    },
+    [{ type: 'BUY_UPGRADE', upgradeId: 'archiveIndexing' }],
+  );
+  assert.equal(res.state.technologies.deepTimeEngineering, true);
+  assert.equal(res.state.buildings.deepTimeArchive, 1);
+  assert.equal(res.state.buildings.chronicleVault, 1);
+  assert.equal(res.state.upgrades.archiveIndexing, true);
+  assert.equal(isAchievementUnlocked(res.state, 'deepTimeArchivist'), true);
+  assert.equal(getBuildingMaxCount(res.state, 'chronicleVault'), null);
+  const archiveStats = getDeepTimeArchiveStats(res.state);
+  assert.equal(archiveStats.totalDepth, 2);
+  assert.ok(archiveStats.globalProductionBonus > 0.25);
+
+  // 5. Auto all NEVER triggers EPOCH_LEAP
+  const autoAll = createDefaultAutoplay(true);
+  const autoTicked = tick(res.state, [], autoAll);
+  assert.equal(autoTicked.state.chronology.leapsPerformed, 0);
+  assert.equal(autoTicked.events.some((ev) => ev.type === 'EPOCH_LEAPED'), false);
+
+  // 6. Manual EPOCH_LEAP executes fastForward deterministically, escalates cost, and applies reduced cooldown
+  assert.equal(isEpochLeapUnlocked(res.state, 'seasonLeap'), true);
+  assert.equal(isEpochLeapUnlocked(res.state, 'decadeLeap'), true);
+  assert.equal(canTriggerEpochLeap(res.state, 'seasonLeap'), true);
+  assert.deepEqual(getEpochLeapCost(res.state, 'seasonLeap'), { chronoCell: 5 });
+  assert.equal(getEpochLeapCooldownTicks(res.state, 'seasonLeap'), 240); // 300 * 0.8 (Resonance Coils)
+
+  const preLeapState = {
+    ...res.state,
+    resources: { ...res.state.resources, chronoCell: 100 },
+  };
+  const leapRes = tick(preLeapState, [{ type: 'EPOCH_LEAP', leapId: 'seasonLeap' }], autoAll);
+  assert.equal(leapRes.state.tick, preLeapState.tick + EPOCH_LEAPS.seasonLeap.leapTicks + 1);
+  assert.equal(leapRes.state.chronology.leapsPerformed, 1);
+  assert.equal(leapRes.state.meta.stats.totalEpochLeaps, 1);
+  assert.equal(isAchievementUnlocked(leapRes.state, 'epochLeaper'), true);
+  assert.equal(getEpochLeapRemainingCooldownTicks(leapRes.state), 240);
+  assert.equal(canTriggerEpochLeap(leapRes.state, 'seasonLeap'), false);
+  assert.deepEqual(getEpochLeapCost(leapRes.state, 'seasonLeap'), { chronoCell: 6 }); // ceil(5 * 1.15)
+  assert.ok(leapRes.events.some((ev) => ev.type === 'EPOCH_LEAPED' && ev.leapId === 'seasonLeap'));
+
+  // Ironman obeys null autoplay during EPOCH_LEAP
+  const ironLeapStart = {
+    ...preLeapState,
+    meta: { ...preLeapState.meta, activeChallenge: 'ironman' },
+  };
+  const ironLeaped = tick(ironLeapStart, [{ type: 'EPOCH_LEAP', leapId: 'seasonLeap' }], autoAll).state;
+  assert.equal(ironLeaped.buildings.gardenPlot, ironLeapStart.buildings.gardenPlot);
+
+  // 7. Voluntary RESET_TIMELINE carries over resources (clamped to caps) while START_CHALLENGE does NOT
+  const resetWithCarry = tick(
+    {
+      ...leapRes.state,
+      resources: { ...leapRes.state.resources, chronoCell: 100, alloy: 500, food: 5000 },
+    },
+    [{ type: 'RESET_TIMELINE' }],
+  );
+  assert.ok(resetWithCarry.state.resources.chronoCell > 0);
+  assert.ok(resetWithCarry.state.resources.alloy > 0);
+  assert.equal(resetWithCarry.state.resources.stamina, 0);
+  assert.equal(resetWithCarry.state.resources.faith, 0);
+  assert.equal(resetWithCarry.state.chronology.leapsPerformed, 0);
+  assert.ok(
+    resetWithCarry.events.some(
+      (ev) => ev.type === 'TIMELINE_RESET' && ev.carryOverFraction > 0 && ev.carriedResourceCount > 0,
+    ),
+  );
+
+  // START_CHALLENGE with Chrono-Anchors must NOT carry over resources
+  const challengeReset = tick(leapRes.state, [{ type: 'START_CHALLENGE', challengeId: 'endlessWinter' }]).state;
+  assert.equal(challengeReset.resources.chronoCell, 0);
+  assert.equal(challengeReset.resources.alloy, 0);
 });

@@ -3254,3 +3254,91 @@ body {
 .achievement-badge.is-unlocked .achievement-state {
   color: var(--accent-sage);
 }
+
+/* Wave 7: Chronology, Epoch Leaps, Deep-Time Archive & Deep-Time Violet Theme */
+.app-shell[data-chronicle-theme='chronos'] {
+  --accent-amber: #b39ddb;
+  --accent-amber-dim: rgba(179, 157, 219, 0.17);
+}
+
+.chrono-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+  margin-bottom: 0.55rem;
+}
+
+.chrono-leap-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  margin-bottom: 0.55rem;
+}
+
+.chrono-policy-note {
+  font-size: 0.78rem;
+  color: var(--text-secondary);
+}
+
+.epoch-leap-cooldown.is-cooling {
+  color: var(--accent-amber);
+  background: var(--accent-amber-dim);
+  border-color: rgba(212, 162, 89, 0.45);
+}
+
+.epoch-leap-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.epoch-leap-card {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+
+.epoch-leap-card[hidden] {
+  display: none;
+}
+
+.epoch-leap-card.is-locked {
+  opacity: 0.65;
+}
+
+.epoch-leap-btn {
+  width: 100%;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 0.22rem;
+}
+
+.epoch-leap-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  width: 100%;
+}
+
+.epoch-leap-meta {
+  font-size: 0.76rem;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.legacy-carryover-note {
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--accent-sage);
+  font-variant-numeric: tabular-nums;
+}
+
+.legacy-carryover-note[hidden] {
+  display: none;
+}

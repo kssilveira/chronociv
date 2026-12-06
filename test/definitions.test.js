@@ -3,11 +3,13 @@ import assert from 'node:assert/strict';
 import {
   ACHIEVEMENTS,
   BUILDINGS,
+  CARRY_OVER_EXCLUDED_RESOURCES,
   CHALLENGES,
   COSMETIC_CRESTS,
   COSMETIC_THEMES,
   DEVOTION_TIERS,
   DOCTRINES,
+  EPOCH_LEAPS,
   EPOCH_PERKS,
   ERAS,
   EXPEDITIONS,
@@ -311,6 +313,18 @@ test('definitions cross-references in costs, yields, modifiers, and requires are
     assertRequiresValid(def.requires, `SPACE_MISSIONS.${id}`);
     assert.ok(zoneIds.has(def.zone), `SPACE_MISSIONS.${id}.zone "${def.zone}" must exist in SPACE_ZONES`);
   }
+
+  // Wave 7: Epoch Leaps & Carry-Over exclusions
+  for (const [id, def] of Object.entries(EPOCH_LEAPS)) {
+    assert.equal(def.id, id);
+    assertResourceMapValid(def.baseCost, `EPOCH_LEAPS.${id}.baseCost`);
+    assertRequiresValid(def.requires, `EPOCH_LEAPS.${id}`);
+    assert.ok(Number.isInteger(def.leapTicks) && def.leapTicks > 0);
+    assert.ok(Number.isInteger(def.cooldownTicks) && def.cooldownTicks > 0);
+  }
+  for (const resId of CARRY_OVER_EXCLUDED_RESOURCES) {
+    assert.ok(RESOURCES[resId], `Unknown excluded carry-over resource "${resId}"`);
+  }
 });
 
 test('definitions mandatory requires graph is acyclic and every entity is reachable from start', () => {
@@ -334,6 +348,7 @@ test('definitions mandatory requires graph is acyclic and every entity is reacha
   addNodes('doctrine', DOCTRINES);
   addNodes('polity', POLITIES);
   addNodes('mission', SPACE_MISSIONS);
+  addNodes('leap', EPOCH_LEAPS);
   graph.set('devotion', ['tech:theology', 'resource:faith']);
 
   const visiting = new Set();
@@ -458,6 +473,9 @@ test('definitions mandatory requires graph is acyclic and every entity is reacha
     for (const [id, def] of Object.entries(SPACE_MISSIONS)) {
       tryUnlock(`mission:${id}`, def.requires);
     }
+    for (const [id, def] of Object.entries(EPOCH_LEAPS)) {
+      tryUnlock(`leap:${id}`, def.requires);
+    }
   }
 
   for (const node of graph.keys()) {
@@ -539,8 +557,17 @@ test('Wave 6 EPOCH_PERKS, CHALLENGES, ACHIEVEMENTS, and COSMETICS cross-referenc
     if (def.criteria?.eraId) {
       assert.ok(eraIdSet.has(def.criteria.eraId), `Unknown eraId ${def.criteria.eraId} on achievement ${id}`);
     }
+    if (def.criteria?.buildings) {
+      for (const bId of Object.keys(def.criteria.buildings)) {
+        assert.ok(BUILDINGS[bId], `Unknown building ${bId} on achievement ${id}`);
+      }
+    }
   }
 
   assert.ok(COSMETIC_CRESTS.none);
+  assert.ok(COSMETIC_CRESTS.chronoKeeper);
   assert.ok(COSMETIC_THEMES.obsidian);
+  assert.ok(COSMETIC_THEMES.chronos);
+  assert.ok(eraIdSet.has('era9'));
+  assert.ok(RESOURCES.chronoCell);
 });
