@@ -13,6 +13,7 @@ import {
   EXPEDITIONS,
   BUILDINGS,
   RECIPES,
+  RESOURCES,
   TICKS_PER_SEASON,
   TICKS_PER_SECOND,
 } from './definitions.js';
@@ -78,11 +79,20 @@ import {
   CAP_AFFECTING_BUILDING_SET,
   CAP_BONUS_RESOURCES,
   CHALLENGE_IDS,
+  CRAFT_BONUS_BUILDING_SET,
+  CRAFT_BONUS_JOBS,
   CRAFTED_INPUT_RECIPE_IDS,
   DOCTRINE_IDS,
+  ENERGY_BUILDING_SET,
   EPOCH_PERK_IDS,
   EXPEDITION_IDS,
+  FOOD_UPKEEP_BUILDING_SET,
+  HOUSING_BUILDING_SET,
   JOB_IDS,
+  LUXURY_UPKEEP_BUILDING_SET,
+  MORALE_BONUS_BUILDING_SET,
+  MORALE_PENALTY_BUILDING_SET,
+  MULT_AFFECTING_BUILDING_SET,
   POLITY_IDS,
   RECIPE_IDS,
   RESOURCE_GATED_BUILDINGS,
@@ -95,6 +105,7 @@ import {
   RESOURCE_GATED_TECH_SET,
   RESOURCE_GATED_UPGRADE_SET,
   RESOURCE_IDS,
+  RESOURCE_INDEX,
   SPACE_MISSION_IDS,
   STATIC_PROD_BUILDINGS,
   TECH_IDS,
@@ -139,17 +150,34 @@ function shallowEqualNumericMap(a, b) {
   return countA === countB;
 }
 
-function buildCraftedDemandWatch(reserves) {
+function buildCraftedDemandWatch(reserves, unlockReserves = null) {
   const watch = [];
-  if (!reserves) return watch;
-  for (let i = 0; i < CRAFTED_INPUT_RECIPE_IDS.length; i += 1) {
-    const outputs = RECIPES[CRAFTED_INPUT_RECIPE_IDS[i]]?.outputs;
-    if (!outputs) continue;
-    for (const rOut in outputs) {
-      const needed = reserves[rOut] ?? 0;
-      if (needed > 0) {
-        watch.push([i, rOut, needed]);
+  if (reserves) {
+    for (let i = 0; i < CRAFTED_INPUT_RECIPE_IDS.length; i += 1) {
+      const outputs = RECIPES[CRAFTED_INPUT_RECIPE_IDS[i]]?.outputs;
+      if (!outputs) continue;
+      for (const rOut in outputs) {
+        const needed = reserves[rOut] ?? 0;
+        if (needed > 0) {
+          watch.push([i, rOut, needed]);
+        }
       }
+    }
+  }
+  if (unlockReserves) {
+    for (let i = 0; i < RECIPE_IDS.length; i += 1) {
+      const outputs = RECIPES[RECIPE_IDS[i]]?.outputs;
+      if (!outputs) continue;
+      for (const rOut in outputs) {
+        if (RESOURCES[rOut]?.crafted !== true) continue;
+        const needed = unlockReserves[rOut] ?? 0;
+        if (needed > 0) {
+          watch.push([15 + i, rOut, needed]);
+        }
+      }
+    }
+    if ((unlockReserves.steel ?? 0) > 0) {
+      watch.push([30, 'steel', unlockReserves.steel]);
     }
   }
   return watch;
@@ -266,6 +294,7 @@ export function createStepCache(autoplay) {
   let tradeThresholds = null;
   let tradeThresholdEntries = null;
   let buildingProd = null;
+  let buildingProdIndexed = null;
   let recipeInputs = null;
   let recipeInputEntries = null;
   let recipeOutputs = null;
@@ -330,7 +359,10 @@ export function createStepCache(autoplay) {
   const prevMissions = new Uint8Array(SPACE_MISSION_IDS.length);
   const prevPolityDiscovered = new Uint8Array(POLITY_IDS.length);
   const prevBuildingCounts = new Int32Array(BUILDING_IDS.length).fill(-1);
+  const prevActiveBuildings = new Int32Array(TOGGLEABLE_BUILDING_IDS.length).fill(-1);
+  const prevCraftJobCounts = new Int32Array(CRAFT_BONUS_JOBS.length).fill(-1);
   const prevEmbassyCounts = new Int32Array(POLITY_IDS.length).fill(-1);
+  let prevEnergyEfficiency = null;
   let prevCompendiumWhole = -1;
   let unlockedBuildings = null;
   let allResourceGatesUnlocked = false;
@@ -486,6 +518,7 @@ export function createStepCache(autoplay) {
       energy,
       multipliers,
       buildingProd,
+      buildingProdIndexed,
       jobMultipliers,
       population,
       doctrineMoraleBonus,
@@ -501,6 +534,7 @@ export function createStepCache(autoplay) {
       energy,
       multipliers,
       buildingProd,
+      buildingProdIndexed,
       baseRates,
     };
   }
@@ -584,8 +618,8 @@ export function createStepCache(autoplay) {
       recipeReserves = null;
     }
 
-    if (reservesChanged) {
-      craftedDemandWatch = buildCraftedDemandWatch(reserves);
+    if (reservesChanged || unlockReservesDirty) {
+      craftedDemandWatch = buildCraftedDemandWatch(reserves, unlockReserves);
     }
 
     if (hasEnabledTrades && (forceThresholds || recipeReservesChanged || tradeThresholds === null)) {
@@ -1007,27 +1041,6 @@ export function createStepCache(autoplay) {
       const compendiumChanged = !wasSynced || compendiumWhole !== prevCompendiumWhole;
       prevCompendiumWhole = compendiumWhole;
 
-      energy = getEnergyContext(state);
-      multipliers = getResourceMultipliers(state, { energy });
-      population = getPopulation(state);
-      if (jobMultipliers === null || upgradesChanged || tenetsChanged) {
-        jobMultipliers = getJobMultipliers(state);
-      }
-      const nextCraftMultiplier = hasEnabledRecipes
-        ? getCraftMultiplier(state, { energy, jobMultipliers })
-        : 1;
-      const craftMultChanged = nextCraftMultiplier !== craftMultiplier;
-      craftMultiplier = nextCraftMultiplier;
-      buildingMoraleBonus = getBuildingMoraleBonus(state);
-      if (!wasSynced || tenetsChanged) {
-        doctrineMoraleBonus = getDoctrineMoraleBonus(state);
-      }
-      moralePenaltyReduction = getMoralePenaltyReduction(state);
-      foodUpkeepReduction = getFoodUpkeepReduction(state);
-      luxuryUpkeepReduction = getLuxuryUpkeepReduction(state);
-      festivalActive = loopFestivalActive;
-      devotionTier = loopDevotionTier;
-
       const launchCostReduction = getLaunchCostReduction(state);
       const launchDiscountChanged =
         prevLaunchCostReduction === null || launchCostReduction !== prevLaunchCostReduction;
@@ -1039,6 +1052,14 @@ export function createStepCache(autoplay) {
       }
       let capsBuildingsChanged = false;
       let buildingUnlocksChanged = false;
+      let energyBuildingsChanged = false;
+      let multBuildingsChanged = false;
+      let housingChanged = false;
+      let craftBuildingsChanged = false;
+      let moraleBonusBuildingsChanged = false;
+      let moralePenaltyBuildingsChanged = false;
+      let foodUpkeepBuildingsChanged = false;
+      let luxuryUpkeepBuildingsChanged = false;
       const changedBuildingIds = [];
       for (let i = 0; i < BUILDING_IDS.length; i += 1) {
         const bId = BUILDING_IDS[i];
@@ -1049,6 +1070,14 @@ export function createStepCache(autoplay) {
           if (CAP_AFFECTING_BUILDING_SET.has(bId)) {
             capsBuildingsChanged = true;
           }
+          if (ENERGY_BUILDING_SET.has(bId)) energyBuildingsChanged = true;
+          if (MULT_AFFECTING_BUILDING_SET.has(bId)) multBuildingsChanged = true;
+          if (HOUSING_BUILDING_SET.has(bId)) housingChanged = true;
+          if (CRAFT_BONUS_BUILDING_SET.has(bId)) craftBuildingsChanged = true;
+          if (MORALE_BONUS_BUILDING_SET.has(bId)) moraleBonusBuildingsChanged = true;
+          if (MORALE_PENALTY_BUILDING_SET.has(bId)) moralePenaltyBuildingsChanged = true;
+          if (FOOD_UPKEEP_BUILDING_SET.has(bId)) foodUpkeepBuildingsChanged = true;
+          if (LUXURY_UPKEEP_BUILDING_SET.has(bId)) luxuryUpkeepBuildingsChanged = true;
           const maxReq = BUILDING_MAX_REQUIRED_COUNT[bId] ?? 0;
           if (prevCount <= 0 || count <= 0 || prevCount < maxReq || count < maxReq) {
             buildingUnlocksChanged = true;
@@ -1065,6 +1094,98 @@ export function createStepCache(autoplay) {
           buildingCostEntries[bId] = Object.entries(cost);
         }
       }
+
+      let energyActiveChanged = false;
+      let multActiveChanged = false;
+      anyActiveToggleable = false;
+      for (let i = 0; i < TOGGLEABLE_BUILDING_IDS.length; i += 1) {
+        const bId = TOGGLEABLE_BUILDING_IDS[i];
+        const owned = Math.max(0, state.buildings?.[bId] ?? 0);
+        const active = owned > 0 ? clamp(state.activeBuildings?.[bId] ?? 0, 0, owned) : 0;
+        if (active > 0) {
+          anyActiveToggleable = true;
+        }
+        if (active !== prevActiveBuildings[i]) {
+          prevActiveBuildings[i] = active;
+          if (ENERGY_BUILDING_SET.has(bId)) energyActiveChanged = true;
+          if (MULT_AFFECTING_BUILDING_SET.has(bId)) multActiveChanged = true;
+        }
+      }
+
+      let craftJobsChanged = false;
+      for (let i = 0; i < CRAFT_BONUS_JOBS.length; i += 1) {
+        const jId = CRAFT_BONUS_JOBS[i][0];
+        const count = state.jobs?.[jId] ?? 0;
+        if (count !== prevCraftJobCounts[i]) {
+          prevCraftJobCounts[i] = count;
+          craftJobsChanged = true;
+        }
+      }
+
+      if (
+        !wasSynced ||
+        energy === null ||
+        upgradesChanged ||
+        techsChanged ||
+        energyBuildingsChanged ||
+        energyActiveChanged
+      ) {
+        energy = getEnergyContext(state);
+      }
+      const energyEffChanged =
+        prevEnergyEfficiency === null || energy.efficiency !== prevEnergyEfficiency;
+      prevEnergyEfficiency = energy.efficiency;
+
+      if (
+        !wasSynced ||
+        multipliers === null ||
+        energyEffChanged ||
+        upgradesChanged ||
+        tenetsChanged ||
+        techsChanged ||
+        devotionTierChanged ||
+        metaChanged ||
+        multBuildingsChanged ||
+        multActiveChanged
+      ) {
+        multipliers = getResourceMultipliers(state, { energy });
+      }
+      if (!wasSynced || housingChanged) {
+        population = getPopulation(state);
+      }
+      if (jobMultipliers === null || upgradesChanged || tenetsChanged) {
+        jobMultipliers = getJobMultipliers(state);
+      }
+      const nextCraftMultiplier = hasEnabledRecipes
+        ? !wasSynced ||
+          energyEffChanged ||
+          upgradesChanged ||
+          tenetsChanged ||
+          craftBuildingsChanged ||
+          craftJobsChanged ||
+          metaChanged
+          ? getCraftMultiplier(state, { energy, jobMultipliers })
+          : craftMultiplier
+        : 1;
+      const craftMultChanged = nextCraftMultiplier !== craftMultiplier;
+      craftMultiplier = nextCraftMultiplier;
+      if (!wasSynced || moraleBonusBuildingsChanged) {
+        buildingMoraleBonus = getBuildingMoraleBonus(state);
+      }
+      if (!wasSynced || tenetsChanged) {
+        doctrineMoraleBonus = getDoctrineMoraleBonus(state);
+      }
+      if (!wasSynced || moralePenaltyBuildingsChanged) {
+        moralePenaltyReduction = getMoralePenaltyReduction(state);
+      }
+      if (!wasSynced || foodUpkeepBuildingsChanged || tenetsChanged) {
+        foodUpkeepReduction = getFoodUpkeepReduction(state);
+      }
+      if (!wasSynced || luxuryUpkeepBuildingsChanged) {
+        luxuryUpkeepReduction = getLuxuryUpkeepReduction(state);
+      }
+      festivalActive = loopFestivalActive;
+      devotionTier = loopDevotionTier;
 
       const capsChanged =
         !wasSynced ||
@@ -1115,23 +1236,23 @@ export function createStepCache(autoplay) {
 
       if (buildingProd === null || upgradesChanged) {
         buildingProd = {};
+        buildingProdIndexed = {};
         for (let i = 0; i < TOGGLEABLE_BUILDING_IDS.length; i += 1) {
           const bId = TOGGLEABLE_BUILDING_IDS[i];
           buildingProd[bId] = getBuildingProductionPerSecond(state, bId);
         }
         for (let i = 0; i < STATIC_PROD_BUILDINGS.length; i += 1) {
           const [bId] = STATIC_PROD_BUILDINGS[i];
-          buildingProd[bId] = getBuildingProductionPerSecond(state, bId);
-        }
-      }
-
-      anyActiveToggleable = false;
-      for (let i = 0; i < TOGGLEABLE_BUILDING_IDS.length; i += 1) {
-        const bId = TOGGLEABLE_BUILDING_IDS[i];
-        const owned = Math.max(0, state.buildings?.[bId] ?? 0);
-        if (owned > 0 && (state.activeBuildings?.[bId] ?? 0) > 0) {
-          anyActiveToggleable = true;
-          break;
+          const prod = getBuildingProductionPerSecond(state, bId);
+          buildingProd[bId] = prod;
+          const idxEntries = [];
+          for (const resId in prod) {
+            const idx = RESOURCE_INDEX[resId];
+            if (idx !== undefined) {
+              idxEntries.push([idx, prod[resId]]);
+            }
+          }
+          buildingProdIndexed[bId] = idxEntries;
         }
       }
 
@@ -1258,6 +1379,7 @@ export function createStepCache(autoplay) {
         energy,
         multipliers,
         buildingProd,
+        buildingProdIndexed,
         seasonalFoodMultiplier,
         population,
         jobMultipliers,
@@ -1351,6 +1473,7 @@ export function createStepCache(autoplay) {
       tradeThresholds,
       tradeThresholdEntries,
       buildingProd,
+      buildingProdIndexed,
       recipeInputs,
       recipeInputEntries,
       recipeOutputs,
@@ -1410,6 +1533,9 @@ export function createStepCache(autoplay) {
   }
 
   function syncJobsChanged(state) {
+    for (let i = 0; i < CRAFT_BONUS_JOBS.length; i += 1) {
+      prevCraftJobCounts[i] = state.jobs?.[CRAFT_BONUS_JOBS[i][0]] ?? 0;
+    }
     if (hasEnabledRecipes) {
       const nextCraftMultiplier = getCraftMultiplier(state, { energy, jobMultipliers });
       if (nextCraftMultiplier !== craftMultiplier) {
@@ -1461,13 +1587,15 @@ export function createStepCache(autoplay) {
     for (let i = 0; i < TOGGLEABLE_BUILDING_IDS.length; i += 1) {
       const bId = TOGGLEABLE_BUILDING_IDS[i];
       const owned = Math.max(0, state.buildings?.[bId] ?? 0);
-      if (owned > 0 && (state.activeBuildings?.[bId] ?? 0) > 0) {
+      const active = owned > 0 ? clamp(state.activeBuildings?.[bId] ?? 0, 0, owned) : 0;
+      prevActiveBuildings[i] = active;
+      if (active > 0) {
         anyActiveToggleable = true;
-        break;
       }
     }
     if (energyOrGlobalChanged) {
       energy = getEnergyContext(state);
+      prevEnergyEfficiency = energy.efficiency;
       multipliers = getResourceMultipliers(state, { energy });
       const nextCraftMultiplier = hasEnabledRecipes
         ? getCraftMultiplier(state, { energy, jobMultipliers })
@@ -1478,6 +1606,7 @@ export function createStepCache(autoplay) {
         energy,
         multipliers,
         buildingProd,
+        buildingProdIndexed,
         seasonalFoodMultiplier,
         population,
         jobMultipliers,

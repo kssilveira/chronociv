@@ -382,6 +382,78 @@ export function isCraftedRecipeInConsumerDemand(state, recipeId, reserves) {
 }
 
 /**
+ * Return true when `recipeId` produces a crafted resource directly needed by an unmet
+ * one-time unlock reserve (technology, upgrade, doctrine, polity envoy, Space Mission, or first building).
+ */
+export function isRecipeInUnlockDemand(state, recipeId, unlockReserves) {
+  if (!unlockReserves) {
+    return false;
+  }
+  const outputs = RECIPES[recipeId]?.outputs;
+  if (!outputs) return false;
+  for (const rOut in outputs) {
+    if (
+      RESOURCES[rOut]?.crafted === true &&
+      (unlockReserves[rOut] ?? 0) > (state.resources?.[rOut] ?? 0) + EPSILON
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function getUnlockDemandInputReserve(resourceId, unlockReserves) {
+  const base = unlockReserves?.[resourceId] ?? 0;
+  return RESOURCES[resourceId]?.luxury === true ? Math.max(1, base) : base;
+}
+
+/**
+ * Return the number of `craftPlate` crafts needed ahead of `craftSteel` once Steel's
+ * one-time unlock reserves are met, so Plate consumers and Megalith unlocks do not starve.
+ */
+export function getPreSteelPlateCraftNeed(state, autoplay, derived = null) {
+  if (autoplay?.recipes?.craftPlate !== true || !isRecipeUnlocked(state, 'craftPlate')) {
+    return 0;
+  }
+  const caps = derived?.caps ?? getResourceCaps(state);
+  const unlockReserves =
+    derived?.unlockReserves ?? getAutoplayUnlockReserves(state, caps, derived);
+  if ((unlockReserves?.steel ?? 0) > (state.resources?.steel ?? 0) + EPSILON) {
+    return 0;
+  }
+  const craftMultiplier = derived?.craftMultiplier ?? getCraftMultiplier(state);
+  let plateTarget = unlockReserves?.plate ?? 0;
+
+  if (autoplay?.recipes?.craftMegalith === true && isRecipeUnlocked(state, 'craftMegalith')) {
+    const megaUnlockNeed = unlockReserves?.megalith ?? 0;
+    const curMega = state.resources?.megalith ?? 0;
+    if (megaUnlockNeed > curMega + EPSILON) {
+      const megaInputs =
+        derived?.recipeInputs?.craftMegalith ?? getRecipeInputs(state, 'craftMegalith');
+      const megaOutputs =
+        derived?.recipeOutputs?.craftMegalith ??
+        getRecipeOutputs(state, 'craftMegalith', { craftMultiplier });
+      const unitMegaOut = megaOutputs.megalith ?? 1;
+      const megaCraftsNeeded = Math.ceil((megaUnlockNeed - curMega - EPSILON) / unitMegaOut);
+      plateTarget = Math.max(
+        plateTarget,
+        (unlockReserves?.plate ?? 0) + megaCraftsNeeded * (megaInputs.plate ?? 0),
+      );
+    }
+  }
+
+  const curPlate = state.resources?.plate ?? 0;
+  if (plateTarget <= curPlate + EPSILON) {
+    return 0;
+  }
+  const plateOutputs =
+    derived?.recipeOutputs?.craftPlate ??
+    getRecipeOutputs(state, 'craftPlate', { craftMultiplier });
+  const unitPlateOut = plateOutputs.plate ?? 1;
+  return Math.max(1, Math.ceil((plateTarget - curPlate - EPSILON) / unitPlateOut));
+}
+
+/**
  * Compute threshold costs required for autoplay to launch a settlement Festival
  * without starving one-time unlock reserves or basic food safety margin.
  */
@@ -447,16 +519,21 @@ export function getAutoplayRecipeThresholdCost(state, recipeId, caps = null, res
   const resolvedCaps = caps ?? derived?.caps ?? getResourceCaps(state);
   const baseReserves =
     derived?.baseReserves ?? reserves ?? derived?.reserves ?? getAutoplayRecipeInputReserves(state, resolvedCaps);
-  const inDemand = isCraftedRecipeInConsumerDemand(state, recipeId, baseReserves);
-  const resolvedReserves = inDemand
-    ? (derived?.unlockReserves ?? getAutoplayUnlockReserves(state, resolvedCaps))
-    : (reserves ?? derived?.reserves ?? baseReserves);
+  const unlockReserves = derived?.unlockReserves ?? getAutoplayUnlockReserves(state, resolvedCaps, derived);
+  const inCraftedDemand = isCraftedRecipeInConsumerDemand(state, recipeId, baseReserves);
+  const inUnlockDemand = isRecipeInUnlockDemand(state, recipeId, unlockReserves);
+  const inDemand = inCraftedDemand || inUnlockDemand;
+  const fallbackReserves = reserves ?? derived?.reserves ?? baseReserves;
   const inputs = derived?.recipeInputs?.[recipeId] ?? getRecipeInputs(state, recipeId);
   const thresholds = {};
   for (const resourceId in inputs) {
     const inputCost = inputs[resourceId];
     const cap = resolvedCaps[resourceId] ?? Infinity;
-    const reserve = resolvedReserves[resourceId] ?? 0;
+    const reserve = inUnlockDemand
+      ? getUnlockDemandInputReserve(resourceId, unlockReserves)
+      : inCraftedDemand
+        ? (unlockReserves?.[resourceId] ?? 0)
+        : (fallbackReserves?.[resourceId] ?? 0);
     const rawThreshold = roundResource(inputCost + reserve);
     thresholds[resourceId] = Number.isFinite(cap) ? Math.min(cap, rawThreshold) : rawThreshold;
   }
@@ -475,14 +552,17 @@ export function buildRecipeThresholds(
   for (let i = 0; i < RECIPE_IDS.length; i += 1) {
     const recipeId = RECIPE_IDS[i];
     const inputs = recipeInputs[recipeId];
-    const activeReserves = isCraftedRecipeInConsumerDemand(state, recipeId, baseReserves)
-      ? unlockReserves
-      : recipeReserves;
+    const inCraftedDemand = isCraftedRecipeInConsumerDemand(state, recipeId, baseReserves);
+    const inUnlockDemand = isRecipeInUnlockDemand(state, recipeId, unlockReserves);
     const map = {};
     for (const resourceId in inputs) {
       const inputCost = inputs[resourceId];
       const cap = caps[resourceId] ?? Infinity;
-      const reserve = activeReserves?.[resourceId] ?? 0;
+      const reserve = inUnlockDemand
+        ? getUnlockDemandInputReserve(resourceId, unlockReserves)
+        : inCraftedDemand
+          ? (unlockReserves?.[resourceId] ?? 0)
+          : (recipeReserves?.[resourceId] ?? 0);
       const rawThreshold = roundResource(inputCost + reserve);
       map[resourceId] = Number.isFinite(cap) ? Math.min(cap, rawThreshold) : rawThreshold;
     }
@@ -531,6 +611,19 @@ export function isInputReservedForHigherPriorityRecipe(
         break;
       }
     }
+  }
+  if (
+    !thisInConsumerDemand &&
+    recipeId === 'craftPlate' &&
+    getPreSteelPlateCraftNeed(state, autoplay, {
+      ...(derived ?? {}),
+      caps,
+      baseReserves,
+      unlockReserves,
+      craftMultiplier,
+    }) > 0
+  ) {
+    thisInConsumerDemand = true;
   }
 
   const thisThreshold =
@@ -602,7 +695,7 @@ export function isInputReservedForHigherPriorityRecipe(
           let otherUnlockSatisfied = true;
           if (otherOutputs) {
             for (const rOut in otherOutputs) {
-              const minUnlock = Math.max(20, unlockReserves?.[rOut] ?? 0);
+              const minUnlock = unlockReserves?.[rOut] ?? 0;
               if ((state.resources?.[rOut] ?? 0) + EPSILON < minUnlock) {
                 otherUnlockSatisfied = false;
                 break;
@@ -747,6 +840,7 @@ function computeSafeCraftCountForReserves(
   reserves,
   maxPhysical,
   inputEntries = null,
+  luxuryFloor = false,
 ) {
   let safeCount = maxPhysical;
   const resources = state.resources;
@@ -757,7 +851,8 @@ function computeSafeCraftCountForReserves(
       const unitCost = entry[1];
       if (unitCost <= 0) continue;
       const cap = caps[r] ?? Infinity;
-      const reserve = reserves?.[r] ?? 0;
+      const rawReserve = reserves?.[r] ?? 0;
+      const reserve = luxuryFloor && RESOURCES[r]?.luxury === true ? Math.max(1, rawReserve) : rawReserve;
       const effectiveReserve = computeEffectiveReserve(cap, reserve, unitCost);
       const current = resources?.[r] ?? 0;
       const countForInput = Math.floor((current - effectiveReserve + EPSILON) / unitCost);
@@ -772,7 +867,8 @@ function computeSafeCraftCountForReserves(
     const unitCost = inputs[r];
     if (unitCost <= 0) continue;
     const cap = caps[r] ?? Infinity;
-    const reserve = reserves?.[r] ?? 0;
+    const rawReserve = reserves?.[r] ?? 0;
+    const reserve = luxuryFloor && RESOURCES[r]?.luxury === true ? Math.max(1, rawReserve) : rawReserve;
     const effectiveReserve = computeEffectiveReserve(cap, reserve, unitCost);
     const current = resources?.[r] ?? 0;
     const countForInput = Math.floor((current - effectiveReserve + EPSILON) / unitCost);
@@ -829,10 +925,15 @@ export function getAutoplayRecipeCraftCount(state, recipeId, derived = null) {
     derived?.recipeOutputs?.[recipeId] ?? getRecipeOutputs(state, recipeId, craftDerived);
 
   let count;
-  if (isCraftedRecipeInConsumerDemand(state, recipeId, baseReserves)) {
+  const inCraftedDemand = isCraftedRecipeInConsumerDemand(state, recipeId, baseReserves);
+  const inUnlockDemand = isRecipeInUnlockDemand(state, recipeId, unlockReserves);
+  if (inCraftedDemand || inUnlockDemand) {
     let demandCrafts = 1;
     for (const rOut in unitOutputs) {
-      const needed = baseReserves[rOut] ?? 0;
+      const needed = Math.max(
+        inCraftedDemand ? (baseReserves[rOut] ?? 0) : 0,
+        inUnlockDemand ? (unlockReserves[rOut] ?? 0) : 0,
+      );
       const currentOut = state.resources?.[rOut] ?? 0;
       const unitOut = unitOutputs[rOut] ?? 0;
       if (needed > currentOut + EPSILON && unitOut > EPSILON) {
@@ -850,6 +951,7 @@ export function getAutoplayRecipeCraftCount(state, recipeId, derived = null) {
         unlockReserves,
         maxPhysical,
         inputEntries,
+        inUnlockDemand,
       ),
       Math.max(1, demandCrafts),
     );

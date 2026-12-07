@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { MAX_TIMELINE_NAME_LENGTH } from '../src/runtime/manager.js';
 import {
   AUTOPLAY_STORAGE_KEY,
+  BACKUP_FORMAT_VERSION,
   COLLAPSIBLE_SECTION_IDS,
   CRAFT_QUANTITY_OPTIONS,
   DEFAULT_CRAFT_QUANTITY,
@@ -18,10 +19,12 @@ import {
   clearTimelinesWorkspace,
   clearUiPreferences,
   createDefaultUiPreferences,
+  exportWorkspaceBackup,
   loadAutoplayConfig,
   loadSavedState,
   loadTimelinesWorkspace,
   loadUiPreferences,
+  parseWorkspaceBackup,
   sanitizeAutoplayConfig,
   sanitizeCollapsedSections,
   sanitizeCollapsedSectionsByTimeline,
@@ -2727,4 +2730,70 @@ test('Wave 7 storage migration initializes chronology slice, strips locked Wave 
   assert.equal(unlockedWave7.meta.achievements.chronologyAge, true);
   assert.equal(unlockedWave7.meta.achievements.deepTimeArchivist, true);
   assert.equal(unlockedWave7.meta.achievements.epochLeaper, true);
+});
+
+test('exportWorkspaceBackup and parseWorkspaceBackup round-trip envelopes, raw workspaces, single states, and reject corrupt JSON', () => {
+  const workspace = {
+    version: 1,
+    activeTimelineId: 'timeline-2',
+    nextNumber: 3,
+    timelines: [
+      {
+        id: 'timeline-1',
+        name: 'Alpha',
+        state: { version: 2, tick: 150, resources: { food: 40 }, buildings: { gardenPlot: 2 } },
+        autoplay: makeAutoplayConfig({ buildings: { gardenPlot: true } }),
+        speed: 5,
+      },
+      {
+        id: 'timeline-2',
+        name: 'Beta',
+        state: { version: 2, tick: 300, resources: { food: 80 }, buildings: { gardenPlot: 3 } },
+        autoplay: makeAutoplayConfig(),
+        speed: 100,
+      },
+    ],
+  };
+  const prefs = {
+    ...createDefaultUiPreferences(),
+    compactMode: true,
+    craftQuantity: 25,
+  };
+
+  const json = exportWorkspaceBackup(workspace, prefs, 1_700_000_000_000);
+  assert.equal(typeof json, 'string');
+  const envelope = JSON.parse(json);
+  assert.equal(envelope.app, 'chronociv');
+  assert.equal(envelope.formatVersion, BACKUP_FORMAT_VERSION);
+  assert.equal(envelope.exportedAt, 1_700_000_000_000);
+
+  const parsedEnvelope = parseWorkspaceBackup(json);
+  assert.equal(parsedEnvelope.ok, true);
+  assert.equal(parsedEnvelope.workspace.activeTimelineId, 'timeline-2');
+  assert.equal(parsedEnvelope.workspace.timelines.length, 2);
+  assert.equal(parsedEnvelope.workspace.timelines[0].speed, 5);
+  assert.equal(parsedEnvelope.workspace.timelines[1].speed, 100);
+  assert.equal(parsedEnvelope.uiPreferences.compactMode, true);
+  assert.equal(parsedEnvelope.uiPreferences.craftQuantity, 25);
+
+  // Raw multi-timeline workspace JSON
+  const parsedRawWorkspace = parseWorkspaceBackup(JSON.stringify(workspace));
+  assert.equal(parsedRawWorkspace.ok, true);
+  assert.equal(parsedRawWorkspace.workspace.timelines.length, 2);
+  assert.equal(parsedRawWorkspace.uiPreferences, null);
+
+  // Raw single-timeline GameState JSON wraps cleanly into Timeline 1
+  const singleState = { version: 2, tick: 250, resources: { food: 90 }, buildings: { gardenPlot: 3 } };
+  const parsedSingle = parseWorkspaceBackup(JSON.stringify(singleState));
+  assert.equal(parsedSingle.ok, true);
+  assert.equal(parsedSingle.workspace.timelines.length, 1);
+  assert.equal(parsedSingle.workspace.timelines[0].state.tick, 250);
+  assert.equal(parsedSingle.workspace.timelines[0].state.buildings.gardenPlot, 3);
+
+  // Invalid / malformed payloads return ok: false with clear errors
+  assert.equal(parseWorkspaceBackup('').ok, false);
+  assert.equal(parseWorkspaceBackup('{not json').ok, false);
+  assert.equal(parseWorkspaceBackup('[]').ok, false);
+  assert.equal(parseWorkspaceBackup('{"hello":"world"}').ok, false);
+  assert.equal(exportWorkspaceBackup({ invalid: true }), null);
 });

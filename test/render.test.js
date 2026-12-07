@@ -4580,3 +4580,198 @@ test('Wave 7 Chronology view, Era IX, Epoch Leaps, Legacy carry-over preview, Ch
   assert.equal(carryNote.hidden, false);
   assert.match(carryNote.textContent, /Chrono-Anchor carry-over:/);
 });
+
+test('Save Backup panel, desktop keyboard shortcuts, Ironman toggle lock, Chronology speed-adjusted cooldown, and offline milestone chips work cleanly', async (t) => {
+  const prevDocument = globalThis.document;
+  const prevWindow = globalThis.window;
+  const { root, documentStub, windowStub } = createDomStub();
+
+  const docListeners = new Map();
+  const dispatchDocKey = (key, extra = {}) => {
+    const ev = {
+      key,
+      ctrlKey: false,
+      metaKey: false,
+      altKey: false,
+      target: { tagName: 'BODY', isContentEditable: false },
+      preventDefault() {},
+      stopPropagation() {},
+      ...extra,
+    };
+    for (const fn of docListeners.get('keydown') ?? []) {
+      fn(ev);
+    }
+  };
+  documentStub.addEventListener = (type, fn) => {
+    const list = docListeners.get(type) ?? [];
+    list.push(fn);
+    docListeners.set(type, list);
+  };
+
+  globalThis.document = documentStub;
+  globalThis.window = windowStub;
+  t.after(() => {
+    globalThis.document = prevDocument;
+    globalThis.window = prevWindow;
+  });
+
+  const speeds = [];
+  const allAutos = [];
+  const hideToggles = [];
+  const compactToggles = [];
+  const importedPayloads = [];
+
+  const ui = mountUI(root, {
+    onSetTimelineSpeed(speed) {
+      speeds.push(speed);
+    },
+    onToggleAllAuto(enabled) {
+      allAutos.push(enabled);
+    },
+    onToggleHideLockedOrMax(id, enabled) {
+      hideToggles.push([id, enabled]);
+    },
+    onToggleCompactMode(enabled) {
+      compactToggles.push(enabled);
+    },
+    onExportWorkspace() {
+      return '{"app":"chronociv","formatVersion":1}';
+    },
+    onImportWorkspace(raw) {
+      importedPayloads.push(raw);
+      return raw.includes('chronociv')
+        ? { ok: true, timelineCount: 2 }
+        : { ok: false, error: 'Bad save' };
+    },
+  });
+
+  const state = createInitialState();
+  state.technologies.temporalAnchoring = true;
+  const autoplay = createDefaultAutoplay(false);
+
+  const renderNow = () =>
+    ui.update({
+      version: 1,
+      activeTimelineId: 'timeline-1',
+      nextNumber: 2,
+      timelines: [{ id: 'timeline-1', name: 'Timeline 1', state, autoplay, speed: 10 }],
+    });
+
+  renderNow();
+
+  // 1. Chronology leap card shows speed-adjusted real-time cooldown (300 ticks / (5 * 10x) = 6s)
+  const chronoDomain = findOne(root, (el) => el.dataset?.domainId === 'chronology');
+  const firstLeapMeta = findOne(chronoDomain, (el) => el.classList?.contains('epoch-leap-meta'));
+  assert.match(firstLeapMeta.textContent, /Cooldown 6s/);
+
+  // 2. Save Backup & Import panel open, export population, two-click import, Escape close
+  const saveToggleBtn = findOne(root, (el) => el.classList?.contains('save-toggle-btn'));
+  const savePanel = findOne(root, (el) => el.classList?.contains('save-panel'));
+  const saveTextarea = findOne(root, (el) => el.classList?.contains('save-json-input'));
+  const saveImportBtn = findOne(root, (el) => el.classList?.contains('save-import-btn'));
+  const saveStatusEl = findOne(root, (el) => el.classList?.contains('save-panel-status'));
+
+  assert.equal(savePanel.hidden, true);
+  saveToggleBtn.click();
+  assert.equal(savePanel.hidden, false);
+  assert.equal(saveTextarea.value, '{"app":"chronociv","formatVersion":1}');
+
+  saveImportBtn.click();
+  assert.equal(saveImportBtn.textContent, 'Confirm Replace');
+  assert.equal(importedPayloads.length, 0);
+
+  saveImportBtn.click();
+  assert.equal(importedPayloads.length, 1);
+  assert.match(saveStatusEl.textContent, /Imported 2 timelines/);
+
+  // 3. Keyboard shortcuts: Escape closes save panel; 1-5/a/h/c work outside inputs and ignore inside TEXTAREA
+  dispatchDocKey('Escape');
+  assert.equal(savePanel.hidden, true);
+
+  dispatchDocKey('a', { target: { tagName: 'TEXTAREA', isContentEditable: false } });
+  assert.equal(allAutos.length, 0);
+
+  dispatchDocKey('5');
+  dispatchDocKey('a');
+  dispatchDocKey('h');
+  dispatchDocKey('c');
+  assert.deepEqual(speeds, [100]);
+  assert.deepEqual(allAutos, [true]);
+  assert.deepEqual(hideToggles, [['timeline-1', false]]);
+  assert.deepEqual(compactToggles, [true]);
+
+  // 4. Ironman disables per-item domain auto-buy toggles and adds .is-ironman on shell
+  state.meta.activeChallenge = 'ironman';
+  renderNow();
+  const shell = findOne(root, (el) => el.classList?.contains('app-shell'));
+  assert.equal(shell.classList.contains('is-ironman'), true);
+  const domainStack = findOne(root, (el) => el.classList?.contains('domain-stack'));
+  const perItemCheckboxes = findAll(domainStack, (el) => el.classList?.contains('auto-buy-checkbox'));
+  assert.ok(perItemCheckboxes.length > 0);
+  assert.ok(perItemCheckboxes.every((cb) => cb.disabled === true));
+
+  // Shortcut 'a' must not fire while Ironman disables Auto all
+  dispatchDocKey('a');
+  assert.equal(allAutos.length, 1);
+
+  state.meta.activeChallenge = null;
+  renderNow();
+  assert.equal(shell.classList.contains('is-ironman'), false);
+  assert.ok(perItemCheckboxes.every((cb) => cb.disabled === false));
+
+  // 5. Offline Banner renders Era advancement & newly unlocked Achievement milestone chips
+  ui.showOfflineSummary({
+    elapsedMs: 60_000,
+    elapsedSeconds: 60,
+    activeTimelineId: 'timeline-1',
+    timelines: [
+      {
+        id: 'timeline-1',
+        name: 'Timeline 1',
+        speed: 100,
+        simulatedSeconds: 6000,
+        resourceDeltas: { food: 120 },
+        eraBefore: { id: 'era1', label: 'Era I · Dawn Camp', name: 'Dawn Camp' },
+        eraAfter: { id: 'era2', label: 'Era II · Settled Craft', name: 'Settled Craft' },
+        achievementsUnlocked: ['firstSettlement'],
+      },
+    ],
+  });
+  const milestoneChips = findAll(root, (el) => el.classList?.contains('offline-chip') && el.classList?.contains('is-milestone'));
+  assert.equal(milestoneChips.length, 2);
+  assert.equal(milestoneChips[0].textContent, 'Era I → Era II · Settled Craft');
+  assert.equal(milestoneChips[1].textContent, 'Achievement: Growing Community');
+
+  // 6. mountUI handles non-Array HTMLCollection-like children (no .find method) cleanly
+  const prevCreateElement = documentStub.createElement.bind(documentStub);
+  documentStub.createElement = (tag) => {
+    const el = prevCreateElement(tag);
+    const backing = el.children;
+    Object.defineProperty(el, 'children', {
+      get() {
+        return {
+          length: backing.length,
+          [Symbol.iterator]: () => backing[Symbol.iterator](),
+          push: (...args) => backing.push(...args),
+          splice: (...args) => backing.splice(...args),
+          indexOf: (...args) => backing.indexOf(...args),
+        };
+      },
+      set(next) {
+        backing.length = 0;
+        backing.push(...next);
+      },
+    });
+    return el;
+  };
+  const rootHtmlCollection = prevCreateElement('div');
+  const ui2 = mountUI(rootHtmlCollection, {});
+  assert.doesNotThrow(() =>
+    ui2.update({
+      version: 1,
+      activeTimelineId: 'timeline-1',
+      nextNumber: 2,
+      timelines: [{ id: 'timeline-1', name: 'Timeline 1', state, autoplay, speed: 1 }],
+    }),
+  );
+});

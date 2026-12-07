@@ -34,11 +34,13 @@ import {
   getAutoplayRecipeThresholdCost,
   getAutoplayTradeThresholdCost,
   getAutoplayUnlockReserves,
+  getPreSteelPlateCraftNeed,
   hasAutoplayTradeNeed,
   hasImmediateAutoplayAction,
   isCraftedRecipeInConsumerDemand,
   isInputReservedForHigherPriorityRecipe,
   isInputReservedForHigherPriorityTrade,
+  isRecipeInUnlockDemand,
   wouldBuildingCauseBrownout,
   wouldBuildingMakeRateNegative,
 } from './autoplay.js';
@@ -1332,9 +1334,21 @@ function computeMacroFlowContext(
   }
 
   // Phase 4: Remaining Trades & Recipes in topological order
+  const preSteelPlateNeed =
+    getPreSteelPlateCraftNeed(state, autoplay, {
+      ...(derived ?? {}),
+      caps,
+      baseReserves,
+      unlockReserves,
+      craftMultiplier,
+    }) > 0;
+  if (preSteelPlateNeed) {
+    propagateRecipeFlow('craftPlate');
+  }
   for (let i = 0; i < actionOrder.length; i += 1) {
     const key = actionOrder[i];
     if (key.startsWith('E:') || key === 'R:craftParchment') continue;
+    if (preSteelPlateNeed && key === 'R:craftPlate') continue;
 
     if (key.startsWith('T:')) {
       if (isDiplomacyDisabled(state)) continue;
@@ -1733,43 +1747,6 @@ function applyMacroStep(state, dt, macroFlow, summary, autoplay, derived) {
     pool[r] = Math.max(0, (state.resources?.[r] ?? 0) + (macroLinearRates[r] ?? 0) * dtSec);
   }
 
-  // 1. Helper to launch Festivals after craftParchment produces parchment (before craftManuscript spends it)
-  let festivalsApplied = false;
-  const runMacroFestivals = () => {
-    if (festivalsApplied) return;
-    festivalsApplied = true;
-    if (autoplay?.civic?.holdFestival === true && isFestivalUnlocked(state)) {
-      const nextStartTick = Math.max(state.tick, state.buffs?.festivalUntilTick ?? 0);
-      if (nextStartTick < state.tick + dt) {
-        const possibleByTime =
-          1 + Math.floor((state.tick + dt - 1 - nextStartTick) / FESTIVAL_DURATION_TICKS);
-        let affordable = possibleByTime;
-        for (const r in FESTIVAL_COST) {
-          const reserve =
-            (macroFlow.unlockReserves[r] ?? 0) + (r === 'food' ? FESTIVAL_FOOD_SAFETY_RESERVE : 0);
-          const cap = caps[r] ?? Infinity;
-          const unitCost = FESTIVAL_COST[r];
-          const effectiveAvail =
-            unitCost + reserve <= cap + EPSILON
-              ? pool[r] - reserve
-              : Math.max(0, pool[r] - Math.max(0, cap - unitCost));
-          affordable = Math.min(affordable, Math.floor((effectiveAvail + EPSILON) / unitCost));
-        }
-        if (affordable > 0) {
-          for (const r in FESTIVAL_COST) {
-            pool[r] = Math.max(0, pool[r] - affordable * FESTIVAL_COST[r]);
-          }
-          const lastStart = nextStartTick + (affordable - 1) * FESTIVAL_DURATION_TICKS;
-          state.buffs = {
-            ...(state.buffs ?? {}),
-            festivalUntilTick: lastStart + FESTIVAL_DURATION_TICKS,
-          };
-          summary.festivals += affordable;
-        }
-      }
-    }
-  };
-
   // Build recipe drain check so refineFood only overflows wood if craftBeam can actually consume it
   const isWoodDrainedByBeam =
     autoplay?.recipes?.craftBeam === true && isRecipeUnlocked(state, 'craftBeam');
@@ -1826,14 +1803,21 @@ function applyMacroStep(state, dt, macroFlow, summary, autoplay, derived) {
     const outputs =
       derived?.recipeOutputs?.[recipeId] ?? getRecipeOutputs(state, recipeId, { craftMultiplier });
 
-    const inDemand = isCraftedRecipeInConsumerDemand(state, recipeId, macroFlow.baseReserves);
-    const maxForReserves = (resMap) => {
+    const inCraftedDemand = isCraftedRecipeInConsumerDemand(
+      state,
+      recipeId,
+      macroFlow.baseReserves,
+    );
+    const inUnlockDemand = isRecipeInUnlockDemand(state, recipeId, macroFlow.unlockReserves);
+    const maxForReserves = (resMap, luxuryFloor = false) => {
       let count = Infinity;
       for (const rIn in inputs) {
         const unitCost = inputs[rIn];
         if (unitCost <= 0) continue;
         const cap = caps[rIn] ?? Infinity;
-        const reserve = resMap?.[rIn] ?? 0;
+        const rawReserve = resMap?.[rIn] ?? 0;
+        const reserve =
+          luxuryFloor && RESOURCES[rIn]?.luxury === true ? Math.max(1, rawReserve) : rawReserve;
         const effReserve = computeEffectiveReserve(cap, reserve, unitCost);
         count = Math.min(count, Math.floor((pool[rIn] - effReserve + EPSILON) / unitCost));
       }
@@ -1841,10 +1825,13 @@ function applyMacroStep(state, dt, macroFlow, summary, autoplay, derived) {
     };
 
     let k = 0;
-    if (inDemand) {
+    if (inCraftedDemand || inUnlockDemand) {
       let demandNeeded = 0;
       for (const rOut in outputs) {
-        const needed = macroFlow.baseReserves[rOut] ?? 0;
+        const needed = Math.max(
+          inCraftedDemand ? (macroFlow.baseReserves[rOut] ?? 0) : 0,
+          inUnlockDemand ? (macroFlow.unlockReserves[rOut] ?? 0) : 0,
+        );
         const unitOut = outputs[rOut] ?? 0;
         if (needed > pool[rOut] + EPSILON && unitOut > EPSILON) {
           demandNeeded = Math.max(
@@ -1853,7 +1840,7 @@ function applyMacroStep(state, dt, macroFlow, summary, autoplay, derived) {
           );
         }
       }
-      const kDemand = Math.min(maxForReserves(macroFlow.unlockReserves), demandNeeded);
+      const kDemand = Math.min(maxForReserves(macroFlow.unlockReserves, inUnlockDemand), demandNeeded);
       if (kDemand > 0) {
         for (const rIn in inputs) pool[rIn] = Math.max(0, pool[rIn] - kDemand * inputs[rIn]);
         for (const rOut in outputs) pool[rOut] += kDemand * outputs[rOut];
@@ -1932,40 +1919,59 @@ function applyMacroStep(state, dt, macroFlow, summary, autoplay, derived) {
   }
 
   // Phase 5: Remaining Trades & Recipes in topological order
-  // Satisfy craftPlate consumer demand before craftSteel drains iron when steel unlock reserves are met
+  // Satisfy craftPlate unlock demand before craftSteel drains iron when steel unlock reserves are met
   if (
     autoplay?.recipes?.craftPlate === true &&
     isRecipeUnlocked(state, 'craftPlate') &&
-    (macroFlow.baseReserves?.plate ?? 0) > (pool.plate ?? 0) + EPSILON &&
-    (pool.steel ?? 0) >= Math.max(20, macroFlow.unlockReserves?.steel ?? 0) + EPSILON
+    (pool.steel ?? 0) + EPSILON >= (macroFlow.unlockReserves?.steel ?? 0)
   ) {
-    const plateInputs = derived?.recipeInputs?.craftPlate ?? getRecipeInputs(state, 'craftPlate');
-    const plateOutputs =
-      derived?.recipeOutputs?.craftPlate ?? getRecipeOutputs(state, 'craftPlate', { craftMultiplier });
-    const unitPlateOut = plateOutputs.plate ?? 1;
-    const neededPlates = Math.ceil(
-      ((macroFlow.baseReserves.plate ?? 0) - (pool.plate ?? 0) - EPSILON) / unitPlateOut,
-    );
-    let maxSafePlate = neededPlates;
-    for (const rIn in plateInputs) {
-      const unitCost = plateInputs[rIn];
-      if (unitCost <= 0) continue;
-      const cap = caps[rIn] ?? Infinity;
-      const reserve = recipeReserves?.[rIn] ?? 0;
-      const effReserve = computeEffectiveReserve(cap, reserve, unitCost);
-      maxSafePlate = Math.min(
-        maxSafePlate,
-        Math.floor((pool[rIn] - effReserve + EPSILON) / unitCost),
-      );
+    let plateTarget = macroFlow.unlockReserves?.plate ?? 0;
+    if (autoplay?.recipes?.craftMegalith === true && isRecipeUnlocked(state, 'craftMegalith')) {
+      const megaUnlockNeed = macroFlow.unlockReserves?.megalith ?? 0;
+      const curMega = pool.megalith ?? 0;
+      if (megaUnlockNeed > curMega + EPSILON) {
+        const megaInputs =
+          derived?.recipeInputs?.craftMegalith ?? getRecipeInputs(state, 'craftMegalith');
+        const megaOutputs =
+          derived?.recipeOutputs?.craftMegalith ??
+          getRecipeOutputs(state, 'craftMegalith', { craftMultiplier });
+        const unitMegaOut = megaOutputs.megalith ?? 1;
+        const megaCraftsNeeded = Math.ceil((megaUnlockNeed - curMega - EPSILON) / unitMegaOut);
+        plateTarget = Math.max(
+          plateTarget,
+          (macroFlow.unlockReserves?.plate ?? 0) + megaCraftsNeeded * (megaInputs.plate ?? 0),
+        );
+      }
     }
-    if (maxSafePlate > 0 && Number.isFinite(maxSafePlate)) {
+    if (plateTarget > (pool.plate ?? 0) + EPSILON) {
+      const plateInputs = derived?.recipeInputs?.craftPlate ?? getRecipeInputs(state, 'craftPlate');
+      const plateOutputs =
+        derived?.recipeOutputs?.craftPlate ??
+        getRecipeOutputs(state, 'craftPlate', { craftMultiplier });
+      const unitPlateOut = plateOutputs.plate ?? 1;
+      const neededPlates = Math.ceil((plateTarget - (pool.plate ?? 0) - EPSILON) / unitPlateOut);
+      let maxSafePlate = neededPlates;
       for (const rIn in plateInputs) {
-        pool[rIn] = Math.max(0, pool[rIn] - maxSafePlate * plateInputs[rIn]);
+        const unitCost = plateInputs[rIn];
+        if (unitCost <= 0) continue;
+        const cap = caps[rIn] ?? Infinity;
+        const rawReserve = macroFlow.unlockReserves?.[rIn] ?? 0;
+        const reserve = RESOURCES[rIn]?.luxury === true ? Math.max(1, rawReserve) : rawReserve;
+        const effReserve = computeEffectiveReserve(cap, reserve, unitCost);
+        maxSafePlate = Math.min(
+          maxSafePlate,
+          Math.floor((pool[rIn] - effReserve + EPSILON) / unitCost),
+        );
       }
-      for (const rOut in plateOutputs) {
-        pool[rOut] += maxSafePlate * plateOutputs[rOut];
+      if (maxSafePlate > 0 && Number.isFinite(maxSafePlate)) {
+        for (const rIn in plateInputs) {
+          pool[rIn] = Math.max(0, pool[rIn] - maxSafePlate * plateInputs[rIn]);
+        }
+        for (const rOut in plateOutputs) {
+          pool[rOut] += maxSafePlate * plateOutputs[rOut];
+        }
+        summary.recipes.craftPlate = (summary.recipes.craftPlate ?? 0) + maxSafePlate;
       }
-      summary.recipes.craftPlate = (summary.recipes.craftPlate ?? 0) + maxSafePlate;
     }
   }
 

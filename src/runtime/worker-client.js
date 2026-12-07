@@ -251,6 +251,18 @@ export function createWorkerGameLoop({
     return false;
   }
 
+  function replaceWorkspace(workspace) {
+    latestSnapshot = structuredClone(workspace);
+    if (fallbackLoop) {
+      return fallbackLoop.replaceWorkspace(workspace);
+    }
+    if (worker) {
+      worker.postMessage({ type: 'REPLACE_WORKSPACE', workspace });
+      return true;
+    }
+    return false;
+  }
+
   function setBackground(nextBackgrounded) {
     backgrounded = Boolean(nextBackgrounded);
     if (fallbackLoop) {
@@ -288,6 +300,7 @@ export function createWorkerGameLoop({
     selectTimeline,
     deleteTimeline,
     renameTimeline,
+    replaceWorkspace,
     isUsingWorker,
   };
 }

@@ -72,6 +72,7 @@ import {
   BUILDING_PRODUCTION_ENTRIES,
   BUILDING_PROD_UPGRADES_BY_BUILDING,
   BUILDING_TRADE_YIELD_UPGRADES,
+  CAPACITY_LIMITED_BUILDING_SET,
   CAP_BONUS_RESOURCE_ID_SET,
   CAP_BONUS_RESOURCES,
   CARRY_OVER_BUILDINGS,
@@ -1283,7 +1284,7 @@ export function getBuildingCapacityLimit(state, buildingId) {
  * Return true if `buildingId` is capacity-bounded and currently at or above its berth limit.
  */
 export function isBuildingAtCapacity(state, buildingId) {
-  if (!BUILDINGS[buildingId]?.capacityFrom) return false;
+  if (!CAPACITY_LIMITED_BUILDING_SET.has(buildingId)) return false;
   const limit = getBuildingCapacityLimit(state, buildingId);
   if (limit === null) return false;
   return (state?.buildings?.[buildingId] ?? 0) >= limit;
@@ -1976,6 +1977,7 @@ export function getBaseResourceRates(state, derived = null) {
   _jProdBuf.fill(0);
 
   const customBuildingProd = derived?.buildingProd;
+  const customBuildingProdIndexed = derived?.buildingProdIndexed;
   for (let i = 0; i < STATIC_PROD_BUILDINGS_INDEXED.length; i += 1) {
     const [buildingId, hasEnergyCons, hasProdUpgrades, baseIdxEntries] =
       STATIC_PROD_BUILDINGS_INDEXED[i];
@@ -1983,9 +1985,16 @@ export function getBaseResourceRates(state, derived = null) {
     if (count <= 0) continue;
 
     const powerEff = hasEnergyCons ? energy.efficiency : 1;
-    if (!customBuildingProd && !hasProdUpgrades) {
+    if (!customBuildingProd && !customBuildingProdIndexed && !hasProdUpgrades) {
       for (let j = 0; j < baseIdxEntries.length; j += 1) {
         const entry = baseIdxEntries[j];
+        const idx = entry[0];
+        _bProdBuf[idx] = roundResource(_bProdBuf[idx] + count * entry[1] * powerEff);
+      }
+    } else if (customBuildingProdIndexed?.[buildingId]) {
+      const idxEntries = customBuildingProdIndexed[buildingId];
+      for (let j = 0; j < idxEntries.length; j += 1) {
+        const entry = idxEntries[j];
         const idx = entry[0];
         _bProdBuf[idx] = roundResource(_bProdBuf[idx] + count * entry[1] * powerEff);
       }

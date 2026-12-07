@@ -58,6 +58,9 @@ import { createSettlementView } from './views/settlement-view.js';
 import { createSpaceView } from './views/space-view.js';
 import { createTradeView } from './views/trade-view.js';
 
+const TECH_IDS = Object.keys(TECHNOLOGIES);
+const RESOURCE_LIST = Object.values(RESOURCES);
+
 const QUICK_NAV_ITEMS = [
   {
     id: 'resources',
@@ -210,6 +213,8 @@ export function mountUI(
     onDeleteTimeline,
     onRenameTimeline,
     onSetTimelineSpeed,
+    onExportWorkspace,
+    onImportWorkspace,
   },
 ) {
   const hideLockedOrMaxByTimeline = sanitizeHideLockedOrMaxByTimeline(
@@ -349,8 +354,15 @@ export function mountUI(
   titleGroup.append(title, eraBadge, crestBadge);
 
   const topBarActions = el('div', 'top-bar-actions');
+  const saveToggleBtn = el('button', 'save-toggle-btn', 'Save');
+  saveToggleBtn.type = 'button';
+  saveToggleBtn.setAttribute('aria-expanded', 'false');
+  saveToggleBtn.setAttribute('aria-label', 'Save backup and import');
+  saveToggleBtn.dataset.tooltip = 'Export or import a JSON backup of all timelines';
+
   const compactToggleBtn = el('button', 'compact-toggle-btn', 'Compact');
   compactToggleBtn.type = 'button';
+  compactToggleBtn.dataset.tooltipEffect = 'Shortcut: C';
 
   function syncCompactModeUI() {
     shell.classList.toggle('is-compact', compactMode);
@@ -365,11 +377,13 @@ export function mountUI(
       : 'Reduce spacing to fit more on screen';
   }
 
-  compactToggleBtn.addEventListener('click', () => {
+  function toggleCompactMode() {
     compactMode = !compactMode;
     syncCompactModeUI();
     onToggleCompactMode?.(compactMode);
-  });
+  }
+
+  compactToggleBtn.addEventListener('click', toggleCompactMode);
   syncCompactModeUI();
 
   const collapseAllBtn = el('button', 'collapse-all-btn', 'Collapse all');
@@ -396,8 +410,193 @@ export function mountUI(
     onNewTimeline?.();
   });
 
-  topBarActions.append(compactToggleBtn, collapseAllBtn, newTimelineBtn);
+  topBarActions.append(saveToggleBtn, compactToggleBtn, collapseAllBtn, newTimelineBtn);
   header.append(titleGroup, topBarActions);
+
+  // Save backup & import panel (hidden by default)
+  const savePanel = el('section', 'save-panel');
+  savePanel.setAttribute('aria-label', 'Save backup and import');
+  savePanel.hidden = true;
+
+  const savePanelHeader = el('div', 'save-panel-header');
+  const savePanelTitle = el('h2', 'save-panel-title', 'Save Backup & Import');
+  const saveCloseBtn = el('button', 'save-panel-close', 'Close');
+  saveCloseBtn.type = 'button';
+  saveCloseBtn.setAttribute('aria-label', 'Close save backup panel');
+  savePanelHeader.append(savePanelTitle, saveCloseBtn);
+
+  const saveActionsRow = el('div', 'save-panel-actions');
+  const saveDownloadBtn = el('button', 'save-action-btn', 'Download .json');
+  saveDownloadBtn.type = 'button';
+  const saveCopyBtn = el('button', 'save-action-btn', 'Copy JSON');
+  saveCopyBtn.type = 'button';
+  const saveLoadFileBtn = el('button', 'save-action-btn', 'Load .json File');
+  saveLoadFileBtn.type = 'button';
+  const saveFileInput = document.createElement('input');
+  saveFileInput.type = 'file';
+  saveFileInput.accept = '.json,application/json';
+  saveFileInput.className = 'save-file-input';
+  saveFileInput.hidden = true;
+  saveFileInput.setAttribute('aria-label', 'Load backup JSON file');
+  saveActionsRow.append(saveDownloadBtn, saveCopyBtn, saveLoadFileBtn, saveFileInput);
+
+  const saveTextarea = document.createElement('textarea');
+  saveTextarea.className = 'save-json-input';
+  saveTextarea.rows = 5;
+  saveTextarea.spellcheck = false;
+  saveTextarea.placeholder = 'Exported JSON appears here, or paste a ChronoCiv save JSON to import…';
+  saveTextarea.setAttribute('aria-label', 'Save backup JSON');
+
+  const saveFooter = el('div', 'save-panel-footer');
+  const saveImportBtn = el('button', 'save-action-btn is-primary save-import-btn', 'Import Save');
+  saveImportBtn.type = 'button';
+  const saveStatusEl = el('span', 'save-panel-status', '');
+  saveStatusEl.setAttribute('role', 'status');
+  saveStatusEl.setAttribute('aria-live', 'polite');
+  saveFooter.append(saveImportBtn, saveStatusEl);
+
+  savePanel.append(savePanelHeader, saveActionsRow, saveTextarea, saveFooter);
+
+  let pendingImportConfirm = false;
+
+  function setSaveStatus(message, tone = 'muted') {
+    saveStatusEl.textContent = message;
+    saveStatusEl.classList.toggle('is-error', tone === 'error');
+    saveStatusEl.classList.toggle('is-ready', tone === 'ready');
+  }
+
+  function resetImportConfirm() {
+    pendingImportConfirm = false;
+    saveImportBtn.textContent = 'Import Save';
+    saveImportBtn.classList.remove('is-confirming');
+  }
+
+  function openSavePanel() {
+    resetImportConfirm();
+    const exported = onExportWorkspace?.();
+    if (typeof exported === 'string') {
+      saveTextarea.value = exported;
+      setSaveStatus('Current workspace backup ready to copy or download.', 'muted');
+    } else {
+      saveTextarea.value = '';
+      setSaveStatus('Paste a ChronoCiv JSON save to import.', 'muted');
+    }
+    savePanel.hidden = false;
+    saveToggleBtn.classList.add('is-active');
+    saveToggleBtn.setAttribute('aria-expanded', 'true');
+  }
+
+  function closeSavePanel() {
+    savePanel.hidden = true;
+    resetImportConfirm();
+    saveToggleBtn.classList.remove('is-active');
+    saveToggleBtn.setAttribute('aria-expanded', 'false');
+  }
+
+  saveToggleBtn.addEventListener('click', () => {
+    if (savePanel.hidden) {
+      openSavePanel();
+    } else {
+      closeSavePanel();
+    }
+  });
+  saveCloseBtn.addEventListener('click', closeSavePanel);
+
+  saveTextarea.addEventListener('input', () => {
+    if (pendingImportConfirm) {
+      resetImportConfirm();
+    }
+  });
+
+  saveDownloadBtn.addEventListener('click', () => {
+    const exported = onExportWorkspace?.() ?? saveTextarea.value;
+    if (!exported) {
+      setSaveStatus('Nothing to export yet.', 'error');
+      return;
+    }
+    saveTextarea.value = exported;
+    if (typeof Blob === 'undefined' || typeof URL?.createObjectURL !== 'function') {
+      setSaveStatus('File download unavailable here — use Copy JSON instead.', 'muted');
+      return;
+    }
+    try {
+      const dateStamp = new Date().toISOString().slice(0, 10);
+      const blob = new Blob([exported], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = `chronociv-save-${dateStamp}.json`;
+      anchor.click?.();
+      setTimeout(() => URL.revokeObjectURL?.(url), 1000);
+      setSaveStatus(`Downloaded chronociv-save-${dateStamp}.json.`, 'ready');
+    } catch {
+      setSaveStatus('Download failed — copy the JSON from the box instead.', 'error');
+    }
+  });
+
+  saveCopyBtn.addEventListener('click', async () => {
+    const exported = onExportWorkspace?.() ?? saveTextarea.value;
+    if (!exported) {
+      setSaveStatus('Nothing to copy yet.', 'error');
+      return;
+    }
+    saveTextarea.value = exported;
+    try {
+      if (typeof navigator?.clipboard?.writeText === 'function') {
+        await navigator.clipboard.writeText(exported);
+        setSaveStatus('Copied save JSON to clipboard.', 'ready');
+        return;
+      }
+    } catch {
+      // Fall through to selection fallback.
+    }
+    saveTextarea.focus?.();
+    saveTextarea.select?.();
+    setSaveStatus('JSON selected — press Ctrl+C / Cmd+C to copy.', 'muted');
+  });
+
+  saveLoadFileBtn.addEventListener('click', () => {
+    saveFileInput.value = '';
+    saveFileInput.click?.();
+  });
+
+  saveFileInput.addEventListener('change', async () => {
+    const file = saveFileInput.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      saveTextarea.value = text;
+      resetImportConfirm();
+      setSaveStatus(`Loaded ${file.name} — click Import Save to replace current timelines.`, 'muted');
+    } catch {
+      setSaveStatus('Could not read the selected file.', 'error');
+    }
+  });
+
+  saveImportBtn.addEventListener('click', (event) => {
+    event.stopPropagation?.();
+    const raw = saveTextarea.value ?? '';
+    if (!pendingImportConfirm) {
+      if (!raw.trim()) {
+        setSaveStatus('Paste or load a ChronoCiv JSON save first.', 'error');
+        return;
+      }
+      pendingImportConfirm = true;
+      saveImportBtn.textContent = 'Confirm Replace';
+      saveImportBtn.classList.add('is-confirming');
+      setSaveStatus('Click Confirm Replace to overwrite current timelines.', 'muted');
+      return;
+    }
+    resetImportConfirm();
+    const result = onImportWorkspace?.(raw);
+    if (result?.ok) {
+      const count = result.timelineCount ?? 1;
+      const label = count === 1 ? '1 timeline' : `${count} timelines`;
+      setSaveStatus(`Imported ${label} successfully.`, 'ready');
+    } else {
+      setSaveStatus(result?.error ?? 'Could not import save JSON.', 'error');
+    }
+  });
 
   // Multi-tab conflict notice banner (hidden by default)
   const tabConflictBanner = el('section', 'tab-conflict-banner');
@@ -483,6 +682,9 @@ export function mountUI(
     if (pendingDeleteId !== null && !event.target?.closest?.('.timeline-tab-delete')) {
       setPendingDelete(null);
     }
+    if (pendingImportConfirm && event.target !== saveImportBtn) {
+      resetImportConfirm();
+    }
   });
 
   document.addEventListener('keydown', (event) => {
@@ -490,9 +692,42 @@ export function mountUI(
       if (pendingDeleteId !== null) {
         setPendingDelete(null);
       }
+      if (!savePanel.hidden) {
+        closeSavePanel();
+      }
       if (offlineBannerApi.isOpen()) {
         offlineBannerApi.hideOfflineSummary();
       }
+      return;
+    }
+
+    if (event.ctrlKey || event.metaKey || event.altKey || renamingTimelineId !== null) {
+      return;
+    }
+    const targetTag = event.target?.tagName?.toUpperCase?.() ?? '';
+    if (
+      targetTag === 'INPUT' ||
+      targetTag === 'TEXTAREA' ||
+      targetTag === 'SELECT' ||
+      event.target?.isContentEditable
+    ) {
+      return;
+    }
+
+    if (event.key >= '1' && event.key <= '5') {
+      const idx = Number(event.key) - 1;
+      const speedOption = TIMELINE_SPEED_OPTIONS[idx];
+      if (speedOption !== undefined) {
+        onSetTimelineSpeed?.(speedOption);
+      }
+    } else if (event.key === 'a' || event.key === 'A') {
+      if (!allAutoCheckbox.disabled) {
+        onToggleAllAuto?.(!allAutoCheckbox.checked);
+      }
+    } else if (event.key === 'h' || event.key === 'H') {
+      toggleHideLockedOrMax();
+    } else if (event.key === 'c' || event.key === 'C') {
+      toggleCompactMode();
     }
   });
 
@@ -706,7 +941,7 @@ export function mountUI(
   });
 
   const allAutoToggle = el('label', 'section-toggle global-auto-toggle');
-  allAutoToggle.dataset.tooltip = 'Enable or disable all automation for this timeline';
+  allAutoToggle.dataset.tooltip = 'Enable or disable all automation for this timeline (Shortcut: A)';
   setTooltipStatus(allAutoToggle, '0/0 enabled · Click to enable all', 'muted');
   const allAutoLabel = el('span', 'section-toggle-label', 'Auto all');
   const allAutoCheckbox = document.createElement('input');
@@ -722,7 +957,7 @@ export function mountUI(
 
   const hideLockedOrMaxToggle = el('label', 'section-toggle hide-locked-max-toggle');
   hideLockedOrMaxToggle.dataset.tooltip =
-    'Hide locked, researched, maxed, and full resources/items in this timeline';
+    'Hide locked, researched, maxed, and full resources/items in this timeline (Shortcut: H)';
   setTooltipStatus(hideLockedOrMaxToggle, 'Hiding locked and maxed items', 'ready');
   hideLockedOrMaxToggle.classList.add('is-active');
   const hideLockedOrMaxLabel = el('span', 'section-toggle-label', 'Hide locked/max');
@@ -750,6 +985,22 @@ export function mountUI(
     }
   }
 
+  function toggleHideLockedOrMax() {
+    if (!activeTimelineId) {
+      hideLockedOrMaxCheckbox.checked = true;
+      return;
+    }
+    const enabled = !isHideLockedOrMaxEnabled();
+    if (enabled) {
+      delete hideLockedOrMaxByTimeline[activeTimelineId];
+    } else {
+      hideLockedOrMaxByTimeline[activeTimelineId] = false;
+    }
+    syncHideLockedOrMaxToggleUI();
+    syncVisibility();
+    onToggleHideLockedOrMax?.(activeTimelineId, enabled);
+  }
+
   hideLockedOrMaxCheckbox.addEventListener('change', () => {
     if (!activeTimelineId) {
       hideLockedOrMaxCheckbox.checked = true;
@@ -773,17 +1024,18 @@ export function mountUI(
   speedButtonsGroup.setAttribute('aria-label', 'Timeline speed');
 
   const speedButtons = new Map();
-  for (const speedOption of TIMELINE_SPEED_OPTIONS) {
+  TIMELINE_SPEED_OPTIONS.forEach((speedOption, idx) => {
     const btn = el('button', 'speed-btn', `${speedOption}×`);
     btn.type = 'button';
     btn.setAttribute('aria-label', `Set timeline speed to ${speedOption}x`);
     btn.setAttribute('aria-pressed', 'false');
+    btn.dataset.tooltip = `Set simulation speed to ${speedOption}× (Shortcut: ${idx + 1})`;
     btn.addEventListener('click', () => {
       onSetTimelineSpeed?.(speedOption);
     });
     speedButtons.set(speedOption, btn);
     speedButtonsGroup.append(btn);
-  }
+  });
   speedControl.append(speedLabel, speedButtonsGroup);
   timelineControlsActions.append(allAutoToggle, hideLockedOrMaxToggle, speedControl);
   timelineControls.append(timelineControlsTitle, timelineControlsActions);
@@ -939,6 +1191,29 @@ export function mountUI(
   domainStack.append(activityPanel.element);
   main.append(resourcesSidebar.element, domainStack);
 
+  const domainAutoToggles = [];
+  function collectAutoToggles(node) {
+    if (!node) return;
+    if (node.classList?.contains('auto-buy-toggle')) {
+      let checkbox = null;
+      for (const child of node.children ?? []) {
+        if (child.classList?.contains('auto-buy-checkbox')) {
+          checkbox = child;
+          break;
+        }
+      }
+      if (checkbox) {
+        domainAutoToggles.push({ label: node, checkbox });
+      }
+      return;
+    }
+    for (const child of node.children ?? []) {
+      collectAutoToggles(child);
+    }
+  }
+  collectAutoToggles(domainStack);
+  let lastAutoplayDisabled = null;
+
   const quickNavBar = el('nav', 'quick-nav-bar');
   quickNavBar.setAttribute('aria-label', 'Quick section navigation');
   const quickNavLinks = el('div', 'quick-nav-links');
@@ -1017,6 +1292,7 @@ export function mountUI(
 
   shell.append(
     header,
+    savePanel,
     tabConflictBanner,
     offlineBannerApi.element,
     timelineSection,
@@ -1164,9 +1440,8 @@ export function mountUI(
         population,
         idleSettlers,
       });
-      const techIds = Object.keys(TECHNOLOGIES);
-      const totalTechs = techIds.length;
-      const researchedTechCount = techIds.filter((techId) =>
+      const totalTechs = TECH_IDS.length;
+      const researchedTechCount = TECH_IDS.filter((techId) =>
         isTechResearched(timeline.state, techId),
       ).length;
       const timelineFood = timeline.state.resources?.food ?? 0;
@@ -1178,7 +1453,7 @@ export function mountUI(
 
       const deficitResources = [];
       const resourceLines = [];
-      for (const def of Object.values(RESOURCES)) {
+      for (const def of RESOURCE_LIST) {
         const amount = timeline.state.resources?.[def.id] ?? 0;
         const cap = timelineCaps[def.id] ?? Infinity;
         const rate = timelineRates[def.id] ?? 0;
@@ -1398,6 +1673,14 @@ export function mountUI(
     }
 
     const autoplayDisabled = isAutoplayDisabled(state);
+    if (autoplayDisabled !== lastAutoplayDisabled) {
+      lastAutoplayDisabled = autoplayDisabled;
+      shell.classList.toggle('is-ironman', autoplayDisabled);
+      for (const toggle of domainAutoToggles) {
+        toggle.checkbox.disabled = autoplayDisabled;
+        toggle.label.classList.toggle('is-disabled', autoplayDisabled);
+      }
+    }
     const autoSummary = getAutoplaySummary(autoplay);
     allAutoCheckbox.disabled = autoplayDisabled;
     allAutoCheckbox.checked = !autoplayDisabled && autoSummary.allEnabled;
@@ -1513,6 +1796,7 @@ export function mountUI(
   return {
     update,
     recordEvents: activityPanel.recordEvents,
+    clearAllActivityLogs: activityPanel.clearAll,
     showOfflineSummary: offlineBannerApi.showOfflineSummary,
     hideOfflineSummary: offlineBannerApi.hideOfflineSummary,
     showTabConflictNotice,

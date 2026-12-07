@@ -2015,3 +2015,178 @@ test('Wave 7 fastForward matches stepTicks across Chrono-Forge, Chrono-Anchor, D
   assert.deepEqual(leap1.state, leap2.state);
   assert.equal(leap1.state.chronology.leapsPerformed, 1);
 });
+
+test('craftManuscript unlocks Theology under high Amphitheatre culture reserves and matches stepTicks vs fastForward', () => {
+  const base = createInitialState();
+  const start = {
+    ...base,
+    resources: {
+      ...base.resources,
+      food: 500,
+      wood: 500,
+      culture: 2200,
+      parchment: 200,
+      manuscript: 0,
+      science: 5000,
+    },
+    buildings: {
+      ...base.buildings,
+      gardenPlot: 5,
+      hut: 4, // 8 settlers
+      library: 15,
+      academy: 5,
+      barn: 5,
+      workshop: 2,
+      amphitheatre: 25, // 2500 culture cap; next Amphitheatre costs > 1600 culture (> Theology's 400 culture)
+    },
+    jobs: {
+      woodcutter: 0,
+      scholar: 4,
+      farmer: 2,
+      hunter: 2,
+      miner: 0,
+    },
+    technologies: {
+      ...base.technologies,
+      agriculture: true,
+      archery: true,
+      mining: true,
+      metalWorking: true,
+      mathematics: true,
+      writing: true,
+      philosophy: true,
+      theology: false,
+    },
+  };
+  const autoplay = {
+    ...createDefaultAutoplay(false),
+    technologies: { theology: true },
+    recipes: { craftManuscript: true },
+  };
+
+  const ref = stepTicks(start, 1000, [], autoplay);
+  const ff = fastForward(start, 1000, autoplay);
+
+  assert.equal(ref.state.technologies.theology, true);
+  assert.equal(ff.state.technologies.theology, true);
+  assert.equal(ff.state.tick, ref.state.tick);
+  for (const r of ['culture', 'parchment', 'manuscript', 'science']) {
+    assertCloseResource(ff.state.resources[r] ?? 0, ref.state.resources[r] ?? 0, `manuscript ${r}`);
+  }
+});
+
+test('craftPlate satisfies Megalith unlock demand under active craftSteel + steel drain and matches stepTicks vs fastForward', () => {
+  const base = createInitialState();
+  const start = {
+    ...base,
+    resources: {
+      ...base.resources,
+      food: 2000,
+      wood: 5000,
+      minerals: 50000,
+      iron: 6000,
+      coal: 20000,
+      steel: 60, // meets steel unlock reserves while craftConcrete actively drains steel
+      slab: 5000,
+      beam: 3000,
+      plate: 0,
+      megalith: 0,
+      compendium: 6000,
+      antimatter: 200,
+      chronoCell: 100,
+      science: 500000,
+    },
+    buildings: {
+      ...base.buildings,
+      gardenPlot: 8,
+      hut: 6,
+      barn: 20,
+      warehouse: 20,
+      vault: 20,
+      mine: 10,
+      quarry: 4,
+      smelter: 5,
+      workshop: 20,
+      library: 15,
+      academy: 10,
+      deepTimeArchive: 1, // unlocks archiveIndexing (needs 80 megalith)
+      chronicleVault: 0,
+    },
+    activeBuildings: { smelter: 5 },
+    jobs: {
+      woodcutter: 4,
+      scholar: 2,
+      farmer: 2,
+      hunter: 0,
+      miner: 4,
+      priest: 0,
+      geologist: 0,
+      engineer: 0,
+    },
+    technologies: {
+      ...base.technologies,
+      agriculture: true,
+      mining: true,
+      metalWorking: true,
+      mathematics: true,
+      construction: true,
+      engineering: true,
+      machinery: true,
+      chemistry: true,
+      electricity: true,
+      metallurgy: true,
+      industrialization: true,
+      deepTimeEngineering: true,
+    },
+    upgrades: {
+      ...base.upgrades,
+      deepMining: true,
+      coalFurnace: true,
+    },
+  };
+  const autoplay = {
+    ...createDefaultAutoplay(false),
+    recipes: {
+      craftSlab: true,
+      craftBeam: true,
+      craftPlate: true,
+      craftSteel: true,
+      craftConcrete: true,
+      craftMegalith: true,
+    },
+    upgrades: { archiveIndexing: true },
+  };
+
+  const ref = stepTicks(start, 1000, [], autoplay);
+  const ff = fastForward(start, 1000, autoplay);
+
+  assert.ok(ref.state.resources.megalith >= 80 || ref.state.upgrades.archiveIndexing === true);
+  assert.ok(ff.state.resources.megalith >= 80 || ff.state.upgrades.archiveIndexing === true);
+  assert.equal(ff.state.tick, ref.state.tick);
+  for (const r of ['iron', 'coal', 'plate', 'steel', 'megalith']) {
+    assertCloseResource(ff.state.resources[r] ?? 0, ref.state.resources[r] ?? 0, `plate-mega ${r}`, {
+      absTol: 5,
+      relTol: 0.05,
+    });
+  }
+});
+
+test('chunked 1-year fastForward with Auto all reaches 100% of Era I-IX content with 0 resets without stalling', () => {
+  let state = createInitialState();
+  const autoplay = createDefaultAutoplay(true);
+  let reachedAllYear = null;
+  for (let year = 1; year <= 150; year += 1) {
+    state = fastForward(state, 3600, autoplay).state;
+    const allTechs = Object.keys(TECHNOLOGIES).every((id) => state.technologies[id] === true);
+    const allUpgrades = Object.keys(UPGRADES).every((id) => state.upgrades[id] === true);
+    const allMissions = Object.keys(SPACE_MISSIONS).every((id) => isSpaceMissionCompleted(state, id));
+    const allBuildings = Object.keys(BUILDINGS).every((id) => (state.buildings[id] ?? 0) >= 1);
+    if (allTechs && allUpgrades && allMissions && allBuildings) {
+      reachedAllYear = year;
+      break;
+    }
+  }
+  assert.ok(reachedAllYear !== null && reachedAllYear <= 120, `expected <= 120y, got ${reachedAllYear}`);
+  assert.equal(getSettlementEra(state).id, 'era9');
+  assert.equal(state.meta.resets, 0);
+});

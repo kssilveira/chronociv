@@ -605,3 +605,47 @@ test('per-timeline prestige and challenge state remain 100% isolated across time
   assert.equal(afterT2.meta.perks.headStartSupplies, false);
   assert.equal(afterT2.meta.activeChallenge, 'ironman');
 });
+
+test('replaceWorkspace swaps timelines cleanly and fastForward reports Era transitions and newly unlocked achievements', () => {
+  const manager = createTimelineManager();
+  manager.dispatch({ type: 'BUY_BUILDING', buildingId: 'gardenPlot' });
+
+  const importedState = createInitialState();
+  importedState.resources.food = 1000;
+  importedState.resources.wood = 500;
+  importedState.resources.science = 500;
+  importedState.buildings.gardenPlot = 4;
+  importedState.buildings.hut = 4; // 8 settlers; Autoplay builds Hut #5 -> 10 settlers -> firstSettlement
+  importedState.buildings.library = 1;
+
+  const replaced = manager.replaceWorkspace({
+    version: 1,
+    activeTimelineId: 'timeline-3',
+    nextNumber: 4,
+    timelines: [
+      {
+        id: 'timeline-3',
+        name: 'Imported Era',
+        state: importedState,
+        autoplay: createDefaultAutoplay(true),
+        speed: 10,
+      },
+    ],
+  });
+  assert.equal(replaced, true);
+  assert.equal(manager.replaceWorkspace({ timelines: [] }), false);
+
+  const snap = manager.getSnapshot();
+  assert.equal(snap.activeTimelineId, 'timeline-3');
+  assert.equal(snap.timelines.length, 1);
+  assert.equal(snap.timelines[0].name, 'Imported Era');
+  assert.equal(snap.timelines[0].speed, 10);
+
+  // Fast-forward long enough to research Agriculture (Era I -> Era II) and unlock firstSettlement achievement
+  const ff = manager.fastForward(120_000);
+  assert.ok(ff);
+  const entry = ff.report.timelines[0];
+  assert.equal(entry.eraBefore.id, 'era1');
+  assert.notEqual(entry.eraAfter.id, 'era1');
+  assert.ok(entry.achievementsUnlocked.includes('firstSettlement'));
+});

@@ -70,6 +70,9 @@ export function createWorkerMessageHandler({
       case 'RENAME_TIMELINE':
         loop?.renameTimeline(message.timelineId, message.name);
         break;
+      case 'REPLACE_WORKSPACE':
+        loop?.replaceWorkspace(message.workspace);
+        break;
       case 'SET_BACKGROUND':
         loop?.setBackground(message.backgrounded);
         break;

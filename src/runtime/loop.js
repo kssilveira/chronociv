@@ -291,6 +291,19 @@ export function createGameLoop({
     return renamed;
   }
 
+  function replaceWorkspace(nextWorkspace) {
+    const replaced = manager.replaceWorkspace(nextWorkspace);
+    if (!replaced) {
+      return false;
+    }
+    accumulatorMs = 0;
+    clearHiddenBuffer();
+    if (running) {
+      flushSnapshot(manager.getSnapshot(), [], 0, true);
+    }
+    return true;
+  }
+
   return {
     start,
     stop,
@@ -307,5 +320,6 @@ export function createGameLoop({
     selectTimeline,
     deleteTimeline,
     renameTimeline,
+    replaceWorkspace,
   };
 }

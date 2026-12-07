@@ -31,6 +31,7 @@ import {
   getAutoplayRecipeInputReserves,
   getAutoplayTradeCount,
   getAutoplayUnlockReserves,
+  getPreSteelPlateCraftNeed,
   resolveStarvingBuildings,
   runAutoplayActiveBuildings,
   runAutoplayJobs,
@@ -1633,6 +1634,19 @@ export function runTick(
                 preValidated: true,
               };
             })();
+      const preSteelPlateNeed = getPreSteelPlateCraftNeed(next, effectiveAutoplay, recipeDerived);
+      if (preSteelPlateNeed > 0) {
+        const safePlateCount = Math.min(
+          preSteelPlateNeed,
+          getAutoplayRecipeCraftCount(next, 'craftPlate', recipeDerived),
+        );
+        if (
+          safePlateCount > 0 &&
+          tryCraftRecipe(next, 'craftPlate', 'autoplay', events, safePlateCount, recipeDerived)
+        ) {
+          resourcesChanged = true;
+        }
+      }
       for (let i = 0; i < recipeList.length; i += 1) {
         const recipeId = recipeList[i];
         if (recipeDerived.prefilteredRecipes !== true && effectiveAutoplay.recipes[recipeId] !== true) {

@@ -48,6 +48,7 @@ export const STORAGE_KEY = 'chronociv:state';
 export const AUTOPLAY_STORAGE_KEY = 'chronociv:autoplay';
 export const TIMELINES_STORAGE_KEY = 'chronociv:timelines';
 export const UI_PREFS_STORAGE_KEY = 'chronociv:ui';
+export const BACKUP_FORMAT_VERSION = 1;
 export const DEFAULT_JOB_QUANTITY = 1;
 export const DEFAULT_CRAFT_QUANTITY = 1;
 export const DEFAULT_COMPACT_MODE = false;
@@ -868,4 +869,101 @@ export function saveUiPreferences(prefs, storage = getDefaultStorage()) {
  */
 export function clearUiPreferences(storage = getDefaultStorage()) {
   return removeKey(storage, UI_PREFS_STORAGE_KEY);
+}
+
+/**
+ * Serialize a sanitized multi-timeline workspace and optional UI preferences
+ * into a versioned JSON backup string, or return null if invalid.
+ */
+export function exportWorkspaceBackup(
+  workspace,
+  uiPreferences = null,
+  exportedAt = Date.now(),
+) {
+  const sanitizedWorkspace = sanitizeTimelinesWorkspace(workspace);
+  if (!sanitizedWorkspace) {
+    return null;
+  }
+  const sanitizedPrefs = uiPreferences ? sanitizeUiPreferences(uiPreferences) : null;
+  const payload = {
+    app: 'chronociv',
+    formatVersion: BACKUP_FORMAT_VERSION,
+    exportedAt:
+      typeof exportedAt === 'number' && Number.isFinite(exportedAt) && exportedAt >= 0
+        ? Math.floor(exportedAt)
+        : 0,
+    workspace: sanitizedWorkspace,
+  };
+  if (sanitizedPrefs) {
+    payload.uiPreferences = sanitizedPrefs;
+  }
+  return JSON.stringify(payload, null, 2);
+}
+
+/**
+ * Parse and validate a JSON backup string (backup envelope, raw workspace,
+ * or single-timeline GameState) into a sanitized workspace + optional UI preferences.
+ */
+export function parseWorkspaceBackup(rawText) {
+  if (typeof rawText !== 'string' || rawText.trim() === '') {
+    return { ok: false, error: 'Paste or select a ChronoCiv JSON save first.' };
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(rawText);
+  } catch {
+    return { ok: false, error: 'Invalid JSON syntax — check the backup text and try again.' };
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return { ok: false, error: 'Backup JSON must be an object.' };
+  }
+
+  if (parsed.app === 'chronociv' && parsed.workspace !== undefined) {
+    const workspace = sanitizeTimelinesWorkspace(parsed.workspace);
+    if (!workspace) {
+      return { ok: false, error: 'Backup envelope contains an invalid or empty workspace.' };
+    }
+    const uiPreferences =
+      parsed.uiPreferences !== undefined ? sanitizeUiPreferences(parsed.uiPreferences) : null;
+    return { ok: true, workspace, uiPreferences };
+  }
+
+  if (parsed.version === 1 && Array.isArray(parsed.timelines)) {
+    const workspace = sanitizeTimelinesWorkspace(parsed);
+    if (!workspace) {
+      return { ok: false, error: 'Workspace JSON contains no valid timelines.' };
+    }
+    return { ok: true, workspace, uiPreferences: null };
+  }
+
+  if (
+    (parsed.version === 1 || parsed.version === GAME_STATE_VERSION) &&
+    parsed.resources &&
+    parsed.buildings
+  ) {
+    const state = sanitizeState(parsed);
+    if (!state) {
+      return { ok: false, error: 'Single-timeline state JSON is invalid.' };
+    }
+    return {
+      ok: true,
+      workspace: {
+        version: 1,
+        activeTimelineId: 'timeline-1',
+        nextNumber: 2,
+        timelines: [
+          {
+            id: 'timeline-1',
+            name: 'Timeline 1',
+            state,
+            autoplay: createDefaultAutoplay(),
+            speed: DEFAULT_TIMELINE_SPEED,
+          },
+        ],
+      },
+      uiPreferences: null,
+    };
+  }
+
+  return { ok: false, error: 'Unrecognized ChronoCiv save format.' };
 }

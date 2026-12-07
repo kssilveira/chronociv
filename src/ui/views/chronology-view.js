@@ -259,9 +259,9 @@ export function createChronologyView({
 
       const cost = getEpochLeapCost(state, leapId);
       const cooldownTicks = getEpochLeapCooldownTicks(state, leapId);
-      const cooldownSec = cooldownTicks / TICKS_PER_SECOND;
+      const cooldownRealSec = cooldownTicks / (TICKS_PER_SECOND * (speed || 1));
       const costText = `Cost: ${formatResourceList(cost)}`;
-      const metaText = `${costText} · Cooldown ${formatDuration(cooldownSec)}`;
+      const metaText = `${costText} · Cooldown ${formatDuration(cooldownRealSec)}`;
       if (entry.meta.textContent !== metaText) {
         entry.meta.textContent = metaText;
       }

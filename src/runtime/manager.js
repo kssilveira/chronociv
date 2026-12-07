@@ -1,9 +1,10 @@
-import { RESOURCES, TICK_DURATION_MS, TICKS_PER_SECOND } from '../engine/definitions.js';
+import { ACHIEVEMENTS, RESOURCES, TICK_DURATION_MS, TICKS_PER_SECOND } from '../engine/definitions.js';
 import { roundResource } from '../engine/math.js';
 import {
   createDefaultAutoplay,
   createInitialState,
   fastForward as fastForwardState,
+  getSettlementEra,
   stepTicks,
 } from '../engine/simulation.js';
 
@@ -180,6 +181,36 @@ export function createTimelineManager(initialWorkspace = createInitialWorkspace(
     return true;
   }
 
+  function replaceWorkspace(nextWorkspace) {
+    if (!nextWorkspace || !Array.isArray(nextWorkspace.timelines) || nextWorkspace.timelines.length === 0) {
+      return false;
+    }
+    const clonedTimelines = nextWorkspace.timelines.map(cloneTimeline);
+    timelines.splice(0, timelines.length, ...clonedTimelines);
+    pendingActionsByTimeline.clear();
+
+    activeTimelineId = timelines.some((t) => t.id === nextWorkspace.activeTimelineId)
+      ? nextWorkspace.activeTimelineId
+      : timelines[0].id;
+
+    let maxNum = 0;
+    for (const timeline of timelines) {
+      const match = /^timeline-(\d+)$/.exec(timeline.id);
+      if (match) {
+        const parsedNum = Number(match[1]);
+        if (Number.isInteger(parsedNum) && parsedNum > maxNum) {
+          maxNum = parsedNum;
+        }
+      }
+    }
+    const minNext = Math.max(timelines.length + 1, maxNum + 1);
+    nextNumber =
+      Number.isInteger(nextWorkspace.nextNumber) && nextWorkspace.nextNumber >= minNext
+        ? nextWorkspace.nextNumber
+        : minNext;
+    return true;
+  }
+
   function dispatch(action, timelineId = activeTimelineId) {
     if (!findTimeline(timelineId)) {
       return;
@@ -278,8 +309,14 @@ export function createTimelineManager(initialWorkspace = createInitialWorkspace(
     for (const timeline of timelines) {
       const totalTicks = baseTicks * timeline.speed;
       const beforeResources = { ...timeline.state.resources };
+      const eraBefore = getSettlementEra(timeline.state);
+      const beforeAchievements = { ...(timeline.state.meta?.achievements ?? {}) };
       const result = fastForwardState(timeline.state, totalTicks, timeline.autoplay);
       timeline.state = result.state;
+      const eraAfter = getSettlementEra(timeline.state);
+      const achievementsUnlocked = Object.keys(ACHIEVEMENTS).filter(
+        (id) => timeline.state.meta?.achievements?.[id] === true && beforeAchievements[id] !== true,
+      );
 
       const resourceDeltas = {};
       for (const resourceId of Object.keys(RESOURCES)) {
@@ -315,6 +352,9 @@ export function createTimelineManager(initialWorkspace = createInitialWorkspace(
         polities: result.summary.polities,
         embassies: result.summary.embassies,
         trades: result.summary.trades,
+        eraBefore,
+        eraAfter,
+        achievementsUnlocked,
       });
     }
 
@@ -336,6 +376,7 @@ export function createTimelineManager(initialWorkspace = createInitialWorkspace(
     selectTimeline,
     deleteTimeline,
     renameTimeline,
+    replaceWorkspace,
     dispatch,
     setAutoplay,
     setAutoplayFlag,

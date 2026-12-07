@@ -1,4 +1,5 @@
 import {
+  ACHIEVEMENTS,
   BUILDINGS,
   DOCTRINES,
   EXPEDITIONS,
@@ -90,6 +91,16 @@ export function createOfflineBanner() {
       }
 
       const actionChips = [];
+      if (entry.eraBefore && entry.eraAfter && entry.eraBefore.id !== entry.eraAfter.id) {
+        const beforeShort = entry.eraBefore.label?.split(' · ')[0] ?? entry.eraBefore.name;
+        actionChips.push(
+          el('span', 'offline-chip is-milestone', `${beforeShort} → ${entry.eraAfter.label}`),
+        );
+      }
+      for (const achId of entry.achievementsUnlocked ?? []) {
+        const name = ACHIEVEMENTS[achId]?.name ?? achId;
+        actionChips.push(el('span', 'offline-chip is-milestone', `Achievement: ${name}`));
+      }
       for (const [buildingId, count] of Object.entries(entry.buildings ?? {})) {
         if (count > 0) {
           const name = BUILDINGS[buildingId]?.name ?? buildingId;

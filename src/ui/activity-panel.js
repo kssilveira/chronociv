@@ -169,10 +169,19 @@ export function createActivityPanel({ createCollapsibleHeader, registerCollapsib
     versionByTimeline.delete(timelineId);
   }
 
+  function clearAll() {
+    logsByTimeline.clear();
+    versionByTimeline.clear();
+    if (currentTimelineId) {
+      render(currentTimelineId, true);
+    }
+  }
+
   return {
     element: section,
     recordEvents,
     render,
     deleteTimeline,
+    clearAll,
   };
 }

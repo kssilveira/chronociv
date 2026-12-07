@@ -167,8 +167,10 @@ export {
   getAutoplayTradeCount,
   getAutoplayTradeThresholdCost,
   getAutoplayUnlockReserves,
+  getPreSteelPlateCraftNeed,
   hasAutoplayTradeNeed,
   isCraftedRecipeInConsumerDemand,
+  isRecipeInUnlockDemand,
   wouldBuildingCauseBrownout,
   wouldBuildingMakeRateNegative,
 } from './autoplay.js';

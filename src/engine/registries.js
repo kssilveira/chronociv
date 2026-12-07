@@ -105,6 +105,7 @@ export const ENERGY_BUILDINGS = Object.freeze(
     ([, def]) => (def.energyProduction ?? 0) > 0 || (def.energyConsumption ?? 0) > 0,
   ),
 );
+export const ENERGY_BUILDING_SET = new Set(ENERGY_BUILDINGS.map(([id]) => id));
 export const GLOBAL_PROD_BUILDINGS = Object.freeze(
   BUILDING_ENTRIES.filter(([, def]) => (def.globalProductionBonus ?? 0) > 0),
 );
@@ -118,10 +119,14 @@ export const CARRY_OVER_BUILDINGS = Object.freeze(
   BUILDING_ENTRIES.filter(([, def]) => (def.resetCarryOverFraction ?? 0) > 0),
 );
 export const CARRY_OVER_EXCLUDED_RESOURCE_SET = new Set(CARRY_OVER_EXCLUDED_RESOURCES);
+export const CAPACITY_LIMITED_BUILDING_SET = new Set(
+  BUILDING_ENTRIES.filter(([, def]) => Boolean(def.capacityFrom)).map(([id]) => id),
+);
 
 export const HOUSING_BUILDINGS = Object.freeze(
   BUILDING_ENTRIES.filter(([, def]) => (def.housing ?? 0) > 0),
 );
+export const HOUSING_BUILDING_SET = new Set(HOUSING_BUILDINGS.map(([id]) => id));
 export const STORAGE_BUILDINGS = Object.freeze(
   BUILDING_ENTRIES
     .filter(([, def]) => def.storageBonus && Object.keys(def.storageBonus).length > 0)
@@ -149,21 +154,30 @@ export const MULTIPLIER_BUILDINGS = Object.freeze(
     .filter(([, def]) => def.productionMultiplier && Object.keys(def.productionMultiplier).length > 0)
     .map(([id, def]) => [id, Object.entries(def.productionMultiplier)]),
 );
+export const MULT_AFFECTING_BUILDING_SET = new Set([
+  ...MULTIPLIER_BUILDINGS.map(([id]) => id),
+  ...GLOBAL_PROD_BUILDINGS.map(([id]) => id),
+]);
 export const CRAFT_BONUS_BUILDINGS = Object.freeze(
   BUILDING_ENTRIES.filter(([, def]) => (def.craftBonus ?? 0) > 0),
 );
+export const CRAFT_BONUS_BUILDING_SET = new Set(CRAFT_BONUS_BUILDINGS.map(([id]) => id));
 export const FOOD_UPKEEP_BUILDINGS = Object.freeze(
   BUILDING_ENTRIES.filter(([, def]) => (def.foodUpkeepReduction ?? 0) > 0),
 );
+export const FOOD_UPKEEP_BUILDING_SET = new Set(FOOD_UPKEEP_BUILDINGS.map(([id]) => id));
 export const MORALE_PENALTY_BUILDINGS = Object.freeze(
   BUILDING_ENTRIES.filter(([, def]) => (def.moralePenaltyReduction ?? 0) > 0),
 );
+export const MORALE_PENALTY_BUILDING_SET = new Set(MORALE_PENALTY_BUILDINGS.map(([id]) => id));
 export const MORALE_BONUS_BUILDINGS = Object.freeze(
   BUILDING_ENTRIES.filter(([, def]) => (def.moraleBonus ?? 0) > 0),
 );
+export const MORALE_BONUS_BUILDING_SET = new Set(MORALE_BONUS_BUILDINGS.map(([id]) => id));
 export const LUXURY_UPKEEP_BUILDINGS = Object.freeze(
   BUILDING_ENTRIES.filter(([, def]) => (def.luxuryUpkeepReduction ?? 0) > 0),
 );
+export const LUXURY_UPKEEP_BUILDING_SET = new Set(LUXURY_UPKEEP_BUILDINGS.map(([id]) => id));
 export const RESOURCE_GATED_BUILDINGS = Object.freeze(
   BUILDING_ENTRIES.filter(([, def]) => hasResourceRequirement(def.requires)).map(([id]) => id),
 );

@@ -2,8 +2,10 @@ import { TICKS_PER_SECOND } from './engine/definitions.js';
 import { createInitialWorkspace } from './runtime/manager.js';
 import {
   createDefaultUiPreferences,
+  exportWorkspaceBackup,
   loadTimelinesWorkspace,
   loadUiPreferences,
+  parseWorkspaceBackup,
   sanitizeCollapsedSections,
   saveTimelinesWorkspace,
   saveUiPreferences,
@@ -255,6 +257,26 @@ ui = mountUI(root, {
   },
   onSetTimelineSpeed(speed, timelineId) {
     loop.setTimelineSpeed(speed, timelineId);
+  },
+  onExportWorkspace() {
+    return exportWorkspaceBackup(loop.getSnapshot(), uiPreferences, Date.now());
+  },
+  onImportWorkspace(jsonText) {
+    const parsed = parseWorkspaceBackup(jsonText);
+    if (!parsed.ok) {
+      return parsed;
+    }
+    const replaced = loop.replaceWorkspace(parsed.workspace);
+    if (!replaced) {
+      return { ok: false, error: 'Failed to load workspace timelines.' };
+    }
+    if (parsed.uiPreferences) {
+      uiPreferences = parsed.uiPreferences;
+      saveUiPreferences(uiPreferences);
+    }
+    persistWorkspace(parsed.workspace);
+    ui.clearAllActivityLogs?.();
+    return { ok: true, timelineCount: parsed.workspace.timelines.length };
   },
 });
 
