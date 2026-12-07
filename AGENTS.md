@@ -1,7 +1,7 @@
 # AGENTS.md — Project Context for `chronociv`
 
 ## 1. Current Repository State & Tooling
-- **Repository:** `/home/kaue/perso/chronociv` (`origin`: `git@github.com:kssilveira/chronociv.git`, branch `main`).
+- **Repository:** `https://github.com/kssilveira/chronociv` (branch `main`).
 - **Target Deployment URL:** `https://kssilveira.github.io/chronociv/` (GitHub Pages, served directly from `main` root with `.nojekyll`).
 - **Codebase Status:** Live Wave 7 (`Era I–IX` + `Meta Layer` + `Chronology Endgame`, `GameState` v2), built with zero-build vanilla ES modules (`"type": "module"` in `package.json`, zero external npm dependencies).
 - **Commands:**

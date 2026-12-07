@@ -1,5 +1,7 @@
 # ChronoCiv
 
+![ChronoCiv](./icons/og-image.png)
+
 An incremental human civilization game built around parallel timelines, configurable autoplay, and time scaling.
 
 **Live:** https://kssilveira.github.io/chronociv/
