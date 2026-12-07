@@ -100,6 +100,25 @@ export const COLLAPSIBLE_SECTION_IDS = Object.freeze([
   'achievementsStats',
   'activityLog',
 ]);
+export const DEFAULT_COLLAPSED_SECTION_IDS = Object.freeze([
+  'legacyReset',
+  'epochPerks',
+  'challenges',
+  'cosmetics',
+  'achievementsStats',
+  'activityLog',
+]);
+
+/**
+ * Create a fresh default collapsed-sections map for unconfigured timelines.
+ */
+export function createDefaultCollapsedSections() {
+  const result = {};
+  for (const id of DEFAULT_COLLAPSED_SECTION_IDS) {
+    result[id] = true;
+  }
+  return result;
+}
 
 /**
  * Return `value` if it is a supported workspace domain tab ID, otherwise `DEFAULT_WORKSPACE_TAB`.
@@ -810,7 +829,7 @@ export function sanitizeCollapsedSectionsByTimeline(raw) {
       continue;
     }
     const sanitized = sanitizeCollapsedSections(sections);
-    if (Object.keys(sanitized).length > 0) {
+    if (Object.keys(sanitized).length > 0 || Object.keys(sections).length === 0) {
       result[timelineId] = sanitized;
     }
   }

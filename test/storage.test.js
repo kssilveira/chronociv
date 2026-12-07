@@ -6,6 +6,7 @@ import {
   BACKUP_FORMAT_VERSION,
   COLLAPSIBLE_SECTION_IDS,
   CRAFT_QUANTITY_OPTIONS,
+  DEFAULT_COLLAPSED_SECTION_IDS,
   DEFAULT_CRAFT_QUANTITY,
   DEFAULT_JOB_QUANTITY,
   DEFAULT_WORKSPACE_TAB,
@@ -18,6 +19,7 @@ import {
   clearSavedState,
   clearTimelinesWorkspace,
   clearUiPreferences,
+  createDefaultCollapsedSections,
   createDefaultUiPreferences,
   exportWorkspaceBackup,
   loadAutoplayConfig,
@@ -1302,6 +1304,22 @@ test('saveUiPreferences writes under chronociv:ui and round-trips safely', () =>
     'achievementsStats',
     'activityLog',
   ]);
+  assert.deepEqual(DEFAULT_COLLAPSED_SECTION_IDS, [
+    'legacyReset',
+    'epochPerks',
+    'challenges',
+    'cosmetics',
+    'achievementsStats',
+    'activityLog',
+  ]);
+  assert.deepEqual(createDefaultCollapsedSections(), {
+    legacyReset: true,
+    epochPerks: true,
+    challenges: true,
+    cosmetics: true,
+    achievementsStats: true,
+    activityLog: true,
+  });
   assert.deepEqual(createDefaultUiPreferences(), {
     hideLockedOrMaxByTimeline: {},
     collapsedSectionsByTimeline: {},
@@ -1445,9 +1463,22 @@ test('sanitizeUiPreferences and loadUiPreferences normalize invalid inputs and f
       'timeline-1': { resources: false, unknown: true },
       'timeline-2': 'invalid',
       'timeline-3': { timelines: true, workforce: true, bogus: true, research: false },
+      'timeline-4': {},
     }),
-    { 'timeline-3': { timelines: true, workforce: true } },
+    { 'timeline-3': { timelines: true, workforce: true }, 'timeline-4': {} },
   );
+
+  // Explicit empty {} (all expanded) round-trips through saveUiPreferences/loadUiPreferences
+  assert.equal(
+    saveUiPreferences(
+      { collapsedSectionsByTimeline: { 'timeline-1': {} } },
+      storage,
+    ),
+    true,
+  );
+  assert.deepEqual(loadUiPreferences(storage)?.collapsedSectionsByTimeline, {
+    'timeline-1': {},
+  });
 
   assert.equal(sanitizeUiPreferences(null), null);
   assert.equal(sanitizeUiPreferences([]), null);
@@ -2756,6 +2787,7 @@ test('exportWorkspaceBackup and parseWorkspaceBackup round-trip envelopes, raw w
   };
   const prefs = {
     ...createDefaultUiPreferences(),
+    collapsedSectionsByTimeline: { 'timeline-1': {}, 'timeline-2': { activityLog: true } },
     compactMode: true,
     craftQuantity: 25,
   };
@@ -2775,6 +2807,10 @@ test('exportWorkspaceBackup and parseWorkspaceBackup round-trip envelopes, raw w
   assert.equal(parsedEnvelope.workspace.timelines[1].speed, 100);
   assert.equal(parsedEnvelope.uiPreferences.compactMode, true);
   assert.equal(parsedEnvelope.uiPreferences.craftQuantity, 25);
+  assert.deepEqual(parsedEnvelope.uiPreferences.collapsedSectionsByTimeline, {
+    'timeline-1': {},
+    'timeline-2': { activityLog: true },
+  });
 
   // Raw multi-timeline workspace JSON
   const parsedRawWorkspace = parseWorkspaceBackup(JSON.stringify(workspace));

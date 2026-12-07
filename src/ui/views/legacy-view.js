@@ -313,6 +313,7 @@ export function createLegacyView({
       card,
       statusBadge,
       startBtn,
+      hideWhenFiltered: false,
     });
   }
 
@@ -350,7 +351,7 @@ export function createLegacyView({
       onSelectCosmetic?.('crest', def.id);
     });
     crestGrid.append(btn);
-    crestButtons.set(def.id, { def, btn });
+    crestButtons.set(def.id, { def, btn, hideWhenFiltered: false });
   }
 
   const themesSubheading = el('div', 'cosmetic-group-label', 'Chronicle Theme');
@@ -365,7 +366,7 @@ export function createLegacyView({
       onSelectCosmetic?.('theme', def.id);
     });
     themeGrid.append(btn);
-    themeButtons.set(def.id, { def, btn });
+    themeButtons.set(def.id, { def, btn, hideWhenFiltered: false });
   }
 
   cosmeticsBody.append(crestsSubheading, crestGrid, themesSubheading, themeGrid);
@@ -420,7 +421,7 @@ export function createLegacyView({
     const stateEl = el('span', 'achievement-state', 'Locked');
     badge.append(nameEl, stateEl);
     achievementGrid.append(badge);
-    achievementBadges.set(def.id, { def, badge, stateEl });
+    achievementBadges.set(def.id, { def, badge, stateEl, hideWhenFiltered: false });
   }
 
   statsBody.append(statsGrid, achievementGrid);
@@ -463,6 +464,7 @@ export function createLegacyView({
 
   let lastTabStatus = { unlocked: true, hasActionable: false };
   let lastTimelineId = null;
+  let hasActiveChallenge = false;
 
   function update({ state, timelineId = null }) {
     if (timelineId && lastTimelineId && timelineId !== lastTimelineId && pendingConfirm) {
@@ -518,6 +520,7 @@ export function createLegacyView({
       clearConfirmations();
     }
 
+    const hasLegacyEconomy = spendableLegacy > 0 || totalLegacyEarned > 0 || resets > 0;
     let anyPerkBuyable = false;
     for (const [perkId, entry] of perkCards.entries()) {
       const owned = isEpochPerkOwned(state, perkId);
@@ -525,7 +528,7 @@ export function createLegacyView({
       const buyable = canBuyEpochPerk(state, perkId);
       if (buyable) anyPerkBuyable = true;
 
-      entry.hideWhenFiltered = owned || !unlocked;
+      entry.hideWhenFiltered = owned || !unlocked || !hasLegacyEconomy;
       entry.card.classList.toggle('is-completed', owned);
       entry.card.classList.toggle('is-locked', !owned && !unlocked);
       entry.btn.disabled = !buyable;
@@ -554,6 +557,7 @@ export function createLegacyView({
 
     const activeChallengeId = meta.activeChallenge ?? null;
     const activeChallengeDef = activeChallengeId ? CHALLENGES[activeChallengeId] : null;
+    hasActiveChallenge = Boolean(activeChallengeDef);
     const goalMet = isActiveChallengeGoalMet(state);
     const canComplete = canCompleteChallenge(state);
     lastCanAbandon = canAbandonChallenge(state);
@@ -579,6 +583,7 @@ export function createLegacyView({
       const completed = isChallengeCompleted(state, challengeId);
       const isActive = activeChallengeId === challengeId;
       const startable = canStartChallenge(state, challengeId);
+      entry.hideWhenFiltered = completed && !isActive;
       entry.card.classList.toggle('is-completed', completed);
       entry.card.classList.toggle('is-active-challenge', isActive);
       entry.statusBadge.hidden = !completed;
@@ -598,6 +603,7 @@ export function createLegacyView({
     for (const [crestId, entry] of crestButtons.entries()) {
       const unlocked = isCosmeticUnlocked(state, 'crest', crestId);
       const selected = selectedCrest === crestId;
+      entry.hideWhenFiltered = !unlocked;
       entry.btn.disabled = !unlocked;
       entry.btn.classList.toggle('is-active', selected);
       entry.btn.classList.toggle('is-locked', !unlocked);
@@ -613,6 +619,7 @@ export function createLegacyView({
     for (const [themeId, entry] of themeButtons.entries()) {
       const unlocked = isCosmeticUnlocked(state, 'theme', themeId);
       const selected = selectedTheme === themeId;
+      entry.hideWhenFiltered = !unlocked;
       entry.btn.disabled = !unlocked;
       entry.btn.classList.toggle('is-active', selected);
       entry.btn.classList.toggle('is-locked', !unlocked);
@@ -636,6 +643,7 @@ export function createLegacyView({
     for (const [achId, entry] of achievementBadges.entries()) {
       const unlocked = isAchievementUnlocked(state, achId);
       if (unlocked) unlockedAchievements += 1;
+      entry.hideWhenFiltered = !unlocked;
       entry.badge.classList.toggle('is-unlocked', unlocked);
       entry.stateEl.textContent = unlocked ? 'Unlocked' : 'Locked';
       setTooltipStatus(entry.badge, unlocked ? 'Unlocked' : 'Locked', unlocked ? 'ready' : 'muted');
@@ -658,6 +666,45 @@ export function createLegacyView({
       if (!isHidden) visiblePerks += 1;
     }
     perksGroup.hidden = filterEnabled && visiblePerks === 0;
+
+    let visibleChallenges = 0;
+    for (const entry of challengeCards.values()) {
+      const isHidden = filterEnabled && Boolean(entry.hideWhenFiltered);
+      entry.card.hidden = isHidden;
+      if (!isHidden) visibleChallenges += 1;
+    }
+    challengesGroup.hidden = filterEnabled && visibleChallenges === 0 && !hasActiveChallenge;
+
+    let visibleCrests = 0;
+    for (const entry of crestButtons.values()) {
+      const isHidden = filterEnabled && Boolean(entry.hideWhenFiltered);
+      entry.btn.hidden = isHidden;
+      if (!isHidden) visibleCrests += 1;
+    }
+    const hideCrests = filterEnabled && visibleCrests <= 1;
+    crestsSubheading.hidden = hideCrests;
+    crestGrid.hidden = hideCrests;
+
+    let visibleThemes = 0;
+    for (const entry of themeButtons.values()) {
+      const isHidden = filterEnabled && Boolean(entry.hideWhenFiltered);
+      entry.btn.hidden = isHidden;
+      if (!isHidden) visibleThemes += 1;
+    }
+    const hideThemes = filterEnabled && visibleThemes <= 1;
+    themesSubheading.hidden = hideThemes;
+    themeGrid.hidden = hideThemes;
+
+    cosmeticsGroup.hidden = hideCrests && hideThemes;
+
+    let visibleAchievements = 0;
+    for (const entry of achievementBadges.values()) {
+      const isHidden = filterEnabled && Boolean(entry.hideWhenFiltered);
+      entry.badge.hidden = isHidden;
+      if (!isHidden) visibleAchievements += 1;
+    }
+    achievementGrid.hidden = filterEnabled && visibleAchievements === 0;
+
     return true;
   }
 

@@ -26,9 +26,11 @@ import {
 } from '../runtime/manager.js';
 import {
   COLLAPSIBLE_SECTION_IDS,
+  DEFAULT_COLLAPSED_SECTION_IDS,
   DEFAULT_COMPACT_MODE,
   DEFAULT_CRAFT_QUANTITY,
   DEFAULT_JOB_QUANTITY,
+  createDefaultCollapsedSections,
   sanitizeCollapsedSections,
   sanitizeCollapsedSectionsByTimeline,
   sanitizeCompactMode,
@@ -60,6 +62,7 @@ import { createTradeView } from './views/trade-view.js';
 
 const TECH_IDS = Object.keys(TECHNOLOGIES);
 const RESOURCE_LIST = Object.values(RESOURCES);
+const DEFAULT_COLLAPSED_SECTION_SET = new Set(DEFAULT_COLLAPSED_SECTION_IDS);
 
 const QUICK_NAV_ITEMS = [
   {
@@ -236,8 +239,18 @@ export function mountUI(
     return hideLockedOrMaxByTimeline[timelineId] !== false;
   }
 
+  function getCollapsedSectionsForTimeline(timelineId = activeTimelineId) {
+    if (timelineId && Object.hasOwn(collapsedSectionsByTimeline, timelineId)) {
+      return collapsedSectionsByTimeline[timelineId];
+    }
+    return createDefaultCollapsedSections();
+  }
+
   function isSectionCollapsed(sectionId, timelineId = activeTimelineId) {
-    return Boolean(timelineId && collapsedSectionsByTimeline[timelineId]?.[sectionId]);
+    if (timelineId && Object.hasOwn(collapsedSectionsByTimeline, timelineId)) {
+      return Boolean(collapsedSectionsByTimeline[timelineId]?.[sectionId]);
+    }
+    return DEFAULT_COLLAPSED_SECTION_SET.has(sectionId);
   }
 
   function areAllVisibleSectionsCollapsed() {
@@ -274,11 +287,7 @@ export function mountUI(
   function setTimelineCollapsedSections(nextCollapsed, timelineId = activeTimelineId) {
     if (!timelineId) return;
     const sanitized = sanitizeCollapsedSections(nextCollapsed);
-    if (Object.keys(sanitized).length > 0) {
-      collapsedSectionsByTimeline[timelineId] = sanitized;
-    } else {
-      delete collapsedSectionsByTimeline[timelineId];
-    }
+    collapsedSectionsByTimeline[timelineId] = sanitized;
     syncCollapseUI();
     tooltip.sync();
     onSetCollapsedSections?.(timelineId, { ...sanitized });
@@ -286,7 +295,7 @@ export function mountUI(
 
   function toggleSectionCollapse(sectionId) {
     if (!activeTimelineId) return;
-    const next = { ...(collapsedSectionsByTimeline[activeTimelineId] ?? {}) };
+    const next = { ...getCollapsedSectionsForTimeline(activeTimelineId) };
     if (next[sectionId]) {
       delete next[sectionId];
     } else {
@@ -1226,7 +1235,7 @@ export function mountUI(
         return !sec || !sec.root.hidden;
       });
       if (toExpand.length > 0) {
-        const next = { ...(collapsedSectionsByTimeline[activeTimelineId] ?? {}) };
+        const next = { ...getCollapsedSectionsForTimeline(activeTimelineId) };
         for (const secId of toExpand) {
           delete next[secId];
         }

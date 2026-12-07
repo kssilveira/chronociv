@@ -8,6 +8,10 @@ import {
   TICKS_PER_SECOND,
 } from '../src/engine/definitions.js';
 import { createDefaultAutoplay, createInitialState } from '../src/engine/simulation.js';
+import {
+  DEFAULT_COLLAPSED_SECTION_IDS,
+  createDefaultCollapsedSections,
+} from '../src/runtime/storage.js';
 import { mountUI } from '../src/ui/render.js';
 
 function createDomStub() {
@@ -1774,10 +1778,12 @@ test('all 12 sections collapse per timeline, support Expand/Collapse all, and st
   state2.buildings.gardenPlot = 1;
   state2.buildings.hut = 1;
   state2.buildings.library = 1;
+  const state3 = createInitialState();
 
   const timelines = [
     { id: 't1', name: 'T1', state: state1, autoplay: createDefaultAutoplay(), speed: 1 },
     { id: 't2', name: 'T2', state: state2, autoplay: createDefaultAutoplay(), speed: 1 },
+    { id: 't3', name: 'T3', state: state3, autoplay: createDefaultAutoplay(), speed: 1 },
   ];
 
   const expectedSectionIds = [
@@ -1837,19 +1843,25 @@ test('all 12 sections collapse per timeline, support Expand/Collapse all, and st
   );
   assert.ok(hideCheckbox);
 
-  // 1. Mounts all sections expanded on t1
-  ui.update({ version: 1, activeTimelineId: 't1', nextNumber: 3, timelines });
+  // 1. Unconfigured timeline t1 starts with DEFAULT_COLLAPSED_SECTION_IDS collapsed and others expanded
+  const defaultCollapsedSet = new Set(DEFAULT_COLLAPSED_SECTION_IDS);
+  ui.update({ version: 1, activeTimelineId: 't1', nextNumber: 4, timelines });
   assert.equal(collapseAllBtn.textContent, 'Collapse all');
   assert.equal(collapseAllBtn.getAttribute('aria-pressed'), 'false');
 
   for (const id of expectedSectionIds) {
     const sec = getSection(id);
-    assert.equal(sec.button.getAttribute('aria-expanded'), 'true', `${id} should start expanded`);
-    assert.equal(sec.body.hidden, false, `${id} body should start visible`);
-    assert.equal(sec.root.classList.contains('is-collapsed'), false);
+    const shouldBeCollapsed = defaultCollapsedSet.has(id);
+    assert.equal(
+      sec.button.getAttribute('aria-expanded'),
+      shouldBeCollapsed ? 'false' : 'true',
+      `${id} initial aria-expanded mismatch`,
+    );
+    assert.equal(sec.body.hidden, shouldBeCollapsed, `${id} initial body.hidden mismatch`);
+    assert.equal(sec.root.classList.contains('is-collapsed'), shouldBeCollapsed);
   }
 
-  // 2. Clicking a section toggle collapses only that section and emits onSetCollapsedSections
+  // 2. Clicking a section toggle collapses only that section while preserving default-collapsed sections
   const craftingSec = getSection('crafting');
   craftingSec.button.click();
   assert.equal(craftingSec.button.getAttribute('aria-expanded'), 'false');
@@ -1858,17 +1870,19 @@ test('all 12 sections collapse per timeline, support Expand/Collapse all, and st
   assert.equal(getSection('resources').body.hidden, false);
   assert.deepEqual(collapseCalls.at(-1), {
     timelineId: 't1',
-    collapsedSections: { crafting: true },
+    collapsedSections: { ...createDefaultCollapsedSections(), crafting: true },
   });
   assert.equal(collapseAllBtn.textContent, 'Collapse all');
 
   // 3. Switching to t2 hydrates initialCollapsedSectionsByTimeline independently
-  ui.update({ version: 1, activeTimelineId: 't2', nextNumber: 3, timelines });
+  ui.update({ version: 1, activeTimelineId: 't2', nextNumber: 4, timelines });
   assert.equal(getSection('crafting').body.hidden, false);
   assert.equal(getSection('timelines').body.hidden, true);
   assert.equal(getSection('timelines').button.getAttribute('aria-expanded'), 'false');
   assert.equal(getSection('research').body.hidden, true);
   assert.equal(getSection('research').root.classList.contains('is-collapsed'), true);
+  assert.equal(getSection('legacyReset').body.hidden, false);
+  assert.equal(getSection('activityLog').body.hidden, false);
 
   // 4. Toggling Hide locked/max preserves user collapse state and keeps empty-group hiding independent
   assert.equal(hideCheckbox.checked, true);
@@ -1886,9 +1900,7 @@ test('all 12 sections collapse per timeline, support Expand/Collapse all, and st
   for (const fn of hideCheckbox.listeners.get('change') ?? []) {
     fn({ target: hideCheckbox });
   }
-  // Currently visible uncollapsed top-level sections on t2: timelineControls, resourcesPanel, settlementPanel, activityLog
-  // Plus visible uncollapsed subsections under resourcesPanel: resources, crafting (research already collapsed, upgrades hidden)
-  // Plus visible uncollapsed subsections under settlementPanel: structures, workforce (expeditions is root.hidden)
+  // epochPerks & cosmetics are hidden under Hide locked/max on t2; collapse visible ones
   for (const id of [
     'resources',
     'crafting',
@@ -1896,9 +1908,7 @@ test('all 12 sections collapse per timeline, support Expand/Collapse all, and st
     'workforce',
     'timelineControls',
     'legacyReset',
-    'epochPerks',
     'challenges',
-    'cosmetics',
     'achievementsStats',
     'activityLog',
   ]) {
@@ -1911,7 +1921,7 @@ test('all 12 sections collapse per timeline, support Expand/Collapse all, and st
   assert.equal(collapseAllBtn.getAttribute('aria-pressed'), 'true');
   assert.equal(collapseAllBtn.classList.contains('is-collapsed'), true);
 
-  // Clicking Expand all expands all sections for t2 and resets button to Collapse all
+  // Clicking Expand all expands all sections for t2, emits explicit {}, and stays expanded across updates/switches
   collapseAllBtn.click();
   assert.equal(collapseAllBtn.textContent, 'Collapse all');
   assert.equal(collapseAllBtn.getAttribute('aria-pressed'), 'false');
@@ -1921,10 +1931,31 @@ test('all 12 sections collapse per timeline, support Expand/Collapse all, and st
     assert.equal(getSection(id).button.getAttribute('aria-expanded'), 'true');
   }
 
-  // 5. Switch back to t1: t1 still has only crafting collapsed, then Collapse all collapses all 12 on t1
-  ui.update({ version: 1, activeTimelineId: 't1', nextNumber: 3, timelines });
+  // 5. Switch to unconfigured t3: starts with DEFAULT_COLLAPSED_SECTION_IDS collapsed independently
+  ui.update({ version: 1, activeTimelineId: 't3', nextNumber: 4, timelines });
+  for (const id of expectedSectionIds) {
+    const shouldBeCollapsed = defaultCollapsedSet.has(id);
+    assert.equal(getSection(id).body.hidden, shouldBeCollapsed, `t3 ${id} hidden mismatch`);
+  }
+
+  // Clicking Quick Nav Activity on unconfigured t3 expands only activityLog while leaving Legacy collapsed
+  const activityNavBtn = findOne(root, (el) => el.id === 'quick-nav-activity');
+  activityNavBtn.click();
+  assert.equal(getSection('activityLog').body.hidden, false);
+  for (const id of ['legacyReset', 'epochPerks', 'challenges', 'cosmetics', 'achievementsStats']) {
+    assert.equal(getSection(id).body.hidden, true, `${id} should remain collapsed when jumping to Activity`);
+  }
+
+  // 6. Switch back to t2 (explicit {} all-expanded stays expanded) and then t1 (still has crafting + defaults collapsed)
+  ui.update({ version: 1, activeTimelineId: 't2', nextNumber: 4, timelines });
+  for (const id of expectedSectionIds) {
+    assert.equal(getSection(id).body.hidden, false, `t2 ${id} should remain expanded`);
+  }
+
+  ui.update({ version: 1, activeTimelineId: 't1', nextNumber: 4, timelines });
   assert.equal(getSection('crafting').body.hidden, true);
   assert.equal(getSection('timelines').body.hidden, false);
+  assert.equal(getSection('activityLog').body.hidden, true);
 
   collapseAllBtn.click();
   assert.equal(collapseAllBtn.textContent, 'Expand all');
@@ -4774,4 +4805,127 @@ test('Save Backup panel, desktop keyboard shortcuts, Ironman toggle lock, Chrono
       timelines: [{ id: 'timeline-1', name: 'Timeline 1', state, autoplay, speed: 1 }],
     }),
   );
+});
+
+test('new game defaults keep Resources & Settlement open, collapse Legacy & Activity Log, and filter locked Legacy items under Hide locked/max', async (t) => {
+  const prevDocument = globalThis.document;
+  const prevWindow = globalThis.window;
+  const { root, documentStub, windowStub } = createDomStub();
+
+  globalThis.document = documentStub;
+  globalThis.window = windowStub;
+  t.after(() => {
+    globalThis.document = prevDocument;
+    globalThis.window = prevWindow;
+  });
+
+  const ui = mountUI(root, {});
+  const state = createInitialState();
+  const autoplay = createDefaultAutoplay();
+  const renderNow = () =>
+    ui.update({
+      version: 1,
+      activeTimelineId: 'timeline-1',
+      nextNumber: 2,
+      timelines: [{ id: 'timeline-1', name: 'Timeline 1', state, autoplay, speed: 1 }],
+    });
+
+  renderNow();
+
+  const getSection = (id) => {
+    const sectionRoot = findOne(root, (el) => el.dataset?.sectionId === id);
+    const body = findOne(sectionRoot, (el) => el.id === `section-body-${id}`);
+    return { root: sectionRoot, body };
+  };
+
+  // Resources & Settlement are open and show only Food and Garden Plot
+  assert.equal(getSection('resourcesPanel').body.hidden, false);
+  assert.equal(getSection('resources').body.hidden, false);
+  assert.equal(getSection('settlementPanel').body.hidden, false);
+  assert.equal(getSection('structures').body.hidden, false);
+
+  const visibleResources = findAll(root, (el) => el.classList?.contains('resource-card') && !el.hidden);
+  assert.equal(visibleResources.length, 1);
+  assert.equal(
+    findOne(visibleResources[0], (el) => el.classList?.contains('resource-name')).textContent,
+    'Food',
+  );
+  const visibleBuildings = findAll(root, (el) => el.classList?.contains('building-card') && !el.hidden);
+  assert.equal(visibleBuildings.length, 1);
+  assert.equal(
+    findOne(visibleBuildings[0], (el) => el.classList?.contains('btn-title')).textContent,
+    'Garden Plot',
+  );
+
+  // Legacy subsections and Activity Log start collapsed on a fresh timeline
+  for (const id of DEFAULT_COLLAPSED_SECTION_IDS) {
+    assert.equal(getSection(id).body.hidden, true, `${id} should start collapsed`);
+  }
+
+  // Under Hide locked/max ON at tick 0: epochPerks and cosmetics sections are hidden,
+  // and achievementGrid + all locked achievement badges are hidden
+  assert.equal(getSection('epochPerks').root.hidden, true);
+  assert.equal(getSection('cosmetics').root.hidden, true);
+  assert.equal(getSection('legacyReset').root.hidden, false);
+  assert.equal(getSection('challenges').root.hidden, false);
+  assert.equal(getSection('achievementsStats').root.hidden, false);
+
+  const achievementGrid = findOne(root, (el) => el.classList?.contains('achievement-grid'));
+  const achievementBadges = findAll(root, (el) => el.classList?.contains('achievement-badge'));
+  const challengeCards = findAll(root, (el) => el.classList?.contains('challenge-card'));
+  const cosmeticBtns = findAll(root, (el) => el.classList?.contains('cosmetic-btn'));
+  assert.equal(achievementGrid.hidden, true);
+  assert.ok(achievementBadges.every((b) => b.hidden === true));
+  assert.ok(challengeCards.every((c) => c.hidden === false));
+
+  // Toggling Hide locked/max OFF reveals all 8 perks, all 8+6 cosmetics, all 15 achievements
+  const hideCheckbox = findOne(root, (el) =>
+    el.getAttribute?.('aria-label') === 'Hide locked/max',
+  );
+  hideCheckbox.checked = false;
+  for (const fn of hideCheckbox.listeners.get('change') ?? []) {
+    fn({ target: hideCheckbox });
+  }
+  assert.equal(getSection('epochPerks').root.hidden, false);
+  assert.equal(getSection('cosmetics').root.hidden, false);
+  assert.equal(achievementGrid.hidden, false);
+  assert.ok(achievementBadges.every((b) => b.hidden === false));
+  assert.ok(cosmeticBtns.every((b) => b.hidden === false));
+
+  // Toggle Hide locked/max back ON, then earn Legacy, complete a challenge, and unlock an achievement
+  hideCheckbox.checked = true;
+  for (const fn of hideCheckbox.listeners.get('change') ?? []) {
+    fn({ target: hideCheckbox });
+  }
+  state.meta.resets = 1;
+  state.meta.legacy = 10;
+  state.meta.totalLegacyEarned = 10;
+  state.meta.completedChallenges.autarky = true;
+  state.meta.achievements.firstSettlement = true;
+  renderNow();
+
+  // Epoch Perks reveals unlocked unowned perks; Cosmetics reveals unlocked crest + theme choices;
+  // Completed challenge hides unless active; unlocked achievement reveals grid + that badge only
+  assert.equal(getSection('epochPerks').root.hidden, false);
+  const visiblePerks = findAll(root, (el) => el.classList?.contains('perk-card') && !el.hidden);
+  assert.equal(visiblePerks.length, 5);
+  assert.equal(getSection('cosmetics').root.hidden, false);
+  const visibleCosmetics = cosmeticBtns.filter((b) => !b.hidden).map((b) => b.textContent);
+  assert.ok(visibleCosmetics.includes('✦ Epoch Wanderer'));
+  assert.ok(visibleCosmetics.includes('Astral Azure'));
+
+  const autarkyCard = challengeCards.find(
+    (c) => findOne(c, (el) => el.classList?.contains('challenge-card-title'))?.textContent === 'Autarky',
+  );
+  assert.equal(autarkyCard.hidden, true);
+  assert.equal(achievementGrid.hidden, false);
+  const visibleAchievements = achievementBadges.filter((b) => !b.hidden);
+  assert.equal(visibleAchievements.length, 3);
+  assert.ok(visibleAchievements.every((b) => b.classList.contains('is-unlocked')));
+
+  // Verify CSS explicitly hides Legacy hidden elements even when display: flex / grid is set
+  const css = await readFile(new URL('../src/styles/main.css', import.meta.url), 'utf8');
+  assert.match(css, /\.cosmetic-btn\[hidden\][^}]*display:\s*none\s*;/);
+  assert.match(css, /\.achievement-grid\[hidden\][^}]*display:\s*none\s*;/);
+  assert.match(css, /\.achievement-badge\[hidden\][^}]*display:\s*none\s*;/);
 });

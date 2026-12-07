@@ -3234,6 +3234,14 @@ body {
   cursor: not-allowed;
 }
 
+.cosmetic-group-label[hidden],
+.cosmetic-grid[hidden],
+.cosmetic-btn[hidden],
+.achievement-grid[hidden],
+.achievement-badge[hidden] {
+  display: none;
+}
+
 .achievement-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));

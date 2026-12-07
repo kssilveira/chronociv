@@ -207,11 +207,7 @@ ui = mountUI(root, {
     if (!timelineId) return;
     const sanitized = sanitizeCollapsedSections(collapsedSections);
     const nextMap = { ...uiPreferences.collapsedSectionsByTimeline };
-    if (Object.keys(sanitized).length > 0) {
-      nextMap[timelineId] = sanitized;
-    } else {
-      delete nextMap[timelineId];
-    }
+    nextMap[timelineId] = sanitized;
     uiPreferences = {
       ...uiPreferences,
       collapsedSectionsByTimeline: nextMap,
