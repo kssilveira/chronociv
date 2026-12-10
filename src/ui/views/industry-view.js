@@ -166,9 +166,11 @@ export function createIndustryView({
   const recipeCards = new Map();
 
   for (const def of Object.values(RECIPES)) {
+    const outputResId = Object.keys(def.outputs ?? {})[0];
     const card = createActionCard({
       def,
       cardClass: 'recipe-card',
+      iconId: outputResId ? `resource:${outputResId}` : null,
       effectText: `Yields ${formatResourceList(def.outputs)}`,
       costText: `Cost: ${formatResourceList(def.inputs)}`,
       autoAriaLabel: `Auto-craft ${def.name}`,
@@ -208,6 +210,7 @@ export function createIndustryView({
     const card = createActionCard({
       def,
       cardClass: 'upgrade-card',
+      iconId: 'job:engineer',
       effectText: def.effectLabel,
       costText: `Cost: ${formatResourceList(def.cost)}`,
       autoAriaLabel: `Auto-buy ${def.name}`,

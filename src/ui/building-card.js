@@ -10,6 +10,7 @@ import {
 } from '../engine/simulation.js';
 import {
   createAutoToggle,
+  createIconElement,
   el,
   formatBuildingEffect,
   formatRequirementText,
@@ -44,9 +45,16 @@ export function createBuildingCard({
   button.type = 'button';
 
   const cardHeader = el('div', 'building-header');
+  const cardTitleGroup = el('div', 'card-title-group');
+  const cardIcon = createIconElement(`building:${def.id}`, 'card-icon');
   const cardTitle = el('span', 'btn-title', def.name);
+  if (cardIcon) {
+    cardTitleGroup.append(cardIcon, cardTitle);
+  } else {
+    cardTitleGroup.append(cardTitle);
+  }
   const countEl = el('span', 'building-count', '0');
-  cardHeader.append(cardTitle, countEl);
+  cardHeader.append(cardTitleGroup, countEl);
 
   button.append(cardHeader);
   button.addEventListener('click', () => {

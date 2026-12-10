@@ -20,6 +20,7 @@ import { createActionCard, updateActionCard } from '../action-card.js';
 import { createBuildingCard, syncBuildingCardVisibility, updateBuildingCard } from '../building-card.js';
 import {
   createAutoToggle,
+  createIconElement,
   el,
   formatResourceList,
   integerFormatter,
@@ -85,9 +86,11 @@ export function createFaithView({
   const consecrateBtn = el('button', 'action-btn building-btn consecrate-btn');
   consecrateBtn.type = 'button';
   const consecrateHeader = el('div', 'building-header');
+  const consecrateTitleGroup = el('div', 'card-title-group');
   const consecrateTitle = el('span', 'btn-title', 'Consecrate Faith');
+  consecrateTitleGroup.append(createIconElement('resource:faith', 'card-icon'), consecrateTitle);
   const consecrateYieldBadge = el('span', 'building-count', '+0 Devotion');
-  consecrateHeader.append(consecrateTitle, consecrateYieldBadge);
+  consecrateHeader.append(consecrateTitleGroup, consecrateYieldBadge);
   consecrateBtn.append(consecrateHeader);
   consecrateBtn.addEventListener('click', () => {
     onConsecrateFaith?.();
@@ -135,6 +138,7 @@ export function createFaithView({
     const card = createActionCard({
       def,
       cardClass: 'doctrine-card',
+      iconId: 'nav:faith',
       effectText: def.effectLabel,
       costText: `Cost: ${formatResourceList(def.cost)}`,
       autoAriaLabel: `Auto-adopt ${def.name}`,

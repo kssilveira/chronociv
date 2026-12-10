@@ -523,6 +523,262 @@ export const ICONS = freezeIconMap({
     ['path', { d: 'M4 20h4l11-11-4-4L4 16v4Z' }],
     ['path', { d: 'M13 7l4 4' }],
   ],
+
+  // ---------------------------------------------------------------------------
+  // Buildings (all 50 BUILDINGS)
+  // ---------------------------------------------------------------------------
+  'building:gardenPlot': [
+    ['path', { d: 'M4 19h16' }],
+    ['path', { d: 'M6 15h12' }],
+    ['path', { d: 'M12 15V7' }],
+    ['path', { d: 'M12 11c-3 0-4.5-2-4.5-4 2.5 0 4.2 1.2 4.5 4Z' }],
+    ['path', { d: 'M12 9c3 0 4.5-2 4.5-4-2.5 0-4.2 1.2-4.5 4Z' }],
+  ],
+  'building:hut': [
+    ['path', { d: 'M3 19L12 5l9 14H3Z' }],
+    ['path', { d: 'M10 19v-5h4v5' }],
+    ['path', { d: 'M10 5l2-2 2 2' }],
+  ],
+  'building:library': [
+    ['path', { d: 'M4 19h16' }],
+    ['path', { d: 'M6 7h4v12H6zM10 5h4v14h-4zM14 8h4v11h-4z' }],
+  ],
+  'building:barn': [
+    ['path', { d: 'M4 20V11l3-5 5-3 5 3 3 5v9H4Z' }],
+    ['path', { d: 'M9 20v-6h6v6' }],
+    ['path', { d: 'M9 14l6 6M15 14l-6 6' }],
+  ],
+  'building:workshop': [
+    ['path', { d: 'M4 13h16' }],
+    ['path', { d: 'M6 13v7M18 13v7' }],
+    ['path', { d: 'M10 10V5h6v3h-4v2' }],
+  ],
+  'building:pasture': [
+    ['path', { d: 'M4 18h16M4 13h16' }],
+    ['path', { d: 'M6 9v11M12 9v11M18 9v11' }],
+    ['path', { d: 'M9 7c0-2 1.5-3 3-3s3 1 3 3' }],
+  ],
+  'building:stagPasture': [
+    ['path', { d: 'M4 19h16M5 14h14' }],
+    ['path', { d: 'M6 11v8M18 11v8' }],
+    ['path', { d: 'M12 14V8M12 8c-2.5-.8-4-2.5-4.5-4.5M12 8c2.5-.8 4-2.5 4.5-4.5' }],
+  ],
+  'building:mine': [
+    ['path', { d: 'M4 20V12a8 8 0 0 1 16 0v8' }],
+    ['path', { d: 'M8 20v-7a4 4 0 0 1 8 0v7' }],
+    ['path', { d: 'M10 17h4M9 20l1.5-4M15 20l-1.5-4' }],
+  ],
+  'building:smelter': [
+    ['path', { d: 'M7 4h6l1 7H6l1-7Z' }],
+    ['path', { d: 'M5 11h14v9H5z' }],
+    ['path', { d: 'M9 15h6v5H9z' }],
+  ],
+  'building:academy': [
+    ['path', { d: 'M3 9l9-5 9 5H3Z' }],
+    ['path', { d: 'M5 9v11h14V9' }],
+    ['circle', { cx: 12, cy: 13, r: 2 }],
+    ['path', { d: 'M9 20v-3h6v3' }],
+  ],
+  'building:logHouse': [
+    ['path', { d: 'M3 11l9-6 9 6' }],
+    ['path', { d: 'M5 11v9h14v-9' }],
+    ['path', { d: 'M5 14h14M5 17h14' }],
+    ['path', { d: 'M15 7V4h2v4.5' }],
+  ],
+  'building:lumberMill': [
+    ['circle', { cx: 12, cy: 12, r: 6 }],
+    ['circle', { cx: 12, cy: 12, r: 2 }],
+    ['path', { d: 'M12 3v3M12 18v3M3 12h3M18 12h3' }],
+    ['path', { d: 'M4 20h16' }],
+  ],
+  'building:aqueduct': [
+    ['path', { d: 'M3 6h18v3H3z' }],
+    ['path', { d: 'M4 9v11M12 9v11M20 9v11' }],
+    ['path', { d: 'M4 15a4 4 0 0 1 8 0M12 15a4 4 0 0 1 8 0' }],
+  ],
+  'building:warehouse': [
+    ['path', { d: 'M3 10l9-5 9 5v10H3V10Z' }],
+    ['path', { d: 'M7 20v-7h10v7' }],
+    ['path', { d: 'M7 16h10' }],
+  ],
+  'building:amphitheatre': [
+    ['path', { d: 'M4 10a8 8 0 0 0 16 0' }],
+    ['path', { d: 'M7 10a5 5 0 0 0 10 0' }],
+    ['path', { d: 'M3 10h18M5 19h14' }],
+  ],
+  'building:tradepost': [
+    ['path', { d: 'M4 9l2-4h12l2 4H4Z' }],
+    ['path', { d: 'M5 9v11h14V9' }],
+    ['path', { d: 'M4 13h16' }],
+    ['circle', { cx: 12, cy: 16.5, r: 1.5 }],
+  ],
+  'building:temple': [
+    ['path', { d: 'M4 9l8-5 8 5H4Z' }],
+    ['path', { d: 'M6 9v8M10 9v8M14 9v8M18 9v8' }],
+    ['path', { d: 'M3 20h18M5 17h14' }],
+  ],
+  'building:chapel': [
+    ['path', { d: 'M12 2v5' }],
+    ['path', { d: 'M6 12l6-5 6 5v8H6v-8Z' }],
+    ['path', { d: 'M10 20v-4a2 2 0 0 1 4 0v4' }],
+  ],
+  'building:sanctuaryGrove': [
+    ['path', { d: 'M7 20v-7M17 20v-7' }],
+    ['circle', { cx: 7, cy: 9, r: 4 }],
+    ['circle', { cx: 17, cy: 9, r: 4 }],
+    ['path', { d: 'M10 20h4v-3h-4v3Z' }],
+  ],
+  'building:monument': [
+    ['polygon', { points: '12 2 15 7 15 17 9 17 9 7 12 2' }],
+    ['path', { d: 'M6 20h12M8 17h8' }],
+  ],
+  'building:harbor': [
+    ['path', { d: 'M3 14h15' }],
+    ['path', { d: 'M6 10v7M12 10v7' }],
+    ['path', { d: 'M4 19c2-1.5 4 1.5 6 0s4 1.5 6 0 4 1.5 5 0' }],
+    ['circle', { cx: 17, cy: 10, r: 1.5 }],
+  ],
+  'building:tradeShip': [
+    ['path', { d: 'M4 16h16l-2 4H6l-2-4Z' }],
+    ['path', { d: 'M12 4v12' }],
+    ['path', { d: 'M7 7h10l-1 6H8L7 7Z' }],
+  ],
+  'building:quarry': [
+    ['path', { d: 'M3 8h6v4h6v4h6v4H3V8Z' }],
+    ['path', { d: 'M15 4l3 3-3 3' }],
+  ],
+  'building:mint': [
+    ['rect', { x: 4, y: 5, width: 16, height: 14, rx: 2 }],
+    ['circle', { cx: 12, cy: 12, r: 4 }],
+    ['path', { d: 'M12 10v4' }],
+  ],
+  'building:oilWell': [
+    ['path', { d: 'M6 20L11 4h2l5 16' }],
+    ['path', { d: 'M8 14h8M9 9h6' }],
+    ['path', { d: 'M4 20h16' }],
+  ],
+  'building:steamworks': [
+    ['rect', { x: 4, y: 10, width: 11, height: 9, rx: 1.5 }],
+    ['path', { d: 'M14 10V5h3v5' }],
+    ['circle', { cx: 18, cy: 15, r: 3 }],
+  ],
+  'building:calciner': [
+    ['rect', { x: 3, y: 9, width: 18, height: 6, rx: 2 }],
+    ['path', { d: 'M7 15v5M17 15v5' }],
+    ['path', { d: 'M8 9c1-2 2-2 3 0s2 2 3 0 2-2 3 0' }],
+  ],
+  'building:magneto': [
+    ['path', { d: 'M7 6v7a5 5 0 0 0 10 0V6' }],
+    ['path', { d: 'M5 6h4M15 6h4' }],
+    ['path', { d: 'M12 2v3' }],
+  ],
+  'building:factory': [
+    ['path', { d: 'M3 20V11l5 3v-3l5 3V5h4v9h4v6H3Z' }],
+    ['path', { d: 'M7 17h2M12 17h2M17 17h2' }],
+  ],
+  'building:biolab': [
+    ['path', { d: 'M5 20v-7a7 7 0 0 1 14 0v7H5Z' }],
+    ['path', { d: 'M12 9v8M9 13h6' }],
+  ],
+  'building:observatory': [
+    ['path', { d: 'M5 17a7 7 0 0 1 14 0' }],
+    ['path', { d: 'M4 17h16v3H4z' }],
+    ['path', { d: 'M14 11l5-5' }],
+    ['circle', { cx: 19, cy: 6, r: 1.2 }],
+  ],
+  'building:vault': [
+    ['rect', { x: 4, y: 4, width: 16, height: 16, rx: 2 }],
+    ['circle', { cx: 12, cy: 12, r: 4.5 }],
+    ['path', { d: 'M12 9.5v5M9.5 12h5' }],
+  ],
+  'building:accelerator': [
+    ['circle', { cx: 12, cy: 12, r: 8 }],
+    ['circle', { cx: 12, cy: 12, r: 4 }],
+    ['path', { d: 'M12 2v4M12 18v4M2 12h4M18 12h4' }],
+  ],
+  'building:reactor': [
+    ['path', { d: 'M7 4h10c-1 5-1 11 2 16H5c3-5 3-11 2-16Z' }],
+    ['circle', { cx: 12, cy: 13, r: 2.5 }],
+  ],
+  'building:spaceport': [
+    ['path', { d: 'M5 20V5h4' }],
+    ['path', { d: 'M14 4c2.5 2 3.5 5 3.5 9l-3.5 3-3.5-3c0-4 1-7 3.5-9Z' }],
+    ['path', { d: 'M4 20h16' }],
+  ],
+  'building:satellite': [
+    ['rect', { x: 9.5, y: 9.5, width: 5, height: 5, rx: 1 }],
+    ['rect', { x: 2.5, y: 10, width: 5, height: 4 }],
+    ['rect', { x: 16.5, y: 10, width: 5, height: 4 }],
+    ['path', { d: 'M12 7V4M9 17c1.5 1.5 4.5 1.5 6 0' }],
+  ],
+  'building:orbitalStation': [
+    ['circle', { cx: 12, cy: 12, r: 8 }],
+    ['circle', { cx: 12, cy: 12, r: 3 }],
+    ['path', { d: 'M12 4v5M12 15v5M4 12h5M15 12h5' }],
+  ],
+  'building:lunarOutpost': [
+    ['path', { d: 'M4 18a8 8 0 0 1 16 0' }],
+    ['path', { d: 'M3 18h18' }],
+    ['path', { d: 'M10 18v-4h4v4' }],
+    ['path', { d: 'M12 10V7' }],
+  ],
+  'building:cryoStorage': [
+    ['rect', { x: 6, y: 4, width: 12, height: 16, rx: 3 }],
+    ['path', { d: 'M12 8v8M9 10l6 4M15 10l-6 4' }],
+  ],
+  'building:dustExtractor': [
+    ['path', { d: 'M5 6h14l-3 5H8L5 6Z' }],
+    ['path', { d: 'M12 11v9' }],
+    ['path', { d: 'M9 14l6 2M9 17l6 2' }],
+  ],
+  'building:beltHarvester': [
+    ['polygon', { points: '12 4 17 7 18 13 13 17 7 14 7 8 12 4' }],
+    ['path', { d: 'M4 20l4-4M20 20l-4-4' }],
+  ],
+  'building:orbitalRefinery': [
+    ['circle', { cx: 8, cy: 9, r: 3.5 }],
+    ['circle', { cx: 16, cy: 9, r: 3.5 }],
+    ['path', { d: 'M5 17h14M12 12v5M8 17v3M16 17v3' }],
+  ],
+  'building:gasSkimmer': [
+    ['path', { d: 'M3 12l8-4 10 4-10 4-8-4Z' }],
+    ['path', { d: 'M5 18h14' }],
+    ['path', { d: 'M8 21h8' }],
+  ],
+  'building:solarArray': [
+    ['polygon', { points: '4 7 18 5 20 15 6 17 4 7' }],
+    ['path', { d: 'M11 6l2 10M5 12l14-2M12 16v5M9 21h6' }],
+  ],
+  'building:antimatterContainment': [
+    ['circle', { cx: 12, cy: 12, r: 2.5 }],
+    ['path', { d: 'M5 6a9 9 0 0 0 0 12M19 6a9 9 0 0 1 0 12' }],
+    ['path', { d: 'M4 12h3M17 12h3' }],
+  ],
+  'building:deepSpaceBeacon': [
+    ['path', { d: 'M7 15a6 6 0 0 1 0-9l6 6-6 3Z' }],
+    ['path', { d: 'M5 20h10M10 15v5' }],
+    ['path', { d: 'M15 6a6 6 0 0 1 0 8M18 4a9 9 0 0 1 0 12' }],
+  ],
+  'building:chronoForge': [
+    ['circle', { cx: 12, cy: 12, r: 9 }],
+    ['path', { d: 'M7 10h10l-1.5 3h-7L7 10Z' }],
+    ['path', { d: 'M10 13v4M14 13v4M8 17h8' }],
+  ],
+  'building:chronoAnchor': [
+    ['circle', { cx: 12, cy: 6, r: 2.5 }],
+    ['path', { d: 'M12 8.5V20M8 12h8' }],
+    ['path', { d: 'M6 15a6 6 0 0 0 12 0' }],
+  ],
+  'building:deepTimeArchive': [
+    ['path', { d: 'M5 20V9l7-5 7 5v11H5Z' }],
+    ['path', { d: 'M9 20v-7h6v7' }],
+    ['path', { d: 'M12 9v4' }],
+  ],
+  'building:chronicleVault': [
+    ['rect', { x: 4, y: 6, width: 16, height: 14, rx: 2 }],
+    ['path', { d: 'M9.5 13c0-1.4 1.5-2.2 2.5-.8 1-1.4 2.5-.6 2.5.8s-1.5 2.2-2.5.8c-1 1.4-2.5.6-2.5-.8Z' }],
+    ['path', { d: 'M4 10h16' }],
+  ],
 });
 
 export const ICON_IDS = Object.freeze(Object.keys(ICONS));

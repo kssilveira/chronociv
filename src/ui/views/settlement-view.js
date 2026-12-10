@@ -320,6 +320,7 @@ export function createSettlementView({
     const card = createActionCard({
       def,
       cardClass: 'expedition-card',
+      iconId: def.id === 'skySurvey' ? 'resource:starchart' : 'job:hunter',
       effectText: `Yields ${formatResourceList(def.yields)}`,
       costText: `Cost: ${formatResourceList(def.cost)}`,
       autoAriaLabel: `Auto-send ${def.name}`,
@@ -367,10 +368,12 @@ export function createSettlementView({
   const festivalBtn = el('button', 'action-btn building-btn festival-btn');
   festivalBtn.type = 'button';
   const festivalHeader = el('div', 'building-header');
+  const festivalTitleGroup = el('div', 'card-title-group');
   const festivalTitle = el('span', 'btn-title', 'Hold Festival');
+  festivalTitleGroup.append(createIconElement('ui:festival', 'card-icon'), festivalTitle);
   const festivalStatusBadge = el('span', 'status-pill status-active', 'Active');
   festivalStatusBadge.hidden = true;
-  festivalHeader.append(festivalTitle, festivalStatusBadge);
+  festivalHeader.append(festivalTitleGroup, festivalStatusBadge);
   festivalBtn.append(festivalHeader);
   festivalBtn.addEventListener('click', () => {
     onHoldFestival?.();

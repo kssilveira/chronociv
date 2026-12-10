@@ -1,5 +1,5 @@
 import { formatDuration } from './format.js';
-import { createAutoToggle, el, formatRequirementText, setTooltipStatus } from './dom.js';
+import { createAutoToggle, createIconElement, el, formatRequirementText, setTooltipStatus } from './dom.js';
 
 /**
  * Create a standardized action card (recipe, technology, upgrade, or expedition)
@@ -8,6 +8,7 @@ import { createAutoToggle, el, formatRequirementText, setTooltipStatus } from '.
 export function createActionCard({
   def,
   cardClass,
+  iconId = null,
   effectText,
   costText,
   autoAriaLabel,
@@ -28,13 +29,20 @@ export function createActionCard({
 
   const cardHeader = el('div', 'building-header');
   const cardTitle = el('span', 'btn-title', def.name);
+  const cardIcon = iconId ? createIconElement(iconId, 'card-icon') : null;
+  let titleSlot = cardTitle;
+  if (cardIcon) {
+    const titleGroup = el('div', 'card-title-group');
+    titleGroup.append(cardIcon, cardTitle);
+    titleSlot = titleGroup;
+  }
   let statusBadge = null;
   if (statusBadgeText) {
     statusBadge = el('span', 'status-pill status-complete', statusBadgeText);
     statusBadge.hidden = true;
-    cardHeader.append(cardTitle, statusBadge);
+    cardHeader.append(titleSlot, statusBadge);
   } else {
-    cardHeader.append(cardTitle);
+    cardHeader.append(titleSlot);
   }
 
   button.append(cardHeader);

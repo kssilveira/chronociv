@@ -188,13 +188,20 @@ export function createLegacyView({
     btn.type = 'button';
     const header = el('div', 'building-header');
     const titleGroup = el('div', 'perk-title-group');
+    const perkIconId =
+      def.category === 'speed'
+        ? 'ui:speed'
+        : def.category === 'cosmetic'
+          ? 'crest:architectOfAges'
+          : 'ui:legacy';
+    const perkIcon = createIconElement(perkIconId, 'card-icon');
     const title = el('span', 'btn-title', def.name);
     const catBadge = el(
       'span',
       `status-pill perk-category-pill is-${def.category}`,
       PERK_CATEGORY_LABELS[def.category] ?? def.category,
     );
-    titleGroup.append(title, catBadge);
+    titleGroup.append(perkIcon, title, catBadge);
     const costBadge = el('span', 'building-count', `${integerFormatter.format(def.cost)} Legacy`);
     header.append(titleGroup, costBadge);
 

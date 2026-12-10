@@ -1,10 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  BUILDINGS,
   CHALLENGES,
   COSMETIC_CRESTS,
   ERAS,
   JOBS,
+  RECIPES,
   RESOURCES,
   SEASONS,
   WEATHER_STATES,
@@ -101,6 +103,7 @@ test('Tier 1 icon registry covers every resource, nav item, era, job, season, we
     ...Object.keys(WEATHER_STATES).map((id) => `weather:${id}`),
     ...Object.keys(CHALLENGES).map((id) => `challenge:${id}`),
     ...Object.keys(COSMETIC_CRESTS).map((id) => `crest:${id}`),
+    ...Object.keys(BUILDINGS).map((id) => `building:${id}`),
     'ui:auto',
     'ui:speed',
     'ui:power',
@@ -132,6 +135,12 @@ test('Tier 1 icon registry covers every resource, nav item, era, job, season, we
   assert.equal(ICON_IDS.length, expectedIds.length);
   assert.equal(hasIcon('resource:missing'), false);
   assert.equal(getIconMarkup('resource:missing'), '');
+
+  for (const recipe of Object.values(RECIPES)) {
+    const outResId = Object.keys(recipe.outputs ?? {})[0];
+    assert.ok(outResId, `Recipe ${recipe.id} should declare an output resource`);
+    assert.equal(hasIcon(`resource:${outResId}`), true, `Missing recipe output icon for ${recipe.id}`);
+  }
 });
 
 test('createIconElement uses createElementNS safely without touching SVGAnimatedString className', (t) => {

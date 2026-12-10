@@ -38,18 +38,19 @@ Per [`AGENTS.md`](../AGENTS.md):
 - **Theme adaptation:** Using `currentColor` plus subtle semantic accent classes ensures icons adapt automatically to all 6 `COSMETIC_THEMES` (`obsidian`, `astral`, `verdant`, `solaris`, `crimson`, `chronos`).
 - **DOM helper:** Add a small helper in [`src/ui/dom.js`](../src/ui/dom.js) (e.g., `createIcon(iconId, className)`) that constructs or clones the SVG element safely without `innerHTML` injection from untrusted strings.
 
-### Tier 1 Scope (Implement in Phase 1, ~75–90 icons)
+### Scope Implemented (147 Clean-Room Icons + Semantic Card Reuse)
 1. **All 38 `RESOURCES`:** `food`, `wood`, `minerals`, `iron`, `gold`, `coal`, `science`, `culture`, `stamina`, `furs`, `ivory`, `whiteStags`, `beam`, `slab`, `plate`, `steel`, `gear`, `scaffold`, `parchment`, `manuscript`, `compendium`, `megalith`, `faith`, `antiquities`, `titanium`, `blueprint`, `spices`, `silk`, `oil`, `concrete`, `alloy`, `kerosene`, `starchart`, `uranium`, `helion`, `exoticIsotope`, `antimatter`, `chronoCell`.
-2. **Quick-Nav / Domain Sections (10):** `resources`, `settlement`, `industry`, `research`, `trade`, `faith`, `space`, `chronology`, `legacy`, and `activity`.
-3. **All 9 `ERAS`:** `era1` (`Dawn Camp`) through `era9` (`Chronology Age`).
-4. **All 8 `JOBS`:** `woodcutter`, `farmer`, `scholar`, `hunter`, `miner`, `priest`, `geologist`, `engineer`.
-5. **Seasons & Weather (7):** `spring`, `summer`, `autumn`, `winter` + `warm`, `normal`, `harsh`.
-6. **All 4 `CHALLENGES`:** `endlessWinter`, `autarky`, `frugalStores`, `ironman`.
-7. **All 8 `COSMETIC_CRESTS`:** `none`, `epochWanderer`, `frostbearer`, `selfReliant`, `tightship`, `ironSovereign`, `architectOfAges`, `chronoKeeper`.
-8. **Core UI Controls & Indicators:** Auto toggle, Chronometer/Speed, Power Grid supply/brownout, Festival, Trophy/Achievement, Legacy/Reset, Epoch Leap, Save/Export, Compact mode, Hide Locked, Tutorial/Play.
+2. **All 50 `BUILDINGS` (`building:*`):** Bespoke `24×24` SVG icons wired into [`src/ui/building-card.js`](../src/ui/building-card.js).
+3. **Quick-Nav / Domain Sections (10):** `resources`, `settlement`, `industry`, `research`, `trade`, `faith`, `space`, `chronology`, `legacy`, and `activity`.
+4. **All 9 `ERAS`:** `era1` (`Dawn Camp`) through `era9` (`Chronology Age`).
+5. **All 8 `JOBS`:** `woodcutter`, `farmer`, `scholar`, `hunter`, `miner`, `priest`, `geologist`, `engineer`.
+6. **Seasons & Weather (7):** `spring`, `summer`, `autumn`, `winter` + `warm`, `normal`, `harsh`.
+7. **All 4 `CHALLENGES`:** `endlessWinter`, `autarky`, `frugalStores`, `ironman`.
+8. **All 8 `COSMETIC_CRESTS`:** `none`, `epochWanderer`, `frostbearer`, `selfReliant`, `tightship`, `ironSovereign`, `architectOfAges`, `chronoKeeper`.
+9. **Core UI Controls & Semantic Card Reuse:** Auto toggle, Chronometer/Speed, Power Grid supply/brownout, Festival, Trophy/Achievement, Legacy/Reset, Epoch Leap, Save/Export, Compact mode, Hide Locked, Tutorial/Play — plus zero-cost semantic icon reuse across all 15 Recipes (`resource:*`), Technologies (`nav:research`), Upgrades (`job:engineer`), Expeditions (`job:hunter` / `resource:starchart`), `Hold Festival` (`ui:festival`), `Consecrate Faith` (`resource:faith`), Doctrines (`nav:faith`), Polities (`nav:trade`), Space Missions (`nav:space`), Epoch Leaps (`ui:epochLeap`), and Epoch Perks (`ui:legacy` / `ui:speed` / `crest:architectOfAges`).
 
-### Tier 2 Scope (Optional Follow-Up Batch)
-- Bespoke icons for the 50 `BUILDINGS`, 15 `ACHIEVEMENTS`, 4 `SPACE_MISSIONS`, 8 `EPOCH_PERKS`, and category glyphs for 36 `TECHNOLOGIES`, 45 `UPGRADES`, 15 `RECIPES`, 6 `DOCTRINES`, and 5 `POLITIES`.
+### Optional Future Polish
+- Bespoke individual icons for the 15 `ACHIEVEMENTS`, 4 `SPACE_MISSIONS`, 8 `EPOCH_PERKS`, 36 `TECHNOLOGIES`, 45 `UPGRADES`, 6 `DOCTRINES`, and 5 `POLITIES` (skipped in Phase 1 to keep the dashboard crisp and scannable).
 
 ### Files to Create & Update
 - **Create:** `src/ui/icons.js` — Icon registry, SVG path definitions, and lookup helper.

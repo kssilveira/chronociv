@@ -25,6 +25,7 @@ import { CRAFT_QUANTITY_OPTIONS } from '../../runtime/storage.js';
 import { createBuildingCard, syncBuildingCardVisibility, updateBuildingCard } from '../building-card.js';
 import {
   createAutoToggle,
+  createIconElement,
   el,
   formatRequirementText,
   formatResourceList,
@@ -162,9 +163,11 @@ export function createTradeView({
     const card = el('div', 'polity-card');
 
     const header = el('div', 'polity-header');
+    const titleGroup = el('div', 'card-title-group');
     const nameEl = el('span', 'polity-name', def.name);
+    titleGroup.append(createIconElement('nav:trade', 'card-icon'), nameEl);
     const standingBadge = el('span', 'polity-standing-badge', 'Undiscovered');
-    header.append(nameEl, standingBadge);
+    header.append(titleGroup, standingBadge);
 
     // Discovery row (shown before envoy discovers polity)
     const discoverRow = el('div', 'card-main-row polity-discover-row');

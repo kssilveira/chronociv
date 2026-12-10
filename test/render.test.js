@@ -4993,6 +4993,29 @@ test('new game defaults keep Resources & Settlement open, collapse Legacy & Acti
     findOne(achievementBadges[0], (el) => el.tagName === 'SVG')?.getAttribute('data-icon'),
     'ui:trophy',
   );
+
+  // Verify Phase 1B building & semantic reused card icons
+  const findCardByTitle = (cardClass, title) =>
+    findAll(root, (el) => el.classList?.contains(cardClass)).find(
+      (card) => findOne(card, (el) => el.classList?.contains('btn-title') && el.textContent === title),
+    );
+  const iconOf = (node) => findOne(node, (el) => el.tagName === 'SVG')?.getAttribute('data-icon');
+
+  assert.equal(iconOf(findCardByTitle('building-card', 'Garden Plot')), 'building:gardenPlot');
+  assert.equal(iconOf(findCardByTitle('building-card', 'Chrono-Forge')), 'building:chronoForge');
+  assert.equal(iconOf(findCardByTitle('recipe-card', 'Wooden Beam')), 'resource:beam');
+  assert.equal(iconOf(findCardByTitle('tech-card', 'Agriculture')), 'nav:research');
+  assert.equal(iconOf(findCardByTitle('upgrade-card', 'Food Enrichment')), 'job:engineer');
+  assert.equal(iconOf(findCardByTitle('expedition-card', 'Send Hunters')), 'job:hunter');
+  assert.equal(iconOf(findCardByTitle('expedition-card', 'Sky Survey')), 'resource:starchart');
+  assert.equal(iconOf(findCardByTitle('festival-card', 'Hold Festival')), 'ui:festival');
+  assert.equal(iconOf(findCardByTitle('consecrate-card', 'Consecrate Faith')), 'resource:faith');
+  assert.equal(iconOf(findCardByTitle('space-mission-card', 'Orbital Survey')), 'nav:space');
+  assert.equal(iconOf(findCardByTitle('epoch-leap-card', 'Seasonal Leap')), 'ui:epochLeap');
+  assert.equal(iconOf(findOne(root, (el) => el.classList?.contains('polity-card'))), 'nav:trade');
+  assert.equal(iconOf(findCardByTitle('perk-card', 'Head-Start Supplies')), 'ui:legacy');
+  assert.equal(iconOf(findCardByTitle('perk-card', 'Accelerated Tempo')), 'ui:speed');
+  assert.equal(iconOf(findCardByTitle('perk-card', 'Chronicle Atelier')), 'crest:architectOfAges');
   assert.equal(achievementGrid.hidden, false);
   const visibleAchievements = achievementBadges.filter((b) => !b.hidden);
   assert.equal(visibleAchievements.length, 3);

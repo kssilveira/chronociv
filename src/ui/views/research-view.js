@@ -40,6 +40,7 @@ export function createResearchView({
     const card = createActionCard({
       def,
       cardClass: 'tech-card',
+      iconId: 'nav:research',
       effectText: def.effectLabel,
       costText: `Cost: ${formatResourceList(def.cost)}`,
       autoAriaLabel: `Auto-research ${def.name}`,

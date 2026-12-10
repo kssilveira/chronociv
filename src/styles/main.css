@@ -3596,14 +3596,41 @@ body {
 }
 
 .challenge-title-group,
-.achievement-title-group {
+.achievement-title-group,
+.card-title-group {
   display: inline-flex;
   align-items: center;
-  gap: 0.4rem;
+  gap: 0.42rem;
   min-width: 0;
 }
 
+.card-icon {
+  width: 0.96rem;
+  height: 0.96rem;
+  color: var(--accent-amber);
+}
+
+.is-locked .card-icon {
+  color: var(--text-muted);
+}
+
+.is-researched .card-icon,
+.is-purchased .card-icon,
+.is-adopted .card-icon,
+.is-completed .card-icon {
+  color: var(--accent-sage);
+}
+
 .app-shell.is-compact .ui-icon {
+  width: 0.84rem;
+  height: 0.84rem;
+}
+
+.app-shell.is-compact .card-title-group {
+  gap: 0.3rem;
+}
+
+.app-shell.is-compact .card-icon {
   width: 0.84rem;
   height: 0.84rem;
 }

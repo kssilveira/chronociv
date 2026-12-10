@@ -13,6 +13,7 @@ import {
 } from '../../engine/simulation.js';
 import { createBuildingCard, syncBuildingCardVisibility, updateBuildingCard } from '../building-card.js';
 import {
+  createIconElement,
   el,
   formatRate,
   formatResourceList,
@@ -120,9 +121,11 @@ export function createChronologyView({
     btn.type = 'button';
 
     const header = el('div', 'epoch-leap-header');
+    const titleGroup = el('div', 'card-title-group');
     const title = el('span', 'btn-title', def.name);
+    titleGroup.append(createIconElement('ui:epochLeap', 'card-icon'), title);
     const badge = el('span', 'building-count', def.durationLabel);
-    header.append(title, badge);
+    header.append(titleGroup, badge);
 
     const meta = el('div', 'epoch-leap-meta', `Cost: ${formatResourceList(def.baseCost)}`);
     btn.append(header, meta);

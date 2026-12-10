@@ -56,6 +56,7 @@ export function createSpaceView({
     const card = createActionCard({
       def,
       cardClass: 'space-mission-card',
+      iconId: 'nav:space',
       effectText: def.effectLabel,
       costText: `Cost: ${formatResourceList(def.cost)}`,
       autoAriaLabel: `Auto-launch ${def.name}`,
