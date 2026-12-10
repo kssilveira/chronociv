@@ -1,7 +1,7 @@
 # ChronoCiv Visual Icons, Full-Playthrough Tutorial & YouTube Showcase Plan
 
 > **Phase Status:**
-> - [ ] **Phase 1:** Clean-Room SVG Icon System (`src/ui/icons.js`)
+> - [x] **Phase 1:** Clean-Room SVG Icon System (`src/ui/icons.js`)
 > - [ ] **Phase 2:** Interactive Full-Playthrough Tutorial Engine (`src/tutorial/`)
 > - [ ] **Phase 3:** Cinema Mode & YouTube Video Pipeline (`scripts/record-showcase.js`)
 

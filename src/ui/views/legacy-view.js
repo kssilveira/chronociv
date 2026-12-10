@@ -24,7 +24,7 @@ import {
   isEpochPerkOwned,
   isEpochPerkUnlocked,
 } from '../../engine/simulation.js';
-import { el, integerFormatter, setTooltipMaxStatus, setTooltipStatus } from '../dom.js';
+import { createIconElement, el, integerFormatter, setTooltipMaxStatus, setTooltipStatus } from '../dom.js';
 import { formatCompact, formatElapsed } from '../format.js';
 
 const ERA_LABEL_BY_ID = Object.fromEntries(ERAS.map((era) => [era.id, era.label]));
@@ -85,6 +85,7 @@ export function createLegacyView({
     titleClass: 'section-subtitle',
     titleText: 'Timeline Reset & Legacy',
     toggleClass: 'section-collapse-toggle',
+    iconId: 'ui:legacy',
   });
   const resetBody = el('div', 'section-body');
 
@@ -129,8 +130,10 @@ export function createLegacyView({
   );
   const carryOverNoteEl = el('div', 'legacy-carryover-note', '');
   carryOverNoteEl.hidden = true;
-  const resetBtn = el('button', 'action-btn legacy-reset-btn', 'Reset Timeline (+0 Legacy)');
+  const resetBtn = el('button', 'action-btn legacy-reset-btn');
   resetBtn.type = 'button';
+  const resetBtnLabel = el('span', 'btn-label', 'Reset Timeline (+0 Legacy)');
+  resetBtn.append(createIconElement('ui:reset', 'btn-icon'), resetBtnLabel);
 
   let lastPendingResetLegacy = 0;
   let lastCanReset = false;
@@ -231,6 +234,7 @@ export function createLegacyView({
     titleClass: 'section-subtitle',
     titleText: 'Challenge Directives',
     toggleClass: 'section-collapse-toggle',
+    iconId: 'challenge:ironman',
   });
   const challengesBody = el('div', 'section-body');
 
@@ -278,10 +282,13 @@ export function createLegacyView({
     setTooltipStatus(card, def.ruleLabel, 'muted');
 
     const header = el('div', 'challenge-card-header');
+    const titleGroup = el('div', 'challenge-title-group');
+    const challengeIcon = createIconElement(`challenge:${def.id}`, 'challenge-icon');
     const title = el('span', 'challenge-card-title', def.name);
+    titleGroup.append(challengeIcon, title);
     const statusBadge = el('span', 'status-pill status-complete', 'Completed');
     statusBadge.hidden = true;
-    header.append(title, statusBadge);
+    header.append(titleGroup, statusBadge);
 
     const ruleLine = el('div', 'challenge-card-line', `Rule: ${def.ruleLabel}`);
     const goalLine = el('div', 'challenge-card-line', `Goal: ${def.goalLabel}`);
@@ -336,6 +343,7 @@ export function createLegacyView({
     titleClass: 'section-subtitle',
     titleText: 'Crests & Chronicle Themes',
     toggleClass: 'section-collapse-toggle',
+    iconId: 'crest:architectOfAges',
   });
   const cosmeticsBody = el('div', 'section-body');
 
@@ -343,8 +351,12 @@ export function createLegacyView({
   const crestGrid = el('div', 'cosmetic-grid');
   const crestButtons = new Map();
   for (const def of Object.values(COSMETIC_CRESTS)) {
-    const btn = el('button', 'cosmetic-btn', def.badgeLabel || def.name);
+    const btn = el('button', 'cosmetic-btn');
     btn.type = 'button';
+    btn.append(
+      createIconElement(`crest:${def.id}`, 'crest-btn-icon'),
+      el('span', 'cosmetic-btn-label', def.name),
+    );
     btn.dataset.tooltip = def.description;
     btn.dataset.tooltipEffect = def.unlockLabel;
     btn.addEventListener('click', () => {
@@ -388,6 +400,7 @@ export function createLegacyView({
     titleClass: 'section-subtitle',
     titleText: 'Achievements & Lifetime Chronicle',
     toggleClass: 'section-collapse-toggle',
+    iconId: 'ui:trophy',
   });
   const statsBody = el('div', 'section-body');
 
@@ -417,9 +430,12 @@ export function createLegacyView({
     badge.dataset.tooltip = def.description;
     setTooltipStatus(badge, 'Locked', 'muted');
 
+    const titleGroup = el('div', 'achievement-title-group');
+    const trophyIcon = createIconElement('ui:trophy', 'achievement-icon');
     const nameEl = el('span', 'achievement-name', def.name);
+    titleGroup.append(trophyIcon, nameEl);
     const stateEl = el('span', 'achievement-state', 'Locked');
-    badge.append(nameEl, stateEl);
+    badge.append(titleGroup, stateEl);
     achievementGrid.append(badge);
     achievementBadges.set(def.id, { def, badge, stateEl, hideWhenFiltered: false });
   }
@@ -440,11 +456,11 @@ export function createLegacyView({
     const resetConfirming = pendingConfirm?.kind === 'reset';
     resetBtn.classList.toggle('is-confirming', resetConfirming);
     if (!lastCanReset) {
-      resetBtn.textContent = 'Reset Timeline (+0 Legacy)';
+      resetBtnLabel.textContent = 'Reset Timeline (+0 Legacy)';
     } else if (resetConfirming) {
-      resetBtn.textContent = `Confirm Reset (+${integerFormatter.format(lastPendingResetLegacy)} Legacy)?`;
+      resetBtnLabel.textContent = `Confirm Reset (+${integerFormatter.format(lastPendingResetLegacy)} Legacy)?`;
     } else {
-      resetBtn.textContent = `Reset Timeline (+${integerFormatter.format(lastPendingResetLegacy)} Legacy)`;
+      resetBtnLabel.textContent = `Reset Timeline (+${integerFormatter.format(lastPendingResetLegacy)} Legacy)`;
     }
 
     const abandonConfirming = pendingConfirm?.kind === 'abandonChallenge';

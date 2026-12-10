@@ -61,6 +61,8 @@ function createDomStub() {
   }
 
   class StubElement {
+    #text = '';
+
     constructor(tagName) {
       this.tagName = tagName.toUpperCase();
       this.children = [];
@@ -73,8 +75,22 @@ function createDomStub() {
       this.disabled = false;
       this.checked = false;
       this.indeterminate = false;
-      this.textContent = '';
       this.listeners = new Map();
+    }
+
+    get textContent() {
+      if (this.children.length === 0) {
+        return this.#text;
+      }
+      return this.#text + this.children.map((child) => child.textContent).join('');
+    }
+
+    set textContent(value) {
+      for (const child of this.children) {
+        child.parentNode = null;
+      }
+      this.children = [];
+      this.#text = value === null || value === undefined ? '' : String(value);
     }
 
     get className() {
@@ -183,6 +199,9 @@ function createDomStub() {
 
   const documentStub = {
     createElement(tag) {
+      return new StubElement(tag);
+    },
+    createElementNS(_ns, tag) {
       return new StubElement(tag);
     },
     addEventListener() {},
@@ -4084,7 +4103,11 @@ test('Wave 3 Industrial Facilities, Power Grid summary, clock power pill, browno
   assert.equal(powerSummary.classList.contains('is-brownout'), true);
   assert.equal(powerPill.hidden, false);
   assert.equal(powerPill.classList.contains('is-brownout'), true);
-  assert.equal(powerPill.textContent, '⚡ −2 W (25%)');
+  assert.equal(powerPill.textContent, '−2 W (25%)');
+  assert.equal(
+    findOne(powerPill, (el) => el.tagName === 'SVG')?.getAttribute('data-icon'),
+    'ui:brownout',
+  );
 
   const factoryCard = findAll(industrySection, (el) => el.classList?.contains('building-card')).find(
     (card) => findOne(card, (el) => el.classList?.contains('btn-title') && el.textContent === 'Factory'),
@@ -4105,7 +4128,11 @@ test('Wave 3 Industrial Facilities, Power Grid summary, clock power pill, browno
   renderNow();
   assert.equal(powerSummary.classList.contains('is-brownout'), false);
   assert.equal(powerPill.classList.contains('is-brownout'), false);
-  assert.equal(powerPill.textContent, '⚡ +2 W');
+  assert.equal(powerPill.textContent, '+2 W');
+  assert.equal(
+    findOne(powerPill, (el) => el.tagName === 'SVG')?.getAttribute('data-icon'),
+    'ui:power',
+  );
   assert.equal(factoryCard.classList.contains('is-brownout'), false);
   assert.match(steamworksCard.dataset.tooltipEffect, /Active \(2\/2\):.*\+4 W Power/);
 });
@@ -4183,7 +4210,11 @@ test('Wave 4 Era VII, Observatory, Vault, Accelerator, Nuclear Reactor, Engineer
 
   const powerPill = findOne(root, (el) => el.classList?.contains('power-grid-pill'));
   assert.equal(powerPill.hidden, false);
-  assert.equal(powerPill.textContent, '⚡ +10 W');
+  assert.equal(powerPill.textContent, '+10 W');
+  assert.equal(
+    findOne(powerPill, (el) => el.tagName === 'SVG')?.getAttribute('data-icon'),
+    'ui:power',
+  );
 
   const engineerCard = findAll(root, (el) => el.classList?.contains('job-card')).find(
     (card) => findOne(card, (el) => el.classList?.contains('btn-title') && el.textContent === 'Engineer'),
@@ -4454,7 +4485,11 @@ test('Wave 6 Legacy view renders reset preview, two-click confirmations, perks, 
   assert.equal(shell.dataset.chronicleTheme, 'astral');
   const crestBadge = findOne(root, (el) => el.classList?.contains('crest-badge'));
   assert.equal(crestBadge.hidden, false);
-  assert.equal(crestBadge.textContent, '✦ Epoch Wanderer');
+  assert.equal(crestBadge.textContent, 'Epoch Wanderer');
+  assert.equal(
+    findOne(crestBadge, (el) => el.tagName === 'SVG')?.getAttribute('data-icon'),
+    'crest:epochWanderer',
+  );
 
   const legacyDomain = findOne(root, (el) => el.dataset?.domainId === 'legacy');
   assert.ok(legacyDomain);
@@ -4580,7 +4615,11 @@ test('Wave 7 Chronology view, Era IX, Epoch Leaps, Legacy carry-over preview, Ch
   assert.equal(eraBadge.textContent, 'Era IX · Chronology Age');
   const crestBadge = findOne(root, (el) => el.classList?.contains('crest-badge'));
   assert.equal(crestBadge.hidden, false);
-  assert.equal(crestBadge.textContent, '⌛ Chrono-Keeper');
+  assert.equal(crestBadge.textContent, 'Chrono-Keeper');
+  assert.equal(
+    findOne(crestBadge, (el) => el.tagName === 'SVG')?.getAttribute('data-icon'),
+    'crest:chronoKeeper',
+  );
 
   const chronoDomain = findOne(root, (el) => el.dataset?.domainId === 'chronology');
   assert.ok(chronoDomain);
@@ -4911,13 +4950,49 @@ test('new game defaults keep Resources & Settlement open, collapse Legacy & Acti
   assert.equal(visiblePerks.length, 5);
   assert.equal(getSection('cosmetics').root.hidden, false);
   const visibleCosmetics = cosmeticBtns.filter((b) => !b.hidden).map((b) => b.textContent);
-  assert.ok(visibleCosmetics.includes('✦ Epoch Wanderer'));
+  assert.ok(visibleCosmetics.includes('Epoch Wanderer'));
   assert.ok(visibleCosmetics.includes('Astral Azure'));
+
+  // Verify Phase 1 SVG icons mount across key UI landmarks
+  assert.equal(
+    findOne(findOne(root, (el) => el.classList?.contains('era-badge')), (el) => el.tagName === 'SVG')?.getAttribute('data-icon'),
+    'era:era1',
+  );
+  const foodCard = findAll(root, (el) => el.classList?.contains('resource-card')).find(
+    (card) => findOne(card, (el) => el.classList?.contains('resource-name') && el.textContent === 'Food'),
+  );
+  assert.equal(
+    findOne(foodCard, (el) => el.tagName === 'SVG')?.getAttribute('data-icon'),
+    'resource:food',
+  );
+  const woodcutterCard = findAll(root, (el) => el.classList?.contains('job-card')).find(
+    (card) => findOne(card, (el) => el.classList?.contains('btn-title') && el.textContent === 'Woodcutter'),
+  );
+  assert.equal(
+    findOne(woodcutterCard, (el) => el.tagName === 'SVG')?.getAttribute('data-icon'),
+    'job:woodcutter',
+  );
+  const navSettlement = findOne(
+    root,
+    (el) => el.classList?.contains('quick-nav-btn') && el.dataset?.navTarget === 'settlement',
+  );
+  assert.equal(
+    findOne(navSettlement, (el) => el.tagName === 'SVG')?.getAttribute('data-icon'),
+    'nav:settlement',
+  );
 
   const autarkyCard = challengeCards.find(
     (c) => findOne(c, (el) => el.classList?.contains('challenge-card-title'))?.textContent === 'Autarky',
   );
   assert.equal(autarkyCard.hidden, true);
+  assert.equal(
+    findOne(autarkyCard, (el) => el.tagName === 'SVG')?.getAttribute('data-icon'),
+    'challenge:autarky',
+  );
+  assert.equal(
+    findOne(achievementBadges[0], (el) => el.tagName === 'SVG')?.getAttribute('data-icon'),
+    'ui:trophy',
+  );
   assert.equal(achievementGrid.hidden, false);
   const visibleAchievements = achievementBadges.filter((b) => !b.hidden);
   assert.equal(visibleAchievements.length, 3);

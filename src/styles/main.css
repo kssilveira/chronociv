@@ -72,6 +72,9 @@ body {
 .save-toggle-btn,
 .compact-toggle-btn,
 .collapse-all-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
   font: inherit;
   font-size: 0.82rem;
   font-weight: 600;
@@ -125,6 +128,9 @@ body {
 }
 
 .new-timeline-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
   font: inherit;
   font-size: 0.84rem;
   font-weight: 600;
@@ -636,6 +642,7 @@ body {
 .challenge-pill {
   display: inline-flex;
   align-items: center;
+  gap: 0.25rem;
   padding: 0.04rem 0.42rem;
   border-radius: 999px;
   font-size: 0.7rem;
@@ -811,6 +818,9 @@ body {
 }
 
 .speed-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
   font-size: 0.76rem;
   font-weight: 700;
   text-transform: uppercase;
@@ -877,6 +887,9 @@ body {
 }
 
 .era-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.32rem;
   font-size: 0.8rem;
   font-weight: 600;
   letter-spacing: 0.04em;
@@ -889,6 +902,9 @@ body {
 }
 
 .crest-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
   font-size: 0.76rem;
   font-weight: 600;
   letter-spacing: 0.03em;
@@ -3058,6 +3074,9 @@ body {
 .challenge-start-btn,
 .challenge-complete-btn,
 .challenge-abandon-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
   align-self: flex-start;
   padding: 0.45rem 0.85rem;
   font-size: 0.82rem;
@@ -3212,6 +3231,9 @@ body {
 }
 
 .cosmetic-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.32rem;
   font: inherit;
   font-size: 0.78rem;
   font-weight: 600;
@@ -3495,4 +3517,99 @@ body {
 .app-footer a:hover {
   color: var(--text-primary);
   text-decoration: underline;
+}
+
+/* Inline clean-room SVG icons */
+.ui-icon {
+  width: 1rem;
+  height: 1rem;
+  flex-shrink: 0;
+  display: block;
+}
+
+.ui-icon-slot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.ui-icon-slot[hidden] {
+  display: none;
+}
+
+.resource-icon {
+  width: 1rem;
+  height: 1rem;
+  color: var(--text-secondary);
+}
+
+.resource-card.is-full .resource-icon {
+  color: var(--accent-amber);
+}
+
+.resource-card.is-deficit .resource-icon {
+  color: var(--accent-danger);
+}
+
+.nav-icon,
+.section-icon {
+  width: 0.92rem;
+  height: 0.92rem;
+  color: var(--accent-amber);
+}
+
+.job-icon,
+.challenge-icon,
+.power-summary-icon {
+  width: 0.96rem;
+  height: 0.96rem;
+  color: var(--accent-amber);
+}
+
+.power-grid-summary.is-brownout .power-summary-icon {
+  color: var(--accent-danger);
+}
+
+.btn-icon,
+.toggle-icon,
+.speed-icon,
+.crest-btn-icon,
+.achievement-icon {
+  width: 0.88rem;
+  height: 0.88rem;
+}
+
+.achievement-icon {
+  color: var(--text-muted);
+}
+
+.achievement-badge.is-unlocked .achievement-icon {
+  color: var(--accent-sage);
+}
+
+.badge-icon,
+.pill-icon,
+.rename-icon {
+  width: 0.82rem;
+  height: 0.82rem;
+}
+
+.challenge-title-group,
+.achievement-title-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-width: 0;
+}
+
+.app-shell.is-compact .ui-icon {
+  width: 0.84rem;
+  height: 0.84rem;
+}
+
+.app-shell.is-compact .badge-icon,
+.app-shell.is-compact .pill-icon {
+  width: 0.74rem;
+  height: 0.74rem;
 }

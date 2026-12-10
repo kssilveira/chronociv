@@ -50,6 +50,7 @@ export function createChronologyView({
     titleClass: 'section-subtitle',
     titleText: 'Temporal Infrastructure',
     toggleClass: 'section-collapse-toggle',
+    iconId: 'nav:chronology',
   });
   const infraBody = el('div', 'section-body');
 
@@ -93,6 +94,7 @@ export function createChronologyView({
     titleClass: 'section-subtitle',
     titleText: 'Epoch Leaps',
     toggleClass: 'section-collapse-toggle',
+    iconId: 'ui:epochLeap',
   });
   const leapsBody = el('div', 'section-body');
 

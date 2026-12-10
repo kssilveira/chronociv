@@ -34,6 +34,7 @@ export function createActivityPanel({ createCollapsibleHeader, registerCollapsib
     titleClass: 'panel-title',
     titleText: 'Activity Log',
     toggleClass: 'panel-collapse-toggle',
+    iconId: 'nav:activity',
   });
   const body = el('div', 'panel-body activity-body');
   registerCollapsibleSection({

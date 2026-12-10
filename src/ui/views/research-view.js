@@ -29,6 +29,7 @@ export function createResearchView({
     titleClass: 'section-subtitle',
     titleText: 'Research',
     toggleClass: 'section-collapse-toggle',
+    iconId: 'nav:research',
   });
   const researchBody = el('div', 'section-body');
 

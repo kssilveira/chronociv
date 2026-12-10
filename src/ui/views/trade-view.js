@@ -64,6 +64,7 @@ export function createTradeView({
     titleClass: 'section-subtitle',
     titleText: 'Harbors & Fleet',
     toggleClass: 'section-collapse-toggle',
+    iconId: 'nav:trade',
   });
   const maritimeBody = el('div', 'section-body');
 

@@ -18,6 +18,9 @@ import {
   hasBuildingOutputRoom,
   isRequirementMet,
 } from '../engine/simulation.js';
+import { createIconElement, createIconSlot, hasIcon, setIconSlot } from './icons.js';
+
+export { createIconElement, createIconSlot, hasIcon, setIconSlot };
 
 export const integerFormatter = new Intl.NumberFormat('en-US', {
   maximumFractionDigits: 0,

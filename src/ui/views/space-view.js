@@ -39,6 +39,7 @@ export function createSpaceView({
     titleClass: 'section-subtitle',
     titleText: 'Space Missions',
     toggleClass: 'section-collapse-toggle',
+    iconId: 'nav:space',
   });
   const missionsBody = el('div', 'section-body');
 

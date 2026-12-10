@@ -5,6 +5,7 @@ import {
   getTimeToEmptySeconds,
 } from '../../engine/simulation.js';
 import {
+  createIconElement,
   el,
   formatAmount,
   formatRate,
@@ -33,6 +34,7 @@ export function createResourcesSidebar({ createCollapsibleHeader, registerCollap
     titleClass: 'panel-title',
     titleText: 'Resources',
     toggleClass: 'panel-collapse-toggle',
+    iconId: 'nav:resources',
   });
   const resourcesPanelBody = el('div', 'panel-body');
   registerCollapsibleSection({
@@ -60,10 +62,11 @@ export function createResourcesSidebar({ createCollapsibleHeader, registerCollap
     const card = el('div', 'resource-card');
     const row = el('div', 'resource-header');
     const nameGroup = el('div', 'resource-name-group');
+    const resourceIcon = createIconElement(`resource:${def.id}`, 'resource-icon');
     const nameEl = el('span', 'resource-name', def.name);
     const deficitBadge = el('span', 'status-pill status-deficit', 'Deficit');
     deficitBadge.hidden = true;
-    nameGroup.append(nameEl, deficitBadge);
+    nameGroup.append(resourceIcon, nameEl, deficitBadge);
 
     const statsEl = el('div', 'resource-stats');
     const initialCapLabel = isUncappedDef ? '0' : `0 / ${integerFormatter.format(def.baseCap)}`;

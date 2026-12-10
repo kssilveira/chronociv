@@ -21,6 +21,7 @@ import {
 import { createActionCard, updateActionCard } from '../action-card.js';
 import { createBuildingCard, syncBuildingCardVisibility, updateBuildingCard } from '../building-card.js';
 import {
+  createIconElement,
   el,
   formatResourceList,
   integerFormatter,
@@ -62,6 +63,7 @@ export function createIndustryView({
     titleClass: 'section-subtitle',
     titleText: 'Industrial Facilities',
     toggleClass: 'section-collapse-toggle',
+    iconId: 'nav:industry',
   });
   const facilitiesBody = el('div', 'section-body');
 
@@ -73,10 +75,11 @@ export function createIndustryView({
   setTooltipStatus(powerGridSummary, 'Requires Electricity', 'muted');
 
   const powerGridStats = el('div', 'power-grid-stats');
+  const powerSummaryIcon = createIconElement('ui:power', 'power-summary-icon');
   const powerSupplyEl = el('span', 'power-grid-stat', 'Power: +0 W');
   const powerDemandEl = el('span', 'power-grid-stat', 'Demand: 0 W');
   const powerNetEl = el('span', 'power-grid-stat', 'Net: +0 W');
-  powerGridStats.append(powerSupplyEl, powerDemandEl, powerNetEl);
+  powerGridStats.append(powerSummaryIcon, powerSupplyEl, powerDemandEl, powerNetEl);
 
   const powerBadgeEl = el('span', 'power-grid-badge', '100% eff.');
   powerBadgeEl.hidden = true;

@@ -43,6 +43,7 @@ import { createActionCard, updateActionCard } from '../action-card.js';
 import { createBuildingCard, syncBuildingCardVisibility, updateBuildingCard } from '../building-card.js';
 import {
   createAutoToggle,
+  createIconElement,
   decimalFormatter,
   el,
   formatRateMap,
@@ -90,6 +91,7 @@ export function createSettlementView({
       titleClass: 'panel-title',
       titleText: 'Settlement',
       toggleClass: 'panel-collapse-toggle',
+      iconId: 'nav:settlement',
     });
   const settlementPanelBody = el('div', 'panel-body');
   registerCollapsibleSection({
@@ -235,9 +237,10 @@ export function createSettlementView({
 
     const jobHeader = el('div', 'job-header');
     const jobTitleGroup = el('div', 'job-title-group');
+    const jobIcon = createIconElement(`job:${def.id}`, 'job-icon');
     const jobTitle = el('span', 'btn-title', def.name);
     const jobCount = el('span', 'building-count', '0');
-    jobTitleGroup.append(jobTitle, jobCount);
+    jobTitleGroup.append(jobIcon, jobTitle, jobCount);
 
     const stepper = el('div', 'job-stepper');
     const minusBtn = el('button', 'job-step-btn', '−');
@@ -347,6 +350,7 @@ export function createSettlementView({
     titleClass: 'section-subtitle',
     titleText: 'Festivals',
     toggleClass: 'section-collapse-toggle',
+    iconId: 'ui:festival',
   });
   const festivalBody = el('div', 'section-body');
   const festivalList = el('div', 'festival-list');

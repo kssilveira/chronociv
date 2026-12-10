@@ -53,6 +53,7 @@ export function createFaithView({
     titleClass: 'section-subtitle',
     titleText: 'Civic Faith & Devotion',
     toggleClass: 'section-collapse-toggle',
+    iconId: 'nav:faith',
   });
   const devotionBody = el('div', 'section-body');
 
