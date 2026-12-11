@@ -1948,7 +1948,14 @@ export function mountUI(
       setHideLockedOrMax(false);
     }
 
-    target.scrollIntoView?.({ behavior: 'smooth', block: 'center', inline: 'nearest' });
+    if (shell.classList.contains('is-cinema-mode')) {
+      const rect = target.getBoundingClientRect?.();
+      const viewportHeight = globalThis.window?.innerHeight || 1080;
+      const block = rect && rect.height > viewportHeight * 0.55 ? 'start' : 'center';
+      target.scrollIntoView?.({ behavior: 'auto', block, inline: 'nearest' });
+    } else {
+      target.scrollIntoView?.({ behavior: 'smooth', block: 'center', inline: 'nearest' });
+    }
     return target;
   }
 
@@ -1957,6 +1964,12 @@ export function mountUI(
     shell.classList.toggle('is-tutorial-active', isActive);
     tutorialBtn.classList.toggle('is-active', isActive);
     tutorialBtn.setAttribute('aria-pressed', isActive ? 'true' : 'false');
+  }
+
+  function setCinemaMode(enabled) {
+    const isCinema = Boolean(enabled);
+    shell.classList.toggle('is-cinema-mode', isCinema);
+    globalThis.document?.body?.classList?.toggle?.('is-cinema-mode', isCinema);
   }
 
   return {
@@ -1971,6 +1984,7 @@ export function mountUI(
     getTutorialTarget,
     revealTutorialTarget,
     setTutorialActive,
+    setCinemaMode,
     openSavePanel,
     closeSavePanel,
     setHideLockedOrMax,

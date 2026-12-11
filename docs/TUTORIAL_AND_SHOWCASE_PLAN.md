@@ -3,7 +3,7 @@
 > **Phase Status:**
 > - [x] **Phase 1:** Clean-Room SVG Icon System (`src/ui/icons.js`)
 > - [x] **Phase 2:** Interactive Full-Playthrough Tutorial Engine (`src/tutorial/`)
-> - [ ] **Phase 3:** Cinema Mode & YouTube Video Pipeline (`scripts/record-showcase.js`)
+> - [x] **Phase 3:** Cinema Mode & YouTube Video Pipeline (`scripts/record-showcase.js`)
 
 ---
 

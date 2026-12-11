@@ -203,6 +203,10 @@ export function createTutorialDirector({
 
   let active = false;
   let mode = 'autoplay';
+  let presentation = 'standard';
+  let showCursor = false;
+  let activeStepHoldScale = stepHoldScale;
+  let stepMinHoldMs = {};
   let paused = false;
   let voiceEnabled = initialVoiceEnabled !== false;
   let speechRate = SPEECH_RATE_OPTIONS.includes(initialSpeechRate)
@@ -224,6 +228,7 @@ export function createTutorialDirector({
   let timerId = null;
   let stepPerformDispatched = false;
   let stepDoneAtMs = null;
+  let stepEnteredAtMs = 0;
 
   function clearPendingTimer() {
     if (timerId !== null) {
@@ -237,20 +242,40 @@ export function createTutorialDirector({
     speech?.cancel?.();
   }
 
+  function getRequiredStepHoldMs(step) {
+    if (!step) return 0;
+    if (step.id && Number.isFinite(stepMinHoldMs?.[step.id]) && stepMinHoldMs[step.id] > 0) {
+      return Math.round(stepMinHoldMs[step.id]);
+    }
+    if (presentation === 'cinema') {
+      const base = step.holdMs ?? (step.kind === 'explain' ? 3500 : 1400);
+      return Math.max(0, Math.round(base * activeStepHoldScale));
+    }
+    return 0;
+  }
+
+  function getRemainingStepHoldMs(step) {
+    const required = getRequiredStepHoldMs(step);
+    if (required <= 0) return 0;
+    const elapsed = Math.max(0, now() - stepEnteredAtMs);
+    return Math.max(0, required - elapsed);
+  }
+
   function canAutoAdvanceNow() {
     return active && !paused && mode === 'autoplay' && stepConditionMet && !speechPending;
   }
 
   function schedulePostCompletionAdvance(
-    delayMs = Math.max(0, Math.round(350 * stepHoldScale)),
+    delayMs = Math.max(0, Math.round(350 * activeStepHoldScale)),
   ) {
     clearPendingTimer();
     if (!canAutoAdvanceNow()) return;
+    const waitMs = Math.max(delayMs, getRemainingStepHoldMs(getActiveStep()));
     timerId = setTimer(() => {
       timerId = null;
       if (!canAutoAdvanceNow()) return;
       advanceToNextStep();
-    }, delayMs);
+    }, waitMs);
   }
 
   function markPredicateStepMet(timeline) {
@@ -443,6 +468,8 @@ export function createTutorialDirector({
       stepNumber: meta.stepNumber,
       totalSteps,
       mode,
+      presentation,
+      showCursor,
       paused,
       speechSupported: Boolean(speech?.isSupported?.()),
       voiceEnabled,
@@ -470,6 +497,7 @@ export function createTutorialDirector({
     stepStage = 'idle';
     overlay?.hide?.();
     ui?.setTutorialActive?.(false);
+    ui?.setCinemaMode?.(false);
     emit({ type: 'tutorial_complete' });
   }
 
@@ -487,7 +515,7 @@ export function createTutorialDirector({
         if (stepConditionMet) {
           schedulePostCompletionAdvance(0);
         } else if (speechPending) {
-          const minHoldMs = Math.max(0, Math.round(450 * stepHoldScale));
+          const minHoldMs = Math.max(0, Math.round(450 * activeStepHoldScale));
           timerId = setTimer(() => {
             timerId = null;
             stepConditionMet = true;
@@ -498,7 +526,12 @@ export function createTutorialDirector({
             }
           }, minHoldMs);
         } else {
-          const delayMs = Math.max(0, Math.round((step.holdMs ?? 3500) * stepHoldScale));
+          const hasExplicitHold =
+            presentation === 'cinema' ||
+            (step.id && Number.isFinite(stepMinHoldMs?.[step.id]) && stepMinHoldMs[step.id] > 0);
+          const delayMs = hasExplicitHold
+            ? getRemainingStepHoldMs(step)
+            : Math.max(0, Math.round((step.holdMs ?? 3500) * activeStepHoldScale));
           timerId = setTimer(() => {
             timerId = null;
             stepConditionMet = true;
@@ -531,17 +564,70 @@ export function createTutorialDirector({
 
       if (mode === 'autoplay' && !stepPerformDispatched) {
         stepPerformDispatched = true;
-        step.perform?.(ctx);
-        // Kick a 1-tick deterministic step if the loop hasn't run yet.
-        const kickDelayMs = Math.max(0, Math.round(120 * stepHoldScale));
-        timerId = setTimer(() => {
-          timerId = null;
-          if (!active || paused) return;
-          const latest = getTutorialTimeline();
-          if (latest && !step.isDone?.(buildContext(latest))) {
+        const scheduleActionRetry = () => {
+          const retryDelayMs = Math.max(80, Math.round(250 * activeStepHoldScale));
+          timerId = setTimer(() => {
+            timerId = null;
+            if (!active || paused) return;
+            const latest = getTutorialTimeline();
+            if (!latest) return;
+            const latestCtx = buildContext(latest);
+            if (step.isDone?.(latestCtx)) {
+              markPredicateStepMet(latest);
+              return;
+            }
+            if (showCursor) {
+              overlay?.pulseCursorClick?.(lastTargetEl);
+            }
+            step.perform?.(latestCtx);
             runtime.fastForwardTimelineTicks?.(1, tutorialTimelineId);
+            const after = getTutorialTimeline();
+            if (after && step.isDone?.(buildContext(after))) {
+              markPredicateStepMet(after);
+              return;
+            }
+            scheduleActionRetry();
+          }, retryDelayMs);
+        };
+
+        const dispatchAction = () => {
+          if (!active || paused) return;
+          const currentTimeline = getTutorialTimeline() ?? timeline;
+          const actionCtx = buildContext(currentTimeline);
+          if (showCursor) {
+            overlay?.pulseCursorClick?.(lastTargetEl);
+            emit({
+              type: 'cursor_click',
+              stepId: step.id ?? `step-${stepIndex}`,
+              target: step.target ?? null,
+            });
           }
-        }, kickDelayMs);
+          step.perform?.(actionCtx);
+          // Kick a 1-tick deterministic step if the loop hasn't run yet.
+          const kickDelayMs = Math.max(0, Math.round(120 * activeStepHoldScale));
+          timerId = setTimer(() => {
+            timerId = null;
+            if (!active || paused) return;
+            const latest = getTutorialTimeline();
+            if (latest && !step.isDone?.(buildContext(latest))) {
+              runtime.fastForwardTimelineTicks?.(1, tutorialTimelineId);
+              const afterKick = getTutorialTimeline();
+              if (afterKick && !step.isDone?.(buildContext(afterKick))) {
+                scheduleActionRetry();
+              }
+            }
+          }, kickDelayMs);
+        };
+
+        if (presentation === 'cinema') {
+          const glideMs = Math.max(0, Math.round(420 * activeStepHoldScale));
+          timerId = setTimer(() => {
+            timerId = null;
+            dispatchAction();
+          }, glideMs);
+        } else {
+          dispatchAction();
+        }
       }
       return;
     }
@@ -560,7 +646,7 @@ export function createTutorialDirector({
       }
 
       if (stepStage === 'preview') {
-        const previewMs = Math.max(0, Math.round((step.livePreviewMs ?? 1200) * stepHoldScale));
+        const previewMs = Math.max(0, Math.round((step.livePreviewMs ?? 1200) * activeStepHoldScale));
         timerId = setTimer(() => {
           timerId = null;
           if (!active || paused) return;
@@ -577,7 +663,7 @@ export function createTutorialDirector({
           syncTargetAndOverlay(timeline);
           return;
         }
-        const tickIntervalMs = Math.max(0, Math.round(50 * stepHoldScale));
+        const tickIntervalMs = Math.max(0, Math.round(50 * activeStepHoldScale));
         timerId = setTimer(() => {
           timerId = null;
           if (!active || paused) return;
@@ -613,7 +699,7 @@ export function createTutorialDirector({
         syncTargetAndOverlay(timeline);
         return;
       }
-      const assistDelayMs = Math.max(0, Math.round(70 * stepHoldScale));
+      const assistDelayMs = Math.max(0, Math.round(70 * activeStepHoldScale));
       timerId = setTimer(() => {
         timerId = null;
         if (!active || paused) return;
@@ -627,6 +713,9 @@ export function createTutorialDirector({
         const choice = step.chooseAction?.(latest.state) ?? null;
         if (choice?.action) {
           lastActionLabel = choice.label ?? choice.action.type;
+          if (showCursor) {
+            overlay?.pulseCursorClick?.(lastTargetEl);
+          }
           runtime.dispatch(choice.action, tutorialTimelineId);
           runtime.fastForwardTimelineTicks?.(1, tutorialTimelineId);
           stepTicksElapsed += 1;
@@ -683,6 +772,7 @@ export function createTutorialDirector({
     stepPerformDispatched = false;
     stepDoneAtMs = null;
     stepConditionMet = false;
+    stepEnteredAtMs = now();
 
     if (step.kind === 'explain') {
       stepStage = 'holding';
@@ -699,6 +789,7 @@ export function createTutorialDirector({
     emit({
       type: 'step_start',
       stepId: step.id ?? `step-${stepIndex}`,
+      chapterId: currentChapter?.id ?? null,
       kind: step.kind,
       target: step.target ?? null,
       title: step.title ?? '',
@@ -715,12 +806,32 @@ export function createTutorialDirector({
     enterStep(stepIndex + 1);
   }
 
-  function start({ mode: nextMode = 'autoplay', timelineName = 'Guided Tour' } = {}) {
+  function start({
+    mode: nextMode = 'autoplay',
+    timelineName = 'Guided Tour',
+    presentation: nextPresentation = 'standard',
+    showCursor: nextShowCursor = null,
+    voiceEnabled: nextVoiceEnabled = null,
+    stepHoldScale: nextHoldScale = null,
+    stepMinHoldMs: nextMinHoldMs = null,
+  } = {}) {
     if (active) {
       stop();
     }
 
-    mode = nextMode === 'interactive' ? 'interactive' : 'autoplay';
+    presentation = nextPresentation === 'cinema' ? 'cinema' : 'standard';
+    showCursor = nextShowCursor === null ? presentation === 'cinema' : Boolean(nextShowCursor);
+    mode = presentation === 'cinema' ? 'autoplay' : nextMode === 'interactive' ? 'interactive' : 'autoplay';
+    activeStepHoldScale =
+      typeof nextHoldScale === 'number' && Number.isFinite(nextHoldScale) && nextHoldScale >= 0
+        ? nextHoldScale
+        : stepHoldScale;
+    if (nextMinHoldMs && typeof nextMinHoldMs === 'object') {
+      stepMinHoldMs = { ...nextMinHoldMs };
+    }
+    if (typeof nextVoiceEnabled === 'boolean') {
+      voiceEnabled = nextVoiceEnabled;
+    }
     paused = false;
     stepIndex = -1;
     currentChapter = null;
@@ -735,16 +846,17 @@ export function createTutorialDirector({
     const created = runtime?.createTimeline?.(timelineName);
     active = true;
     ui?.setTutorialActive?.(true);
+    ui?.setCinemaMode?.(presentation === 'cinema');
 
     if (created && typeof created === 'object' && created.id) {
       tutorialTimelineId = created.id;
       pendingTimelineDiscovery = false;
-      emit({ type: 'tutorial_start', mode, timelineName });
+      emit({ type: 'tutorial_start', mode, presentation, timelineName });
       advanceToNextStep();
     } else {
       tutorialTimelineId = null;
       pendingTimelineDiscovery = true;
-      emit({ type: 'tutorial_start', mode, timelineName });
+      emit({ type: 'tutorial_start', mode, presentation, timelineName });
     }
   }
 
@@ -762,6 +874,7 @@ export function createTutorialDirector({
     pendingTimelineDiscovery = false;
     overlay?.hide?.();
     ui?.setTutorialActive?.(false);
+    ui?.setCinemaMode?.(false);
     emit({ type: 'tutorial_stop' });
   }
 
@@ -921,10 +1034,7 @@ export function createTutorialDirector({
     if (!active) return;
 
     if (pendingTimelineDiscovery && Array.isArray(snapshot?.timelines)) {
-      const discovered =
-        snapshot.timelines.find((t) => !knownTimelineIds.has(t.id)) ??
-        snapshot.timelines.find((t) => t.id === snapshot.activeTimelineId) ??
-        null;
+      const discovered = snapshot.timelines.find((t) => !knownTimelineIds.has(t.id)) ?? null;
       if (discovered) {
         tutorialTimelineId = discovered.id;
         pendingTimelineDiscovery = false;
@@ -997,6 +1107,10 @@ export function createTutorialDirector({
     }
   }
 
+  function setStepMinHoldMs(map) {
+    stepMinHoldMs = map && typeof map === 'object' ? { ...map } : {};
+  }
+
   return {
     start,
     stop,
@@ -1008,6 +1122,7 @@ export function createTutorialDirector({
     setVoiceEnabled,
     toggleVoice,
     setSpeechRate,
+    setStepMinHoldMs,
     next,
     doActionForMe,
     skipChapter,
@@ -1017,6 +1132,8 @@ export function createTutorialDirector({
     getState: () => ({
       active,
       mode,
+      presentation,
+      showCursor,
       paused,
       voiceEnabled,
       speechRate,

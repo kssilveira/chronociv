@@ -15,6 +15,11 @@ import { createWorkerGameLoop } from './runtime/worker-client.js';
 import { createRenderScheduler } from './ui/frame-scheduler.js';
 import { mountUI } from './ui/render.js';
 import { createTutorialDirector } from './tutorial/director.js';
+import {
+  createCinemaTimelineRecorder,
+  filterTutorialScriptByActs,
+  parseTutorialUrlOptions,
+} from './tutorial/cinema.js';
 import { createTutorialOverlay } from './tutorial/overlay.js';
 import { createTutorialScript } from './tutorial/script.js';
 import { createTutorialSpeech } from './tutorial/speech.js';
@@ -26,18 +31,29 @@ if (!root) {
   throw new Error('Missing #app mount container');
 }
 
-const loadedWorkspace = loadTimelinesWorkspace();
+const tutorialUrlOptions = parseTutorialUrlOptions(window.location?.search ?? '');
+const isCinemaUrl = tutorialUrlOptions.tutorial === 'cinema';
+
+const loadedWorkspace = isCinemaUrl ? null : loadTimelinesWorkspace();
 const initialWorkspace = loadedWorkspace ?? createInitialWorkspace();
 const initialOfflineMs =
-  typeof loadedWorkspace?.savedAt === 'number'
+  !isCinemaUrl && typeof loadedWorkspace?.savedAt === 'number'
     ? Math.max(0, Date.now() - loadedWorkspace.savedAt)
     : 0;
-let uiPreferences = loadUiPreferences() ?? createDefaultUiPreferences();
+let uiPreferences = isCinemaUrl
+  ? createDefaultUiPreferences()
+  : (loadUiPreferences() ?? createDefaultUiPreferences());
 let ticksSinceLastSave = 0;
 let pendingOfflineReport = null;
 let loop;
 let ui;
 let tutorialDirector;
+
+const cinemaRecorder = createCinemaTimelineRecorder();
+let resolveCinemaComplete = null;
+const cinemaCompletePromise = new Promise((resolve) => {
+  resolveCinemaComplete = resolve;
+});
 
 const tabGuard = createTabGuard({
   onConflict() {
@@ -55,11 +71,16 @@ const tabGuard = createTabGuard({
 });
 
 function persistWorkspace(snapshot = loop?.getSnapshot()) {
-  if (!snapshot || tabGuard.isSuperseded()) {
+  if (isCinemaUrl || !snapshot || tabGuard.isSuperseded()) {
     return;
   }
   saveTimelinesWorkspace(snapshot, undefined, Date.now());
   ticksSinceLastSave = 0;
+}
+
+function persistUiPreferences(nextPrefs) {
+  if (isCinemaUrl) return;
+  saveUiPreferences(nextPrefs);
 }
 
 function updateAutoplayFlag(section, key, enabled) {
@@ -95,7 +116,7 @@ ui = mountUI(root, {
       ...uiPreferences,
       craftQuantity: quantity,
     };
-    saveUiPreferences(uiPreferences);
+    persistUiPreferences(uiPreferences);
   },
   onAssignJob(jobId, delta) {
     loop.dispatch({ type: 'ASSIGN_JOB', jobId, delta });
@@ -108,7 +129,7 @@ ui = mountUI(root, {
       ...uiPreferences,
       jobQuantity: quantity,
     };
-    saveUiPreferences(uiPreferences);
+    persistUiPreferences(uiPreferences);
   },
   onResearchTech(techId) {
     loop.dispatch({ type: 'RESEARCH_TECH', techId });
@@ -206,7 +227,7 @@ ui = mountUI(root, {
       ...uiPreferences,
       hideLockedOrMaxByTimeline: nextMap,
     };
-    saveUiPreferences(uiPreferences);
+    persistUiPreferences(uiPreferences);
   },
   onSetCollapsedSections(timelineId, collapsedSections) {
     if (!timelineId) return;
@@ -217,14 +238,14 @@ ui = mountUI(root, {
       ...uiPreferences,
       collapsedSectionsByTimeline: nextMap,
     };
-    saveUiPreferences(uiPreferences);
+    persistUiPreferences(uiPreferences);
   },
   onToggleCompactMode(enabled) {
     uiPreferences = {
       ...uiPreferences,
       compactMode: enabled === true,
     };
-    saveUiPreferences(uiPreferences);
+    persistUiPreferences(uiPreferences);
   },
   onNewTimeline() {
     loop.createTimeline();
@@ -252,7 +273,7 @@ ui = mountUI(root, {
           hideLockedOrMaxByTimeline: nextHideMap,
           collapsedSectionsByTimeline: nextCollapseMap,
         };
-        saveUiPreferences(uiPreferences);
+        persistUiPreferences(uiPreferences);
       }
     }
   },
@@ -333,29 +354,67 @@ const tutorialOverlay = createTutorialOverlay(ui.element, {
   onStop: () => tutorialDirector?.stop(),
 });
 
+const tutorialSteps = filterTutorialScriptByActs(createTutorialScript(), tutorialUrlOptions.acts);
+
 tutorialDirector = createTutorialDirector({
-  steps: createTutorialScript(),
+  steps: tutorialSteps,
   runtime: loop,
   ui,
   overlay: tutorialOverlay,
   speech: tutorialSpeech,
-  initialVoiceEnabled: uiPreferences.tutorialVoiceEnabled,
+  initialVoiceEnabled: isCinemaUrl
+    ? tutorialUrlOptions.voice === true
+    : uiPreferences.tutorialVoiceEnabled,
   initialSpeechRate: uiPreferences.tutorialSpeechRate,
+  stepHoldScale: tutorialUrlOptions.holdScale,
   onVoiceChange(enabled) {
     uiPreferences = {
       ...uiPreferences,
       tutorialVoiceEnabled: enabled,
     };
-    saveUiPreferences(uiPreferences);
+    persistUiPreferences(uiPreferences);
   },
   onSpeechRateChange(rate) {
     uiPreferences = {
       ...uiPreferences,
       tutorialSpeechRate: rate,
     };
-    saveUiPreferences(uiPreferences);
+    persistUiPreferences(uiPreferences);
+  },
+  onEvent(event) {
+    cinemaRecorder.handleEvent(event);
+    if (event.type === 'tutorial_complete' || event.type === 'tutorial_stop') {
+      resolveCinemaComplete?.({
+        type: event.type,
+        recording: cinemaRecorder.getRecording(),
+        chaptersText: cinemaRecorder.getChaptersText(),
+        srtText: cinemaRecorder.getSrtText(),
+      });
+    }
   },
 });
+
+if (isCinemaUrl) {
+  window.__CHRONOCIV_CINEMA__ = {
+    getState: () => tutorialDirector?.getState?.() ?? null,
+    setStepMinHoldMs: (map) => tutorialDirector?.setStepMinHoldMs?.(map),
+    start: (opts = {}) =>
+      tutorialDirector?.start?.({
+        mode: 'autoplay',
+        presentation: 'cinema',
+        showCursor: tutorialUrlOptions.cursor,
+        voiceEnabled: tutorialUrlOptions.voice === true,
+        stepHoldScale: tutorialUrlOptions.holdScale,
+        timelineName: 'Guided Tour',
+        ...opts,
+      }),
+    stop: () => tutorialDirector?.stop?.(),
+    getRecording: () => cinemaRecorder.getRecording(),
+    getChaptersText: () => cinemaRecorder.getChaptersText(),
+    getSrtText: (opts) => cinemaRecorder.getSrtText(opts),
+    waitForComplete: () => cinemaCompletePromise,
+  };
+}
 
 function flushSave() {
   persistWorkspace(loop.getSnapshot());
@@ -384,12 +443,26 @@ function handleVisibilityChange() {
 window.addEventListener('pagehide', handlePageHide);
 document.addEventListener('visibilitychange', handleVisibilityChange);
 
-const initiallyHidden = document.visibilityState === 'hidden';
+const initiallyHidden = isCinemaUrl ? false : document.visibilityState === 'hidden';
 renderScheduler.setHidden(initiallyHidden);
 loop.setBackground(initiallyHidden);
 loop.start();
 
+if (isCinemaUrl && tutorialUrlOptions.autoStart) {
+  window.__CHRONOCIV_CINEMA__?.start();
+} else if (
+  (tutorialUrlOptions.tutorial === 'autoplay' || tutorialUrlOptions.tutorial === 'interactive') &&
+  tutorialUrlOptions.autoStart
+) {
+  tutorialDirector?.start?.({
+    mode: tutorialUrlOptions.tutorial,
+    timelineName: 'Guided Tour',
+    ...(tutorialUrlOptions.voice !== null ? { voiceEnabled: tutorialUrlOptions.voice } : {}),
+  });
+}
+
 if (
+  !isCinemaUrl &&
   'serviceWorker' in navigator &&
   (window.location.protocol === 'https:' ||
     window.location.hostname === 'localhost' ||
