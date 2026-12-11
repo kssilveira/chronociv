@@ -32,6 +32,7 @@ import {
   integerFormatter,
   setTooltipMaxStatus,
   setTooltipStatus,
+  setTutorialTarget,
 } from '../dom.js';
 import { formatDuration } from '../format.js';
 
@@ -58,6 +59,7 @@ export function createTradeView({
 
   // Harbors & Fleet section
   const maritimeGroup = el('div', 'control-group');
+  setTutorialTarget(maritimeGroup, 'section:maritime');
   const { heading: maritimeHeading, button: maritimeCollapseBtn } = createCollapsibleHeader({
     id: 'maritime',
     headingTag: 'h3',
@@ -101,6 +103,7 @@ export function createTradeView({
 
   // Diplomacy & Trade section
   const diplomacyGroup = el('div', 'control-group');
+  setTutorialTarget(diplomacyGroup, 'section:diplomacy');
   const { heading: diplomacyHeading, button: diplomacyCollapseBtn } = createCollapsibleHeader({
     id: 'diplomacy',
     headingTag: 'h3',
@@ -161,6 +164,7 @@ export function createTradeView({
 
   for (const def of Object.values(POLITIES)) {
     const card = el('div', 'polity-card');
+    setTutorialTarget(card, `polity:${def.id}`);
 
     const header = el('div', 'polity-header');
     const titleGroup = el('div', 'card-title-group');
@@ -178,6 +182,7 @@ export function createTradeView({
 
     const discoverBtn = el('button', 'action-btn building-btn polity-discover-btn');
     discoverBtn.type = 'button';
+    setTutorialTarget(discoverBtn, `polity-discover:${def.id}`);
     const discoverHeader = el('div', 'building-header');
     const discoverTitle = el('span', 'btn-title', 'Send Envoy');
     const discoverCostEl = el('span', 'building-count', formatResourceList(def.discoveryCost));
@@ -191,6 +196,7 @@ export function createTradeView({
       `Auto-discover ${def.name}`,
       (checked) => onToggleAutoPolity?.(def.id, checked),
     );
+    setTutorialTarget(autoDiscoverToggle, `auto:polity-discover:${def.id}`);
     discoverRow.append(discoverBtn, autoDiscoverToggle);
 
     // Discovered actions container
@@ -205,6 +211,7 @@ export function createTradeView({
 
     const tradeBtn = el('button', 'action-btn building-btn polity-trade-btn');
     tradeBtn.type = 'button';
+    setTutorialTarget(tradeBtn, `polity-trade:${def.id}`);
     const tradeHeader = el('div', 'building-header');
     const tradeTitle = el('span', 'btn-title', 'Trade');
     const tradeYieldEl = el('span', 'building-count', formatResourceList(def.tradeYields));
@@ -218,6 +225,7 @@ export function createTradeView({
       `Auto-trade ${def.name}`,
       (checked) => onToggleAutoTrade?.(def.id, checked),
     );
+    setTutorialTarget(autoTradeToggle, `auto:polity-trade:${def.id}`);
     tradeRow.append(tradeBtn, autoTradeToggle);
 
     const embassyRow = el('div', 'card-main-row polity-embassy-row');
@@ -228,6 +236,7 @@ export function createTradeView({
 
     const embassyBtn = el('button', 'action-btn building-btn polity-embassy-btn');
     embassyBtn.type = 'button';
+    setTutorialTarget(embassyBtn, `polity-embassy:${def.id}`);
     const embassyHeader = el('div', 'building-header');
     const embassyTitle = el('span', 'btn-title', 'Build Embassy');
     const embassyCountEl = el('span', 'building-count', '0');
@@ -241,6 +250,7 @@ export function createTradeView({
       `Auto-build Embassy with ${def.name}`,
       (checked) => onToggleAutoEmbassy?.(def.id, checked),
     );
+    setTutorialTarget(autoEmbassyToggle, `auto:polity-embassy:${def.id}`);
     embassyRow.append(embassyBtn, autoEmbassyToggle);
 
     actionsWrap.append(tradeRow, embassyRow);

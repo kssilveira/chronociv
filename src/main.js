@@ -14,6 +14,9 @@ import { createTabGuard } from './runtime/tab-guard.js';
 import { createWorkerGameLoop } from './runtime/worker-client.js';
 import { createRenderScheduler } from './ui/frame-scheduler.js';
 import { mountUI } from './ui/render.js';
+import { createTutorialDirector } from './tutorial/director.js';
+import { createTutorialOverlay } from './tutorial/overlay.js';
+import { createTutorialScript } from './tutorial/script.js';
 
 const OFFLINE_SUMMARY_MIN_MS = 5_000;
 
@@ -33,6 +36,7 @@ let ticksSinceLastSave = 0;
 let pendingOfflineReport = null;
 let loop;
 let ui;
+let tutorialDirector;
 
 const tabGuard = createTabGuard({
   onConflict() {
@@ -274,11 +278,19 @@ ui = mountUI(root, {
     ui.clearAllActivityLogs?.();
     return { ok: true, timelineCount: parsed.workspace.timelines.length };
   },
+  onStartTutorial() {
+    if (tutorialDirector?.isActive()) {
+      tutorialDirector.stop();
+    } else {
+      tutorialDirector?.start({ mode: 'interactive', timelineName: 'Guided Tour' });
+    }
+  },
 });
 
 const renderScheduler = createRenderScheduler({
   onRender(snapshot) {
     ui.update(snapshot);
+    tutorialDirector?.onRendered(snapshot);
   },
 });
 
@@ -296,6 +308,7 @@ loop = createWorkerGameLoop({
     if (events.length > 0) {
       ui.recordEvents(events, snapshot);
     }
+    tutorialDirector?.onSnapshot(snapshot, events);
     const hasPlayerEvent = events.some((event) => event.source === 'player');
     renderScheduler.schedule(snapshot, {
       immediate: Boolean(immediate || offlineReport || hasPlayerEvent),
@@ -305,6 +318,21 @@ loop = createWorkerGameLoop({
       persistWorkspace(snapshot);
     }
   },
+});
+
+const tutorialOverlay = createTutorialOverlay(ui.element, {
+  onPrimary: () => tutorialDirector?.next(),
+  onTogglePause: () => tutorialDirector?.togglePause(),
+  onToggleMode: () => tutorialDirector?.toggleMode(),
+  onSkipChapter: () => tutorialDirector?.skipChapter(),
+  onStop: () => tutorialDirector?.stop(),
+});
+
+tutorialDirector = createTutorialDirector({
+  steps: createTutorialScript(),
+  runtime: loop,
+  ui,
+  overlay: tutorialOverlay,
 });
 
 function flushSave() {

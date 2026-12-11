@@ -57,6 +57,32 @@ export function el(tag, className, text) {
   return node;
 }
 
+export function setTutorialTarget(element, targetId) {
+  if (!element || !targetId) return element;
+  element.dataset.tutorial = targetId;
+  return element;
+}
+
+export function findTutorialTarget(root, targetId) {
+  if (!root || !targetId) return null;
+  if (typeof root.querySelector === 'function') {
+    const escaped =
+      typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+        ? CSS.escape(targetId)
+        : String(targetId).replace(/["\\]/g, '\\$&');
+    const found = root.querySelector(`[data-tutorial="${escaped}"]`);
+    if (found) return found;
+  }
+  if (root.dataset?.tutorial === targetId) {
+    return root;
+  }
+  for (const child of root.children ?? []) {
+    const match = findTutorialTarget(child, targetId);
+    if (match) return match;
+  }
+  return null;
+}
+
 export function setTooltipField(target, textKey, toneKey, text, tone = '') {
   if (target.dataset[textKey] !== text) {
     target.dataset[textKey] = text;

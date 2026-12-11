@@ -207,12 +207,12 @@ export function createWorkerGameLoop({
     return false;
   }
 
-  function createTimeline() {
+  function createTimeline(name = null) {
     if (fallbackLoop) {
-      return fallbackLoop.createTimeline();
+      return fallbackLoop.createTimeline(name);
     }
     if (worker) {
-      worker.postMessage({ type: 'CREATE_TIMELINE' });
+      worker.postMessage({ type: 'CREATE_TIMELINE', name });
       return true;
     }
     return false;
@@ -284,6 +284,17 @@ export function createWorkerGameLoop({
     return worker !== null;
   }
 
+  function fastForwardTimelineTicks(ticks, timelineId) {
+    if (fallbackLoop) {
+      return fallbackLoop.fastForwardTimelineTicks(ticks, timelineId);
+    }
+    if (worker) {
+      worker.postMessage({ type: 'FAST_FORWARD_TICKS', ticks, timelineId });
+      return true;
+    }
+    return false;
+  }
+
   return {
     start,
     stop,
@@ -301,6 +312,7 @@ export function createWorkerGameLoop({
     deleteTimeline,
     renameTimeline,
     replaceWorkspace,
+    fastForwardTimelineTicks,
     isUsingWorker,
   };
 }

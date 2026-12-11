@@ -4,7 +4,7 @@ import {
   filterActivityEntries,
   formatActivityEntry,
 } from './activity-log.js';
-import { el } from './dom.js';
+import { el, setTutorialTarget } from './dom.js';
 
 const ACTIVITY_FILTER_LABELS = {
   all: 'All',
@@ -26,6 +26,7 @@ export function createActivityPanel({ createCollapsibleHeader, registerCollapsib
 
   const section = el('section', 'panel activity-panel');
   section.setAttribute('aria-labelledby', 'activity-heading');
+  setTutorialTarget(section, 'section:activityLog');
   const { heading, button: collapseBtn } = createCollapsibleHeader({
     id: 'activityLog',
     headingTag: 'h2',

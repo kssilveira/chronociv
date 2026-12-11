@@ -8,7 +8,7 @@ import {
   isTechUnlocked,
 } from '../../engine/simulation.js';
 import { createActionCard, updateActionCard } from '../action-card.js';
-import { el, formatResourceList } from '../dom.js';
+import { el, formatResourceList, setTutorialTarget } from '../dom.js';
 
 /**
  * Create the Research domain tab view (Technologies).
@@ -22,6 +22,7 @@ export function createResearchView({
   const root = el('div', 'domain-view research-view');
 
   const researchGroup = el('div', 'control-group');
+  setTutorialTarget(researchGroup, 'section:research');
   const { heading: researchHeading, button: researchCollapseBtn } = createCollapsibleHeader({
     id: 'research',
     headingTag: 'h3',
@@ -40,6 +41,7 @@ export function createResearchView({
     const card = createActionCard({
       def,
       cardClass: 'tech-card',
+      tutorialPrefix: 'tech',
       iconId: 'nav:research',
       effectText: def.effectLabel,
       costText: `Cost: ${formatResourceList(def.cost)}`,

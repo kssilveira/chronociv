@@ -24,7 +24,14 @@ import {
   isEpochPerkOwned,
   isEpochPerkUnlocked,
 } from '../../engine/simulation.js';
-import { createIconElement, el, integerFormatter, setTooltipMaxStatus, setTooltipStatus } from '../dom.js';
+import {
+  createIconElement,
+  el,
+  integerFormatter,
+  setTooltipMaxStatus,
+  setTooltipStatus,
+  setTutorialTarget,
+} from '../dom.js';
 import { formatCompact, formatElapsed } from '../format.js';
 
 const ERA_LABEL_BY_ID = Object.fromEntries(ERAS.map((era) => [era.id, era.label]));
@@ -78,6 +85,7 @@ export function createLegacyView({
 
   // 1. Timeline Reset & Legacy section
   const resetGroup = el('div', 'control-group');
+  setTutorialTarget(resetGroup, 'section:legacyReset');
   const { heading: resetHeading, button: resetCollapseBtn } = createCollapsibleHeader({
     id: 'legacyReset',
     headingTag: 'h3',
@@ -115,6 +123,7 @@ export function createLegacyView({
   );
 
   const resetCard = el('div', 'legacy-reset-card');
+  setTutorialTarget(resetCard, 'legacy:resetCard');
   resetCard.dataset.tooltip =
     'Reset this timeline run back to Year 1 to bank pending Legacy, unlock Epoch Perks, and carry permanent speed bonuses.';
   resetCard.dataset.tooltipEffect =
@@ -132,6 +141,7 @@ export function createLegacyView({
   carryOverNoteEl.hidden = true;
   const resetBtn = el('button', 'action-btn legacy-reset-btn');
   resetBtn.type = 'button';
+  setTutorialTarget(resetBtn, 'legacy:resetBtn');
   const resetBtnLabel = el('span', 'btn-label', 'Reset Timeline (+0 Legacy)');
   resetBtn.append(createIconElement('ui:reset', 'btn-icon'), resetBtnLabel);
 
@@ -165,6 +175,7 @@ export function createLegacyView({
 
   // 2. Epoch Perks section
   const perksGroup = el('div', 'control-group');
+  setTutorialTarget(perksGroup, 'section:epochPerks');
   const { heading: perksHeading, button: perksCollapseBtn } = createCollapsibleHeader({
     id: 'epochPerks',
     headingTag: 'h3',
@@ -186,6 +197,7 @@ export function createLegacyView({
 
     const btn = el('button', 'action-btn building-btn perk-btn');
     btn.type = 'button';
+    setTutorialTarget(btn, `perk:${def.id}`);
     const header = el('div', 'building-header');
     const titleGroup = el('div', 'perk-title-group');
     const perkIconId =
@@ -234,6 +246,7 @@ export function createLegacyView({
 
   // 3. Challenge Directives section
   const challengesGroup = el('div', 'control-group');
+  setTutorialTarget(challengesGroup, 'section:challenges');
   const { heading: challengesHeading, button: challengesCollapseBtn } = createCollapsibleHeader({
     id: 'challenges',
     headingTag: 'h3',
@@ -247,6 +260,7 @@ export function createLegacyView({
 
   const activeChallengeBanner = el('div', 'challenge-banner');
   activeChallengeBanner.hidden = true;
+  setTutorialTarget(activeChallengeBanner, 'challenge:activeBanner');
   const activeChallengeInfo = el('div', 'challenge-banner-info');
   const activeChallengeTitle = el('div', 'challenge-banner-title', 'Active Challenge');
   const activeChallengeMeta = el('div', 'challenge-banner-meta', '');
@@ -255,6 +269,7 @@ export function createLegacyView({
   const activeChallengeActions = el('div', 'challenge-banner-actions');
   const completeChallengeBtn = el('button', 'action-btn challenge-complete-btn', 'Claim Victory');
   completeChallengeBtn.type = 'button';
+  setTutorialTarget(completeChallengeBtn, 'challenge:completeBtn');
   completeChallengeBtn.addEventListener('click', () => {
     onCompleteChallenge?.();
   });
@@ -283,6 +298,7 @@ export function createLegacyView({
 
   for (const def of Object.values(CHALLENGES)) {
     const card = el('div', 'challenge-card');
+    setTutorialTarget(card, `challenge:${def.id}`);
     card.dataset.tooltip = def.description;
     card.dataset.tooltipEffect = `Reward: ${def.rewardLabel}`;
     card.dataset.tooltipCost = `Goal: ${def.goalLabel}`;
@@ -303,6 +319,7 @@ export function createLegacyView({
 
     const startBtn = el('button', 'action-btn challenge-start-btn', 'Start Challenge');
     startBtn.type = 'button';
+    setTutorialTarget(startBtn, `challenge-start:${def.id}`);
     startBtn.addEventListener('click', (event) => {
       event.stopPropagation?.();
       if (startBtn.disabled) return;
@@ -343,6 +360,7 @@ export function createLegacyView({
 
   // 4. Cosmetics (Crests & Themes) section
   const cosmeticsGroup = el('div', 'control-group');
+  setTutorialTarget(cosmeticsGroup, 'section:cosmetics');
   const { heading: cosmeticsHeading, button: cosmeticsCollapseBtn } = createCollapsibleHeader({
     id: 'cosmetics',
     headingTag: 'h3',
@@ -360,6 +378,7 @@ export function createLegacyView({
   for (const def of Object.values(COSMETIC_CRESTS)) {
     const btn = el('button', 'cosmetic-btn');
     btn.type = 'button';
+    setTutorialTarget(btn, `crest:${def.id}`);
     btn.append(
       createIconElement(`crest:${def.id}`, 'crest-btn-icon'),
       el('span', 'cosmetic-btn-label', def.name),
@@ -379,6 +398,7 @@ export function createLegacyView({
   for (const def of Object.values(COSMETIC_THEMES)) {
     const btn = el('button', 'cosmetic-btn', def.name);
     btn.type = 'button';
+    setTutorialTarget(btn, `theme:${def.id}`);
     btn.dataset.tooltip = def.description;
     btn.dataset.tooltipEffect = def.unlockLabel;
     btn.addEventListener('click', () => {
@@ -400,6 +420,7 @@ export function createLegacyView({
 
   // 5. Achievements & Lifetime Chronicle section
   const statsGroup = el('div', 'control-group');
+  setTutorialTarget(statsGroup, 'section:achievementsStats');
   const { heading: statsHeading, button: statsCollapseBtn } = createCollapsibleHeader({
     id: 'achievementsStats',
     headingTag: 'h3',
@@ -412,6 +433,7 @@ export function createLegacyView({
   const statsBody = el('div', 'section-body');
 
   const statsGrid = el('div', 'stats-grid');
+  setTutorialTarget(statsGrid, 'ui:statsGrid');
   const statTime = createStatPill('Lifetime Time', '0s');
   const statPeakPop = createStatPill('Peak Population', '0');
   const statHighestEra = createStatPill('Highest Era', 'Era I · Dawn Camp');
@@ -430,6 +452,7 @@ export function createLegacyView({
   );
 
   const achievementGrid = el('div', 'achievement-grid');
+  setTutorialTarget(achievementGrid, 'ui:achievementGrid');
   const achievementBadges = new Map();
   for (const def of Object.values(ACHIEVEMENTS)) {
     const badge = el('div', 'achievement-badge');

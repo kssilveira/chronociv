@@ -1,5 +1,5 @@
 const CACHE_PREFIX = 'chronociv-';
-const CACHE_VERSION = 'v18';
+const CACHE_VERSION = 'v19';
 const CACHE_NAME = `${CACHE_PREFIX}${CACHE_VERSION}`;
 
 const PRECACHE_ASSETS = [
@@ -28,6 +28,10 @@ const PRECACHE_ASSETS = [
   './src/runtime/tab-guard.js',
   './src/runtime/worker-client.js',
   './src/runtime/worker.js',
+  './src/tutorial/director.js',
+  './src/tutorial/manual-assist.js',
+  './src/tutorial/overlay.js',
+  './src/tutorial/script.js',
   './src/ui/action-card.js',
   './src/ui/activity-log.js',
   './src/ui/activity-panel.js',

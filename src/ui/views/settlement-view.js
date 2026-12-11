@@ -53,6 +53,7 @@ import {
   preciseAmountFormatter,
   setTooltipMaxStatus,
   setTooltipStatus,
+  setTutorialTarget,
   twoDecimalFormatter,
 } from '../dom.js';
 import { formatDuration } from '../format.js';
@@ -104,6 +105,7 @@ export function createSettlementView({
 
   // Structures section
   const buildingGroup = el('div', 'control-group');
+  setTutorialTarget(buildingGroup, 'section:structures');
   const { heading: buildingHeading, button: buildingCollapseBtn } = createCollapsibleHeader({
     id: 'structures',
     headingTag: 'h3',
@@ -142,6 +144,7 @@ export function createSettlementView({
 
   // Workforce section
   const workforceGroup = el('div', 'control-group');
+  setTutorialTarget(workforceGroup, 'section:workforce');
   const { heading: workforceHeading, button: workforceCollapseBtn } = createCollapsibleHeader({
     id: 'workforce',
     headingTag: 'h3',
@@ -155,6 +158,7 @@ export function createSettlementView({
   const workforceSummary = el('div', 'workforce-summary');
   const workforceStats = el('div', 'workforce-stats');
   workforceStats.tabIndex = 0;
+  setTutorialTarget(workforceStats, 'ui:workforceStats');
   const initialFoodName = RESOURCES.food?.name ?? 'Food';
   const baseMoralePct = Math.round(BASE_MORALE * 100);
   workforceStats.dataset.tooltip = `Each settler consumes ${decimalFormatter.format(SETTLER_FOOD_UPKEEP_PER_SECOND)} ${initialFoodName}/s.\nBase ${integerFormatter.format(baseMoralePct)}% morale (-${integerFormatter.format(Math.round(OVERPOPULATION_MORALE_PENALTY_PER_SETTLER * 100))}% per settler over ${integerFormatter.format(OVERPOPULATION_FREE_SETTLERS)}). Stocked luxuries and Festivals raise worker output.`;
@@ -226,6 +230,7 @@ export function createSettlementView({
 
   for (const def of Object.values(JOBS)) {
     const card = el('div', 'job-card');
+    setTutorialTarget(card, `job:${def.id}`);
     card.dataset.tooltip = def.description;
     const baseEffectParts = [`${formatRateMap(def.productionPerSecond)} each`];
     if ((def.craftBonusPerWorker ?? 0) > 0) {
@@ -250,11 +255,13 @@ export function createSettlementView({
     const plusBtn = el('button', 'job-step-btn', '+');
     plusBtn.type = 'button';
     plusBtn.setAttribute('aria-label', `Assign ${def.name}`);
+    setTutorialTarget(plusBtn, `job-plus:${def.id}`);
 
     const { label: autoToggle, checkbox: autoCheckbox } = createAutoToggle(
       `Auto-assign ${def.name}`,
       (checked) => onToggleAutoJob?.(def.id, checked),
     );
+    setTutorialTarget(autoToggle, `auto:job:${def.id}`);
 
     minusBtn.addEventListener('click', () => {
       if (autoCheckbox.checked) {
@@ -304,6 +311,7 @@ export function createSettlementView({
 
   // Expeditions section
   const expeditionGroup = el('div', 'control-group');
+  setTutorialTarget(expeditionGroup, 'section:expeditions');
   const { heading: expeditionHeading, button: expeditionCollapseBtn } = createCollapsibleHeader({
     id: 'expeditions',
     headingTag: 'h3',
@@ -320,6 +328,7 @@ export function createSettlementView({
     const card = createActionCard({
       def,
       cardClass: 'expedition-card',
+      tutorialPrefix: 'expedition',
       iconId: def.id === 'skySurvey' ? 'resource:starchart' : 'job:hunter',
       effectText: `Yields ${formatResourceList(def.yields)}`,
       costText: `Cost: ${formatResourceList(def.cost)}`,
@@ -344,6 +353,7 @@ export function createSettlementView({
 
   // Festivals section
   const festivalGroup = el('div', 'control-group');
+  setTutorialTarget(festivalGroup, 'section:festivals');
   const { heading: festivalHeading, button: festivalCollapseBtn } = createCollapsibleHeader({
     id: 'festivals',
     headingTag: 'h3',
@@ -367,6 +377,7 @@ export function createSettlementView({
 
   const festivalBtn = el('button', 'action-btn building-btn festival-btn');
   festivalBtn.type = 'button';
+  setTutorialTarget(festivalBtn, 'civic:holdFestival');
   const festivalHeader = el('div', 'building-header');
   const festivalTitleGroup = el('div', 'card-title-group');
   const festivalTitle = el('span', 'btn-title', 'Hold Festival');
@@ -388,6 +399,7 @@ export function createSettlementView({
     'Auto-hold Festival',
     (checked) => onToggleAutoFestival?.(checked),
   );
+  setTutorialTarget(autoFestivalToggle, 'auto:civic:holdFestival');
   const festivalMainRow = el('div', 'card-main-row');
   festivalMainRow.append(festivalBtn, autoFestivalToggle);
   festivalCardEl.append(festivalMainRow, festivalProgressTrack);

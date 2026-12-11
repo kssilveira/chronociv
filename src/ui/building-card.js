@@ -18,6 +18,7 @@ import {
   integerFormatter,
   setTooltipMaxStatus,
   setTooltipStatus,
+  setTutorialTarget,
 } from './dom.js';
 import { formatDuration } from './format.js';
 
@@ -35,6 +36,7 @@ export function createBuildingCard({
   onToggleAutoActiveBuilding,
 }) {
   const card = el('div', 'building-card');
+  setTutorialTarget(card, `building-card:${def.id}`);
   card.dataset.tooltip = def.description;
   card.dataset.tooltipEffect = formatBuildingEffect(def);
   card.dataset.tooltipCost = `Cost: ${formatResourceList(def.baseCost)}`;
@@ -43,6 +45,7 @@ export function createBuildingCard({
 
   const button = el('button', 'action-btn building-btn');
   button.type = 'button';
+  setTutorialTarget(button, `building:${def.id}`);
 
   const cardHeader = el('div', 'building-header');
   const cardTitleGroup = el('div', 'card-title-group');
@@ -66,6 +69,7 @@ export function createBuildingCard({
     `Auto-buy ${def.name}`,
     (checked) => onToggleAutoBuy?.(def.id, checked),
   );
+  setTutorialTarget(autoToggle, `auto:building:${def.id}`);
   mainRow.append(button, autoToggle);
 
   let activeRow = null;
@@ -81,6 +85,7 @@ export function createBuildingCard({
   if (def.toggleable === true) {
     activeRow = el('div', 'building-active-row');
     activeRow.hidden = true;
+    setTutorialTarget(activeRow, `active:building:${def.id}`);
 
     const activeControls = el('div', 'building-active-controls');
     const activeInfo = el('div', 'building-active-info');
@@ -112,6 +117,7 @@ export function createBuildingCard({
       (checked) => onToggleAutoActiveBuilding?.(def.id, checked),
     );
     autoActiveToggle = autoRunControls.label;
+    setTutorialTarget(autoActiveToggle, `auto:activeBuilding:${def.id}`);
     autoActiveCheckbox = autoRunControls.checkbox;
 
     const handleActiveStep = (delta) => {

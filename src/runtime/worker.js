@@ -59,7 +59,10 @@ export function createWorkerMessageHandler({
         loop?.setTimelineSpeed(message.speed, message.timelineId);
         break;
       case 'CREATE_TIMELINE':
-        loop?.createTimeline();
+        loop?.createTimeline(message.name);
+        break;
+      case 'FAST_FORWARD_TICKS':
+        loop?.fastForwardTimelineTicks(message.ticks, message.timelineId);
         break;
       case 'SELECT_TIMELINE':
         loop?.selectTimeline(message.timelineId);

@@ -1,0 +1,836 @@
+import { createTimelineManager } from '../runtime/manager.js';
+import { createTutorialScript } from './script.js';
+
+function getStepChapterMap(steps) {
+  const chapterByIndex = [];
+  const chapters = [];
+  let current = null;
+  let actionableCount = 0;
+
+  for (let i = 0; i < steps.length; i += 1) {
+    const step = steps[i];
+    if (step.kind === 'chapter') {
+      current = step;
+      chapters.push({ index: i, step });
+    } else {
+      actionableCount += 1;
+    }
+    chapterByIndex.push({
+      chapter: current,
+      stepNumber: step.kind === 'chapter' ? actionableCount : actionableCount,
+    });
+  }
+
+  return { chapterByIndex, chapters, totalSteps: actionableCount };
+}
+
+function makeHeadlessContext(manager, timelineId, baseline) {
+  const getTimeline = () =>
+    manager.getSnapshot().timelines.find((t) => t.id === timelineId) ??
+    manager.getActiveTimeline();
+  return {
+    get state() {
+      return getTimeline().state;
+    },
+    get autoplay() {
+      return getTimeline().autoplay;
+    },
+    get speed() {
+      return getTimeline().speed;
+    },
+    baseline,
+    dispatch(action) {
+      manager.dispatch(action, timelineId);
+    },
+    setAutoplayFlag(section, key, enabled) {
+      return manager.setAutoplayFlag(section, key, enabled, timelineId);
+    },
+    setAllAutoplay(enabled) {
+      return manager.setAllAutoplay(enabled, timelineId);
+    },
+    setSpeed(speed) {
+      return manager.setTimelineSpeed(speed, timelineId);
+    },
+  };
+}
+
+/**
+ * Run a tutorial script headlessly against a real `createTimelineManager`
+ * instance using only player handlers (no state injection).
+ */
+export function runTutorialHeadless(
+  steps = createTutorialScript(),
+  { maxTicksPerStep = 600_000 } = {},
+) {
+  const manager = createTimelineManager();
+  const tourTimeline = manager.createTimeline('Guided Tour');
+  const timelineId = tourTimeline.id;
+
+  const completedChapters = [];
+  const completedSteps = [];
+  let totalTicks = 0;
+
+  const getTimeline = () =>
+    manager.getSnapshot().timelines.find((t) => t.id === timelineId);
+
+  for (let i = 0; i < steps.length; i += 1) {
+    const step = steps[i];
+    if (step.kind === 'chapter') {
+      completedChapters.push(step.id);
+      continue;
+    }
+
+    const baseline = structuredClone(getTimeline().state);
+    const ctx = makeHeadlessContext(manager, timelineId, baseline);
+
+    if (step.kind === 'explain') {
+      completedSteps.push(step.id ?? `step-${i}`);
+      continue;
+    }
+
+    if (step.kind === 'action') {
+      if (!step.isDone?.(ctx)) {
+        step.perform?.(ctx);
+        const beforeTick = ctx.state.tick;
+        manager.fastForwardTimelineTicks(1, timelineId);
+        totalTicks += Math.max(0, ctx.state.tick - beforeTick);
+        let guard = 0;
+        while (!step.isDone?.(ctx) && guard < 200) {
+          const prev = ctx.state.tick;
+          manager.stepTick();
+          totalTicks += Math.max(0, ctx.state.tick - prev);
+          guard += 1;
+        }
+      }
+      if (!step.isDone?.(ctx)) {
+        throw new Error(`Tutorial action step "${step.id ?? i}" did not complete`);
+      }
+      completedSteps.push(step.id ?? `step-${i}`);
+      continue;
+    }
+
+    if (step.kind === 'waitUntil' || step.kind === 'timeWarpUntil') {
+      let stepTicks = 0;
+      const limit = step.maxTicks ?? maxTicksPerStep;
+      const chunk = step.kind === 'waitUntil' ? 50 : (step.chunkTicks ?? 3600);
+      while (!step.predicate(ctx)) {
+        if (stepTicks >= limit) {
+          throw new Error(
+            `Tutorial ${step.kind} step "${step.id ?? i}" timed out after ${stepTicks} ticks`,
+          );
+        }
+        const beforeTick = ctx.state.tick;
+        manager.fastForwardTimelineTicks(chunk, timelineId);
+        const delta = Math.max(chunk, ctx.state.tick - beforeTick);
+        stepTicks += delta;
+        totalTicks += delta;
+      }
+      completedSteps.push(step.id ?? `step-${i}`);
+      continue;
+    }
+
+    if (step.kind === 'manualAssistUntil') {
+      let stepTicks = 0;
+      const limit = step.maxTicks ?? maxTicksPerStep;
+      const chunk = step.chunkTicks ?? 250;
+      while (!step.predicate(ctx)) {
+        if (stepTicks >= limit) {
+          throw new Error(
+            `Tutorial manualAssistUntil step "${step.id ?? i}" timed out after ${stepTicks} ticks`,
+          );
+        }
+        const choice = step.chooseAction?.(ctx.state) ?? null;
+        if (choice?.action) {
+          manager.dispatch(choice.action, timelineId);
+          const beforeTick = ctx.state.tick;
+          manager.fastForwardTimelineTicks(1, timelineId);
+          const delta = Math.max(1, ctx.state.tick - beforeTick);
+          stepTicks += delta;
+          totalTicks += delta;
+        } else {
+          const beforeTick = ctx.state.tick;
+          manager.fastForwardTimelineTicks(chunk, timelineId);
+          const delta = Math.max(chunk, ctx.state.tick - beforeTick);
+          stepTicks += delta;
+          totalTicks += delta;
+        }
+      }
+      completedSteps.push(step.id ?? `step-${i}`);
+      continue;
+    }
+
+    throw new Error(`Unknown tutorial step kind: ${step.kind}`);
+  }
+
+  const finalTimeline = getTimeline();
+  return {
+    manager,
+    timeline: finalTimeline,
+    state: finalTimeline.state,
+    autoplay: finalTimeline.autoplay,
+    completedSteps,
+    completedChapters,
+    totalTicks,
+  };
+}
+
+/**
+ * Create a live snapshot-driven tutorial director supporting Interactive mode,
+ * Auto-Play mode, Pause/Resume, Skip Act, and "Stop & Play From Here".
+ */
+export function createTutorialDirector({
+  steps = createTutorialScript(),
+  runtime,
+  ui = null,
+  overlay = null,
+  onEvent = null,
+  now = () => Date.now(),
+  setTimer = (fn, ms) => globalThis.setTimeout(fn, ms),
+  clearTimer = (id) => globalThis.clearTimeout(id),
+  stepHoldScale = 1,
+} = {}) {
+  const { chapterByIndex, chapters, totalSteps } = getStepChapterMap(steps);
+
+  let active = false;
+  let mode = 'interactive';
+  let paused = false;
+  let tutorialTimelineId = null;
+  let pendingTimelineDiscovery = false;
+  let knownTimelineIds = new Set();
+  let stepIndex = -1;
+  let currentChapter = null;
+  let stepBaseline = null;
+  let stepStage = 'idle';
+  let stepTicksElapsed = 0;
+  let lastActionLabel = '';
+  let lastRevealedTargetKey = '';
+  let lastTargetEl = null;
+  let timerId = null;
+  let stepPerformDispatched = false;
+  let stepDoneAtMs = null;
+
+  function clearPendingTimer() {
+    if (timerId !== null) {
+      clearTimer(timerId);
+      timerId = null;
+    }
+  }
+
+  function emit(event) {
+    onEvent?.({
+      timestampMs: now(),
+      timelineId: tutorialTimelineId,
+      stepIndex,
+      ...event,
+    });
+  }
+
+  function getTutorialTimeline(snapshot = runtime?.getSnapshot?.()) {
+    if (!snapshot?.timelines) return null;
+    if (tutorialTimelineId) {
+      return snapshot.timelines.find((t) => t.id === tutorialTimelineId) ?? null;
+    }
+    return null;
+  }
+
+  function buildContext(timeline) {
+    return {
+      state: timeline.state,
+      autoplay: timeline.autoplay,
+      speed: timeline.speed,
+      baseline: stepBaseline,
+      dispatch(action) {
+        runtime.dispatch(action, tutorialTimelineId);
+      },
+      setAutoplayFlag(section, key, enabled) {
+        return runtime.setAutoplayFlag(section, key, enabled, tutorialTimelineId);
+      },
+      setAllAutoplay(enabled) {
+        return runtime.setAllAutoplay(enabled, tutorialTimelineId);
+      },
+      setSpeed(speed) {
+        return runtime.setTimelineSpeed(speed, tutorialTimelineId);
+      },
+      fastForwardTicks(ticks) {
+        return runtime.fastForwardTimelineTicks?.(ticks, tutorialTimelineId);
+      },
+    };
+  }
+
+  function getActiveStep() {
+    return stepIndex >= 0 && stepIndex < steps.length ? steps[stepIndex] : null;
+  }
+
+  function hasNextChapter() {
+    return chapters.some((entry) => entry.index > stepIndex);
+  }
+
+  function resolveEffectiveTarget(step, timeline) {
+    if (!step) return null;
+    if (step.kind === 'manualAssistUntil' && timeline) {
+      const choice = step.chooseAction?.(timeline.state);
+      if (choice?.target) {
+        return choice.target;
+      }
+    }
+    return step.target ?? null;
+  }
+
+  function syncTargetAndOverlay(timeline) {
+    const step = getActiveStep();
+    if (!active || !step || !timeline) return;
+
+    const effectiveTarget = resolveEffectiveTarget(step, timeline);
+    if (effectiveTarget && effectiveTarget !== lastRevealedTargetKey) {
+      lastRevealedTargetKey = effectiveTarget;
+      lastTargetEl = ui?.revealTutorialTarget?.(effectiveTarget) ?? null;
+    } else if (effectiveTarget && !lastTargetEl) {
+      lastTargetEl = ui?.getTutorialTarget?.(effectiveTarget) ?? null;
+    }
+
+    const meta = chapterByIndex[stepIndex] ?? { chapter: currentChapter, stepNumber: 1 };
+    const ctx = buildContext(timeline);
+    const done =
+      step.kind === 'action'
+        ? Boolean(step.isDone?.(ctx))
+        : step.kind === 'waitUntil' || step.kind === 'timeWarpUntil' || step.kind === 'manualAssistUntil'
+          ? Boolean(step.predicate?.(ctx))
+          : false;
+
+    let status = '';
+    let primaryLabel = 'Next';
+    let showPrimary = true;
+    let disablePrimary = false;
+
+    if (step.kind === 'explain') {
+      const isFinalStep = stepIndex >= steps.length - 1;
+      primaryLabel = isFinalStep ? 'Finish' : 'Next';
+      status = paused
+        ? 'Paused'
+        : mode === 'autoplay'
+          ? 'Auto-Play advancing…'
+          : '';
+    } else if (step.kind === 'action') {
+      if (done) {
+        primaryLabel = 'Next';
+        status = 'Completed!';
+      } else if (mode === 'autoplay') {
+        primaryLabel = 'Do it for me';
+        showPrimary = false;
+        status = paused ? 'Paused' : 'Executing action…';
+      } else {
+        primaryLabel = 'Do it for me';
+        status = paused ? 'Paused' : 'Perform the highlighted action (or click Do it for me)';
+      }
+    } else if (step.kind === 'waitUntil') {
+      primaryLabel = 'Next';
+      showPrimary = false;
+      status = paused ? 'Paused' : 'Waiting for simulation…';
+    } else if (step.kind === 'timeWarpUntil') {
+      primaryLabel = 'Next';
+      showPrimary = false;
+      if (paused) {
+        status = 'Paused';
+      } else if (stepStage === 'preview') {
+        status = 'Running live at 100×…';
+      } else {
+        status = 'Fast-forwarding deterministically…';
+      }
+    } else if (step.kind === 'manualAssistUntil') {
+      primaryLabel = 'Next';
+      showPrimary = false;
+      if (paused) {
+        status = 'Paused';
+      } else {
+        status = lastActionLabel
+          ? `Manual action: ${lastActionLabel}`
+          : 'Waiting for resources to act manually…';
+      }
+    }
+
+    overlay?.show?.({
+      chapterTitle: meta.chapter?.title ?? 'Guided Tour',
+      stepNumber: meta.stepNumber,
+      totalSteps,
+      mode,
+      paused,
+      title: step.title ?? '',
+      text: step.text ?? '',
+      status,
+      primaryLabel,
+      showPrimary,
+      disablePrimary,
+      hasNextChapter: hasNextChapter(),
+      targetEl: lastTargetEl,
+    });
+  }
+
+  function finishTutorial() {
+    clearPendingTimer();
+    const completedStep = getActiveStep();
+    if (completedStep && completedStep.kind !== 'chapter') {
+      emit({ type: 'step_end', stepId: completedStep.id ?? `step-${stepIndex}` });
+    }
+    active = false;
+    paused = false;
+    stepStage = 'idle';
+    overlay?.hide?.();
+    ui?.setTutorialActive?.(false);
+    emit({ type: 'tutorial_complete' });
+  }
+
+  function scheduleCurrentStepWork() {
+    clearPendingTimer();
+    if (!active || paused) return;
+    const step = getActiveStep();
+    const timeline = getTutorialTimeline();
+    if (!step || !timeline) return;
+
+    const ctx = buildContext(timeline);
+
+    if (step.kind === 'explain') {
+      if (mode === 'autoplay') {
+        const delayMs = Math.max(0, Math.round((step.holdMs ?? 3500) * stepHoldScale));
+        timerId = setTimer(() => {
+          timerId = null;
+          if (!active || paused) return;
+          advanceToNextStep();
+        }, delayMs);
+      }
+      return;
+    }
+
+    if (step.kind === 'action') {
+      if (step.isDone?.(ctx)) {
+        if (stepDoneAtMs === null) {
+          stepDoneAtMs = now();
+        }
+        const delayMs = mode === 'autoplay' ? Math.max(0, Math.round(350 * stepHoldScale)) : 0;
+        timerId = setTimer(() => {
+          timerId = null;
+          if (!active || paused) return;
+          advanceToNextStep();
+        }, delayMs);
+        return;
+      }
+
+      if (mode === 'autoplay' && !stepPerformDispatched) {
+        stepPerformDispatched = true;
+        step.perform?.(ctx);
+        // Kick a 1-tick deterministic step if the loop hasn't run yet.
+        const kickDelayMs = Math.max(0, Math.round(120 * stepHoldScale));
+        timerId = setTimer(() => {
+          timerId = null;
+          if (!active || paused) return;
+          const latest = getTutorialTimeline();
+          if (latest && !step.isDone?.(buildContext(latest))) {
+            runtime.fastForwardTimelineTicks?.(1, tutorialTimelineId);
+          }
+        }, kickDelayMs);
+      }
+      return;
+    }
+
+    if (step.kind === 'waitUntil') {
+      if (step.predicate?.(ctx)) {
+        advanceToNextStep();
+      }
+      return;
+    }
+
+    if (step.kind === 'timeWarpUntil') {
+      if (step.predicate?.(ctx)) {
+        advanceToNextStep();
+        return;
+      }
+
+      if (stepStage === 'preview') {
+        const previewMs = Math.max(0, Math.round((step.livePreviewMs ?? 1200) * stepHoldScale));
+        timerId = setTimer(() => {
+          timerId = null;
+          if (!active || paused) return;
+          stepStage = 'warping';
+          scheduleCurrentStepWork();
+        }, previewMs);
+        return;
+      }
+
+      if (stepStage === 'warping') {
+        const limit = step.maxTicks ?? 600_000;
+        if (stepTicksElapsed >= limit) {
+          paused = true;
+          syncTargetAndOverlay(timeline);
+          return;
+        }
+        const tickIntervalMs = Math.max(0, Math.round(50 * stepHoldScale));
+        timerId = setTimer(() => {
+          timerId = null;
+          if (!active || paused) return;
+          const latest = getTutorialTimeline();
+          if (!latest) return;
+          if (step.predicate?.(buildContext(latest))) {
+            advanceToNextStep();
+            return;
+          }
+          const chunk = step.chunkTicks ?? 3600;
+          stepTicksElapsed += chunk;
+          runtime.fastForwardTimelineTicks?.(chunk, tutorialTimelineId);
+          syncTargetAndOverlay(getTutorialTimeline() ?? latest);
+          scheduleCurrentStepWork();
+        }, tickIntervalMs);
+      }
+      return;
+    }
+
+    if (step.kind === 'manualAssistUntil') {
+      if (step.predicate?.(ctx)) {
+        advanceToNextStep();
+        return;
+      }
+      const limit = step.maxTicks ?? 400_000;
+      if (stepTicksElapsed >= limit) {
+        paused = true;
+        syncTargetAndOverlay(timeline);
+        return;
+      }
+      const assistDelayMs = Math.max(0, Math.round(70 * stepHoldScale));
+      timerId = setTimer(() => {
+        timerId = null;
+        if (!active || paused) return;
+        const latest = getTutorialTimeline();
+        if (!latest) return;
+        const latestCtx = buildContext(latest);
+        if (step.predicate?.(latestCtx)) {
+          advanceToNextStep();
+          return;
+        }
+        const choice = step.chooseAction?.(latest.state) ?? null;
+        if (choice?.action) {
+          lastActionLabel = choice.label ?? choice.action.type;
+          runtime.dispatch(choice.action, tutorialTimelineId);
+          runtime.fastForwardTimelineTicks?.(1, tutorialTimelineId);
+          stepTicksElapsed += 1;
+        } else {
+          lastActionLabel = '';
+          const chunk = step.chunkTicks ?? 250;
+          runtime.fastForwardTimelineTicks?.(chunk, tutorialTimelineId);
+          stepTicksElapsed += chunk;
+        }
+        syncTargetAndOverlay(getTutorialTimeline() ?? latest);
+        scheduleCurrentStepWork();
+      }, assistDelayMs);
+    }
+  }
+
+  function enterStep(targetIdx) {
+    clearPendingTimer();
+    const prevStep = getActiveStep();
+    if (prevStep && prevStep.kind !== 'chapter') {
+      emit({ type: 'step_end', stepId: prevStep.id ?? `step-${stepIndex}` });
+    }
+
+    let idx = targetIdx;
+    while (idx < steps.length && steps[idx].kind === 'chapter') {
+      currentChapter = steps[idx];
+      emit({
+        type: 'chapter_start',
+        chapterId: currentChapter.id,
+        title: currentChapter.title,
+      });
+      idx += 1;
+    }
+
+    if (idx >= steps.length) {
+      finishTutorial();
+      return;
+    }
+
+    const timeline = getTutorialTimeline();
+    if (!timeline) return;
+
+    stepIndex = idx;
+    const step = steps[stepIndex];
+    stepBaseline = structuredClone(timeline.state);
+    stepTicksElapsed = 0;
+    lastActionLabel = '';
+    lastRevealedTargetKey = '';
+    lastTargetEl = null;
+    stepPerformDispatched = false;
+    stepDoneAtMs = null;
+
+    if (step.kind === 'explain') {
+      stepStage = 'holding';
+    } else if (step.kind === 'action') {
+      stepStage = 'waiting';
+    } else if (step.kind === 'waitUntil') {
+      stepStage = 'waiting';
+    } else if (step.kind === 'timeWarpUntil') {
+      stepStage = 'preview';
+    } else if (step.kind === 'manualAssistUntil') {
+      stepStage = 'assisting';
+    }
+
+    emit({
+      type: 'step_start',
+      stepId: step.id ?? `step-${stepIndex}`,
+      kind: step.kind,
+      target: step.target ?? null,
+      title: step.title ?? '',
+      text: step.text ?? '',
+    });
+
+    syncTargetAndOverlay(timeline);
+    scheduleCurrentStepWork();
+  }
+
+  function advanceToNextStep() {
+    if (!active) return;
+    enterStep(stepIndex + 1);
+  }
+
+  function start({ mode: nextMode = 'interactive', timelineName = 'Guided Tour' } = {}) {
+    if (active) {
+      stop();
+    }
+
+    mode = nextMode === 'autoplay' ? 'autoplay' : 'interactive';
+    paused = false;
+    stepIndex = -1;
+    currentChapter = null;
+    stepBaseline = null;
+    stepStage = 'idle';
+    lastRevealedTargetKey = '';
+    lastTargetEl = null;
+
+    const beforeSnapshot = runtime?.getSnapshot?.();
+    knownTimelineIds = new Set((beforeSnapshot?.timelines ?? []).map((t) => t.id));
+
+    const created = runtime?.createTimeline?.(timelineName);
+    active = true;
+    ui?.setTutorialActive?.(true);
+
+    if (created && typeof created === 'object' && created.id) {
+      tutorialTimelineId = created.id;
+      pendingTimelineDiscovery = false;
+      emit({ type: 'tutorial_start', mode, timelineName });
+      advanceToNextStep();
+    } else {
+      tutorialTimelineId = null;
+      pendingTimelineDiscovery = true;
+      emit({ type: 'tutorial_start', mode, timelineName });
+    }
+  }
+
+  function stop() {
+    if (!active) return;
+    clearPendingTimer();
+    const prevStep = getActiveStep();
+    if (prevStep && prevStep.kind !== 'chapter') {
+      emit({ type: 'step_end', stepId: prevStep.id ?? `step-${stepIndex}` });
+    }
+    active = false;
+    paused = false;
+    stepStage = 'idle';
+    pendingTimelineDiscovery = false;
+    overlay?.hide?.();
+    ui?.setTutorialActive?.(false);
+    emit({ type: 'tutorial_stop' });
+  }
+
+  function pause() {
+    if (!active || paused) return;
+    paused = true;
+    clearPendingTimer();
+    const timeline = getTutorialTimeline();
+    if (timeline) {
+      syncTargetAndOverlay(timeline);
+    }
+    emit({ type: 'tutorial_pause' });
+  }
+
+  function resume() {
+    if (!active || !paused) return;
+    paused = false;
+    const timeline = getTutorialTimeline();
+    if (timeline) {
+      syncTargetAndOverlay(timeline);
+    }
+    scheduleCurrentStepWork();
+    emit({ type: 'tutorial_resume' });
+  }
+
+  function togglePause() {
+    if (paused) {
+      resume();
+    } else {
+      pause();
+    }
+  }
+
+  function setMode(nextMode) {
+    const normalized = nextMode === 'autoplay' ? 'autoplay' : 'interactive';
+    if (mode === normalized) return;
+    mode = normalized;
+    if (!active) return;
+    const timeline = getTutorialTimeline();
+    if (timeline) {
+      syncTargetAndOverlay(timeline);
+    }
+    if (!paused) {
+      scheduleCurrentStepWork();
+    }
+    emit({ type: 'tutorial_mode', mode });
+  }
+
+  function toggleMode() {
+    setMode(mode === 'interactive' ? 'autoplay' : 'interactive');
+  }
+
+  function doActionForMe() {
+    if (!active) return;
+    const step = getActiveStep();
+    const timeline = getTutorialTimeline();
+    if (!step || !timeline) return;
+
+    if (step.kind === 'explain') {
+      advanceToNextStep();
+      return;
+    }
+
+    if (step.kind === 'action') {
+      const ctx = buildContext(timeline);
+      if (step.isDone?.(ctx)) {
+        advanceToNextStep();
+        return;
+      }
+      stepPerformDispatched = true;
+      step.perform?.(ctx);
+      runtime.fastForwardTimelineTicks?.(1, tutorialTimelineId);
+      const updated = getTutorialTimeline();
+      if (updated && step.isDone?.(buildContext(updated))) {
+        advanceToNextStep();
+      }
+    }
+  }
+
+  function next() {
+    doActionForMe();
+  }
+
+  function skipChapter() {
+    if (!active) return;
+    const nextChapterEntry = chapters.find((entry) => entry.index > stepIndex);
+    if (!nextChapterEntry) {
+      finishTutorial();
+      return;
+    }
+
+    const timeline = getTutorialTimeline();
+    if (timeline) {
+      if (timeline.state?.meta?.activeChallenge && nextChapterEntry.step.id !== 'act-7-challenges') {
+        runtime.dispatch({ type: 'ABANDON_CHALLENGE' }, tutorialTimelineId);
+      }
+      if ((timeline.speed ?? 1) < 100) {
+        runtime.setTimelineSpeed(100, tutorialTimelineId);
+      }
+      if (nextChapterEntry.step.id !== 'act-1-first-steps') {
+        runtime.setAllAutoplay(true, tutorialTimelineId);
+      }
+    }
+
+    enterStep(nextChapterEntry.index);
+  }
+
+  function onSnapshot(snapshot) {
+    if (!active) return;
+
+    if (pendingTimelineDiscovery && Array.isArray(snapshot?.timelines)) {
+      const discovered =
+        snapshot.timelines.find((t) => !knownTimelineIds.has(t.id)) ??
+        snapshot.timelines.find((t) => t.id === snapshot.activeTimelineId) ??
+        null;
+      if (discovered) {
+        tutorialTimelineId = discovered.id;
+        pendingTimelineDiscovery = false;
+        if (snapshot.activeTimelineId !== tutorialTimelineId) {
+          runtime?.selectTimeline?.(tutorialTimelineId);
+        }
+        advanceToNextStep();
+      }
+      return;
+    }
+
+    const timeline = getTutorialTimeline(snapshot);
+    if (!timeline) {
+      stop();
+      return;
+    }
+
+    const step = getActiveStep();
+    if (!step) return;
+
+    const ctx = buildContext(timeline);
+    if (step.kind === 'action' && step.isDone?.(ctx)) {
+      syncTargetAndOverlay(timeline);
+      if (!paused && timerId === null) {
+        const delayMs = mode === 'autoplay' ? Math.max(0, Math.round(300 * stepHoldScale)) : 0;
+        timerId = setTimer(() => {
+          timerId = null;
+          if (!active || paused) return;
+          advanceToNextStep();
+        }, delayMs);
+      }
+      return;
+    }
+
+    if ((step.kind === 'waitUntil' || step.kind === 'timeWarpUntil' || step.kind === 'manualAssistUntil') && step.predicate?.(ctx)) {
+      clearPendingTimer();
+      advanceToNextStep();
+      return;
+    }
+
+    syncTargetAndOverlay(timeline);
+  }
+
+  function onRendered(snapshot) {
+    if (!active || !overlay?.isVisible?.()) return;
+    const timeline = getTutorialTimeline(snapshot);
+    const step = getActiveStep();
+    if (!timeline || !step) return;
+
+    const effectiveTarget = resolveEffectiveTarget(step, timeline);
+    if (effectiveTarget) {
+      const targetEl = ui?.getTutorialTarget?.(effectiveTarget) ?? null;
+      if (targetEl) {
+        lastTargetEl = targetEl;
+      }
+      overlay?.syncPosition?.(lastTargetEl);
+    }
+  }
+
+  return {
+    start,
+    stop,
+    pause,
+    resume,
+    togglePause,
+    setMode,
+    toggleMode,
+    next,
+    doActionForMe,
+    skipChapter,
+    onSnapshot,
+    onRendered,
+    isActive: () => active,
+    getState: () => ({
+      active,
+      mode,
+      paused,
+      timelineId: tutorialTimelineId,
+      stepIndex,
+      stepId: getActiveStep()?.id ?? null,
+      chapterId: currentChapter?.id ?? null,
+      stepStage,
+    }),
+  };
+}

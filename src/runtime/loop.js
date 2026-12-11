@@ -259,8 +259,8 @@ export function createGameLoop({
     return updated;
   }
 
-  function createTimeline() {
-    const created = manager.createTimeline();
+  function createTimeline(name = null) {
+    const created = manager.createTimeline(name);
     if (running) {
       flushSnapshot(manager.getSnapshot(), [], 0, true);
     }
@@ -304,6 +304,20 @@ export function createGameLoop({
     return true;
   }
 
+  function fastForwardTimelineTicks(ticks, timelineId) {
+    if (typeof manager.fastForwardTimelineTicks !== 'function') {
+      return null;
+    }
+    const result = manager.fastForwardTimelineTicks(ticks, timelineId);
+    if (!result) {
+      return null;
+    }
+    if (running) {
+      flushSnapshot(result.snapshot, result.events ?? [], 0, true, null);
+    }
+    return result;
+  }
+
   return {
     start,
     stop,
@@ -321,5 +335,6 @@ export function createGameLoop({
     deleteTimeline,
     renameTimeline,
     replaceWorkspace,
+    fastForwardTimelineTicks,
   };
 }

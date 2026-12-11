@@ -21,6 +21,7 @@ import {
   preciseAmountFormatter,
   setTooltipMaxStatus,
   setTooltipStatus,
+  setTutorialTarget,
 } from '../dom.js';
 import { formatCompact, formatDuration } from '../format.js';
 
@@ -44,6 +45,7 @@ export function createChronologyView({
 
   // 1. Temporal Infrastructure section (Chrono-Forge & Chrono-Anchor)
   const infraGroup = el('div', 'control-group');
+  setTutorialTarget(infraGroup, 'section:chronoFacilities');
   const { heading: infraHeading, button: infraCollapseBtn } = createCollapsibleHeader({
     id: 'chronoFacilities',
     headingTag: 'h3',
@@ -88,6 +90,7 @@ export function createChronologyView({
 
   // 2. Epoch Leaps section (Manual-only fast-forward jumps)
   const leapsGroup = el('div', 'control-group');
+  setTutorialTarget(leapsGroup, 'section:epochLeaps');
   const { heading: leapsHeading, button: leapsCollapseBtn } = createCollapsibleHeader({
     id: 'epochLeaps',
     headingTag: 'h3',
@@ -119,6 +122,7 @@ export function createChronologyView({
 
     const btn = el('button', 'action-btn building-btn epoch-leap-btn');
     btn.type = 'button';
+    setTutorialTarget(btn, `epochLeap:${def.id}`);
 
     const header = el('div', 'epoch-leap-header');
     const titleGroup = el('div', 'card-title-group');
@@ -162,6 +166,7 @@ export function createChronologyView({
 
   // 3. Deep-Time Archive section
   const archiveGroup = el('div', 'control-group');
+  setTutorialTarget(archiveGroup, 'section:deepTimeArchive');
   const { heading: archiveHeading, button: archiveCollapseBtn } = createCollapsibleHeader({
     id: 'deepTimeArchive',
     headingTag: 'h3',

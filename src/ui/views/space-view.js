@@ -13,7 +13,7 @@ import {
 } from '../../engine/simulation.js';
 import { createActionCard, updateActionCard } from '../action-card.js';
 import { createBuildingCard, syncBuildingCardVisibility, updateBuildingCard } from '../building-card.js';
-import { el, formatResourceList, integerFormatter } from '../dom.js';
+import { el, formatResourceList, integerFormatter, setTutorialTarget } from '../dom.js';
 
 /**
  * Create the Spacefaring & Off-World Colonies domain view (Space Missions & Celestial Zones).
@@ -32,6 +32,7 @@ export function createSpaceView({
 
   // Space Missions section
   const missionsGroup = el('div', 'control-group');
+  setTutorialTarget(missionsGroup, 'section:spaceMissions');
   const { heading: missionsHeading, button: missionsCollapseBtn } = createCollapsibleHeader({
     id: 'spaceMissions',
     headingTag: 'h3',
@@ -44,6 +45,7 @@ export function createSpaceView({
   const missionsBody = el('div', 'section-body');
 
   const spaceSummary = el('div', 'space-summary');
+  setTutorialTarget(spaceSummary, 'ui:spaceSummary');
   const spaceStatsEl = el('span', 'space-stats', 'Missions: 0 / 4 · Launch discount: −0%');
   const cryoStoragePill = el('span', 'status-pill space-storage-pill', '');
   cryoStoragePill.hidden = true;
@@ -56,6 +58,7 @@ export function createSpaceView({
     const card = createActionCard({
       def,
       cardClass: 'space-mission-card',
+      tutorialPrefix: 'spaceMission',
       iconId: 'nav:space',
       effectText: def.effectLabel,
       costText: `Cost: ${formatResourceList(def.cost)}`,
@@ -85,6 +88,7 @@ export function createSpaceView({
   const zoneSections = [];
   for (const zone of SPACE_ZONES) {
     const group = el('div', 'control-group');
+    setTutorialTarget(group, `section:${zone.sectionId}`);
     const { heading, button } = createCollapsibleHeader({
       id: zone.sectionId,
       headingTag: 'h3',

@@ -13,6 +13,7 @@ import {
   integerFormatter,
   isResourceVisible,
   setTooltipStatus,
+  setTutorialTarget,
 } from '../dom.js';
 import { formatDuration } from '../format.js';
 
@@ -26,6 +27,7 @@ const CAP_BONUS_RESOURCES = Object.values(RESOURCES).filter(
 export function createResourcesSidebar({ createCollapsibleHeader, registerCollapsibleSection }) {
   const resourcesPanel = el('section', 'panel resources-panel');
   resourcesPanel.setAttribute('aria-labelledby', 'resources-heading');
+  setTutorialTarget(resourcesPanel, 'section:resources');
   const { heading: resourcesHeading, button: resourcesPanelCollapseBtn } = createCollapsibleHeader({
     id: 'resourcesPanel',
     headingTag: 'h2',
@@ -60,6 +62,7 @@ export function createResourcesSidebar({ createCollapsibleHeader, registerCollap
   for (const def of Object.values(RESOURCES)) {
     const isUncappedDef = def.baseCap === null || def.baseCap === undefined;
     const card = el('div', 'resource-card');
+    setTutorialTarget(card, `resource:${def.id}`);
     const row = el('div', 'resource-header');
     const nameGroup = el('div', 'resource-name-group');
     const resourceIcon = createIconElement(`resource:${def.id}`, 'resource-icon');

@@ -126,13 +126,14 @@ export function createTimelineManager(initialWorkspace = createInitialWorkspace(
     return findTimeline(activeTimelineId) ?? timelines[0];
   }
 
-  function createTimeline() {
+  function createTimeline(name = null) {
     const num = nextNumber;
     nextNumber += 1;
+    const resolvedName = sanitizeTimelineName(name) ?? `Timeline ${num}`;
 
     const timeline = {
       id: `timeline-${num}`,
-      name: `Timeline ${num}`,
+      name: resolvedName,
       state: createInitialState(),
       autoplay: createDefaultAutoplay(),
       speed: DEFAULT_TIMELINE_SPEED,
@@ -369,6 +370,50 @@ export function createTimelineManager(initialWorkspace = createInitialWorkspace(
     };
   }
 
+  function fastForwardTimelineTicks(ticks, timelineId = activeTimelineId) {
+    if (typeof ticks !== 'number' || !Number.isFinite(ticks)) {
+      return null;
+    }
+    const safeTicks = Math.floor(ticks);
+    if (safeTicks <= 0) {
+      return null;
+    }
+    const timeline = findTimeline(timelineId);
+    if (!timeline) {
+      return null;
+    }
+
+    const events = [];
+    let remaining = safeTicks;
+    const queuedActions = pendingActionsByTimeline.get(timeline.id) ?? [];
+    if (queuedActions.length > 0) {
+      pendingActionsByTimeline.delete(timeline.id);
+      const stepRes = stepTicks(timeline.state, 1, queuedActions, timeline.autoplay, {
+        includeTick: true,
+      });
+      timeline.state = stepRes.state;
+      for (const event of stepRes.events) {
+        events.push({
+          ...event,
+          timelineId: timeline.id,
+        });
+      }
+      remaining -= 1;
+    }
+
+    if (remaining > 0) {
+      const ffRes = fastForwardState(timeline.state, remaining, timeline.autoplay);
+      timeline.state = ffRes.state;
+    }
+
+    return {
+      snapshot: getSnapshot(),
+      events,
+      ticksSimulated: safeTicks,
+      timelineId: timeline.id,
+    };
+  }
+
   return {
     getSnapshot,
     getActiveTimeline,
@@ -384,5 +429,6 @@ export function createTimelineManager(initialWorkspace = createInitialWorkspace(
     setTimelineSpeed,
     stepTick,
     fastForward,
+    fastForwardTimelineTicks,
   };
 }

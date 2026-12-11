@@ -1,5 +1,12 @@
 import { formatDuration } from './format.js';
-import { createAutoToggle, createIconElement, el, formatRequirementText, setTooltipStatus } from './dom.js';
+import {
+  createAutoToggle,
+  createIconElement,
+  el,
+  formatRequirementText,
+  setTooltipStatus,
+  setTutorialTarget,
+} from './dom.js';
 
 /**
  * Create a standardized action card (recipe, technology, upgrade, or expedition)
@@ -8,6 +15,7 @@ import { createAutoToggle, createIconElement, el, formatRequirementText, setTool
 export function createActionCard({
   def,
   cardClass,
+  tutorialPrefix = null,
   iconId = null,
   effectText,
   costText,
@@ -19,6 +27,9 @@ export function createActionCard({
   onToggleAuto,
 }) {
   const card = el('div', cardClass);
+  if (tutorialPrefix) {
+    setTutorialTarget(card, `${tutorialPrefix}-card:${def.id}`);
+  }
   card.dataset.tooltip = def.description;
   card.dataset.tooltipEffect = effectText;
   card.dataset.tooltipCost = costText;
@@ -26,6 +37,9 @@ export function createActionCard({
 
   const button = el('button', 'action-btn building-btn');
   button.type = 'button';
+  if (tutorialPrefix) {
+    setTutorialTarget(button, `${tutorialPrefix}:${def.id}`);
+  }
 
   const cardHeader = el('div', 'building-header');
   const cardTitle = el('span', 'btn-title', def.name);
@@ -60,6 +74,9 @@ export function createActionCard({
     autoAriaLabel,
     (checked) => onToggleAuto?.(def.id, checked),
   );
+  if (tutorialPrefix) {
+    setTutorialTarget(autoToggle, `auto:${tutorialPrefix}:${def.id}`);
+  }
   mainRow.append(button, autoToggle);
 
   card.append(mainRow, progressTrack);

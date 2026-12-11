@@ -27,6 +27,7 @@ import {
   preciseAmountFormatter,
   setTooltipMaxStatus,
   setTooltipStatus,
+  setTutorialTarget,
 } from '../dom.js';
 import { formatCompact } from '../format.js';
 
@@ -47,6 +48,7 @@ export function createFaithView({
 
   // Civic Faith & Devotion section
   const devotionGroup = el('div', 'control-group');
+  setTutorialTarget(devotionGroup, 'section:faithDevotion');
   const { heading: devotionHeading, button: devotionCollapseBtn } = createCollapsibleHeader({
     id: 'faithDevotion',
     headingTag: 'h3',
@@ -85,6 +87,7 @@ export function createFaithView({
 
   const consecrateBtn = el('button', 'action-btn building-btn consecrate-btn');
   consecrateBtn.type = 'button';
+  setTutorialTarget(consecrateBtn, 'civic:consecrateFaith');
   const consecrateHeader = el('div', 'building-header');
   const consecrateTitleGroup = el('div', 'card-title-group');
   const consecrateTitle = el('span', 'btn-title', 'Consecrate Faith');
@@ -100,6 +103,7 @@ export function createFaithView({
     'Auto-consecrate Faith at cap',
     (checked) => onToggleAutoConsecrateFaith?.(checked),
   );
+  setTutorialTarget(autoConsecrateToggle, 'auto:civic:consecrateFaith');
   const consecrateMainRow = el('div', 'card-main-row');
   consecrateMainRow.append(consecrateBtn, autoConsecrateToggle);
   consecrateCard.append(consecrateMainRow);
@@ -122,6 +126,7 @@ export function createFaithView({
 
   // Doctrinal Tenets section
   const doctrinesGroup = el('div', 'control-group');
+  setTutorialTarget(doctrinesGroup, 'section:doctrines');
   const { heading: doctrinesHeading, button: doctrinesCollapseBtn } = createCollapsibleHeader({
     id: 'doctrines',
     headingTag: 'h3',
@@ -138,6 +143,7 @@ export function createFaithView({
     const card = createActionCard({
       def,
       cardClass: 'doctrine-card',
+      tutorialPrefix: 'doctrine',
       iconId: 'nav:faith',
       effectText: def.effectLabel,
       costText: `Cost: ${formatResourceList(def.cost)}`,
@@ -164,6 +170,7 @@ export function createFaithView({
 
   // Sanctuaries & Heritage buildings section
   const sanctuariesGroup = el('div', 'control-group');
+  setTutorialTarget(sanctuariesGroup, 'section:sanctuaries');
   const { heading: sanctuariesHeading, button: sanctuariesCollapseBtn } = createCollapsibleHeader({
     id: 'sanctuaries',
     headingTag: 'h3',

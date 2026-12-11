@@ -41,6 +41,7 @@ import {
   createIconElement,
   createIconSlot,
   el,
+  findTutorialTarget,
   formatAmount,
   formatRate,
   integerFormatter,
@@ -49,6 +50,7 @@ import {
   setIconSlot,
   setTooltipMaxStatus,
   setTooltipStatus,
+  setTutorialTarget,
 } from './dom.js';
 import { formatCompact, formatDuration, formatElapsed, formatGameDate } from './format.js';
 import { createOfflineBanner } from './offline-banner.js';
@@ -221,6 +223,7 @@ export function mountUI(
     onSetTimelineSpeed,
     onExportWorkspace,
     onImportWorkspace,
+    onStartTutorial,
   },
 ) {
   const hideLockedOrMaxByTimeline = sanitizeHideLockedOrMaxByTimeline(
@@ -367,11 +370,13 @@ export function mountUI(
   const titleGroup = el('div', 'title-group');
   const title = el('h1', 'brand-title', 'ChronoCiv');
   const eraBadge = el('span', 'era-badge');
+  setTutorialTarget(eraBadge, 'ui:eraBadge');
   const eraIconSlot = createIconSlot('era:era1', 'badge-icon');
   const eraBadgeLabel = el('span', 'badge-label', 'Era I · Dawn Camp');
   eraBadge.append(eraIconSlot, eraBadgeLabel);
 
   const crestBadge = el('span', 'crest-badge');
+  setTutorialTarget(crestBadge, 'ui:crestBadge');
   const crestIconSlot = createIconSlot('', 'badge-icon');
   const crestBadgeLabel = el('span', 'badge-label', '');
   crestBadge.append(crestIconSlot, crestBadgeLabel);
@@ -379,16 +384,33 @@ export function mountUI(
   titleGroup.append(title, eraBadge, crestBadge);
 
   const topBarActions = el('div', 'top-bar-actions');
+  const tutorialBtn = el('button', 'tutorial-launch-btn');
+  tutorialBtn.type = 'button';
+  tutorialBtn.setAttribute('aria-pressed', 'false');
+  tutorialBtn.setAttribute('aria-label', 'Start interactive guided tour');
+  tutorialBtn.dataset.tooltip =
+    'Launch an interactive full-playthrough tour on a dedicated parallel timeline';
+  setTutorialTarget(tutorialBtn, 'ui:tutorialBtn');
+  tutorialBtn.append(
+    createIconElement('ui:tutorial', 'btn-icon'),
+    el('span', 'btn-label', 'Tutorial'),
+  );
+  tutorialBtn.addEventListener('click', () => {
+    onStartTutorial?.();
+  });
+
   const saveToggleBtn = el('button', 'save-toggle-btn');
   saveToggleBtn.type = 'button';
   saveToggleBtn.setAttribute('aria-expanded', 'false');
   saveToggleBtn.setAttribute('aria-label', 'Save backup and import');
   saveToggleBtn.dataset.tooltip = 'Export or import a JSON backup of all timelines';
+  setTutorialTarget(saveToggleBtn, 'ui:saveToggle');
   saveToggleBtn.append(createIconElement('ui:save', 'btn-icon'), el('span', 'btn-label', 'Save'));
 
   const compactToggleBtn = el('button', 'compact-toggle-btn');
   compactToggleBtn.type = 'button';
   compactToggleBtn.dataset.tooltipEffect = 'Shortcut: C';
+  setTutorialTarget(compactToggleBtn, 'ui:compactToggle');
   compactToggleBtn.append(
     createIconElement('ui:compact', 'btn-icon'),
     el('span', 'btn-label', 'Compact'),
@@ -418,6 +440,7 @@ export function mountUI(
 
   const collapseAllBtn = el('button', 'collapse-all-btn');
   collapseAllBtn.type = 'button';
+  setTutorialTarget(collapseAllBtn, 'ui:collapseAll');
   const collapseAllLabel = el('span', 'btn-label', 'Collapse all');
   collapseAllBtn.append(createIconElement('ui:collapse', 'btn-icon'), collapseAllLabel);
   collapseAllBtn.setAttribute('aria-pressed', 'false');
@@ -438,6 +461,7 @@ export function mountUI(
 
   const newTimelineBtn = el('button', 'new-timeline-btn');
   newTimelineBtn.type = 'button';
+  setTutorialTarget(newTimelineBtn, 'ui:newTimeline');
   newTimelineBtn.append(
     createIconElement('ui:timeline', 'btn-icon'),
     el('span', 'btn-label', '+ New Parallel Game'),
@@ -446,13 +470,14 @@ export function mountUI(
     onNewTimeline?.();
   });
 
-  topBarActions.append(saveToggleBtn, compactToggleBtn, collapseAllBtn, newTimelineBtn);
+  topBarActions.append(tutorialBtn, saveToggleBtn, compactToggleBtn, collapseAllBtn, newTimelineBtn);
   header.append(titleGroup, topBarActions);
 
   // Save backup & import panel (hidden by default)
   const savePanel = el('section', 'save-panel');
   savePanel.setAttribute('aria-label', 'Save backup and import');
   savePanel.hidden = true;
+  setTutorialTarget(savePanel, 'ui:savePanel');
 
   const savePanelHeader = el('div', 'save-panel-header');
   const savePanelTitle = el('h2', 'save-panel-title', 'Save Backup & Import');
@@ -673,6 +698,7 @@ export function mountUI(
   // Parallel timelines switcher bar
   const timelineSection = el('section', 'timeline-section');
   timelineSection.setAttribute('aria-labelledby', 'timelines-heading');
+  setTutorialTarget(timelineSection, 'ui:timelines');
   const { heading: timelinesHeading, button: timelinesCollapseBtn } = createCollapsibleHeader({
     id: 'timelines',
     headingTag: 'h2',
@@ -857,6 +883,7 @@ export function mountUI(
 
   const timelineRenameBtn = el('button', 'timeline-rename-btn');
   timelineRenameBtn.type = 'button';
+  setTutorialTarget(timelineRenameBtn, 'ui:timelineRename');
   timelineRenameBtn.append(createIconElement('ui:rename', 'rename-icon'));
   timelineRenameBtn.setAttribute('aria-label', 'Rename Timeline 1');
   timelineRenameBtn.dataset.tooltip = 'Rename timeline';
@@ -939,10 +966,12 @@ export function mountUI(
 
   const timelineClock = el('span', 'timeline-clock');
   timelineClock.tabIndex = 0;
+  setTutorialTarget(timelineClock, 'ui:timelineClock');
   timelineClock.dataset.tooltip =
     'In-game calendar and elapsed simulation time for this timeline.';
   const timelineClockDate = el('span', 'timeline-clock-date', 'Y1 · Spr 1');
   const seasonWeatherPill = el('span', 'season-weather-pill');
+  setTutorialTarget(seasonWeatherPill, 'ui:seasonWeather');
   const seasonIconSlot = createIconSlot('', 'pill-icon');
   const weatherIconSlot = createIconSlot('', 'pill-icon');
   const seasonWeatherLabel = el('span', 'pill-label', '');
@@ -950,17 +979,20 @@ export function mountUI(
   seasonWeatherPill.hidden = true;
 
   const festivalPill = el('span', 'festival-pill');
+  setTutorialTarget(festivalPill, 'ui:festivalPill');
   const festivalPillLabel = el('span', 'pill-label', '');
   festivalPill.append(createIconElement('ui:festival', 'pill-icon'), festivalPillLabel);
   festivalPill.hidden = true;
 
   const powerGridPill = el('span', 'power-grid-pill');
+  setTutorialTarget(powerGridPill, 'ui:powerGridPill');
   const powerIconSlot = createIconSlot('ui:power', 'pill-icon');
   const powerGridLabel = el('span', 'pill-label', '');
   powerGridPill.append(powerIconSlot, powerGridLabel);
   powerGridPill.hidden = true;
 
   const challengePill = el('span', 'challenge-pill');
+  setTutorialTarget(challengePill, 'ui:challengePill');
   const challengeIconSlot = createIconSlot('', 'pill-icon');
   const challengePillLabel = el('span', 'pill-label', '');
   challengePill.append(challengeIconSlot, challengePillLabel);
@@ -994,6 +1026,7 @@ export function mountUI(
   });
 
   const allAutoToggle = el('label', 'section-toggle global-auto-toggle');
+  setTutorialTarget(allAutoToggle, 'ui:autoAll');
   allAutoToggle.dataset.tooltip = 'Enable or disable all automation for this timeline (Shortcut: A)';
   setTooltipStatus(allAutoToggle, '0/0 enabled · Click to enable all', 'muted');
   const allAutoLabel = el('span', 'section-toggle-label', 'Auto all');
@@ -1010,6 +1043,7 @@ export function mountUI(
   allAutoToggle.append(allAutoIcon, allAutoLabel, allAutoCheckbox, allAutoSwitch);
 
   const hideLockedOrMaxToggle = el('label', 'section-toggle hide-locked-max-toggle');
+  setTutorialTarget(hideLockedOrMaxToggle, 'ui:hideLocked');
   hideLockedOrMaxToggle.dataset.tooltip =
     'Hide locked, researched, maxed, and full resources/items in this timeline (Shortcut: H)';
   setTooltipStatus(hideLockedOrMaxToggle, 'Hiding locked and maxed items', 'ready');
@@ -1041,39 +1075,38 @@ export function mountUI(
     }
   }
 
+  function setHideLockedOrMax(enabled, timelineId = activeTimelineId) {
+    if (!timelineId) {
+      hideLockedOrMaxCheckbox.checked = true;
+      return;
+    }
+    const normalized = enabled !== false;
+    if (normalized) {
+      delete hideLockedOrMaxByTimeline[timelineId];
+    } else {
+      hideLockedOrMaxByTimeline[timelineId] = false;
+    }
+    if (timelineId === activeTimelineId) {
+      syncHideLockedOrMaxToggleUI();
+      syncVisibility();
+    }
+    onToggleHideLockedOrMax?.(timelineId, normalized);
+  }
+
   function toggleHideLockedOrMax() {
     if (!activeTimelineId) {
       hideLockedOrMaxCheckbox.checked = true;
       return;
     }
-    const enabled = !isHideLockedOrMaxEnabled();
-    if (enabled) {
-      delete hideLockedOrMaxByTimeline[activeTimelineId];
-    } else {
-      hideLockedOrMaxByTimeline[activeTimelineId] = false;
-    }
-    syncHideLockedOrMaxToggleUI();
-    syncVisibility();
-    onToggleHideLockedOrMax?.(activeTimelineId, enabled);
+    setHideLockedOrMax(!isHideLockedOrMaxEnabled());
   }
 
   hideLockedOrMaxCheckbox.addEventListener('change', () => {
-    if (!activeTimelineId) {
-      hideLockedOrMaxCheckbox.checked = true;
-      return;
-    }
-    const enabled = hideLockedOrMaxCheckbox.checked;
-    if (enabled) {
-      delete hideLockedOrMaxByTimeline[activeTimelineId];
-    } else {
-      hideLockedOrMaxByTimeline[activeTimelineId] = false;
-    }
-    syncHideLockedOrMaxToggleUI();
-    syncVisibility();
-    onToggleHideLockedOrMax?.(activeTimelineId, enabled);
+    setHideLockedOrMax(hideLockedOrMaxCheckbox.checked);
   });
 
   const speedControl = el('div', 'speed-control');
+  setTutorialTarget(speedControl, 'ui:speedControl');
   const speedLabel = el('span', 'speed-label');
   speedLabel.append(createIconElement('ui:speed', 'speed-icon'), el('span', 'speed-label-text', 'Speed'));
   const speedButtonsGroup = el('div', 'speed-buttons');
@@ -1087,6 +1120,7 @@ export function mountUI(
     btn.setAttribute('aria-label', `Set timeline speed to ${speedOption}x`);
     btn.setAttribute('aria-pressed', 'false');
     btn.dataset.tooltip = `Set simulation speed to ${speedOption}× (Shortcut: ${idx + 1})`;
+    setTutorialTarget(btn, `speed:${speedOption}`);
     btn.addEventListener('click', () => {
       onSetTimelineSpeed?.(speedOption);
     });
@@ -1273,6 +1307,7 @@ export function mountUI(
 
   const quickNavBar = el('nav', 'quick-nav-bar');
   quickNavBar.setAttribute('aria-label', 'Quick section navigation');
+  setTutorialTarget(quickNavBar, 'ui:quickNav');
   const quickNavLinks = el('div', 'quick-nav-links');
 
   function jumpToNavItem(item, targetEl) {
@@ -1299,6 +1334,7 @@ export function mountUI(
     button.id = `quick-nav-${item.id}`;
     button.dataset.navTarget = item.id;
     button.setAttribute('aria-controls', item.targetId);
+    setTutorialTarget(button, `nav:${item.id}`);
 
     const navIcon = createIconElement(`nav:${item.id}`, 'nav-icon');
     const labelEl = el('span', 'quick-nav-label', item.label);
@@ -1861,7 +1897,70 @@ export function mountUI(
     activityPanel.render(activeTimeline.id);
   }
 
+  function getTutorialTarget(targetId) {
+    return findTutorialTarget(shell, targetId);
+  }
+
+  function hasHiddenAncestorOrSelf(node) {
+    let cur = node;
+    while (cur && cur !== shell) {
+      if (cur.hidden) return true;
+      cur = cur.parentNode;
+    }
+    return false;
+  }
+
+  function revealTutorialTarget(targetId) {
+    const target = getTutorialTarget(targetId);
+    if (!target) {
+      return null;
+    }
+    if (targetId === 'ui:savePanel' && savePanel.hidden) {
+      openSavePanel();
+    }
+
+    if (activeTimelineId) {
+      const toExpand = new Set();
+      let cur = target;
+      while (cur && cur !== shell) {
+        const secId = cur.dataset?.sectionId;
+        if (secId) {
+          let chainId = secId;
+          while (chainId) {
+            if (isSectionCollapsed(chainId)) {
+              toExpand.add(chainId);
+            }
+            chainId = collapsibleSections.get(chainId)?.parentId ?? null;
+          }
+        }
+        cur = cur.parentNode;
+      }
+      if (toExpand.size > 0) {
+        const next = { ...getCollapsedSectionsForTimeline(activeTimelineId) };
+        for (const secId of toExpand) {
+          delete next[secId];
+        }
+        setTimelineCollapsedSections(next);
+      }
+    }
+
+    if (hasHiddenAncestorOrSelf(target) && isHideLockedOrMaxEnabled()) {
+      setHideLockedOrMax(false);
+    }
+
+    target.scrollIntoView?.({ behavior: 'smooth', block: 'center', inline: 'nearest' });
+    return target;
+  }
+
+  function setTutorialActive(active) {
+    const isActive = Boolean(active);
+    shell.classList.toggle('is-tutorial-active', isActive);
+    tutorialBtn.classList.toggle('is-active', isActive);
+    tutorialBtn.setAttribute('aria-pressed', isActive ? 'true' : 'false');
+  }
+
   return {
+    element: shell,
     update,
     recordEvents: activityPanel.recordEvents,
     clearAllActivityLogs: activityPanel.clearAll,
@@ -1869,5 +1968,11 @@ export function mountUI(
     hideOfflineSummary: offlineBannerApi.hideOfflineSummary,
     showTabConflictNotice,
     hideTabConflictNotice,
+    getTutorialTarget,
+    revealTutorialTarget,
+    setTutorialActive,
+    openSavePanel,
+    closeSavePanel,
+    setHideLockedOrMax,
   };
 }

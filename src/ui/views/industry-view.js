@@ -28,6 +28,7 @@ import {
   preciseAmountFormatter,
   setTooltipMaxStatus,
   setTooltipStatus,
+  setTutorialTarget,
   twoDecimalFormatter,
 } from '../dom.js';
 
@@ -56,6 +57,7 @@ export function createIndustryView({
 
   // Industrial Facilities & Power Grid section
   const facilitiesGroup = el('div', 'control-group');
+  setTutorialTarget(facilitiesGroup, 'section:facilities');
   const { heading: facilitiesHeading, button: facilitiesCollapseBtn } = createCollapsibleHeader({
     id: 'facilities',
     headingTag: 'h3',
@@ -69,6 +71,7 @@ export function createIndustryView({
 
   const powerGridSummary = el('div', 'power-grid-summary');
   powerGridSummary.tabIndex = 0;
+  setTutorialTarget(powerGridSummary, 'section:powerGrid');
   powerGridSummary.dataset.tooltip =
     'Settlement Power Grid balances active generators (Steamworks, Magnetos, Nuclear Reactors, Solar Arrays) against powered facilities (Calciners, Factories, Biolabs, Accelerators, and off-world space rigs).';
   powerGridSummary.dataset.tooltipEffect = 'Grid efficiency: 100%';
@@ -112,6 +115,7 @@ export function createIndustryView({
 
   // Crafting section
   const craftingGroup = el('div', 'control-group');
+  setTutorialTarget(craftingGroup, 'section:crafting');
   const { heading: craftingHeading, button: craftingCollapseBtn } = createCollapsibleHeader({
     id: 'crafting',
     headingTag: 'h3',
@@ -170,6 +174,7 @@ export function createIndustryView({
     const card = createActionCard({
       def,
       cardClass: 'recipe-card',
+      tutorialPrefix: 'recipe',
       iconId: outputResId ? `resource:${outputResId}` : null,
       effectText: `Yields ${formatResourceList(def.outputs)}`,
       costText: `Cost: ${formatResourceList(def.inputs)}`,
@@ -193,6 +198,7 @@ export function createIndustryView({
 
   // Upgrades section
   const upgradesGroup = el('div', 'control-group');
+  setTutorialTarget(upgradesGroup, 'section:upgrades');
   const { heading: upgradesHeading, button: upgradesCollapseBtn } = createCollapsibleHeader({
     id: 'upgrades',
     headingTag: 'h3',
@@ -210,6 +216,7 @@ export function createIndustryView({
     const card = createActionCard({
       def,
       cardClass: 'upgrade-card',
+      tutorialPrefix: 'upgrade',
       iconId: 'job:engineer',
       effectText: def.effectLabel,
       costText: `Cost: ${formatResourceList(def.cost)}`,
