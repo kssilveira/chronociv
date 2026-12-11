@@ -160,7 +160,7 @@ export function createTutorialOverlay(
 
   voiceControlsEl.append(voiceBtn, speedSelect);
 
-  const modeBtn = makeEl('button', 'tutorial-mode-btn', 'Mode: Interactive');
+  const modeBtn = makeEl('button', 'tutorial-mode-btn is-autoplay', 'Mode: Auto-Play');
   modeBtn.type = 'button';
   modeBtn.addEventListener('click', () => {
     onToggleMode?.();
@@ -257,7 +257,7 @@ export function createTutorialOverlay(
     chapterTitle = '',
     stepNumber = 1,
     totalSteps = 1,
-    mode = 'interactive',
+    mode = 'autoplay',
     paused = false,
     speechSupported = false,
     voiceEnabled = true,

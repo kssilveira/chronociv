@@ -387,9 +387,9 @@ export function mountUI(
   const tutorialBtn = el('button', 'tutorial-launch-btn');
   tutorialBtn.type = 'button';
   tutorialBtn.setAttribute('aria-pressed', 'false');
-  tutorialBtn.setAttribute('aria-label', 'Start interactive guided tour');
+  tutorialBtn.setAttribute('aria-label', 'Start guided tour');
   tutorialBtn.dataset.tooltip =
-    'Launch an interactive full-playthrough tour on a dedicated parallel timeline';
+    'Launch a full-playthrough guided tour on a dedicated parallel timeline';
   setTutorialTarget(tutorialBtn, 'ui:tutorialBtn');
   tutorialBtn.append(
     createIconElement('ui:tutorial', 'btn-icon'),

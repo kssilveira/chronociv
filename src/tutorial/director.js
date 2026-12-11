@@ -202,14 +202,14 @@ export function createTutorialDirector({
   const { chapterByIndex, chapters, totalSteps } = getStepChapterMap(steps);
 
   let active = false;
-  let mode = 'interactive';
+  let mode = 'autoplay';
   let paused = false;
   let voiceEnabled = initialVoiceEnabled !== false;
   let speechRate = SPEECH_RATE_OPTIONS.includes(initialSpeechRate)
     ? initialSpeechRate
     : DEFAULT_SPEECH_RATE;
   let speechPending = false;
-  let explainMinHoldElapsed = false;
+  let stepConditionMet = false;
   let tutorialTimelineId = null;
   let pendingTimelineDiscovery = false;
   let knownTimelineIds = new Set();
@@ -237,18 +237,42 @@ export function createTutorialDirector({
     speech?.cancel?.();
   }
 
+  function canAutoAdvanceNow() {
+    return active && !paused && mode === 'autoplay' && stepConditionMet && !speechPending;
+  }
+
+  function schedulePostCompletionAdvance(
+    delayMs = Math.max(0, Math.round(350 * stepHoldScale)),
+  ) {
+    clearPendingTimer();
+    if (!canAutoAdvanceNow()) return;
+    timerId = setTimer(() => {
+      timerId = null;
+      if (!canAutoAdvanceNow()) return;
+      advanceToNextStep();
+    }, delayMs);
+  }
+
+  function markPredicateStepMet(timeline) {
+    stepConditionMet = true;
+    stepStage = 'completed';
+    clearPendingTimer();
+    if (timeline) {
+      syncTargetAndOverlay(timeline);
+    }
+    if (mode === 'autoplay') {
+      if (!speechPending) {
+        schedulePostCompletionAdvance();
+      }
+    } else {
+      advanceToNextStep();
+    }
+  }
+
   function handleSpeechEnded() {
     speechPending = false;
-    if (!active || paused) return;
-    const step = getActiveStep();
-    if (step?.kind === 'explain' && mode === 'autoplay' && explainMinHoldElapsed) {
-      clearPendingTimer();
-      const breathMs = Math.max(0, Math.round(350 * stepHoldScale));
-      timerId = setTimer(() => {
-        timerId = null;
-        if (!active || paused) return;
-        advanceToNextStep();
-      }, breathMs);
+    if (canAutoAdvanceNow()) {
+      schedulePostCompletionAdvance();
     }
   }
 
@@ -363,12 +387,15 @@ export function createTutorialDirector({
       status = paused
         ? 'Paused'
         : mode === 'autoplay'
-          ? 'Auto-Play advancing…'
+          ? stepConditionMet && speechPending
+            ? 'Finishing narration…'
+            : 'Auto-Play advancing…'
           : '';
     } else if (step.kind === 'action') {
       if (done) {
         primaryLabel = 'Next';
-        status = 'Completed!';
+        status =
+          mode === 'autoplay' && speechPending ? 'Completed! Finishing narration…' : 'Completed!';
       } else if (mode === 'autoplay') {
         primaryLabel = 'Do it for me';
         showPrimary = false;
@@ -380,12 +407,18 @@ export function createTutorialDirector({
     } else if (step.kind === 'waitUntil') {
       primaryLabel = 'Next';
       showPrimary = false;
-      status = paused ? 'Paused' : 'Waiting for simulation…';
+      status = paused
+        ? 'Paused'
+        : stepConditionMet && mode === 'autoplay' && speechPending
+          ? 'Milestone reached! Finishing narration…'
+          : 'Waiting for simulation…';
     } else if (step.kind === 'timeWarpUntil') {
       primaryLabel = 'Next';
       showPrimary = false;
       if (paused) {
         status = 'Paused';
+      } else if (stepConditionMet && mode === 'autoplay' && speechPending) {
+        status = 'Milestone reached! Finishing narration…';
       } else if (stepStage === 'preview') {
         status = 'Running live at 100×…';
       } else {
@@ -396,6 +429,8 @@ export function createTutorialDirector({
       showPrimary = false;
       if (paused) {
         status = 'Paused';
+      } else if (stepConditionMet && mode === 'autoplay' && speechPending) {
+        status = 'Milestone reached! Finishing narration…';
       } else {
         status = lastActionLabel
           ? `Manual action: ${lastActionLabel}`
@@ -449,21 +484,24 @@ export function createTutorialDirector({
 
     if (step.kind === 'explain') {
       if (mode === 'autoplay') {
-        if (speechPending) {
-          explainMinHoldElapsed = false;
+        if (stepConditionMet) {
+          schedulePostCompletionAdvance(0);
+        } else if (speechPending) {
           const minHoldMs = Math.max(0, Math.round(450 * stepHoldScale));
           timerId = setTimer(() => {
             timerId = null;
-            explainMinHoldElapsed = true;
+            stepConditionMet = true;
             if (!active || paused) return;
+            syncTargetAndOverlay(getTutorialTimeline() ?? timeline);
             if (!speechPending) {
-              advanceToNextStep();
+              schedulePostCompletionAdvance(0);
             }
           }, minHoldMs);
         } else {
           const delayMs = Math.max(0, Math.round((step.holdMs ?? 3500) * stepHoldScale));
           timerId = setTimer(() => {
             timerId = null;
+            stepConditionMet = true;
             if (!active || paused) return;
             advanceToNextStep();
           }, delayMs);
@@ -474,15 +512,20 @@ export function createTutorialDirector({
 
     if (step.kind === 'action') {
       if (step.isDone?.(ctx)) {
+        stepConditionMet = true;
         if (stepDoneAtMs === null) {
           stepDoneAtMs = now();
         }
-        const delayMs = mode === 'autoplay' ? Math.max(0, Math.round(350 * stepHoldScale)) : 0;
-        timerId = setTimer(() => {
-          timerId = null;
-          if (!active || paused) return;
-          advanceToNextStep();
-        }, delayMs);
+        syncTargetAndOverlay(timeline);
+        if (mode === 'autoplay') {
+          schedulePostCompletionAdvance();
+        } else {
+          timerId = setTimer(() => {
+            timerId = null;
+            if (!active || paused) return;
+            advanceToNextStep();
+          }, 0);
+        }
         return;
       }
 
@@ -504,15 +547,15 @@ export function createTutorialDirector({
     }
 
     if (step.kind === 'waitUntil') {
-      if (step.predicate?.(ctx)) {
-        advanceToNextStep();
+      if (stepConditionMet || step.predicate?.(ctx)) {
+        markPredicateStepMet(timeline);
       }
       return;
     }
 
     if (step.kind === 'timeWarpUntil') {
-      if (step.predicate?.(ctx)) {
-        advanceToNextStep();
+      if (stepConditionMet || step.predicate?.(ctx)) {
+        markPredicateStepMet(timeline);
         return;
       }
 
@@ -541,13 +584,18 @@ export function createTutorialDirector({
           const latest = getTutorialTimeline();
           if (!latest) return;
           if (step.predicate?.(buildContext(latest))) {
-            advanceToNextStep();
+            markPredicateStepMet(latest);
             return;
           }
           const chunk = step.chunkTicks ?? 3600;
           stepTicksElapsed += chunk;
           runtime.fastForwardTimelineTicks?.(chunk, tutorialTimelineId);
-          syncTargetAndOverlay(getTutorialTimeline() ?? latest);
+          const refreshed = getTutorialTimeline() ?? latest;
+          if (step.predicate?.(buildContext(refreshed))) {
+            markPredicateStepMet(refreshed);
+            return;
+          }
+          syncTargetAndOverlay(refreshed);
           scheduleCurrentStepWork();
         }, tickIntervalMs);
       }
@@ -555,8 +603,8 @@ export function createTutorialDirector({
     }
 
     if (step.kind === 'manualAssistUntil') {
-      if (step.predicate?.(ctx)) {
-        advanceToNextStep();
+      if (stepConditionMet || step.predicate?.(ctx)) {
+        markPredicateStepMet(timeline);
         return;
       }
       const limit = step.maxTicks ?? 400_000;
@@ -573,7 +621,7 @@ export function createTutorialDirector({
         if (!latest) return;
         const latestCtx = buildContext(latest);
         if (step.predicate?.(latestCtx)) {
-          advanceToNextStep();
+          markPredicateStepMet(latest);
           return;
         }
         const choice = step.chooseAction?.(latest.state) ?? null;
@@ -588,7 +636,12 @@ export function createTutorialDirector({
           runtime.fastForwardTimelineTicks?.(chunk, tutorialTimelineId);
           stepTicksElapsed += chunk;
         }
-        syncTargetAndOverlay(getTutorialTimeline() ?? latest);
+        const refreshed = getTutorialTimeline() ?? latest;
+        if (step.predicate?.(buildContext(refreshed))) {
+          markPredicateStepMet(refreshed);
+          return;
+        }
+        syncTargetAndOverlay(refreshed);
         scheduleCurrentStepWork();
       }, assistDelayMs);
     }
@@ -629,7 +682,7 @@ export function createTutorialDirector({
     lastTargetEl = null;
     stepPerformDispatched = false;
     stepDoneAtMs = null;
-    explainMinHoldElapsed = false;
+    stepConditionMet = false;
 
     if (step.kind === 'explain') {
       stepStage = 'holding';
@@ -662,12 +715,12 @@ export function createTutorialDirector({
     enterStep(stepIndex + 1);
   }
 
-  function start({ mode: nextMode = 'interactive', timelineName = 'Guided Tour' } = {}) {
+  function start({ mode: nextMode = 'autoplay', timelineName = 'Guided Tour' } = {}) {
     if (active) {
       stop();
     }
 
-    mode = nextMode === 'autoplay' ? 'autoplay' : 'interactive';
+    mode = nextMode === 'interactive' ? 'interactive' : 'autoplay';
     paused = false;
     stepIndex = -1;
     currentChapter = null;
@@ -774,7 +827,11 @@ export function createTutorialDirector({
         speakCurrentStep();
       } else {
         cancelSpeech();
-        scheduleCurrentStepWork();
+        if (canAutoAdvanceNow()) {
+          schedulePostCompletionAdvance(0);
+        } else {
+          scheduleCurrentStepWork();
+        }
       }
     }
     const timeline = getTutorialTimeline();
@@ -890,21 +947,34 @@ export function createTutorialDirector({
 
     const ctx = buildContext(timeline);
     if (step.kind === 'action' && step.isDone?.(ctx)) {
+      stepConditionMet = true;
       syncTargetAndOverlay(timeline);
       if (!paused && timerId === null) {
-        const delayMs = mode === 'autoplay' ? Math.max(0, Math.round(300 * stepHoldScale)) : 0;
-        timerId = setTimer(() => {
-          timerId = null;
-          if (!active || paused) return;
-          advanceToNextStep();
-        }, delayMs);
+        if (mode === 'autoplay') {
+          schedulePostCompletionAdvance();
+        } else {
+          timerId = setTimer(() => {
+            timerId = null;
+            if (!active || paused) return;
+            advanceToNextStep();
+          }, 0);
+        }
       }
       return;
     }
 
-    if ((step.kind === 'waitUntil' || step.kind === 'timeWarpUntil' || step.kind === 'manualAssistUntil') && step.predicate?.(ctx)) {
-      clearPendingTimer();
-      advanceToNextStep();
+    if (
+      (step.kind === 'waitUntil' || step.kind === 'timeWarpUntil' || step.kind === 'manualAssistUntil') &&
+      (stepConditionMet || step.predicate?.(ctx))
+    ) {
+      if (!stepConditionMet) {
+        markPredicateStepMet(timeline);
+      } else {
+        syncTargetAndOverlay(timeline);
+        if (canAutoAdvanceNow() && timerId === null) {
+          schedulePostCompletionAdvance();
+        }
+      }
       return;
     }
 

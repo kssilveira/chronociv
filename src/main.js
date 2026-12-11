@@ -283,7 +283,7 @@ ui = mountUI(root, {
     if (tutorialDirector?.isActive()) {
       tutorialDirector.stop();
     } else {
-      tutorialDirector?.start({ mode: 'interactive', timelineName: 'Guided Tour' });
+      tutorialDirector?.start({ mode: 'autoplay', timelineName: 'Guided Tour' });
     }
   },
 });

@@ -6,6 +6,34 @@ import {
 export const DEFAULT_SPEECH_RATE = DEFAULT_TUTORIAL_SPEECH_RATE;
 export const SPEECH_RATE_OPTIONS = TUTORIAL_SPEECH_RATE_OPTIONS;
 
+const LINUX_RATE_CURVE = Object.freeze({
+  0.75: 0.8,
+  1: 1,
+  1.25: 1.15,
+  1.5: 1.3,
+  2: 1.55,
+});
+
+const DEFAULT_RATE_CURVE = Object.freeze({
+  0.75: 0.75,
+  1: 1,
+  1.25: 1.25,
+  1.5: 1.5,
+  2: 1.75,
+});
+
+/**
+ * Map UI reading-speed labels (`0.75×`–`2×`) to a calibrated `SpeechSynthesisUtterance.rate`
+ * so `2×` remains intelligible across Linux `speech-dispatcher` and browser TTS engines.
+ */
+export function resolveEngineSpeechRate(rate, navigatorRef = globalThis.navigator ?? null) {
+  const safeRate = SPEECH_RATE_OPTIONS.includes(rate) ? rate : DEFAULT_SPEECH_RATE;
+  const ua = String(navigatorRef?.userAgent ?? navigatorRef?.platform ?? '');
+  const isLinuxDesktop = /\blinux\b/i.test(ua) && !/android/i.test(ua);
+  const curve = isLinuxDesktop ? LINUX_RATE_CURVE : DEFAULT_RATE_CURVE;
+  return curve[safeRate] ?? safeRate;
+}
+
 /**
  * Format a tutorial step's title and body copy into a natural spoken narration string.
  */
@@ -36,6 +64,7 @@ export function createTutorialSpeech({
   let speakToken = 0;
   let fallbackTimerId = null;
   let preferredVoice = null;
+  let hasActiveUtterance = false;
 
   function isSupported() {
     return Boolean(
@@ -94,7 +123,10 @@ export function createTutorialSpeech({
   function cancel() {
     speakToken += 1;
     clearFallbackTimer();
-    if (synth && typeof synth.cancel === 'function') {
+    const shouldCancelSynth =
+      hasActiveUtterance || Boolean(synth?.speaking) || Boolean(synth?.pending);
+    hasActiveUtterance = false;
+    if (shouldCancelSynth && synth && typeof synth.cancel === 'function') {
       try {
         synth.cancel();
       } catch {
@@ -110,19 +142,22 @@ export function createTutorialSpeech({
       return false;
     }
 
-    const safeRate = SPEECH_RATE_OPTIONS.includes(rate) ? rate : DEFAULT_SPEECH_RATE;
+    const engineRate = resolveEngineSpeechRate(rate, navigatorRef);
     const token = speakToken;
     let finished = false;
+    hasActiveUtterance = true;
 
     const finish = () => {
       if (finished || token !== speakToken) return;
       finished = true;
+      hasActiveUtterance = false;
       clearFallbackTimer();
       onEnd?.();
     };
 
     const utterance = new Utterance(trimmed);
-    utterance.rate = safeRate;
+    utterance.rate = engineRate;
+    utterance.pitch = 1;
     const voice = preferredVoice ?? pickVoice();
     if (voice) {
       utterance.voice = voice;
@@ -130,7 +165,10 @@ export function createTutorialSpeech({
     utterance.onend = finish;
     utterance.onerror = finish;
 
-    const fallbackDelayMs = Math.max(4000, Math.ceil((trimmed.length / 8 / safeRate) * 1000) + 4000);
+    const fallbackDelayMs = Math.max(
+      8000,
+      Math.ceil((trimmed.length / 5 / Math.max(0.5, engineRate)) * 1000) + 8000,
+    );
     fallbackTimerId = setTimer(finish, fallbackDelayMs);
 
     try {

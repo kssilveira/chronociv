@@ -8,7 +8,11 @@ import { createWorkerGameLoop } from '../src/runtime/worker-client.js';
 import { createTutorialDirector } from '../src/tutorial/director.js';
 import { computeTutorialCardPosition, createTutorialOverlay } from '../src/tutorial/overlay.js';
 import { action, chapter, createTutorialScript, explain, waitUntil } from '../src/tutorial/script.js';
-import { createTutorialSpeech, formatStepNarration } from '../src/tutorial/speech.js';
+import {
+  createTutorialSpeech,
+  formatStepNarration,
+  resolveEngineSpeechRate,
+} from '../src/tutorial/speech.js';
 import { mountUI } from '../src/ui/render.js';
 
 function createDomStub() {
@@ -643,12 +647,20 @@ test('createTutorialSpeech formats narration, sets rate & local voice, ignores s
   assert.equal(formatStepNarration({ title: 'Food', text: 'Gain food.' }), 'Food. Gain food.');
   assert.equal(formatStepNarration({ title: 'Ready?', text: 'Go!' }), 'Ready? Go!');
 
+  assert.equal(resolveEngineSpeechRate(2, { userAgent: 'Mozilla/5.0 (X11; Linux x86_64)' }), 1.55);
+  assert.equal(resolveEngineSpeechRate(1.5, { userAgent: 'Mozilla/5.0 (X11; Linux x86_64)' }), 1.3);
+  assert.equal(resolveEngineSpeechRate(1.25, { userAgent: 'Mozilla/5.0 (X11; Linux x86_64)' }), 1.15);
+  assert.equal(resolveEngineSpeechRate(1, { userAgent: 'Mozilla/5.0 (X11; Linux x86_64)' }), 1);
+  assert.equal(resolveEngineSpeechRate(0.75, { userAgent: 'Mozilla/5.0 (X11; Linux x86_64)' }), 0.8);
+  assert.equal(resolveEngineSpeechRate(2, { userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X)' }), 1.75);
+  assert.equal(resolveEngineSpeechRate(1.5, { userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X)' }), 1.5);
+
   const scheduler = createFakeScheduler(0);
   const stub = createSpeechStub();
   const speech = createTutorialSpeech({
     synth: stub.synth,
     Utterance: stub.Utterance,
-    navigatorRef: { language: 'en-US' },
+    navigatorRef: { language: 'en-US', userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X)' },
     setTimer: scheduler.setTimer,
     clearTimer: scheduler.clearTimer,
   });
@@ -672,16 +684,16 @@ test('createTutorialSpeech formats narration, sets rate & local voice, ignores s
   );
   firstUtterance.onend();
   assert.equal(endedCount, 0);
-  assert.equal(stub.spoken[1].rate, 2);
+  assert.equal(stub.spoken[1].rate, 1.75);
 
   // Fallback timer fires if browser drops onend
-  scheduler.runForMs(10_000);
+  scheduler.runForMs(20_000);
   assert.equal(secondEnded, 1);
 
   speech.destroy();
 });
 
-test('tutorial overlay & director default Voice to On, sync speed dropdown, wait for narration in Auto-Play, and cancel on pause/stop', (t) => {
+test('tutorial overlay & director default to Auto-Play with Voice On, wait for narration across all step kinds, and cancel on pause/stop', (t) => {
   const prevDocument = globalThis.document;
   const prevWindow = globalThis.window;
   const { root, documentStub, windowStub } = createDomStub();
@@ -697,7 +709,7 @@ test('tutorial overlay & director default Voice to On, sync speed dropdown, wait
   const speech = createTutorialSpeech({
     synth: stub.synth,
     Utterance: stub.Utterance,
-    navigatorRef: { language: 'en-US' },
+    navigatorRef: { language: 'en-US', userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X)' },
     setTimer: scheduler.setTimer,
     clearTimer: scheduler.clearTimer,
   });
@@ -731,7 +743,22 @@ test('tutorial overlay & director default Voice to On, sync speed dropdown, wait
   const steps = [
     chapter({ id: 'c1', title: 'Chapter 1', summary: 'One' }),
     explain({ id: 'e1', target: 'resource:food', title: 'Food Step', text: 'First step text.', holdMs: 500 }),
-    explain({ id: 'e2', target: 'building:gardenPlot', title: 'Plot Step', text: 'Second step text.', holdMs: 500 }),
+    action({
+      id: 'a1',
+      target: 'building:gardenPlot',
+      title: 'Action Step',
+      text: 'Auto buys a plot.',
+      perform: ({ dispatch }) => dispatch({ type: 'BUY_BUILDING', buildingId: 'gardenPlot' }),
+      isDone: ({ state }) => (state.buildings?.gardenPlot ?? 0) >= 1,
+    }),
+    waitUntil({
+      id: 'w1',
+      target: 'resource:food',
+      title: 'Wait Step',
+      text: 'Predicate already satisfied.',
+      predicate: ({ state }) => (state.buildings?.gardenPlot ?? 0) >= 1,
+    }),
+    explain({ id: 'e2', target: 'building:gardenPlot', title: 'Plot Step', text: 'Final step text.', holdMs: 500 }),
   ];
 
   director = createTutorialDirector({
@@ -748,11 +775,13 @@ test('tutorial overlay & director default Voice to On, sync speed dropdown, wait
   });
 
   loop.start();
-  director.start({ mode: 'autoplay', timelineName: 'Voice Tour' });
+  director.start({ timelineName: 'Voice Tour' });
 
-  // Voice defaults to On at 1x and speaks immediately on step entry
+  // Defaults to Auto-Play mode with Voice On at 1x and speaks immediately on step entry
+  assert.equal(director.getState().mode, 'autoplay');
   assert.equal(director.getState().voiceEnabled, true);
   assert.equal(director.getState().speechRate, 1);
+  assert.equal(overlay.modeBtn.textContent, 'Mode: Auto-Play');
   assert.equal(overlay.voiceBtn.textContent, 'Voice: On');
   assert.equal(overlay.speedSelect.value, '1');
   assert.equal(overlay.speedSelect.disabled, false);
@@ -773,19 +802,38 @@ test('tutorial overlay & director default Voice to On, sync speed dropdown, wait
   scheduler.runForMs(1000);
   assert.equal(director.getState().stepId, 'e1');
 
-  // Finishing speech advances after post-speech breath to e2 and speaks e2
+  // Finishing speech advances after post-speech breath to action step a1 and speaks a1
+  stub.finishLatest();
+  scheduler.runForMs(400);
+  assert.equal(director.getState().stepId, 'a1');
+  assert.equal(stub.spoken.length, 3);
+  assert.equal(stub.spoken[2].text, 'Action Step. Auto buys a plot.');
+
+  // Action completes, yet director stays on a1 until narration finishes
+  scheduler.runForMs(1000);
+  assert.equal(loop.getActiveTimeline().state.buildings.gardenPlot, 1);
+  assert.equal(director.getState().stepId, 'a1');
+
+  stub.finishLatest();
+  scheduler.runForMs(400);
+  assert.equal(director.getState().stepId, 'w1');
+  assert.equal(stub.spoken.length, 4);
+
+  // waitUntil predicate is already true, yet director stays on w1 until narration finishes
+  scheduler.runForMs(1000);
+  assert.equal(director.getState().stepId, 'w1');
+
   stub.finishLatest();
   scheduler.runForMs(400);
   assert.equal(director.getState().stepId, 'e2');
-  assert.equal(stub.spoken.length, 3);
-  assert.equal(stub.spoken[2].text, 'Plot Step. Second step text.');
+  assert.equal(stub.spoken.length, 5);
 
   // Pause cancels speech; resume re-speaks current step
   const cancelsBeforePause = stub.getCancelCount();
   overlay.pauseBtn.click();
   assert.ok(stub.getCancelCount() > cancelsBeforePause);
   overlay.pauseBtn.click();
-  assert.equal(stub.spoken.length, 4);
+  assert.equal(stub.spoken.length, 6);
 
   // Toggling Voice off cancels speech, disables dropdown, persists, and lets Auto-Play finish e2 via timer
   overlay.voiceBtn.click();
