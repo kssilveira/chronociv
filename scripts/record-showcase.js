@@ -166,12 +166,85 @@ export function buildConcatManifest(frames, totalDurationMs) {
 }
 
 /**
+ * Build deterministic `ffmpeg` CLI arguments for pre-mixing per-step voiceover clips
+ * and optional looping background music into a single lossless stereo FLAC track.
+ */
+export function buildAudioPremixArgs({
+  audioClips = [],
+  musicPath = null,
+  musicVolume = 0.14,
+  totalDurationMs = 0,
+  outputPath,
+}) {
+  const args = ['-y'];
+  const validClips = Array.isArray(audioClips)
+    ? audioClips.filter((clip) => clip && clip.filePath)
+    : [];
+
+  for (const clip of validClips) {
+    args.push('-i', clip.filePath);
+  }
+
+  const hasMusic = Boolean(musicPath);
+  if (hasMusic) {
+    args.push('-stream_loop', '-1', '-i', musicPath);
+  }
+
+  const trimSec = Math.max(1, (Number(totalDurationMs) || 1000) / 1000 + 1).toFixed(3);
+  const filterParts = [];
+  const mixInputs = [];
+
+  for (let i = 0; i < validClips.length; i += 1) {
+    const delayMs = Math.max(0, Math.round(Number(validClips[i].startMs) || 0));
+    const label = `vc${i}`;
+    filterParts.push(
+      `[${i}:a]aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,adelay=${delayMs}|${delayMs}[${label}]`,
+    );
+    mixInputs.push(`[${label}]`);
+  }
+
+  if (hasMusic) {
+    const musicInputIdx = validClips.length;
+    const vol = Number.isFinite(musicVolume) ? Math.min(1, Math.max(0, musicVolume)) : 0.14;
+    filterParts.push(
+      `[${musicInputIdx}:a]aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo,atrim=0:${trimSec},volume=${vol}[bgm]`,
+    );
+    mixInputs.push('[bgm]');
+  }
+
+  if (mixInputs.length === 1) {
+    filterParts.push(`${mixInputs[0]}apad,atrim=0:${trimSec}[aout]`);
+  } else {
+    filterParts.push(
+      `${mixInputs.join('')}amix=inputs=${mixInputs.length}:duration=longest:dropout_transition=0:normalize=0,apad,atrim=0:${trimSec}[aout]`,
+    );
+  }
+
+  args.push(
+    '-filter_complex',
+    filterParts.join(';'),
+    '-map',
+    '[aout]',
+    '-c:a',
+    'flac',
+    '-ar',
+    '48000',
+    '-ac',
+    '2',
+    outputPath,
+  );
+
+  return args;
+}
+
+/**
  * Build deterministic `ffmpeg` CLI arguments for encoding 1080p60 H.264 video
- * and muxing optional per-step voiceover clips + background music.
+ * and muxing optional per-step voiceover clips + background music (or a pre-mixed track).
  */
 export function buildAudioMuxArgs({
   videoInputPath,
   isConcatManifest = false,
+  preMixedAudioPath = null,
   audioClips = [],
   musicPath = null,
   musicVolume = 0.14,
@@ -188,6 +261,46 @@ export function buildAudioMuxArgs({
   }
   args.push('-i', videoInputPath);
 
+  const videoFilter = `fps=${fps},scale=${width}:${height}:flags=lanczos,format=yuv420p`;
+
+  if (preMixedAudioPath) {
+    args.push(
+      '-i',
+      preMixedAudioPath,
+      '-vf',
+      videoFilter,
+      '-map',
+      '0:v:0',
+      '-map',
+      '1:a:0',
+      '-c:v',
+      'libx264',
+      '-preset',
+      'medium',
+      '-crf',
+      '18',
+      '-pix_fmt',
+      'yuv420p',
+      '-r',
+      String(fps),
+      '-c:a',
+      'aac',
+      '-b:a',
+      '192k',
+      '-ar',
+      '48000',
+      '-ac',
+      '2',
+      '-max_muxing_queue_size',
+      '1024',
+      '-shortest',
+      '-movflags',
+      '+faststart',
+      outputPath,
+    );
+    return args;
+  }
+
   const validClips = Array.isArray(audioClips)
     ? audioClips.filter((clip) => clip && clip.filePath)
     : [];
@@ -200,8 +313,6 @@ export function buildAudioMuxArgs({
   if (hasMusic) {
     args.push('-stream_loop', '-1', '-i', musicPath);
   }
-
-  const videoFilter = `fps=${fps},scale=${width}:${height}:flags=lanczos,format=yuv420p`;
 
   if (validClips.length === 0 && !hasMusic) {
     args.push(
@@ -282,6 +393,8 @@ export function buildAudioMuxArgs({
     '48000',
     '-ac',
     '2',
+    '-max_muxing_queue_size',
+    '1024',
     '-shortest',
     '-movflags',
     '+faststart',
@@ -871,22 +984,6 @@ export async function recordShowcase(rawOptions = {}) {
       }
     }
 
-    const outputVideoPath = path.join(options.outDir, 'showcase.mp4');
-    const ffmpegArgs = buildAudioMuxArgs({
-      videoInputPath: captureResult.videoInputPath,
-      isConcatManifest: captureResult.isConcatManifest,
-      audioClips,
-      musicPath: options.musicPath,
-      musicVolume: options.musicVolume,
-      totalDurationMs: captureResult.totalDurationMs,
-      outputPath: outputVideoPath,
-      fps: options.fps,
-      width: options.width,
-      height: options.height,
-    });
-
-    await execFile('ffmpeg', ffmpegArgs, { maxBuffer: 20 * 1024 * 1024 });
-
     const chaptersPath = path.join(options.outDir, 'chapters.txt');
     const captionsPath = path.join(options.outDir, 'captions.srt');
     const timelinePath = path.join(options.outDir, 'timeline.json');
@@ -910,6 +1007,43 @@ export async function recordShowcase(rawOptions = {}) {
       )}\n`,
       'utf8',
     );
+
+    const outputVideoPath = path.join(options.outDir, 'showcase.mp4');
+    let ffmpegArgs;
+    if (audioClips.length > 0 || Boolean(options.musicPath)) {
+      const mixedAudioPath = path.join(tmpDir, 'mixed-audio.flac');
+      const premixArgs = buildAudioPremixArgs({
+        audioClips,
+        musicPath: options.musicPath,
+        musicVolume: options.musicVolume,
+        totalDurationMs: captureResult.totalDurationMs,
+        outputPath: mixedAudioPath,
+      });
+      await execFile('ffmpeg', premixArgs, { maxBuffer: 20 * 1024 * 1024 });
+
+      ffmpegArgs = buildAudioMuxArgs({
+        videoInputPath: captureResult.videoInputPath,
+        isConcatManifest: captureResult.isConcatManifest,
+        preMixedAudioPath: mixedAudioPath,
+        totalDurationMs: captureResult.totalDurationMs,
+        outputPath: outputVideoPath,
+        fps: options.fps,
+        width: options.width,
+        height: options.height,
+      });
+    } else {
+      ffmpegArgs = buildAudioMuxArgs({
+        videoInputPath: captureResult.videoInputPath,
+        isConcatManifest: captureResult.isConcatManifest,
+        totalDurationMs: captureResult.totalDurationMs,
+        outputPath: outputVideoPath,
+        fps: options.fps,
+        width: options.width,
+        height: options.height,
+      });
+    }
+
+    await execFile('ffmpeg', ffmpegArgs, { maxBuffer: 20 * 1024 * 1024 });
 
     return {
       outputVideoPath,

@@ -17,6 +17,7 @@ import { action, chapter, createTutorialScript, explain, waitUntil } from '../sr
 import { mountUI } from '../src/ui/render.js';
 import {
   buildAudioMuxArgs,
+  buildAudioPremixArgs,
   buildConcatManifest,
   computeAudioStepHoldMs,
   parseCliArgs,
@@ -560,4 +561,32 @@ test('record-showcase helpers parse CLI args, compute audio holds, build ffconca
   assert.match(filterGraph, /volume=0\.15/);
   assert.match(filterGraph, /amix=inputs=2/);
   assert.ok(muxArgs.includes('aac'));
+
+  const premixArgs = buildAudioPremixArgs({
+    audioClips: [{ filePath: '/tmp/step1.wav', startMs: 1500 }],
+    musicPath: '/tmp/bgm.mp3',
+    musicVolume: 0.14,
+    totalDurationMs: 10_000,
+    outputPath: '/tmp/mixed.flac',
+  });
+  const premixFilterIdx = premixArgs.indexOf('-filter_complex');
+  assert.ok(premixFilterIdx !== -1);
+  const premixFilter = premixArgs[premixFilterIdx + 1];
+  assert.match(premixFilter, /adelay=1500\|1500/);
+  assert.match(premixFilter, /atrim=0:11\.000/);
+  assert.match(premixFilter, /amix=inputs=2/);
+  assert.ok(premixArgs.includes('flac'));
+
+  const twoPassMuxArgs = buildAudioMuxArgs({
+    videoInputPath: '/tmp/frames.ffconcat',
+    isConcatManifest: true,
+    preMixedAudioPath: '/tmp/mixed.flac',
+    outputPath: '/tmp/out.mp4',
+  });
+  assert.equal(twoPassMuxArgs.includes('-filter_complex'), false);
+  assert.ok(twoPassMuxArgs.includes('-vf'));
+  assert.ok(twoPassMuxArgs.includes('0:v:0'));
+  assert.ok(twoPassMuxArgs.includes('1:a:0'));
+  assert.ok(twoPassMuxArgs.includes('-max_muxing_queue_size'));
+  assert.ok(twoPassMuxArgs.includes('1024'));
 });
