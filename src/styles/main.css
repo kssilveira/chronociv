@@ -3771,6 +3771,58 @@ body {
   border-color: rgba(111, 185, 143, 0.45);
 }
 
+.tutorial-card-controls {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.tutorial-voice-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.tutorial-voice-controls[hidden] {
+  display: none;
+}
+
+.tutorial-voice-btn,
+.tutorial-speed-select {
+  font: inherit;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  padding: 0.18rem 0.45rem;
+  cursor: pointer;
+}
+
+.tutorial-speed-select {
+  font-variant-numeric: tabular-nums;
+  padding-right: 0.3rem;
+}
+
+.tutorial-voice-btn:hover,
+.tutorial-speed-select:hover:not(:disabled) {
+  color: var(--text-primary);
+  border-color: var(--border-strong);
+}
+
+.tutorial-voice-btn.is-active {
+  color: var(--accent-amber);
+  background: var(--accent-amber-dim);
+  border-color: rgba(212, 162, 89, 0.45);
+}
+
+.tutorial-speed-select:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
 .tutorial-card-title {
   margin: 0;
   font-size: 0.98rem;

@@ -17,6 +17,7 @@ import { mountUI } from './ui/render.js';
 import { createTutorialDirector } from './tutorial/director.js';
 import { createTutorialOverlay } from './tutorial/overlay.js';
 import { createTutorialScript } from './tutorial/script.js';
+import { createTutorialSpeech } from './tutorial/speech.js';
 
 const OFFLINE_SUMMARY_MIN_MS = 5_000;
 
@@ -320,10 +321,14 @@ loop = createWorkerGameLoop({
   },
 });
 
+const tutorialSpeech = createTutorialSpeech();
+
 const tutorialOverlay = createTutorialOverlay(ui.element, {
   onPrimary: () => tutorialDirector?.next(),
   onTogglePause: () => tutorialDirector?.togglePause(),
   onToggleMode: () => tutorialDirector?.toggleMode(),
+  onToggleVoice: () => tutorialDirector?.toggleVoice(),
+  onChangeSpeechRate: (rate) => tutorialDirector?.setSpeechRate(rate),
   onSkipChapter: () => tutorialDirector?.skipChapter(),
   onStop: () => tutorialDirector?.stop(),
 });
@@ -333,10 +338,32 @@ tutorialDirector = createTutorialDirector({
   runtime: loop,
   ui,
   overlay: tutorialOverlay,
+  speech: tutorialSpeech,
+  initialVoiceEnabled: uiPreferences.tutorialVoiceEnabled,
+  initialSpeechRate: uiPreferences.tutorialSpeechRate,
+  onVoiceChange(enabled) {
+    uiPreferences = {
+      ...uiPreferences,
+      tutorialVoiceEnabled: enabled,
+    };
+    saveUiPreferences(uiPreferences);
+  },
+  onSpeechRateChange(rate) {
+    uiPreferences = {
+      ...uiPreferences,
+      tutorialSpeechRate: rate,
+    };
+    saveUiPreferences(uiPreferences);
+  },
 });
 
 function flushSave() {
   persistWorkspace(loop.getSnapshot());
+}
+
+function handlePageHide() {
+  tutorialSpeech.cancel();
+  flushSave();
 }
 
 function handleVisibilityChange() {
@@ -354,7 +381,7 @@ function handleVisibilityChange() {
   }
 }
 
-window.addEventListener('pagehide', flushSave);
+window.addEventListener('pagehide', handlePageHide);
 document.addEventListener('visibilitychange', handleVisibilityChange);
 
 const initiallyHidden = document.visibilityState === 'hidden';

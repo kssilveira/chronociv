@@ -36,6 +36,8 @@ import {
   sanitizeJobQuantity,
   sanitizeState,
   sanitizeTimelinesWorkspace,
+  sanitizeTutorialSpeechRate,
+  sanitizeTutorialVoiceEnabled,
   sanitizeUiPreferences,
   sanitizeWorkspaceTab,
   saveAutoplayConfig,
@@ -1327,6 +1329,8 @@ test('saveUiPreferences writes under chronociv:ui and round-trips safely', () =>
     craftQuantity: 1,
     compactMode: false,
     activeTab: 'settlement',
+    tutorialVoiceEnabled: true,
+    tutorialSpeechRate: 1,
   });
 
   assert.equal(
@@ -1341,6 +1345,8 @@ test('saveUiPreferences writes under chronociv:ui and round-trips safely', () =>
         craftQuantity: 25,
         compactMode: true,
         activeTab: 'faith',
+        tutorialVoiceEnabled: false,
+        tutorialSpeechRate: 1.5,
       },
       storage,
     ),
@@ -1357,6 +1363,8 @@ test('saveUiPreferences writes under chronociv:ui and round-trips safely', () =>
     craftQuantity: 25,
     compactMode: true,
     activeTab: 'faith',
+    tutorialVoiceEnabled: false,
+    tutorialSpeechRate: 1.5,
   });
 
   assert.equal(
@@ -1373,6 +1381,8 @@ test('saveUiPreferences writes under chronociv:ui and round-trips safely', () =>
     craftQuantity: 'all',
     compactMode: false,
     activeTab: 'settlement',
+    tutorialVoiceEnabled: true,
+    tutorialSpeechRate: 1,
   });
 
   assert.equal(
@@ -1386,6 +1396,8 @@ test('saveUiPreferences writes under chronociv:ui and round-trips safely', () =>
     craftQuantity: 5,
     compactMode: false,
     activeTab: 'settlement',
+    tutorialVoiceEnabled: true,
+    tutorialSpeechRate: 1,
   });
 
   assert.equal(clearUiPreferences(storage), true);
@@ -1418,6 +1430,19 @@ test('sanitizeUiPreferences and loadUiPreferences normalize invalid inputs and f
   assert.equal(sanitizeCompactMode(false), false);
   for (const invalidCompact of ['true', 1, 0, null, undefined]) {
     assert.equal(sanitizeCompactMode(invalidCompact), false);
+  }
+
+  assert.equal(sanitizeTutorialVoiceEnabled(true), true);
+  assert.equal(sanitizeTutorialVoiceEnabled(false), false);
+  for (const invalidVoice of ['false', 0, 1, null, undefined]) {
+    assert.equal(sanitizeTutorialVoiceEnabled(invalidVoice), true);
+  }
+
+  for (const validRate of [0.75, 1, 1.25, 1.5, 2]) {
+    assert.equal(sanitizeTutorialSpeechRate(validRate), validRate);
+  }
+  for (const invalidRate of ['1.5', 0, 3, NaN, null, undefined]) {
+    assert.equal(sanitizeTutorialSpeechRate(invalidRate), 1);
   }
 
   assert.deepEqual(sanitizeHideLockedOrMaxByTimeline(null), {});
@@ -1489,6 +1514,8 @@ test('sanitizeUiPreferences and loadUiPreferences normalize invalid inputs and f
     craftQuantity: 1,
     compactMode: false,
     activeTab: 'settlement',
+    tutorialVoiceEnabled: true,
+    tutorialSpeechRate: 1,
   });
   assert.deepEqual(
     sanitizeUiPreferences({
@@ -1502,6 +1529,8 @@ test('sanitizeUiPreferences and loadUiPreferences normalize invalid inputs and f
       craftQuantity: 99,
       compactMode: 'true',
       activeTab: 'invalid-tab',
+      tutorialVoiceEnabled: 'false',
+      tutorialSpeechRate: 4,
     }),
     {
       hideLockedOrMaxByTimeline: { 'timeline-2': false },
@@ -1510,6 +1539,8 @@ test('sanitizeUiPreferences and loadUiPreferences normalize invalid inputs and f
       craftQuantity: 1,
       compactMode: false,
       activeTab: 'settlement',
+      tutorialVoiceEnabled: true,
+      tutorialSpeechRate: 1,
     },
   );
   assert.deepEqual(
@@ -1520,6 +1551,8 @@ test('sanitizeUiPreferences and loadUiPreferences normalize invalid inputs and f
       craftQuantity: 'all',
       compactMode: true,
       activeTab: 'research',
+      tutorialVoiceEnabled: false,
+      tutorialSpeechRate: 2,
     }),
     {
       hideLockedOrMaxByTimeline: {},
@@ -1528,6 +1561,8 @@ test('sanitizeUiPreferences and loadUiPreferences normalize invalid inputs and f
       craftQuantity: 'all',
       compactMode: true,
       activeTab: 'research',
+      tutorialVoiceEnabled: false,
+      tutorialSpeechRate: 2,
     },
   );
   assert.deepEqual(
@@ -1547,6 +1582,8 @@ test('sanitizeUiPreferences and loadUiPreferences normalize invalid inputs and f
       craftQuantity: 25,
       compactMode: false,
       activeTab: 'industry',
+      tutorialVoiceEnabled: true,
+      tutorialSpeechRate: 1,
     },
   );
   assert.deepEqual(
@@ -1558,6 +1595,8 @@ test('sanitizeUiPreferences and loadUiPreferences normalize invalid inputs and f
       craftQuantity: 1,
       compactMode: false,
       activeTab: 'settlement',
+      tutorialVoiceEnabled: true,
+      tutorialSpeechRate: 1,
     },
   );
 

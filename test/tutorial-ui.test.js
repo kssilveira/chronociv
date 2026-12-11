@@ -8,6 +8,7 @@ import { createWorkerGameLoop } from '../src/runtime/worker-client.js';
 import { createTutorialDirector } from '../src/tutorial/director.js';
 import { computeTutorialCardPosition, createTutorialOverlay } from '../src/tutorial/overlay.js';
 import { action, chapter, createTutorialScript, explain, waitUntil } from '../src/tutorial/script.js';
+import { createTutorialSpeech, formatStepNarration } from '../src/tutorial/speech.js';
 import { mountUI } from '../src/ui/render.js';
 
 function createDomStub() {
@@ -591,5 +592,212 @@ test('createTutorialDirector handles Interactive clicks, Auto-Play, Pause/Resume
   assert.ok(emittedEvents.some((e) => e.type === 'tutorial_stop'));
 
   overlay.destroy();
+  loop.stop();
+});
+
+function createSpeechStub() {
+  const spoken = [];
+  let cancelCount = 0;
+
+  class StubUtterance {
+    constructor(text) {
+      this.text = text;
+      this.rate = 1;
+      this.voice = null;
+      this.onend = null;
+      this.onerror = null;
+    }
+  }
+
+  const synth = {
+    getVoices() {
+      return [{ name: 'Local English', lang: 'en-US', localService: true }];
+    },
+    speak(utterance) {
+      spoken.push(utterance);
+    },
+    cancel() {
+      cancelCount += 1;
+    },
+    addEventListener() {},
+    removeEventListener() {},
+  };
+
+  return {
+    synth,
+    Utterance: StubUtterance,
+    spoken,
+    getCancelCount: () => cancelCount,
+    finishLatest() {
+      const latest = spoken.at(-1);
+      latest?.onend?.();
+    },
+  };
+}
+
+test('createTutorialSpeech formats narration, sets rate & local voice, ignores stale callbacks, and fires fallback timer', () => {
+  const unsupported = createTutorialSpeech({ synth: null, Utterance: null });
+  assert.equal(unsupported.isSupported(), false);
+  assert.equal(unsupported.speak('Hello world'), false);
+
+  assert.equal(formatStepNarration({ title: 'Food', text: 'Gain food.' }), 'Food. Gain food.');
+  assert.equal(formatStepNarration({ title: 'Ready?', text: 'Go!' }), 'Ready? Go!');
+
+  const scheduler = createFakeScheduler(0);
+  const stub = createSpeechStub();
+  const speech = createTutorialSpeech({
+    synth: stub.synth,
+    Utterance: stub.Utterance,
+    navigatorRef: { language: 'en-US' },
+    setTimer: scheduler.setTimer,
+    clearTimer: scheduler.clearTimer,
+  });
+  assert.equal(speech.isSupported(), true);
+
+  let endedCount = 0;
+  assert.equal(
+    speech.speak('First line', { rate: 1.5, onEnd: () => { endedCount += 1; } }),
+    true,
+  );
+  assert.equal(stub.spoken.length, 1);
+  assert.equal(stub.spoken[0].rate, 1.5);
+  assert.equal(stub.spoken[0].voice.name, 'Local English');
+
+  // Re-speaking cancels the previous utterance and invalidates stale onend callbacks
+  const firstUtterance = stub.spoken[0];
+  let secondEnded = 0;
+  assert.equal(
+    speech.speak('Second line', { rate: 2, onEnd: () => { secondEnded += 1; } }),
+    true,
+  );
+  firstUtterance.onend();
+  assert.equal(endedCount, 0);
+  assert.equal(stub.spoken[1].rate, 2);
+
+  // Fallback timer fires if browser drops onend
+  scheduler.runForMs(10_000);
+  assert.equal(secondEnded, 1);
+
+  speech.destroy();
+});
+
+test('tutorial overlay & director default Voice to On, sync speed dropdown, wait for narration in Auto-Play, and cancel on pause/stop', (t) => {
+  const prevDocument = globalThis.document;
+  const prevWindow = globalThis.window;
+  const { root, documentStub, windowStub } = createDomStub();
+  globalThis.document = documentStub;
+  globalThis.window = windowStub;
+  t.after(() => {
+    globalThis.document = prevDocument;
+    globalThis.window = prevWindow;
+  });
+
+  const scheduler = createFakeScheduler(1000);
+  const stub = createSpeechStub();
+  const speech = createTutorialSpeech({
+    synth: stub.synth,
+    Utterance: stub.Utterance,
+    navigatorRef: { language: 'en-US' },
+    setTimer: scheduler.setTimer,
+    clearTimer: scheduler.clearTimer,
+  });
+
+  let ui = null;
+  let director = null;
+  const voicePrefs = [];
+  const ratePrefs = [];
+
+  const loop = createGameLoop({
+    now: scheduler.now,
+    setTimer: scheduler.setTimer,
+    clearTimer: scheduler.clearTimer,
+    onSnapshot(snapshot) {
+      ui?.update(snapshot);
+      director?.onSnapshot(snapshot);
+    },
+  });
+
+  ui = mountUI(root, {});
+  const overlay = createTutorialOverlay(ui.element, {
+    onPrimary: () => director?.next(),
+    onTogglePause: () => director?.togglePause(),
+    onToggleMode: () => director?.toggleMode(),
+    onToggleVoice: () => director?.toggleVoice(),
+    onChangeSpeechRate: (rate) => director?.setSpeechRate(rate),
+    onSkipChapter: () => director?.skipChapter(),
+    onStop: () => director?.stop(),
+  });
+
+  const steps = [
+    chapter({ id: 'c1', title: 'Chapter 1', summary: 'One' }),
+    explain({ id: 'e1', target: 'resource:food', title: 'Food Step', text: 'First step text.', holdMs: 500 }),
+    explain({ id: 'e2', target: 'building:gardenPlot', title: 'Plot Step', text: 'Second step text.', holdMs: 500 }),
+  ];
+
+  director = createTutorialDirector({
+    steps,
+    runtime: loop,
+    ui,
+    overlay,
+    speech,
+    onVoiceChange: (v) => voicePrefs.push(v),
+    onSpeechRateChange: (r) => ratePrefs.push(r),
+    now: scheduler.now,
+    setTimer: scheduler.setTimer,
+    clearTimer: scheduler.clearTimer,
+  });
+
+  loop.start();
+  director.start({ mode: 'autoplay', timelineName: 'Voice Tour' });
+
+  // Voice defaults to On at 1x and speaks immediately on step entry
+  assert.equal(director.getState().voiceEnabled, true);
+  assert.equal(director.getState().speechRate, 1);
+  assert.equal(overlay.voiceBtn.textContent, 'Voice: On');
+  assert.equal(overlay.speedSelect.value, '1');
+  assert.equal(overlay.speedSelect.disabled, false);
+  assert.equal(stub.spoken.length, 1);
+  assert.equal(stub.spoken[0].text, 'Food Step. First step text.');
+
+  // Changing speed dropdown updates rate, persists preference, and re-speaks current step
+  overlay.speedSelect.value = '1.5';
+  for (const fn of overlay.speedSelect.listeners.get('change') ?? []) {
+    fn({ target: overlay.speedSelect });
+  }
+  assert.deepEqual(ratePrefs, [1.5]);
+  assert.equal(director.getState().speechRate, 1.5);
+  assert.equal(stub.spoken.length, 2);
+  assert.equal(stub.spoken[1].rate, 1.5);
+
+  // In Auto-Play mode, explain step waits for speech completion instead of cutting off at holdMs (500ms)
+  scheduler.runForMs(1000);
+  assert.equal(director.getState().stepId, 'e1');
+
+  // Finishing speech advances after post-speech breath to e2 and speaks e2
+  stub.finishLatest();
+  scheduler.runForMs(400);
+  assert.equal(director.getState().stepId, 'e2');
+  assert.equal(stub.spoken.length, 3);
+  assert.equal(stub.spoken[2].text, 'Plot Step. Second step text.');
+
+  // Pause cancels speech; resume re-speaks current step
+  const cancelsBeforePause = stub.getCancelCount();
+  overlay.pauseBtn.click();
+  assert.ok(stub.getCancelCount() > cancelsBeforePause);
+  overlay.pauseBtn.click();
+  assert.equal(stub.spoken.length, 4);
+
+  // Toggling Voice off cancels speech, disables dropdown, persists, and lets Auto-Play finish e2 via timer
+  overlay.voiceBtn.click();
+  assert.deepEqual(voicePrefs, [false]);
+  assert.equal(director.getState().voiceEnabled, false);
+  assert.equal(overlay.voiceBtn.textContent, 'Voice: Off');
+  assert.equal(overlay.speedSelect.disabled, true);
+
+  scheduler.runForMs(600);
+  assert.equal(director.isActive(), false);
+
+  overlay.destroy();
+  speech.destroy();
   loop.stop();
 });

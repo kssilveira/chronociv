@@ -1,5 +1,10 @@
 import { createTimelineManager } from '../runtime/manager.js';
 import { createTutorialScript } from './script.js';
+import {
+  DEFAULT_SPEECH_RATE,
+  SPEECH_RATE_OPTIONS,
+  formatStepNarration,
+} from './speech.js';
 
 function getStepChapterMap(steps) {
   const chapterByIndex = [];
@@ -183,6 +188,11 @@ export function createTutorialDirector({
   runtime,
   ui = null,
   overlay = null,
+  speech = null,
+  initialVoiceEnabled = true,
+  initialSpeechRate = DEFAULT_SPEECH_RATE,
+  onVoiceChange = null,
+  onSpeechRateChange = null,
   onEvent = null,
   now = () => Date.now(),
   setTimer = (fn, ms) => globalThis.setTimeout(fn, ms),
@@ -194,6 +204,12 @@ export function createTutorialDirector({
   let active = false;
   let mode = 'interactive';
   let paused = false;
+  let voiceEnabled = initialVoiceEnabled !== false;
+  let speechRate = SPEECH_RATE_OPTIONS.includes(initialSpeechRate)
+    ? initialSpeechRate
+    : DEFAULT_SPEECH_RATE;
+  let speechPending = false;
+  let explainMinHoldElapsed = false;
   let tutorialTimelineId = null;
   let pendingTimelineDiscovery = false;
   let knownTimelineIds = new Set();
@@ -213,6 +229,45 @@ export function createTutorialDirector({
     if (timerId !== null) {
       clearTimer(timerId);
       timerId = null;
+    }
+  }
+
+  function cancelSpeech() {
+    speechPending = false;
+    speech?.cancel?.();
+  }
+
+  function handleSpeechEnded() {
+    speechPending = false;
+    if (!active || paused) return;
+    const step = getActiveStep();
+    if (step?.kind === 'explain' && mode === 'autoplay' && explainMinHoldElapsed) {
+      clearPendingTimer();
+      const breathMs = Math.max(0, Math.round(350 * stepHoldScale));
+      timerId = setTimer(() => {
+        timerId = null;
+        if (!active || paused) return;
+        advanceToNextStep();
+      }, breathMs);
+    }
+  }
+
+  function speakCurrentStep() {
+    cancelSpeech();
+    if (!active || paused || !voiceEnabled || !speech?.isSupported?.()) {
+      return;
+    }
+    const step = getActiveStep();
+    const narration = formatStepNarration(step);
+    if (!narration) return;
+
+    speechPending = true;
+    const started = speech.speak(narration, {
+      rate: speechRate,
+      onEnd: handleSpeechEnded,
+    });
+    if (!started) {
+      speechPending = false;
     }
   }
 
@@ -354,6 +409,9 @@ export function createTutorialDirector({
       totalSteps,
       mode,
       paused,
+      speechSupported: Boolean(speech?.isSupported?.()),
+      voiceEnabled,
+      speechRate,
       title: step.title ?? '',
       text: step.text ?? '',
       status,
@@ -367,6 +425,7 @@ export function createTutorialDirector({
 
   function finishTutorial() {
     clearPendingTimer();
+    cancelSpeech();
     const completedStep = getActiveStep();
     if (completedStep && completedStep.kind !== 'chapter') {
       emit({ type: 'step_end', stepId: completedStep.id ?? `step-${stepIndex}` });
@@ -390,12 +449,25 @@ export function createTutorialDirector({
 
     if (step.kind === 'explain') {
       if (mode === 'autoplay') {
-        const delayMs = Math.max(0, Math.round((step.holdMs ?? 3500) * stepHoldScale));
-        timerId = setTimer(() => {
-          timerId = null;
-          if (!active || paused) return;
-          advanceToNextStep();
-        }, delayMs);
+        if (speechPending) {
+          explainMinHoldElapsed = false;
+          const minHoldMs = Math.max(0, Math.round(450 * stepHoldScale));
+          timerId = setTimer(() => {
+            timerId = null;
+            explainMinHoldElapsed = true;
+            if (!active || paused) return;
+            if (!speechPending) {
+              advanceToNextStep();
+            }
+          }, minHoldMs);
+        } else {
+          const delayMs = Math.max(0, Math.round((step.holdMs ?? 3500) * stepHoldScale));
+          timerId = setTimer(() => {
+            timerId = null;
+            if (!active || paused) return;
+            advanceToNextStep();
+          }, delayMs);
+        }
       }
       return;
     }
@@ -557,6 +629,7 @@ export function createTutorialDirector({
     lastTargetEl = null;
     stepPerformDispatched = false;
     stepDoneAtMs = null;
+    explainMinHoldElapsed = false;
 
     if (step.kind === 'explain') {
       stepStage = 'holding';
@@ -580,6 +653,7 @@ export function createTutorialDirector({
     });
 
     syncTargetAndOverlay(timeline);
+    speakCurrentStep();
     scheduleCurrentStepWork();
   }
 
@@ -624,6 +698,7 @@ export function createTutorialDirector({
   function stop() {
     if (!active) return;
     clearPendingTimer();
+    cancelSpeech();
     const prevStep = getActiveStep();
     if (prevStep && prevStep.kind !== 'chapter') {
       emit({ type: 'step_end', stepId: prevStep.id ?? `step-${stepIndex}` });
@@ -641,6 +716,7 @@ export function createTutorialDirector({
     if (!active || paused) return;
     paused = true;
     clearPendingTimer();
+    cancelSpeech();
     const timeline = getTutorialTimeline();
     if (timeline) {
       syncTargetAndOverlay(timeline);
@@ -655,6 +731,7 @@ export function createTutorialDirector({
     if (timeline) {
       syncTargetAndOverlay(timeline);
     }
+    speakCurrentStep();
     scheduleCurrentStepWork();
     emit({ type: 'tutorial_resume' });
   }
@@ -684,6 +761,47 @@ export function createTutorialDirector({
 
   function toggleMode() {
     setMode(mode === 'interactive' ? 'autoplay' : 'interactive');
+  }
+
+  function setVoiceEnabled(enabled) {
+    const next = Boolean(enabled);
+    if (voiceEnabled === next) return;
+    voiceEnabled = next;
+    onVoiceChange?.(voiceEnabled);
+    if (!active) return;
+    if (!paused) {
+      if (voiceEnabled) {
+        speakCurrentStep();
+      } else {
+        cancelSpeech();
+        scheduleCurrentStepWork();
+      }
+    }
+    const timeline = getTutorialTimeline();
+    if (timeline) {
+      syncTargetAndOverlay(timeline);
+    }
+    emit({ type: 'tutorial_voice', voiceEnabled });
+  }
+
+  function toggleVoice() {
+    setVoiceEnabled(!voiceEnabled);
+  }
+
+  function setSpeechRate(rate) {
+    const safeRate = SPEECH_RATE_OPTIONS.includes(rate) ? rate : DEFAULT_SPEECH_RATE;
+    if (speechRate === safeRate) return;
+    speechRate = safeRate;
+    onSpeechRateChange?.(speechRate);
+    if (!active) return;
+    if (!paused && voiceEnabled) {
+      speakCurrentStep();
+    }
+    const timeline = getTutorialTimeline();
+    if (timeline) {
+      syncTargetAndOverlay(timeline);
+    }
+    emit({ type: 'tutorial_speech_rate', speechRate });
   }
 
   function doActionForMe() {
@@ -719,6 +837,7 @@ export function createTutorialDirector({
 
   function skipChapter() {
     if (!active) return;
+    cancelSpeech();
     const nextChapterEntry = chapters.find((entry) => entry.index > stepIndex);
     if (!nextChapterEntry) {
       finishTutorial();
@@ -816,6 +935,9 @@ export function createTutorialDirector({
     togglePause,
     setMode,
     toggleMode,
+    setVoiceEnabled,
+    toggleVoice,
+    setSpeechRate,
     next,
     doActionForMe,
     skipChapter,
@@ -826,6 +948,8 @@ export function createTutorialDirector({
       active,
       mode,
       paused,
+      voiceEnabled,
+      speechRate,
       timelineId: tutorialTimelineId,
       stepIndex,
       stepId: getActiveStep()?.id ?? null,

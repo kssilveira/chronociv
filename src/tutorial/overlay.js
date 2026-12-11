@@ -1,3 +1,5 @@
+import { DEFAULT_SPEECH_RATE, SPEECH_RATE_OPTIONS } from './speech.js';
+
 function clamp(value, min, max) {
   return Math.min(Math.max(value, min), max);
 }
@@ -102,6 +104,8 @@ export function createTutorialOverlay(
     onPrimary,
     onTogglePause,
     onToggleMode,
+    onToggleVoice,
+    onChangeSpeechRate,
     onSkipChapter,
     onStop,
   } = {},
@@ -126,12 +130,43 @@ export function createTutorialOverlay(
   const stepCounterEl = makeEl('span', 'tutorial-step-counter', '1 / 1');
   headerMeta.append(chapterEl, stepCounterEl);
 
+  const controlsEl = makeEl('div', 'tutorial-card-controls');
+
+  const voiceControlsEl = makeEl('div', 'tutorial-voice-controls');
+  voiceControlsEl.hidden = true;
+
+  const voiceBtn = makeEl('button', 'tutorial-voice-btn is-active', 'Voice: On');
+  voiceBtn.type = 'button';
+  voiceBtn.setAttribute('aria-pressed', 'true');
+  voiceBtn.setAttribute('aria-label', 'Toggle tutorial voice narration');
+  voiceBtn.addEventListener('click', () => {
+    onToggleVoice?.();
+  });
+
+  const speedSelect = makeEl('select', 'tutorial-speed-select');
+  speedSelect.setAttribute('aria-label', 'Reading speed');
+  for (const rateOption of SPEECH_RATE_OPTIONS) {
+    const opt = makeEl('option', '', `${rateOption}×`);
+    opt.value = String(rateOption);
+    speedSelect.append(opt);
+  }
+  speedSelect.value = String(DEFAULT_SPEECH_RATE);
+  speedSelect.addEventListener('change', () => {
+    const parsed = Number(speedSelect.value);
+    if (Number.isFinite(parsed)) {
+      onChangeSpeechRate?.(parsed);
+    }
+  });
+
+  voiceControlsEl.append(voiceBtn, speedSelect);
+
   const modeBtn = makeEl('button', 'tutorial-mode-btn', 'Mode: Interactive');
   modeBtn.type = 'button';
   modeBtn.addEventListener('click', () => {
     onToggleMode?.();
   });
-  headerEl.append(headerMeta, modeBtn);
+  controlsEl.append(voiceControlsEl, modeBtn);
+  headerEl.append(headerMeta, controlsEl);
 
   const titleEl = makeEl('h2', 'tutorial-card-title', '');
   titleEl.id = 'tutorial-card-title';
@@ -224,6 +259,9 @@ export function createTutorialOverlay(
     totalSteps = 1,
     mode = 'interactive',
     paused = false,
+    speechSupported = false,
+    voiceEnabled = true,
+    speechRate = DEFAULT_SPEECH_RATE,
     title = '',
     text = '',
     status = '',
@@ -241,6 +279,13 @@ export function createTutorialOverlay(
     stepCounterEl.textContent = `${stepNumber} / ${totalSteps}`;
     modeBtn.textContent = mode === 'autoplay' ? 'Mode: Auto-Play' : 'Mode: Interactive';
     modeBtn.classList.toggle('is-autoplay', mode === 'autoplay');
+
+    voiceControlsEl.hidden = !speechSupported;
+    voiceBtn.textContent = voiceEnabled ? 'Voice: On' : 'Voice: Off';
+    voiceBtn.classList.toggle('is-active', Boolean(voiceEnabled));
+    voiceBtn.setAttribute('aria-pressed', voiceEnabled ? 'true' : 'false');
+    speedSelect.value = String(speechRate);
+    speedSelect.disabled = !voiceEnabled;
 
     titleEl.textContent = title;
     textEl.textContent = text;
@@ -307,6 +352,8 @@ export function createTutorialOverlay(
     primaryBtn,
     pauseBtn,
     modeBtn,
+    voiceBtn,
+    speedSelect,
     skipBtn,
     stopBtn,
     show,

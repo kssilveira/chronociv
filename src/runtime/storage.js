@@ -52,6 +52,9 @@ export const BACKUP_FORMAT_VERSION = 1;
 export const DEFAULT_JOB_QUANTITY = 1;
 export const DEFAULT_CRAFT_QUANTITY = 1;
 export const DEFAULT_COMPACT_MODE = false;
+export const DEFAULT_TUTORIAL_VOICE_ENABLED = true;
+export const DEFAULT_TUTORIAL_SPEECH_RATE = 1;
+export const TUTORIAL_SPEECH_RATE_OPTIONS = Object.freeze([0.75, 1, 1.25, 1.5, 2]);
 export const DEFAULT_WORKSPACE_TAB = 'settlement';
 export const WORKSPACE_TAB_IDS = Object.freeze([
   'settlement',
@@ -837,6 +840,20 @@ export function sanitizeCollapsedSectionsByTimeline(raw) {
 }
 
 /**
+ * Normalize the persisted tutorial voice toggle, defaulting to enabled.
+ */
+export function sanitizeTutorialVoiceEnabled(value) {
+  return typeof value === 'boolean' ? value : DEFAULT_TUTORIAL_VOICE_ENABLED;
+}
+
+/**
+ * Normalize the persisted tutorial reading speed multiplier.
+ */
+export function sanitizeTutorialSpeechRate(value) {
+  return TUTORIAL_SPEECH_RATE_OPTIONS.includes(value) ? value : DEFAULT_TUTORIAL_SPEECH_RATE;
+}
+
+/**
  * Create the default persisted UI preferences.
  */
 export function createDefaultUiPreferences() {
@@ -847,6 +864,8 @@ export function createDefaultUiPreferences() {
     craftQuantity: DEFAULT_CRAFT_QUANTITY,
     compactMode: DEFAULT_COMPACT_MODE,
     activeTab: DEFAULT_WORKSPACE_TAB,
+    tutorialVoiceEnabled: DEFAULT_TUTORIAL_VOICE_ENABLED,
+    tutorialSpeechRate: DEFAULT_TUTORIAL_SPEECH_RATE,
   };
 }
 
@@ -866,6 +885,8 @@ export function sanitizeUiPreferences(raw) {
     craftQuantity: sanitizeCraftQuantity(raw.craftQuantity),
     compactMode: sanitizeCompactMode(raw.compactMode),
     activeTab: sanitizeWorkspaceTab(raw.activeTab),
+    tutorialVoiceEnabled: sanitizeTutorialVoiceEnabled(raw.tutorialVoiceEnabled),
+    tutorialSpeechRate: sanitizeTutorialSpeechRate(raw.tutorialSpeechRate),
   };
 }
 
